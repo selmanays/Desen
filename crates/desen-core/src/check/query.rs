@@ -43,6 +43,14 @@ pub(crate) struct Binding {
 pub(crate) struct Scope {
     pub expected: Option<Type>,
     pub bindings: Vec<Binding>,
+    pub current: Option<Binding>,
+    pub operations: Vec<ReferenceOperation>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ReferenceOperation {
+    Index { expected: Type },
+    Select { field: Rc<str>, compared: Type, tree: bool },
 }
 
 impl Checker<'_> {
@@ -170,19 +178,42 @@ pub(crate) fn scope(
             unresolved: l.unresolved,
         })
         .collect();
+    let mut current = None;
+    let mut operations = Vec::new();
     let bindings = if let Some(prefix) = prefix {
         let mut bindings = Vec::new();
         let mut visited = BTreeSet::new();
         if let Some(ty) = add_binding(&mut checker, &captured.cx, prefix.clone(), &mut visited, &mut bindings)
         {
-            bindings.clear();
+            current = bindings.pop();
+            operations = reference_operations(&checker, &ty);
             extend_members(&mut checker, &captured.cx, prefix, &ty, &mut visited, &mut bindings, true);
         }
         bindings
     } else {
         visible_bindings(&mut checker, &captured.cx)
     };
-    Some(Scope { expected: captured.expected, bindings })
+    Some(Scope { expected: captured.expected, bindings, current, operations })
+}
+
+fn reference_operations(checker: &Checker<'_>, ty: &Type) -> Vec<ReferenceOperation> {
+    let Some(view) = ty.receiver_in(checker.types) else { return Vec::new() };
+    let mut out = Vec::new();
+    if let Some((expected, _)) = super::types::index_shape(&view.base) {
+        out.push(ReferenceOperation::Index { expected });
+    }
+    for tree in [false, true] {
+        if let Some(element) = checker.selection_element(&view.base, tree)
+            && let Some(fields) = checker.record_fields(&element)
+        {
+            out.extend(fields.iter().map(|field| ReferenceOperation::Select {
+                field: field.name.clone(),
+                compared: Type::optional(field.ty.clone()),
+                tree,
+            }));
+        }
+    }
+    out
 }
 
 /// Visible roots and their immediate fields, read and write typed by

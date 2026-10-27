@@ -125,6 +125,9 @@ pub const METHODS: &[&str] = &[
     "builder-finish",
     "builder-references",
     "builder-use-reference",
+    "builder-reference-operation",
+    "builder-reference-back",
+    "builder-reference-cancel",
     "preview",
     "apply",
 ];
@@ -391,6 +394,9 @@ impl Session {
             "builder-finish" => self.builder_finish(request),
             "builder-references" => self.builder_references(request),
             "builder-use-reference" => self.builder_use_reference(request),
+            "builder-reference-operation" => self.builder_reference_operation(request),
+            "builder-reference-back" => self.builder_reference_back(request),
+            "builder-reference-cancel" => self.builder_reference_cancel(request),
             "value-controls" => {
                 let document = self.current()?;
                 let target = wire::required_text(request, "target")?;

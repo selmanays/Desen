@@ -4862,3 +4862,309 @@ fn dtcg_shadow_pointer_contexts_never_silently_choose_a_first_mode() {
         assert!(diagnostics.to_text().contains("D4612"));
     }
 }
+
+fn open_reference_operands(states: &str, types: &str) -> Session {
+    let mut session = Session::new();
+    let page = PAGE.replace(
+        "  structure.screen: true",
+        &format!("  state.local: {{ {states} }}\n  structure.screen: true"),
+    );
+    let mut files = vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))];
+    if !types.is_empty() {
+        files.push(("types.dsn", text(types)));
+    }
+    result(&call(&mut session, "open", vec![("files", object(files))]));
+    reference_fixture_clean(&mut session);
+    session
+}
+
+fn reference_operation(
+    session: &mut Session,
+    builder: &Json,
+    navigation: &Json,
+    kind: &str,
+    field: Option<&str>,
+    tree: bool,
+) -> Json {
+    let Some(Json::Array(operations)) = navigation.get("operations") else {
+        panic!("no offered reference operations: {navigation:#?}")
+    };
+    let operation = operations
+        .iter()
+        .find(|operation| {
+            operation.get("kind") == Some(&text(kind))
+                && operation.get("field") == Some(&field.map_or(Json::Null, text))
+                && operation.get("tree") == Some(&Json::Bool(tree))
+        })
+        .unwrap_or_else(|| panic!("{kind}/{field:?}/{tree} not offered: {operations:#?}"));
+    let revision = session.revision().unwrap();
+    result(&call(
+        session,
+        "builder-reference-operation",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", navigation.get("path").unwrap().clone()),
+            ("operation", operation.get("id").unwrap().clone()),
+        ],
+    ))
+    .clone()
+}
+
+#[test]
+fn authoring_reference_index_operand_reuses_typed_questions_and_descendant_navigation() {
+    let mut session = open_reference_operands(
+        "$rows: list<{ id: number, title: text }> = [{ id: 1, title: \"Row\" }], $position = 0",
+        "",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["$rows"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "index", None, false);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("number")));
+    assert_eq!(operand.get("draft"), builder.get("draft"));
+    let operand = builder_answer(&mut session, &operand, "$position", None);
+    let navigation = builder_references(&mut session, &operand, Json::Array(Vec::new()));
+    assert_eq!(navigation.get("current").unwrap().get("label"), Some(&text("$rows[$position]")));
+    assert_eq!(navigation.get("usable"), Some(&Json::Bool(false)));
+    let path = reference_path(&navigation, "$rows[$position].title");
+    let leaf = builder_references(&mut session, &operand, path.clone());
+    assert_eq!(leaf.get("current").unwrap().get("writable"), Some(&text("text")));
+    let complete = result(&use_reference(&mut session, &operand, path)).clone();
+    assert_eq!(complete.get("question"), Some(&Json::Null));
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = result(&call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", complete.get("builder").unwrap().clone())],
+    ))
+    .clone();
+    assert!(source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("$rows[$position].title"));
+}
+
+#[test]
+fn authoring_reference_map_index_uses_literal_text_without_source_parsing() {
+    let mut session = open_reference_operands("$labels: map<text> = { home: \"Map\" }", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["$labels"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "index", None, false);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("text")));
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("home"));
+    let navigation = builder_references(&mut session, &operand, Json::Array(Vec::new()));
+    assert_eq!(navigation.get("current").unwrap().get("label"), Some(&text("$labels[\"home\"]")));
+    assert_eq!(navigation.get("usable"), Some(&Json::Bool(true)));
+    assert_eq!(
+        result(&use_reference(&mut session, &operand, Json::Array(Vec::new()))).get("question"),
+        Some(&Json::Null)
+    );
+}
+
+#[test]
+fn authoring_reference_selector_accepts_none_and_keeps_terminal_members() {
+    let mut session =
+        open_reference_operands("$rows: list<{ key: text?, title: text }> = [{ title: \"Row\" }]", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["$rows"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "select", Some("key"), false);
+    let operand = builder_answer(&mut session, &operand, "none", None);
+    let navigation = builder_references(&mut session, &operand, Json::Array(Vec::new()));
+    let path = reference_path(&navigation, "$rows[key: none].title");
+    let complete = result(&use_reference(&mut session, &operand, path)).clone();
+    assert_eq!(complete.get("question"), Some(&Json::Null));
+}
+
+#[test]
+fn authoring_reference_tree_selector_uses_the_shared_named_children_shape() {
+    let mut session = open_reference_operands(
+        "$root: Node = { key: \"root\", title: \"Root\", children: [] }",
+        "type Children = list<Node>?\ntype Node\n  key: text\n  title: text\n  children: Children\n",
+    );
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["$root"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "select", Some("key"), true);
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("chosen"));
+    let navigation = builder_references(&mut session, &operand, Json::Array(Vec::new()));
+    let path = reference_path(&navigation, "$root[tree key: \"chosen\"].title");
+    assert_eq!(result(&use_reference(&mut session, &operand, path)).get("question"), Some(&Json::Null));
+}
+
+#[test]
+fn authoring_reference_operand_keeps_the_outer_branch_presence_facts() {
+    let mut session = open_reference_operands(
+        "$rows: list<{ title: text }> = [{ title: \"Row\" }], $position: number?",
+        "",
+    );
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "conditional", None);
+    let builder = builder_answer(&mut session, &builder, "$position", None);
+    let navigation = walk_reference(&mut session, &builder, &["$rows"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "index", None, false);
+    let operand = builder_answer(&mut session, &operand, "$position", None);
+    let navigation = builder_references(&mut session, &operand, Json::Array(Vec::new()));
+    let path = reference_path(&navigation, "$rows[$position].title");
+    let builder = result(&use_reference(&mut session, &operand, path)).clone();
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("No row"));
+    assert_eq!(builder.get("question"), Some(&Json::Null));
+}
+
+#[test]
+fn authoring_reference_operand_tokens_are_fresh_and_failed_answers_preserve_state() {
+    let mut session = open_reference_operands("$rows: list<text> = [\"Row\"], $position = 0", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["$rows"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "index", None, false);
+    assert_eq!(code(&use_reference(&mut session, &builder, Json::Array(Vec::new()))), "unknown-builder");
+    let rejected = call(
+        &mut session,
+        "builder-answer",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", operand.get("builder").unwrap().clone()),
+            ("choice", text("not-offered")),
+        ],
+    );
+    assert_eq!(code(&rejected), "invalid-input");
+    let operand = builder_answer(&mut session, &operand, "$position", None);
+    let navigation = builder_references(&mut session, &operand, Json::Array(Vec::new()));
+    assert_eq!(navigation.get("usable"), Some(&Json::Bool(true)));
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+fn reference_back(session: &mut Session, builder: &Json) -> Json {
+    let revision = session.revision().unwrap();
+    result(&call(
+        session,
+        "builder-reference-back",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", Json::Array(Vec::new())),
+        ],
+    ))
+    .clone()
+}
+
+#[test]
+fn authoring_reference_nested_operands_back_and_cancel_preserve_the_main_draft() {
+    let mut session = open_reference_operands(
+        "$rows: list<{ key: text, title: text }> = [{ key: \"chosen\", title: \"Row\" }], $positions: list<text> = [\"chosen\"], $position = 0",
+        "",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["$rows"]);
+    let selector = reference_operation(&mut session, &builder, &navigation, "select", Some("key"), false);
+    let navigation = walk_reference(&mut session, &selector, &["$positions"]);
+    let index = reference_operation(&mut session, &selector, &navigation, "index", None, false);
+    let index = builder_answer(&mut session, &index, "$position", None);
+    let selector = result(&use_reference(&mut session, &index, Json::Array(Vec::new()))).clone();
+    let navigation = builder_references(&mut session, &selector, Json::Array(Vec::new()));
+    assert_eq!(
+        navigation.get("current").unwrap().get("label"),
+        Some(&text("$rows[key: $positions[$position]]"))
+    );
+    let path = reference_path(&navigation, "$rows[key: $positions[$position]].title");
+    let complete = result(&use_reference(&mut session, &selector, path)).clone();
+    assert_eq!(complete.get("question"), Some(&Json::Null));
+
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let draft = builder.get("draft").unwrap().clone();
+    let navigation = walk_reference(&mut session, &builder, &["$positions"]);
+    let index = reference_operation(&mut session, &builder, &navigation, "index", None, false);
+    let back = reference_back(&mut session, &index);
+    let navigation = builder_references(&mut session, &back, Json::Array(Vec::new()));
+    assert_eq!(navigation.get("current").unwrap().get("label"), Some(&text("$positions")));
+    assert_eq!(back.get("draft"), Some(&draft));
+    assert_eq!(code(&use_reference(&mut session, &index, Json::Array(Vec::new()))), "unknown-builder");
+    let index = reference_operation(&mut session, &back, &navigation, "index", None, false);
+    let index = builder_answer(&mut session, &index, "$position", None);
+    let back = reference_back(&mut session, &index);
+    let navigation = builder_references(&mut session, &back, Json::Array(Vec::new()));
+    assert_eq!(navigation.get("current").unwrap().get("label"), Some(&text("$positions")));
+    let index = reference_operation(&mut session, &back, &navigation, "index", None, false);
+    let cancelled = result(&call(
+        &mut session,
+        "builder-reference-cancel",
+        vec![("expected_revision", text(&revision)), ("builder", index.get("builder").unwrap().clone())],
+    ))
+    .clone();
+    assert_eq!(cancelled.get("draft"), Some(&draft));
+    assert_eq!(cancelled.get("navigation"), Some(&Json::Null));
+    assert_eq!(code(&use_reference(&mut session, &index, Json::Array(Vec::new()))), "unknown-builder");
+    assert_eq!(
+        builder_answer(&mut session, &cancelled, "<text>", Some("Resumed")).get("question"),
+        Some(&Json::Null)
+    );
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+#[test]
+fn authoring_reference_selector_conditional_preserves_overlap_in_nested_holes() {
+    let mut session = open_reference_operands(
+        "$rows: list<{ key: number, title: text }> = [{ key: 1, title: \"Row\" }], $wide: Wide = 1, $flag = false",
+        "type Wide = number | text\n",
+    );
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["$rows"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "select", Some("key"), false);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("any")));
+    let operand = builder_answer(&mut session, &operand, "conditional", None);
+    let operand = builder_answer(&mut session, &operand, "$flag", None);
+    let operand = builder_answer(&mut session, &operand, "$wide", None);
+    let operand = builder_answer(&mut session, &operand, "<number>", Some("2"));
+    let navigation = builder_references(&mut session, &operand, Json::Array(Vec::new()));
+    let Json::String(label) = navigation.get("current").unwrap().get("label").unwrap() else {
+        panic!("no prefix label")
+    };
+    assert!(label.contains("$wide"), "{label}");
+    let path = reference_path(&navigation, &format!("{label}.title"));
+    assert_eq!(result(&use_reference(&mut session, &operand, path)).get("question"), Some(&Json::Null));
+}
+
+#[test]
+fn authoring_reference_operation_bounds_the_combined_outer_receiver_and_operand() {
+    let mut session = open_reference_operands(
+        "$branch: Branch = { items: [\"Row\"] }, $flag = false",
+        "type Branch\n  items: list<text>\n  next: Branch?\n",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "conditional", None);
+    let builder = builder_answer(&mut session, &builder, "$flag", None);
+    let mut navigation = walk_reference(&mut session, &builder, &["$branch"]);
+    let mut label = "$branch".to_string();
+    for _ in 0..crate::syntax::lexer::MAX_NESTING - 3 {
+        label.push_str(".next");
+        let path = reference_path(&navigation, &label);
+        navigation = builder_references(&mut session, &builder, path);
+    }
+    label.push_str(".items");
+    let path = reference_path(&navigation, &label);
+    let navigation = builder_references(&mut session, &builder, path);
+    let Json::Array(operations) = navigation.get("operations").unwrap() else { panic!("no operations") };
+    let index = operations.iter().find(|operation| operation.get("kind") == Some(&text("index"))).unwrap();
+    let rejected = call(
+        &mut session,
+        "builder-reference-operation",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", navigation.get("path").unwrap().clone()),
+            ("operation", index.get("id").unwrap().clone()),
+        ],
+    );
+    assert_eq!(code(&rejected), "command-refused", "{rejected:#?}");
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("Within bounds"));
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("Else"));
+    assert_eq!(builder.get("question"), Some(&Json::Null));
+}

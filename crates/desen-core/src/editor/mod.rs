@@ -15,8 +15,9 @@
 //! [`Editor::options`] exposes the structural command questions and atomic
 //! value choices. [`Editor::value_builder`] additionally builds typed
 //! scalar expressions, local states, state actions, unary contract calls
-//! and lists in a separate draft. It is a partial implementation of 08
-//! §8.6; match, general calls, records, bind arguments and the remaining
+//! lists, records, maps and bind references in a separate draft. Reference
+//! operands share these questions and return to their pure browser. It is
+//! a partial implementation of 08 §8.6; match, general calls and remaining
 //! declaration forms are not yet offered by that builder. The selection
 //! is a document thing: canvas nodes come with `expand` (08 §9).
 //!
@@ -58,7 +59,7 @@ use crate::value::Value;
 
 pub use builder::{
     BuilderBinding, BuilderChoice, BuilderPick, BuilderQuestion, ReferenceBrowser, ReferenceEntry,
-    ValueBuilder,
+    ReferenceOperand, ReferenceOperation, ValueBuilder,
 };
 pub(crate) use collection::zero_entry;
 pub use command::command_value;

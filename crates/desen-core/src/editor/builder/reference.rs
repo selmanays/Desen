@@ -2,7 +2,9 @@
 //! answer: only using a checked terminal changes the private draft.
 
 use super::{Draft, ValueBuilder};
-use crate::check::query::{Binding, Scope};
+use std::rc::Rc;
+
+use crate::check::query::{Binding, ReferenceOperation as CheckedOperation, Scope};
 use crate::editor::{Command, Rejection};
 use crate::syntax::node::Node;
 use crate::types::Type;
@@ -23,6 +25,64 @@ pub struct ReferenceBrowser {
     builder: ValueBuilder,
     current: Option<ReferenceEntry>,
     entries: Vec<ReferenceEntry>,
+    operations: Vec<ReferenceOperation>,
+    parent: Option<Rc<ReferenceBrowser>>,
+}
+
+/// An operand step offered by the package checker. Its implementation
+/// stays private, so callers cannot construct an unchecked receiver.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReferenceOperation {
+    pub label: String,
+    operation: CheckedOperation,
+}
+
+impl ReferenceOperation {
+    pub fn kind(&self) -> &'static str {
+        match self.operation {
+            CheckedOperation::Index { .. } => "index",
+            CheckedOperation::Select { .. } => "select",
+        }
+    }
+
+    pub fn field(&self) -> Option<&str> {
+        match &self.operation {
+            CheckedOperation::Select { field, .. } => Some(field),
+            _ => None,
+        }
+    }
+
+    pub fn tree(&self) -> bool {
+        matches!(self.operation, CheckedOperation::Select { tree: true, .. })
+    }
+
+    pub fn expected(&self) -> Type {
+        match &self.operation {
+            CheckedOperation::Index { expected } => expected.clone(),
+            // Selectors synthesize their operand, then compare by overlap.
+            CheckedOperation::Select { .. } => Type::Any,
+        }
+    }
+
+    pub fn compared_type(&self) -> Option<&Type> {
+        match &self.operation {
+            CheckedOperation::Select { compared, .. } => Some(compared),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Frame {
+    browser: ReferenceBrowser,
+    operation: ReferenceOperation,
+}
+
+/// A typed index or selector operand. It shares ordinary draft questions,
+/// but completion returns a pure browser, never a command.
+#[derive(Debug, Clone)]
+pub struct ReferenceOperand {
+    builder: ValueBuilder,
 }
 
 impl ValueBuilder {
@@ -51,7 +111,13 @@ impl ValueBuilder {
                     value: binding.value.clone(),
                 }),
         );
-        Ok(ReferenceBrowser { builder: self.clone(), current: None, entries })
+        Ok(ReferenceBrowser {
+            builder: self.clone(),
+            current: None,
+            entries,
+            operations: Vec::new(),
+            parent: None,
+        })
     }
 
     pub(super) fn query_scope(&self, prefix: Option<&Value>) -> Result<Scope, Rejection> {
@@ -59,11 +125,8 @@ impl ValueBuilder {
         if !matches!(self.draft.at(&cursor.path), Some(Draft::Hole { .. })) {
             return Err(Rejection::new("Select a value hole before browsing references."));
         }
-        let path = self
-            .draft
-            .context_path(&cursor.path)
-            .ok_or_else(|| Rejection::new("The draft has no context path."))?;
-        let outcome = self.editor.run(&Command::Set(self.line.clone(), self.draft.value(true)))?;
+        let (value, path) = self.project(&cursor.path, None)?;
+        let outcome = self.editor.run(&Command::Set(self.line.clone(), value))?;
         let document = outcome.document.as_ref().unwrap_or(self.editor.document());
         crate::check::query::scope(
             document,
@@ -74,6 +137,37 @@ impl ValueBuilder {
             prefix,
         )
         .ok_or_else(|| Rejection::new("This draft occurrence has no unambiguous checker context."))
+    }
+
+    fn project(
+        &self,
+        cursor: &[usize],
+        replacement: Option<Value>,
+    ) -> Result<(Value, Vec<usize>), Rejection> {
+        let mut draft = self.draft.clone();
+        if let Some(value) = replacement {
+            *draft.at_mut(cursor).ok_or_else(|| Rejection::new("The draft has no current part."))? =
+                Draft::Value(value);
+        }
+        let path =
+            draft.context_path(cursor).ok_or_else(|| Rejection::new("The draft has no context path."))?;
+        let value = draft.value(true);
+        let (value, path) = if let Some(frame) = &self.frame {
+            let prefix = frame.expression(value)?;
+            let outer = &frame.browser.builder;
+            let cursor =
+                outer.draft.cursor().ok_or_else(|| Rejection::new("The outer draft is complete."))?;
+            let (value, mut outer_path) = outer.project(&cursor.path, Some(prefix))?;
+            outer_path.push(1);
+            outer_path.extend(path);
+            (value, outer_path)
+        } else {
+            (value, path)
+        };
+        if value.nesting() > crate::syntax::lexer::MAX_NESTING {
+            return Err(Rejection::new("The reference exceeds the language's source nesting limit."));
+        }
+        Ok((value, path))
     }
 }
 
@@ -86,6 +180,18 @@ impl ReferenceBrowser {
         &self.entries
     }
 
+    pub fn operations(&self) -> &[ReferenceOperation] {
+        &self.operations
+    }
+
+    pub fn parent(&self) -> Option<Self> {
+        self.parent.as_deref().cloned()
+    }
+
+    pub(crate) fn operand(&self) -> Option<ReferenceOperand> {
+        ReferenceOperand::resume(self.builder.clone())
+    }
+
     pub fn open(&self, selected: &ReferenceEntry) -> Result<Self, Rejection> {
         if !self.entries.contains(selected) {
             return Err(Rejection::new("This reference is not an entry of this browser step."));
@@ -95,6 +201,50 @@ impl ReferenceBrowser {
             builder: self.builder.clone(),
             current: Some(selected.clone()),
             entries: scope.bindings.into_iter().filter_map(entry).collect(),
+            operations: operations(scope.operations),
+            parent: Some(Rc::new(self.clone())),
+        })
+    }
+
+    pub fn begin(&self, operation: &ReferenceOperation) -> Result<ReferenceOperand, Rejection> {
+        if !self.operations.contains(operation) {
+            return Err(Rejection::new("This operation is not offered by this browser step."));
+        }
+        let frame = Rc::new(Frame { browser: self.clone(), operation: operation.clone() });
+        let mut builder = self.builder.clone();
+        let cursor = builder.draft.cursor().ok_or_else(|| Rejection::new("The draft is complete."))?;
+        let constant = match builder.draft.at(&cursor.path) {
+            Some(Draft::Hole { constant, .. }) => *constant,
+            _ => return Err(Rejection::new("Select a value hole before building a reference operand.")),
+        };
+        let expected = operation.expected();
+        builder.context.expected = expected.clone();
+        builder.context.lvalue = false;
+        builder.context.declarations = false;
+        builder.context.constant = constant;
+        builder.frame = Some(frame.clone());
+        let seed = builder
+            .seeds(&expected, constant, false)
+            .into_iter()
+            .find(|value| frame.validate(value.clone()).is_ok())
+            .ok_or_else(|| Rejection::new("This reference operand has no supported completion."))?;
+        builder.draft = Draft::hole(expected, seed, constant, false);
+        builder.refresh_scope()?;
+        Ok(ReferenceOperand { builder })
+    }
+
+    fn with_prefix(&self, prefix: Value) -> Result<Self, Rejection> {
+        let scope = self.builder.query_scope(Some(&prefix))?;
+        let current = scope
+            .current
+            .and_then(entry)
+            .ok_or_else(|| Rejection::new("The reference operand is invalid."))?;
+        Ok(Self {
+            builder: self.builder.clone(),
+            current: Some(current),
+            entries: scope.bindings.into_iter().filter_map(entry).collect(),
+            operations: operations(scope.operations),
+            parent: Some(Rc::new(self.clone())),
         })
     }
 
@@ -108,6 +258,101 @@ impl ReferenceBrowser {
             self.builder.draft.cursor().ok_or_else(|| Rejection::new("The draft is already complete."))?;
         self.builder.replaced(&cursor, Draft::Value(selected.value.clone()))
     }
+}
+
+impl Frame {
+    fn expression(&self, operand: Value) -> Result<Value, Rejection> {
+        let receiver = self
+            .browser
+            .current
+            .as_ref()
+            .ok_or_else(|| Rejection::new("Select a reference first."))?
+            .value
+            .clone();
+        if 1 + receiver.nesting().max(operand.nesting()) > crate::syntax::lexer::MAX_NESTING {
+            return Err(Rejection::new("The reference exceeds the language's source nesting limit."));
+        }
+        Ok(crate::syntax::node::expr(match &self.operation.operation {
+            CheckedOperation::Index { .. } => Node::Index { target: receiver, index: operand },
+            CheckedOperation::Select { field, tree, .. } => {
+                Node::Select { target: receiver, field: field.clone(), value: operand, tree: *tree }
+            }
+        }))
+    }
+
+    pub(super) fn validate(&self, operand: Value) -> Result<(), Rejection> {
+        let prefix = self.expression(operand)?;
+        let outer = &self.browser.builder;
+        let cursor = outer.draft.cursor().ok_or_else(|| Rejection::new("The outer draft is complete."))?;
+        // Bound the combined hypothetical line before any formatter or
+        // checker handles the new prefix.
+        outer.project(&cursor.path, Some(prefix.clone()))?;
+        let scope = outer.query_scope(Some(&prefix))?;
+        scope.current.ok_or_else(|| Rejection::new("This operand does not form a valid reference."))?;
+        Ok(())
+    }
+
+    pub(super) fn compared_type(&self) -> Option<&Type> {
+        self.operation.compared_type()
+    }
+}
+
+impl ReferenceOperand {
+    pub fn back(&self) -> Result<ReferenceBrowser, Rejection> {
+        let frame =
+            self.builder.frame.as_ref().ok_or_else(|| Rejection::new("This is not a reference operand."))?;
+        Ok(frame.browser.clone())
+    }
+
+    pub fn question(&self) -> Option<super::BuilderQuestion> {
+        self.builder.question()
+    }
+
+    pub fn draft(&self) -> Value {
+        self.builder.draft()
+    }
+
+    pub fn choose(&self, choice: &super::BuilderChoice) -> Result<Self, Rejection> {
+        self.builder.choose(choice).map(|builder| Self { builder })
+    }
+
+    pub fn enter(&self, choice: &super::BuilderChoice, text: &str) -> Result<Self, Rejection> {
+        self.builder.enter(choice, text).map(|builder| Self { builder })
+    }
+
+    pub fn references(&self) -> Result<ReferenceBrowser, Rejection> {
+        self.builder.references()
+    }
+
+    pub fn finish(&self) -> Result<ReferenceBrowser, Rejection> {
+        if self.builder.draft.cursor().is_some() {
+            return Err(Rejection::new("Complete every part of this reference operand."));
+        }
+        let frame =
+            self.builder.frame.as_ref().ok_or_else(|| Rejection::new("This is not a reference operand."))?;
+        let prefix = frame.expression(self.builder.draft.value(false))?;
+        frame.browser.with_prefix(prefix)
+    }
+
+    pub(crate) fn resume(builder: ValueBuilder) -> Option<Self> {
+        builder.frame.as_ref()?;
+        Some(Self { builder })
+    }
+}
+
+fn operations(operations: Vec<CheckedOperation>) -> Vec<ReferenceOperation> {
+    operations
+        .into_iter()
+        .map(|operation| {
+            let label = match &operation {
+                CheckedOperation::Index { .. } => "index".to_string(),
+                CheckedOperation::Select { field, tree, .. } => {
+                    format!("select {}{field}", if *tree { "tree " } else { "" })
+                }
+            };
+            ReferenceOperation { label, operation }
+        })
+        .collect()
 }
 
 fn entry(binding: Binding) -> Option<ReferenceEntry> {

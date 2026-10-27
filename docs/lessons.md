@@ -11,6 +11,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
 
+## 2026-10-27 — Örtük alias adı yerel state değildir
+
+İndeks testlerinde `$index`'i normal state adı sandım; bu ad yalnız `structure.each` alias'ıdır (D1005). İlk altı testin üçü bu geçersiz fixture'da, üçü gerçek eksik katalog assertion'ında durdu. Ham makbuzu koruyup ayrı sınıfladım; `$position` ile tabanı yeniden koştum. Fixture adını seçmeden önce görünür ad ve reserved alias kuralını oku; bütün failure'ları tek başlıktan aynı davranış RED'i diye sınıflama.
+
 ## 2026-10-27 — RED fixture önce dil kuralına uymalı
 
 Alias regresyonlarının dördünde default'a `= none` yazdım; dil bunu D0120 ile reddeder. Ham koşu gerçek bir assertion failure olsa da hedef davranışa ulaşmaz. O kayıtları ayrı reddettim, kendi yeni başlamış GREEN derlememi somut fixture hatası nedeniyle durdurdum ve beklentileri değiştirmeden geçerli typed başlangıç değerleriyle tabanı yeniden koştum. D0120 gibi ortak başlangıç hatalarını davranış RED'i sayma; actual logu incelemeden sonraki koşuyu başlatma.

@@ -567,29 +567,22 @@ impl Checker<'_> {
                     self.expr(index, None, read);
                     return Type::Any;
                 };
-                match view.base {
-                    Type::List(e) => {
-                        self.index_operand(index, &Type::Number, read);
-                        *e
-                    }
-                    Type::Map(e) => {
-                        self.index_operand(index, &Type::Text, read);
-                        *e
-                    }
-                    Type::Any => {
+                if let Some((key, element)) = super::types::index_shape(&view.base) {
+                    if key == Type::Any {
+                        self.observe_scope(index, Some(&key), read, None);
                         self.expr(index, None, read);
-                        Type::Any
+                    } else {
+                        self.index_operand(index, &key, read);
                     }
-                    other => {
-                        self.expr(index, None, read);
-                        self.report(
-                            "D2506",
-                            format!("A `{other}` value cannot be indexed."),
-                            At::Value(target),
-                        );
-                        Type::Any
-                    }
+                    return element;
                 }
+                self.expr(index, None, read);
+                self.report(
+                    "D2506",
+                    format!("A `{}` value cannot be indexed.", view.base),
+                    At::Value(target),
+                );
+                Type::Any
             }
             Some(Node::Select { target: base, field, value, tree }) => {
                 let ty = self.lvalue_type(base, declared, read, writable);

@@ -1,9 +1,11 @@
 //! Typed value drafts (08 §8.6). A draft owns no accepted document edits.
-//! Each offered step has a concrete completion checked by `Editor::judge`;
+//! Each line answer has a concrete completion checked by `Editor::judge`;
 //! the builder uses one completion per open part, not a search over trees.
 //! This first slice covers scalar values, scope references, conditionals,
 //! basic operators, records, maps, local states, state writes and unary contract actions.
 //! Bind arguments select writable cells through the same checker.
+//! Reference operands prove a checker-valid navigation step; only Use
+//! installs the prefix through the outer line's global judge.
 //! Function calls and match remain
 //! outside this builder's supported surface.
 
@@ -11,7 +13,7 @@ mod context;
 mod draft;
 mod object;
 mod reference;
-pub use reference::{ReferenceBrowser, ReferenceEntry};
+pub use reference::{ReferenceBrowser, ReferenceEntry, ReferenceOperand, ReferenceOperation};
 #[cfg(test)]
 mod tests;
 
@@ -68,7 +70,8 @@ pub struct BuilderChoice {
 
 /// The next unfinished part. `expected` is absent only at a collection's
 /// add-or-finish question or an inferred record's field-name question.
-/// Every choice has a globally valid completion.
+/// A line choice has a globally valid completion. A reference operand
+/// choice proves a valid navigation step; Use still judges the outer line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuilderQuestion {
     pub expected: Option<Type>,
@@ -84,6 +87,7 @@ pub struct ValueBuilder {
     line: LineRef,
     context: Context,
     draft: Draft,
+    frame: Option<Rc<reference::Frame>>,
 }
 
 impl Editor {
@@ -96,6 +100,7 @@ impl Editor {
             line: line.clone(),
             context,
             draft: Draft::Value(Value::None),
+            frame: None,
         };
         if builder.context.declarations {
             let entries = tree::thing(self.document(), &line.thing)
@@ -222,6 +227,9 @@ impl ValueBuilder {
     /// Returns the globally valid command. A draft read from an older
     /// document must be rebuilt; it cannot overwrite intervening edits.
     pub fn finish(&self, editor: &Editor) -> Result<Command, Rejection> {
+        if self.frame.is_some() {
+            return Err(Rejection::new("Complete this reference operand through its browser."));
+        }
         if !Rc::ptr_eq(&editor.document, &self.editor.document) {
             return Err(Rejection::new("The document changed while the value was being built."));
         }
@@ -277,7 +285,11 @@ impl ValueBuilder {
         if next.draft.nesting() > crate::syntax::lexer::MAX_NESTING {
             return Err(Rejection::new("The value exceeds the language's source nesting limit."));
         }
-        next.editor.judge(&Command::Set(next.line.clone(), next.draft.value(true)))?;
+        if let Some(frame) = &next.frame {
+            frame.validate(next.draft.value(true))?;
+        } else {
+            next.editor.judge(&Command::Set(next.line.clone(), next.draft.value(true)))?;
+        }
         next.refresh_scope()?;
         Ok(next)
     }
@@ -582,6 +594,12 @@ impl ValueBuilder {
             }
         }
         self.type_atoms(expected, &mut out, 0);
+        if *expected == Type::Any
+            && let Some(frame) = &self.frame
+            && let Some(compared) = frame.compared_type()
+        {
+            self.type_atoms(compared, &mut out, 0);
+        }
         for binding in &self.context.bindings {
             let token = matches!(binding.value.as_node(), Some(Node::Variable { .. }));
             if (!constant || token) && assignable(&binding.ty, expected, &self.context.types) {

@@ -10,6 +10,17 @@ use crate::syntax::node::Node;
 use crate::types::{Field, KindClass, Type, TypeEnv, TypeName, UnionError, assignable};
 use crate::value::Value;
 
+/// The index key and declared element of a resolved receiver. Reads
+/// optionalize the element; writes retain its declaration.
+pub(super) fn index_shape(base: &Type) -> Option<(Type, Type)> {
+    match base {
+        Type::List(element) => Some((Type::Number, (**element).clone())),
+        Type::Map(element) => Some((Type::Text, (**element).clone())),
+        Type::Any => Some((Type::Any, Type::Any)),
+        _ => None,
+    }
+}
+
 /// A screen root has no parent whose space `fill` could consume.
 pub(crate) fn screen_size_type(path: &str) -> Option<Type> {
     match path {

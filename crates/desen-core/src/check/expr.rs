@@ -783,19 +783,16 @@ impl Checker<'_> {
             self.expr(index, None, cx);
             return Type::Any;
         };
-        match view.base {
-            Type::Any => {
+        if let Some((key, element)) = super::types::index_shape(&view.base) {
+            if key == Type::Any {
+                self.observe_scope(index, Some(&key), cx, None);
                 self.expr(index, None, cx);
-                Type::Any
+            } else {
+                self.index_operand(index, &key, cx);
             }
-            Type::List(element) => {
-                self.index_operand(index, &Type::Number, cx);
-                Type::optional(*element)
-            }
-            Type::Map(element) => {
-                self.index_operand(index, &Type::Text, cx);
-                Type::optional(*element)
-            }
+            return Type::optional(element);
+        }
+        match view.base {
             Type::Text => {
                 self.report("D2506", "Text cannot be indexed; use `slice(t, i, i + 1)`.", At::Value(at));
                 Type::Any
@@ -812,6 +809,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn index_operand(&mut self, index: &Value, want: &Type, cx: &Cx) {
+        self.observe_scope(index, Some(want), cx, None);
         let ty = self.expr(index, None, cx);
         if ty == Type::Any {
             return;
@@ -859,20 +857,19 @@ impl Checker<'_> {
             self.expr(value, None, cx);
             return Type::Any;
         }
+        if let Some(element) = self.selection_element(&view.base, tree) {
+            return self.select_field(at, &element, field, value, cx);
+        }
         if tree {
-            let Some(node) = self.tree_node(&view.base) else {
-                self.report(
-                    "D2704",
-                    format!("`[tree {field}: …]` needs a tree: a record with `children`; found `{ty}`."),
-                    At::Value(at),
-                );
-                self.expr(value, None, cx);
-                return Type::Any;
-            };
-            return self.select_field(at, &node, field, value, cx);
+            self.report(
+                "D2704",
+                format!("`[tree {field}: …]` needs a tree: a record with `children`; found `{ty}`."),
+                At::Value(at),
+            );
+            self.expr(value, None, cx);
+            return Type::Any;
         }
         match view.base {
-            Type::List(element) => self.select_field(at, &element, field, value, cx),
             Type::Map(_) => {
                 self.report("D2506", "A map is not selected; index it with `[key]`.", At::Value(at));
                 Type::Any
@@ -885,6 +882,18 @@ impl Checker<'_> {
                 );
                 Type::Any
             }
+        }
+    }
+
+    /// The element whose fields a selector compares, shared with editor
+    /// discovery. The operand itself still uses the overlap rule below.
+    pub(super) fn selection_element(&self, base: &Type, tree: bool) -> Option<Type> {
+        if tree {
+            self.tree_node(base)
+        } else if let Type::List(element) = base {
+            Some((**element).clone())
+        } else {
+            None
         }
     }
 
