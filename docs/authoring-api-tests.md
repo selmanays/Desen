@@ -8,6 +8,16 @@ scope: core
 
 Bu rehber genel core/editor ve CLI testlerinin kapsamını ve yeni mimariye aktarımın doğrulama durumunu gösterir. App arayüzü, hesap/provider bağlantıları ve insan kabulü kendi uygulama kasasına aittir; framework testleri App kaynağını yüklemez.
 
+## 28 Ekim — A1 isteğe bağlı ve değişken argumentlar
+
+`round` kuyruğunu atlama/doldurma ve yarım argument’ta Finish reddi; `concat`’a iki kez ekleme, stale token, dört→üç→iki argument Back; `min`’in list cevabının scalar variadic biçime uzatılamaması; `format-number` içinde sonraki style’dan önce açık `none` pozisyonu aynı API ile doğrulandı. Default’lar AST’ye yazılmaz; bütün gerçek count’lar ve prefilled cevaplar aynı native construction/tuple guard’ından geçer. Kullanılan Plain/Lit pozisyonları bu dilimin kapsamıdır; callback/lambda desteği değildir.
+
+[Son BASE3](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/call-argument-extension/base-cohort-2/red/run.json) eb12fef5 üzerinde 3 fail/exit101 verdi; hepsi geçerli minimum çağrı tamamlandıktan sonra Add operation yokluğunda durdu. Sonraki optional/variadic/Back/guard dalları ayrı ulaşılmış RED değildir. İlk BASE3’ün test baytlarına Back/unfinished kontrolleri eklendiği için son aynı-baytlı karşı kanıt GREEN’den sonra ayrıca alındı; [üç ürün dosyası tam geri yüklendi](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/call-argument-extension/base-cohort-2/restoration.json). [GREEN3](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/call-argument-extension/green-1/run.json) ve aynı retained harness [core 1688 pass/0 fail/4 mevcut ignored](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/call-argument-extension/all-core-1/receipt.json), exit0 ve 784 owned input eşliği verdi. [Biçim/lint](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/call-argument-extension/lints-1/receipt.json) kaynak eşliğiyle geçti.
+
+Son API rehberiyle ortak agent’ın [23 testi](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/call-argument-extension/agent-1/receipt.json) gerçek harness `--list` eşliğiyle exit0/source eşliği verdi. Core/lint sonrası yalnız dört prose notu değişti; 497 Rust dosyası aynı kaldı.
+
+Append geçmişi her artan argument Vec’ini parent olarak tutmaz; ilk tamamlanmış prefix’in gerçek arity’si ve ortak anchor saklanır. Back gerektiğinde aynı snapshot/target ile bir önceki prefix yeniden doğrulanır; normal member/index parent ve Cancel davranışı korunur. `has_parent` yalnız metadata okur. Bu, karesel retained-prefix tasarımını önleyen kaynak yapısıdır; runtime bellek ölçümü veya sabit whole-check maliyeti kanıtı değildir. Diğer generic/inner biçimler, lambda/match/declaration/bind, CLI-child/full framework/SDK/App ve A1/A2–A9 bütünü açıktır.
+
 ## 28 Ekim — A1 çağrı içi hole prototipleri
 
 `mod` içindeki duration/angle koşul dalları, presence ile daralan optional duration referansı ve `min` içindeki list/conditional hole’ları aynı native checker sorgusundan kurulur. Exact kayıtlı shadow occurrence dışında D6203 toleransı yoktur. Capture overload trial’da çıkarılır; tolerans ayrı kalır. Editable ve generated private slot sahipleri ayrıdır; hiçbir özel seed kullanıcı cevabı sayılmaz. Son normal tuple denetimi aynı kalır.

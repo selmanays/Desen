@@ -5518,3 +5518,143 @@ fn authoring_generic_collection_calls_retype_nested_literal_holes() {
     assert_eq!(nav.get("current").unwrap().get("writable"), Some(&Json::Null));
     assert!(session.document().unwrap().same(&original));
 }
+
+fn add_call_argument(session: &mut Session, builder: &Json, navigation: &Json) -> Json {
+    let Some(Json::Array(operations)) = navigation.get("operations") else { panic!("no operations") };
+    let operation = operations.iter().find(|operation| {
+        operation.get("kind") == Some(&text("call"))
+            && matches!(operation.get("label"), Some(Json::String(label)) if label.starts_with("add argument"))
+    }).unwrap_or_else(|| panic!("add argument not offered: {operations:#?}"));
+    let revision = session.revision().unwrap();
+    result(&call(
+        session,
+        "builder-reference-operation",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", navigation.get("path").unwrap().clone()),
+            ("operation", operation.get("id").unwrap().clone()),
+        ],
+    ))
+    .clone()
+}
+
+fn has_argument_extension(navigation: &Json) -> bool {
+    let Some(Json::Array(operations)) = navigation.get("operations") else { panic!("no operations") };
+    operations.iter().any(|operation| matches!(operation.get("label"), Some(Json::String(label)) if label.starts_with("add argument")))
+}
+
+#[test]
+fn authoring_optional_call_arguments_extend_a_completed_prefix_without_filling_defaults() {
+    let mut session = open_reference_operands("$label = \"Title\"", "");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@geometry.position.x");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "round");
+    let operand = builder_answer(&mut session, &operand, "<number>", Some("7.5"));
+    assert_eq!(operand.get("navigation").unwrap().get("kind"), Some(&text("browse")));
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("round(7.5)")));
+    let operand = add_call_argument(&mut session, &operand, &nav);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("number?")));
+    let revision = session.revision().unwrap();
+    let unfinished = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", operand.get("builder").unwrap().clone())],
+    );
+    assert_eq!(code(&unfinished), "command-refused");
+    let operand = builder_answer(&mut session, &operand, "<number>", Some("2"));
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("round(7.5, 2)")));
+    assert!(!has_argument_extension(&nav));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(vec![]))).clone();
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("geometry.position.x: round(7.5, 2)")
+    );
+}
+
+#[test]
+fn authoring_variadic_call_arguments_extend_repeatedly_with_actual_overload_guards() {
+    let mut session = open_reference_operands(
+        "$first: list<text> = [\"One\"], $second: list<text> = [\"Two\"], $third: list<text> = [\"Three\"], $fourth: list<text> = [\"Four\"], $numbers: list<number> = [1, 2]",
+        "",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "concat");
+    let operand = builder_answer(&mut session, &operand, "$first", None);
+    let operand = builder_answer(&mut session, &operand, "$second", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    let old_token = operand.get("builder").unwrap().clone();
+    let operand = add_call_argument(&mut session, &operand, &nav);
+    let stale = call(
+        &mut session,
+        "builder-reference-cancel",
+        vec![("expected_revision", text(&revision)), ("builder", old_token)],
+    );
+    assert_eq!(code(&stale), "unknown-builder");
+    let operand = builder_answer(&mut session, &operand, "$third", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    let operand = add_call_argument(&mut session, &operand, &nav);
+    let operand = builder_answer(&mut session, &operand, "$fourth", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(
+        nav.get("current").unwrap().get("label"),
+        Some(&text("concat($first, $second, $third, $fourth)"))
+    );
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("list<text>")));
+    assert_eq!(nav.get("current").unwrap().get("writable"), Some(&Json::Null));
+    assert!(session.document().unwrap().same(&original));
+    let previous = reference_back(&mut session, &operand);
+    let previous_nav = builder_references(&mut session, &previous, Json::Array(vec![]));
+    assert_eq!(
+        previous_nav.get("current").unwrap().get("label"),
+        Some(&text("concat($first, $second, $third)"))
+    );
+    let initial = reference_back(&mut session, &previous);
+    let initial_nav = builder_references(&mut session, &initial, Json::Array(vec![]));
+    assert_eq!(initial_nav.get("current").unwrap().get("label"), Some(&text("concat($first, $second)")));
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "min");
+    let operand = builder_answer(&mut session, &operand, "$numbers", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert!(!has_argument_extension(&nav), "a list answer cannot join the scalar variadic form");
+}
+
+#[test]
+fn authoring_optional_call_positions_remain_explicit_before_later_arguments() {
+    let mut session = open_reference_operands("$amount = 100", "");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "format-number");
+    let operand = builder_answer(&mut session, &operand, "$amount", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("format-number($amount)")));
+    let operand = add_call_argument(&mut session, &operand, &nav);
+    let operand = builder_answer(&mut session, &operand, "none", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("format-number($amount, none)")));
+    let operand = add_call_argument(&mut session, &operand, &nav);
+    let operand = builder_answer(&mut session, &operand, "percent", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(
+        nav.get("current").unwrap().get("label"),
+        Some(&text("format-number($amount, none, percent)"))
+    );
+    assert!(!has_argument_extension(&nav));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(vec![]))).clone();
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-number($amount, none, percent)")
+    );
+}

@@ -28,6 +28,15 @@ pub struct ReferenceBrowser {
     entries: Vec<ReferenceEntry>,
     operations: Vec<ReferenceOperation>,
     parent: Option<Rc<ReferenceBrowser>>,
+    extension: Option<Rc<ArgumentAnchor>>,
+}
+
+/// Repeated appends retain one original prefix, not every growing argument
+/// vector. Earlier prefixes are reconstructed only for an explicit Back.
+#[derive(Debug, Clone)]
+struct ArgumentAnchor {
+    browser: ReferenceBrowser,
+    arity: usize,
 }
 
 /// An operand step offered by the package checker. Its implementation
@@ -120,6 +129,7 @@ impl ValueBuilder {
             entries,
             operations: operations(scope.operations),
             parent: None,
+            extension: None,
         }
         .checked_operations())
     }
@@ -223,7 +233,22 @@ impl ReferenceBrowser {
         &self.operations
     }
 
+    pub fn has_parent(&self) -> bool {
+        self.extension.is_some() || self.parent.is_some()
+    }
+
     pub fn parent(&self) -> Option<Self> {
+        if let Some(anchor) = &self.extension {
+            let (target, arguments) = CallTarget::split(&self.current.as_ref()?.value)?;
+            if arguments.len() <= anchor.arity + 1 {
+                return Some(anchor.browser.clone());
+            }
+            let prefix = target.expression(arguments[..arguments.len() - 1].to_vec());
+            let mut previous = anchor.browser.with_prefix(prefix).ok()?;
+            previous.parent = None;
+            previous.extension = Some(anchor.clone());
+            return Some(previous);
+        }
         self.parent.as_deref().cloned()
     }
 
@@ -242,6 +267,7 @@ impl ReferenceBrowser {
             entries: scope.bindings.into_iter().filter_map(entry).collect(),
             operations: operations(scope.operations),
             parent: Some(Rc::new(self.clone())),
+            extension: None,
         }
         .checked_operations())
     }
@@ -264,9 +290,21 @@ impl ReferenceBrowser {
         builder.context.constant = constant;
         builder.frame = Some(frame.clone());
         builder.scope_expected = true;
-        builder.draft = if let CheckedOperation::Call { arity, .. } = &operation.operation {
+        builder.draft = if let CheckedOperation::Call { arity, prefilled, .. } = &operation.operation {
+            let answered = prefilled.as_deref().unwrap_or(&[]);
+            if answered.len() > *arity {
+                return Err(Rejection::new("The call has more answers than argument slots."));
+            }
             Draft::Arguments(
-                (0..*arity).map(|_| Draft::hole(Type::Any, Value::None, constant, false)).collect(),
+                (0..*arity)
+                    .map(|i| {
+                        answered
+                            .get(i)
+                            .cloned()
+                            .map(Draft::Value)
+                            .unwrap_or_else(|| Draft::hole(Type::Any, Value::None, constant, false))
+                    })
+                    .collect(),
             )
         } else {
             let seed = builder
@@ -295,8 +333,26 @@ impl ReferenceBrowser {
             entries: scope.bindings.into_iter().filter_map(entry).collect(),
             operations: operations(scope.operations),
             parent: Some(Rc::new(self.clone())),
+            extension: None,
         }
         .checked_operations())
+    }
+
+    fn with_extended_prefix(&self, prefix: Value) -> Result<Self, Rejection> {
+        let anchor = if let Some(anchor) = &self.extension {
+            anchor.clone()
+        } else {
+            let (_, arguments) = self
+                .current
+                .as_ref()
+                .and_then(|current| CallTarget::split(&current.value))
+                .ok_or_else(|| Rejection::new("Select a completed call before adding an argument."))?;
+            Rc::new(ArgumentAnchor { browser: self.clone(), arity: arguments.len() })
+        };
+        let mut next = self.with_prefix(prefix)?;
+        next.parent = None;
+        next.extension = Some(anchor);
+        Ok(next)
     }
 
     pub fn usable(&self) -> bool {
@@ -476,7 +532,11 @@ impl ReferenceOperand {
         let frame =
             self.builder.frame.as_ref().ok_or_else(|| Rejection::new("This is not a reference operand."))?;
         let prefix = frame.expression(self.builder.draft.value(false))?;
-        frame.browser.with_prefix(prefix)
+        if matches!(frame.operation.operation, CheckedOperation::Call { prefilled: Some(_), .. }) {
+            frame.browser.with_extended_prefix(prefix)
+        } else {
+            frame.browser.with_prefix(prefix)
+        }
     }
 
     pub(crate) fn resume(builder: ValueBuilder) -> Option<Self> {
@@ -494,14 +554,18 @@ fn operations(operations: Vec<CheckedOperation>) -> Vec<ReferenceOperation> {
                 CheckedOperation::Select { field, tree, .. } => {
                     format!("select {}{field}", if *tree { "tree " } else { "" })
                 }
-                CheckedOperation::Call { target, signature, .. } => {
+                CheckedOperation::Call { target, signature, prefilled, .. } => {
                     let target = match target {
                         CallTarget::Function(name) => name.to_string(),
                         CallTarget::Readout(value) => {
                             crate::syntax::format_value("value", value, true).unwrap_or_default()
                         }
                     };
-                    format!("call {target}{signature}")
+                    if prefilled.is_some() {
+                        format!("add argument to {target}{signature}")
+                    } else {
+                        format!("call {target}{signature}")
+                    }
                 }
             };
             ReferenceOperation { label, operation }

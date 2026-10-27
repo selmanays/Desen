@@ -73,7 +73,7 @@ pub(crate) struct Scope {
 pub(crate) enum ReferenceOperation {
     Index { expected: Type },
     Select { field: Rc<str>, compared: Type, tree: bool },
-    Call { target: CallTarget, signature: String, arity: usize },
+    Call { target: CallTarget, signature: String, arity: usize, prefilled: Option<Vec<Value>> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +88,14 @@ impl CallTarget {
             Self::Function(function) => Node::Call { function: function.clone(), args },
             Self::Readout(target) => Node::Apply { target: target.clone(), args },
         })
+    }
+
+    pub fn split(value: &Value) -> Option<(Self, &[Value])> {
+        match value.as_node()? {
+            Node::Call { function, args } => Some((Self::Function(function.clone()), args)),
+            Node::Apply { target, args } => Some((Self::Readout(target.clone()), args)),
+            _ => None,
+        }
     }
 
     pub fn argument_offset(&self) -> usize {
@@ -244,6 +252,7 @@ pub(crate) fn scope(
                 operations = reference_operations(checker, &ty);
                 extend_members(checker, &captured.cx, prefix, &ty, &mut visited, &mut bindings, true);
                 readout_operations(checker, &captured.cx, prefix, &ty, &mut operations);
+                append_call_operation(checker, &captured.cx, prefix, &mut operations);
             }
             bindings
         } else {
@@ -270,23 +279,58 @@ pub(crate) fn construction(
     arguments: &[ConstructionArgument],
 ) -> Option<ConstructionPlan> {
     with_scope(package, context, owner, key, path, |checker, captured| {
-        let (forms, tree, witness) = match target {
-            CallTarget::Function(name) => {
-                let entry = crate::schema::function(name)?;
-                (
-                    entry.ty.and_then(super::sig::signatures)?,
-                    entry.path.starts_with("logic.functions.data.tree-"),
-                    crate::eval::construction_witness(name),
-                )
-            }
-            CallTarget::Readout(value) => match checker.read(value, &captured.cx) {
-                Read::Call { overloads, .. } => (overloads, false, None),
-                _ => return None,
-            },
-        };
-        checker.construction(&forms, arguments, tree, witness.as_ref(), &captured.cx)
+        let call = describe_call(checker, &captured.cx, target)?;
+        checker.construction(&call.forms, arguments, call.tree, call.witness.as_ref(), &captured.cx)
     })
     .flatten()
+}
+
+struct CallDescription {
+    forms: Vec<Overload>,
+    tree: bool,
+    witness: Option<crate::eval::ConstructionWitness>,
+}
+
+fn describe_call(checker: &mut Checker<'_>, cx: &Cx, target: &CallTarget) -> Option<CallDescription> {
+    match target {
+        CallTarget::Function(name) => {
+            let entry = crate::schema::function(name)?;
+            Some(CallDescription {
+                forms: entry.ty.and_then(super::sig::signatures)?,
+                tree: entry.path.starts_with("logic.functions.data.tree-"),
+                witness: crate::eval::construction_witness(name),
+            })
+        }
+        CallTarget::Readout(value) => match checker.read(value, cx) {
+            Read::Call { overloads, .. } => {
+                Some(CallDescription { forms: overloads, tree: false, witness: None })
+            }
+            _ => None,
+        },
+    }
+}
+
+fn append_call_operation(
+    checker: &mut Checker<'_>,
+    cx: &Cx,
+    prefix: &Value,
+    out: &mut Vec<ReferenceOperation>,
+) {
+    let Some((target, arguments)) = CallTarget::split(prefix) else {
+        return;
+    };
+    let Some(call) = describe_call(checker, cx, &target) else {
+        return;
+    };
+    let Some(arity) = arguments.len().checked_add(1) else {
+        return;
+    };
+    let forms: Vec<_> = call.forms.iter().filter(|form| form.accepts_count(arity)).collect();
+    if forms.is_empty() {
+        return;
+    }
+    let signature = forms.iter().map(|form| form.text()).collect::<Vec<_>>().join("; ");
+    out.push(ReferenceOperation::Call { target, signature, arity, prefilled: Some(arguments.to_vec()) });
 }
 
 pub(super) struct PartialArgument {
@@ -409,7 +453,7 @@ fn call_operations(target: CallTarget, forms: &[Overload], out: &mut Vec<Referen
             .map(Overload::text)
             .collect::<Vec<_>>()
             .join("; ");
-        out.push(ReferenceOperation::Call { target: target.clone(), signature, arity });
+        out.push(ReferenceOperation::Call { target: target.clone(), signature, arity, prefilled: None });
     }
 }
 

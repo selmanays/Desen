@@ -315,7 +315,7 @@ fn browser_fields(browser: &ReferenceBrowser, path: Json) -> Vec<(&'static str, 
         ("path", path),
         ("current", browser.current().map_or(Json::Null, |entry| reference_json(entry, None))),
         ("usable", Json::Bool(browser.usable())),
-        ("parent", Json::Bool(browser.parent().is_some())),
+        ("parent", Json::Bool(browser.has_parent())),
         (
             "entries",
             Json::Array(
