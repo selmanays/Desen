@@ -5351,3 +5351,91 @@ fn authoring_zero_argument_call_obeys_reactive_scope_and_completes_its_browser()
     let preview = finish_call_preview(&mut session, &complete);
     assert!(source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("set $label = uid()"));
 }
+
+#[test]
+fn authoring_generic_call_accepts_typed_list_and_retypes_the_next_argument() {
+    let mut session = open_reference_operands("$labels: list<text> = [\"First\", \"Second\"]", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "index-of");
+    let operand = builder_answer(&mut session, &operand, "$labels", None);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("text")));
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("Second"));
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("index-of($labels, \"Second\")")));
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("number?")));
+    assert_eq!(nav.get("current").unwrap().get("writable"), Some(&Json::Null));
+}
+
+#[test]
+fn authoring_empty_list_does_not_lock_a_generic_argument_to_its_witness_type() {
+    let mut session = open_reference_operands("$label = \"Title\"", "");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "index-of");
+    let operand = builder_answer(&mut session, &operand, "[]", None);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("any")));
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("missing"));
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("index-of([], \"missing\")")));
+    assert_eq!(nav.get("usable"), Some(&Json::Bool(true)));
+    assert!(session.document().unwrap().same(&original));
+}
+
+#[test]
+fn authoring_generic_count_builds_from_the_actual_collection_type() {
+    let mut session = open_reference_operands("$labels: list<text> = [\"First\", \"Second\"]", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@geometry.position.x");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "count");
+    let operand = builder_answer(&mut session, &operand, "$labels", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("count($labels)")));
+    assert_eq!(nav.get("usable"), Some(&Json::Bool(true)));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(vec![]))).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("geometry.position.x: count($labels)")
+    );
+}
+
+#[test]
+fn authoring_numeric_generic_call_regenerates_only_unanswered_unit_witnesses() {
+    let mut session = open_reference_operands("$label = \"Title\"", "");
+    for (kind, first, second, ty) in
+        [("<duration>", "10ms", "3ms", "duration"), ("<angle>", "10deg", "3deg", "angle")]
+    {
+        let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+        let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+        let operand = begin_call_operation(&mut session, &builder, &nav, "mod");
+        let operand = builder_answer(&mut session, &operand, kind, Some(first));
+        assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text(ty)));
+        let operand = builder_answer(&mut session, &operand, kind, Some(second));
+        let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+        assert_eq!(nav.get("current").unwrap().get("label"), Some(&text(&format!("mod({first}, {second})"))));
+        assert_eq!(nav.get("current").unwrap().get("type"), Some(&text(ty)));
+        assert_eq!(nav.get("current").unwrap().get("writable"), Some(&Json::Null));
+    }
+}
+
+#[test]
+fn authoring_generic_list_constructor_preserves_its_free_element_question() {
+    let mut session = open_reference_operands("$label = \"Title\"", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@geometry.position.x");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "index-of");
+    let operand = builder_answer(&mut session, &operand, "list", None);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("any")));
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("First"));
+    let operand = builder_answer(&mut session, &operand, "finish", None);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("text")));
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("First"));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(vec![]))).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("index-of([\"First\"], \"First\")")
+    );
+}

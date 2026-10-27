@@ -45,7 +45,9 @@ Kurucu genel mimari ve App sunumundaki bütün eksiklerin vizyondan sapmadan sı
 
 **A1 çağrı ilerlemesi.** Parameterized readout/payload yolları ve concrete function imzalarının zorunlu argument paketi aynı kurucuya bağlandı; zero-argument geçişi, farklı parametre tipleri ve read-only sonuç sınırı da altılı kohortta doğrulandı. Son kaynak core 1677 pass/0 fail/4 mevcut ignored verdi; [kanıt](authoring-api-tests.md#27-ekim--a1-somut-çağrı-argument-paketleri).
 
-**A1 kalanları.** Runtime/live readout kabulü, generic/domain ve optional/variadic function biçimleri, lambda/match, diğer declaration/type biçimleri, genel dil adaptörünün bütünü ve tam bind alias yalıtımı gereklidir. A2–A9 da açıktır. Dar testler gruplanır; tam kapılar ilgili son kaynağa uygulanır. Test/derleme/insan kabulü ayrı tutulur. Kurulu SDK değişmez; farklı arşiv için ayrı somut onay kuralı sürer. App tasarımı genel API → guarded Save → Publish → normal pull ile teslim edilir, App-owned metinler İngilizcedir. Claude canlı kontrolünün insan ertelemesi korunur.
+**A1 ilk generic ilerlemesi.** List/collection ve numeric çağrılar gerçek cevaplardan tip prototipi alır; boş list serbest T’yi tanığa bağlamaz, duration/angle soruları bütün açık argument’larda yenilenir. Beş test aynı son baytlarla tabanda RED/yeni kaynakta GREEN, core 1682 pass/0 fail/4 mevcut ignored; [sınırlar ve kanıt](authoring-api-tests.md#28-ekim--a1-genel-çağrı-tip-prototipleri).
+
+**A1 kalanları.** Runtime/live readout kabulü, iç kısmi ifade hole’larının yenilenmesi, genel T/record/domain tanıklarının bütünü ve optional/variadic function biçimleri, lambda/match, diğer declaration/type biçimleri, genel dil adaptörünün bütünü ve tam bind alias yalıtımı gereklidir. A2–A9 da açıktır. Dar testler gruplanır; tam kapılar ilgili son kaynağa uygulanır. Test/derleme/insan kabulü ayrı tutulur. Kurulu SDK değişmez; farklı arşiv için ayrı somut onay kuralı sürer. App tasarımı genel API → guarded Save → Publish → normal pull ile teslim edilir, App-owned metinler İngilizcedir. Claude canlı kontrolünün insan ertelemesi korunur.
 
 ## Pilot sonrası genel sıra
 

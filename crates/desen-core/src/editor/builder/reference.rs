@@ -4,8 +4,8 @@
 use super::{Draft, ValueBuilder};
 use std::rc::Rc;
 
-use crate::check::query::CallTarget;
 use crate::check::query::{Binding, ReferenceOperation as CheckedOperation, Scope};
+use crate::check::query::{CallTarget, ConstructionArgument, ConstructionPlan};
 use crate::editor::{Command, Rejection};
 use crate::syntax::node::Node;
 use crate::types::Type;
@@ -143,6 +143,27 @@ impl ValueBuilder {
         .ok_or_else(|| Rejection::new("This draft occurrence has no unambiguous checker context."))
     }
 
+    fn query_construction(
+        &self,
+        target: &CallTarget,
+        arguments: &[ConstructionArgument],
+    ) -> Result<ConstructionPlan, Rejection> {
+        let cursor = self.draft.cursor().ok_or_else(|| Rejection::new("The outer draft is complete."))?;
+        let (value, path) = self.project(&cursor.path, None)?;
+        let outcome = self.editor.run(&Command::Set(self.line.clone(), value))?;
+        let document = outcome.document.as_ref().unwrap_or(self.editor.document());
+        crate::check::query::construction(
+            document,
+            &self.editor.context,
+            &self.line.thing.identity(),
+            &self.line.key,
+            &path,
+            target,
+            arguments,
+        )
+        .ok_or_else(|| Rejection::new("No call prototype accepts the actual answers."))
+    }
+
     fn project(
         &self,
         cursor: &[usize],
@@ -242,24 +263,11 @@ impl ReferenceBrowser {
         builder.context.declarations = false;
         builder.context.constant = constant;
         builder.frame = Some(frame.clone());
-        builder.draft = if let CheckedOperation::Call { parameters, .. } = &operation.operation {
-            let arguments = parameters
-                .iter()
-                .map(|ty| {
-                    // Do not eagerly materialize arbitrary record type graphs
-                    // for every function in a catalog. Existing typed bindings
-                    // and scalar/empty-container witnesses are demand bounded.
-                    builder
-                        .simple_seeds(ty, constant, false)
-                        .into_iter()
-                        .next()
-                        .map(|seed| Draft::hole(ty.clone(), seed, constant, false))
-                        .ok_or_else(|| Rejection::new("This argument has no supported completion."))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let draft = Draft::Arguments(arguments);
-            frame.validate(draft.value(true))?;
-            draft
+        builder.scope_expected = true;
+        builder.draft = if let CheckedOperation::Call { arity, .. } = &operation.operation {
+            Draft::Arguments(
+                (0..*arity).map(|_| Draft::hole(Type::Any, Value::None, constant, false)).collect(),
+            )
         } else {
             let seed = builder
                 .seeds(&expected, constant, false)
@@ -268,6 +276,9 @@ impl ReferenceBrowser {
                 .ok_or_else(|| Rejection::new("This reference operand has no supported completion."))?;
             Draft::hole(expected, seed, constant, false)
         };
+        let (draft, scope_expected) = frame.prepare(&builder)?;
+        builder.draft = draft;
+        builder.scope_expected = scope_expected;
         builder.refresh_scope()?;
         Ok(ReferenceOperand { builder })
     }
@@ -301,6 +312,55 @@ impl ReferenceBrowser {
 }
 
 impl Frame {
+    pub(super) fn prepare(&self, builder: &ValueBuilder) -> Result<(Draft, bool), Rejection> {
+        let CheckedOperation::Call { target, .. } = &self.operation.operation else {
+            return Ok((builder.draft.clone(), true));
+        };
+        let Draft::Arguments(arguments) = &builder.draft else {
+            return Err(Rejection::new("A call needs its argument draft."));
+        };
+        let states = arguments
+            .iter()
+            .map(|argument| {
+                let answered = argument.cursor().is_none();
+                let value =
+                    if matches!(argument, Draft::Hole { .. }) { None } else { Some(argument.value(true)) };
+                ConstructionArgument { value, answered }
+            })
+            .collect::<Vec<_>>();
+        let plan = self.browser.builder.query_construction(target, &states)?;
+        for completion in &plan.completions {
+            let mut next = arguments.clone();
+            let mut valid = true;
+            for (i, argument) in next.iter_mut().enumerate() {
+                if let Draft::Hole { expected, seed, constant, .. } = argument {
+                    *expected = plan.parameters[i].clone();
+                    let value =
+                        completion.witness.as_ref().and_then(|tuple| tuple.get(i)).cloned().or_else(|| {
+                            builder.simple_seeds(&completion.types[i], *constant, false).into_iter().next()
+                        });
+                    let Some(value) = value else {
+                        valid = false;
+                        break;
+                    };
+                    *seed = value;
+                }
+            }
+            if !valid {
+                continue;
+            }
+            let next = Draft::Arguments(next);
+            if self.validate(next.value(true)).is_ok() {
+                let scope_expected = next
+                    .cursor()
+                    .and_then(|cursor| cursor.path.first().copied())
+                    .is_none_or(|i| !plan.protected[i]);
+                return Ok((next, scope_expected));
+            }
+        }
+        Err(Rejection::new("The answered parts have no supported complete call witness."))
+    }
+
     fn context_path(&self, path: Vec<usize>) -> Result<Vec<usize>, Rejection> {
         if let CheckedOperation::Call { target, .. } = &self.operation.operation {
             let (first, rest) =
@@ -316,11 +376,11 @@ impl Frame {
     }
 
     fn expression(&self, operand: Value) -> Result<Value, Rejection> {
-        if let CheckedOperation::Call { target, parameters, .. } = &self.operation.operation {
+        if let CheckedOperation::Call { target, arity, .. } = &self.operation.operation {
             let Value::List(arguments) = operand else {
                 return Err(Rejection::new("A call needs its typed argument pack."));
             };
-            if arguments.len() != parameters.len() {
+            if arguments.len() != *arity {
                 return Err(Rejection::new("The call argument pack has the wrong length."));
             }
             let value = target.expression(arguments.iter().cloned().collect());

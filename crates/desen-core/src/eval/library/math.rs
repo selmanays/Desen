@@ -6,7 +6,20 @@ use super::{Args, domain, kind_error};
 use crate::base::math;
 use crate::eval::env::{EvalError, EvalResult};
 use crate::eval::ops::{self, Num, division_by_zero, not_finite, order, widen};
+use crate::types::Type;
 use crate::value::Value;
+
+pub(crate) fn construction_witness(function: &str) -> Option<super::ConstructionWitness> {
+    (function == "mod").then_some(super::ConstructionWitness {
+        signature: "(x: M, y: M) → M",
+        complete: |types| match types {
+            [Type::Number, Type::Number] => Some(vec![Value::Number(0.0), Value::Number(1.0)]),
+            [Type::Duration, Type::Duration] => Some(vec![Value::Duration(0.0), Value::Duration(1.0)]),
+            [Type::Angle, Type::Angle] => Some(vec![Value::Angle(0.0), Value::Angle(1.0)]),
+            _ => None,
+        },
+    })
+}
 
 pub(super) fn call(a: &Args<'_, '_>) -> EvalResult<Value> {
     match a.name {

@@ -32,6 +32,7 @@ mod text;
 mod time;
 
 pub use document::diagnostic_value;
+pub(crate) use math::construction_witness;
 pub(crate) use text::{format_json, hex_color, is_symbol};
 pub(crate) use time::{iso_text, parse_iso};
 
@@ -44,6 +45,13 @@ use super::select;
 use crate::syntax::node::Node;
 use crate::types::Type;
 use crate::value::{Record, Value};
+
+/// A domain-owned completion tuple. It is constructor proof metadata,
+/// never an authored default. The exact signature prevents stale reuse.
+pub(crate) struct ConstructionWitness {
+    pub signature: &'static str,
+    pub complete: fn(&[Type]) -> Option<Vec<Value>>,
+}
 
 /// One call argument: a value, or a lambda the function runs.
 pub(crate) enum Arg<'n> {

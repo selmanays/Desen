@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+pub(crate) use super::calls::{ConstructionArgument, ConstructionPlan};
 use super::expr::Read;
-use super::sig::{Overload, PayloadField, SigType};
+use super::sig::{Overload, PayloadField};
 use super::{Checker, Context, Cx, EventTy, Local, LocalKind, Model, Site, Slot};
 use crate::syntax::document::Package;
 use crate::syntax::node::{Node, expr};
@@ -53,7 +54,7 @@ pub(crate) struct Scope {
 pub(crate) enum ReferenceOperation {
     Index { expected: Type },
     Select { field: Rc<str>, compared: Type, tree: bool },
-    Call { target: CallTarget, signature: String, parameters: Vec<Type> },
+    Call { target: CallTarget, signature: String, arity: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -145,14 +146,14 @@ fn occurrences(value: &Value, address: usize) -> usize {
 /// `path` indexes the language's existing child traversal, not a printed
 /// source offset. Target addresses are resolved and consumed in this
 /// same model. A shared child appearing twice in the line is ambiguous.
-pub(crate) fn scope(
+fn with_scope<R>(
     package: &Package,
     context: &Context,
     owner: &str,
     key: &str,
     path: &[usize],
-    prefix: Option<&Value>,
-) -> Option<Scope> {
+    query: impl FnOnce(&mut Checker<'_>, Capture) -> R,
+) -> Option<R> {
     let docs = super::unprinted_file_docs(package.clone());
     let model = Model::new(&docs).with_context(context);
     let site = model.trees.iter().enumerate().find_map(|(tree, doc)| {
@@ -200,50 +201,84 @@ pub(crate) fn scope(
             unresolved: l.unresolved,
         })
         .collect();
-    let mut current = None;
-    let mut operations = Vec::new();
-    let bindings = if let Some(prefix) = prefix {
-        let mut bindings = Vec::new();
-        let mut visited = BTreeSet::new();
-        if let Some(ty) = add_binding(&mut checker, &captured.cx, prefix.clone(), &mut visited, &mut bindings)
-        {
-            current = bindings.pop();
-            operations = reference_operations(&checker, &ty);
-            extend_members(&mut checker, &captured.cx, prefix, &ty, &mut visited, &mut bindings, true);
-            readout_operations(&mut checker, &captured.cx, prefix, &ty, &mut operations);
-        }
-        bindings
-    } else {
-        for entry in
-            crate::schema::entries().iter().filter(|entry| entry.class == crate::schema::Class::Function)
-        {
-            if let Some(forms) = entry.ty.and_then(super::sig::signatures) {
-                call_operations(CallTarget::Function(Rc::from(entry.name())), &forms, &mut operations);
+    Some(query(&mut checker, captured))
+}
+
+pub(crate) fn scope(
+    package: &Package,
+    context: &Context,
+    owner: &str,
+    key: &str,
+    path: &[usize],
+    prefix: Option<&Value>,
+) -> Option<Scope> {
+    with_scope(package, context, owner, key, path, |checker, captured| {
+        let mut current = None;
+        let mut operations = Vec::new();
+        let bindings = if let Some(prefix) = prefix {
+            let mut bindings = Vec::new();
+            let mut visited = BTreeSet::new();
+            if let Some(ty) = add_binding(checker, &captured.cx, prefix.clone(), &mut visited, &mut bindings)
+            {
+                current = bindings.pop();
+                operations = reference_operations(checker, &ty);
+                extend_members(checker, &captured.cx, prefix, &ty, &mut visited, &mut bindings, true);
+                readout_operations(checker, &captured.cx, prefix, &ty, &mut operations);
             }
-        }
-        visible_bindings(&mut checker, &captured.cx)
-    };
-    Some(Scope { expected: captured.expected, bindings, current, operations })
+            bindings
+        } else {
+            for entry in
+                crate::schema::entries().iter().filter(|entry| entry.class == crate::schema::Class::Function)
+            {
+                if let Some(forms) = entry.ty.and_then(super::sig::signatures) {
+                    call_operations(CallTarget::Function(Rc::from(entry.name())), &forms, &mut operations);
+                }
+            }
+            visible_bindings(checker, &captured.cx)
+        };
+        Scope { expected: captured.expected, bindings, current, operations }
+    })
+}
+
+pub(crate) fn construction(
+    package: &Package,
+    context: &Context,
+    owner: &str,
+    key: &str,
+    path: &[usize],
+    target: &CallTarget,
+    arguments: &[ConstructionArgument],
+) -> Option<ConstructionPlan> {
+    with_scope(package, context, owner, key, path, |checker, captured| {
+        let (forms, tree, witness) = match target {
+            CallTarget::Function(name) => {
+                let entry = crate::schema::function(name)?;
+                (
+                    entry.ty.and_then(super::sig::signatures)?,
+                    entry.path.starts_with("logic.functions.data.tree-"),
+                    crate::eval::construction_witness(name),
+                )
+            }
+            CallTarget::Readout(value) => match checker.read(value, &captured.cx) {
+                Read::Call { overloads, .. } => (overloads, false, None),
+                _ => return None,
+            },
+        };
+        checker.construction(&forms, arguments, tree, witness.as_ref(), &captured.cx)
+    })
+    .flatten()
 }
 
 fn call_operations(target: CallTarget, forms: &[Overload], out: &mut Vec<ReferenceOperation>) {
-    for form in forms {
-        if super::calls::has_vars(&form.result) {
-            continue;
-        }
-        let parameters: Option<Vec<Type>> = form
-            .params
+    let arities: BTreeSet<_> = forms.iter().map(Overload::min_args).collect();
+    for arity in arities {
+        let signature = forms
             .iter()
-            .take(form.min_args())
-            .map(|param| match &param.ty {
-                SigType::Plain(ty) if !super::calls::has_vars(ty) => Some(ty.clone()),
-                SigType::Lit(name) => Some(Type::symbols([&**name])),
-                _ => None,
-            })
-            .collect();
-        if let Some(parameters) = parameters {
-            out.push(ReferenceOperation::Call { target: target.clone(), signature: form.text(), parameters });
-        }
+            .filter(|form| form.accepts_count(arity))
+            .map(Overload::text)
+            .collect::<Vec<_>>()
+            .join("; ");
+        out.push(ReferenceOperation::Call { target: target.clone(), signature, arity });
     }
 }
 

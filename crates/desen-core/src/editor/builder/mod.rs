@@ -88,6 +88,7 @@ pub struct ValueBuilder {
     context: Context,
     draft: Draft,
     frame: Option<Rc<reference::Frame>>,
+    scope_expected: bool,
 }
 
 impl Editor {
@@ -101,6 +102,7 @@ impl Editor {
             context,
             draft: Draft::Value(Value::None),
             frame: None,
+            scope_expected: true,
         };
         if builder.context.declarations {
             let entries = tree::thing(self.document(), &line.thing)
@@ -285,7 +287,10 @@ impl ValueBuilder {
         if next.draft.nesting() > crate::syntax::lexer::MAX_NESTING {
             return Err(Rejection::new("The value exceeds the language's source nesting limit."));
         }
-        if let Some(frame) = &next.frame {
+        if let Some(frame) = next.frame.clone() {
+            let (draft, scope_expected) = frame.prepare(&next)?;
+            next.draft = draft;
+            next.scope_expected = scope_expected;
             frame.validate(next.draft.value(true))?;
         } else {
             next.editor.judge(&Command::Set(next.line.clone(), next.draft.value(true)))?;
@@ -320,7 +325,8 @@ impl ValueBuilder {
             }
         }
         self.context.bindings.extend(tokens);
-        if !root
+        if self.scope_expected
+            && !root
             && let Some(expected) = scope.expected
             && let Some(Draft::Hole { expected: current, .. }) = self.draft.at_mut(&cursor.path)
         {
@@ -435,9 +441,7 @@ impl ValueBuilder {
                         }
                     }
                 }
-                if matches!(self.context.expand(expected, 0), Type::List(_) | Type::Any)
-                    || *expected == Type::Action
-                {
+                if self.list_element(expected, 0).is_some() {
                     add("list".to_string(), BuilderPick::List);
                 }
                 for record in self.record_types(expected, 0) {
@@ -547,6 +551,20 @@ impl ValueBuilder {
         }
     }
 
+    fn list_element(&self, ty: &Type, depth: u32) -> Option<Type> {
+        if depth > 32 {
+            return None;
+        }
+        match self.context.expand(ty, depth) {
+            Type::Any => Some(Type::Any),
+            Type::Action => Some(Type::Action),
+            Type::List(element) => Some(*element),
+            Type::Optional(inner) => self.list_element(&inner, depth + 1),
+            Type::Union(members) => members.iter().find_map(|member| self.list_element(member, depth + 1)),
+            _ => None,
+        }
+    }
+
     fn object_types(&self, ty: &Type, depth: u32) -> Vec<Type> {
         if depth > 32 {
             return Vec::new();
@@ -629,6 +647,7 @@ impl ValueBuilder {
         }
         match self.context.expand(ty, depth) {
             Type::Boolean => out.extend([Value::Boolean(true), Value::Boolean(false)]),
+            Type::None => out.push(Value::None),
             Type::Any => out.extend([
                 Value::None,
                 Value::Boolean(true),
@@ -764,15 +783,7 @@ impl ValueBuilder {
                     Draft::Invoke(name.clone(), arguments)
                 }
                 BuilderPick::List => {
-                    let element = if *expected == Type::Action {
-                        Type::Action
-                    } else if self.context.expand(expected, 0) == Type::Any {
-                        Type::Any
-                    } else if let Type::List(inner) = self.context.expand(expected, 0) {
-                        *inner
-                    } else {
-                        return Err(unsupported());
-                    };
+                    let element = self.list_element(expected, 0).ok_or_else(unsupported)?;
                     let first =
                         Draft::hole(element.clone(), self.seed(&element, *constant)?, *constant, false);
                     Draft::List { items: vec![first], element, constant: *constant, open: true }

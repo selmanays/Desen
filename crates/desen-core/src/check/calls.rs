@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::expr::{list_items, record_entries};
-use super::sig::{Overload, SigType, type_var};
+use super::sig::{Overload, SigParam, SigType, type_var};
 use super::types::is_numeric;
 use super::{At, Checker, Cx, LocalKind};
 use crate::eval::CallStatics;
@@ -15,6 +15,9 @@ use crate::schema;
 use crate::syntax::node::Node;
 use crate::types::{Field, Type};
 use crate::value::Value;
+
+mod construction;
+pub(crate) use construction::{ConstructionArgument, ConstructionPlan};
 
 /// Type variable bindings of one call.
 #[derive(Debug, Default, Clone)]
@@ -226,62 +229,76 @@ impl<'a> Checker<'a> {
         let mut vars = Vars { map: BTreeMap::new(), tree };
         for (i, arg) in args.iter().enumerate() {
             let param = overload.param(i)?;
-            match (&param.ty, arg.as_node()) {
-                (SigType::Lit(name), _) => match arg {
-                    Value::Symbol(s) if s == name => {}
-                    Value::Symbol(_) => return None,
-                    _ => {
-                        *lit_error = true;
-                        return None;
-                    }
-                },
-                (SigType::Func { .. }, Some(Node::Lambda { .. })) => {}
-                (SigType::Func { optional: true, .. }, _) => {
-                    let ty = arg_types.get(i).cloned().flatten()?;
-                    if !matches!(ty, Type::None | Type::Any) {
-                        return None;
-                    }
-                }
-                (SigType::Func { .. }, _) | (_, Some(Node::Lambda { .. })) => return None,
-                (SigType::Plain(p), _) => {
-                    let ty = match (arg, arg_types.get(i).cloned().flatten()) {
-                        (_, Some(t)) => t,
-                        (Value::Symbol(s), None) => {
-                            // A bare name takes the parameter's symbol members.
-                            let expected = subst(p, &vars);
-                            match self.symbol_members(&expected) {
-                                Some(members) if !members.iter().any(|m| m == s) => {
-                                    if self
-                                        .members(&expected)
-                                        .iter()
-                                        .any(|m| matches!(m, Type::Font | Type::Image | Type::Vector))
-                                    {
-                                        expected
-                                    } else {
-                                        return None;
-                                    }
-                                }
-                                _ => Type::symbols([&**s]),
-                            }
-                        }
-                        _ => Type::Any,
-                    };
-                    if !self.bind(p, &ty, &mut vars, 0) {
-                        return None;
-                    }
-                    let want = subst(p, &vars);
-                    let fits = if list_items(arg).is_some() || record_entries(arg).is_some() {
-                        self.literal_fits(arg, &want, cx)
-                    } else {
-                        self.assignable(&ty, &want) || self.assignable(&ty.non_optional(), &want)
-                    };
-                    if !fits {
-                        return None;
-                    }
-                }
+            if !self.match_argument(
+                param,
+                arg,
+                arg_types.get(i).and_then(Option::as_ref),
+                &mut vars,
+                lit_error,
+                cx,
+            ) {
+                return None;
             }
         }
         Some(vars)
+    }
+
+    /// The one argument matcher used by complete calls and construction
+    /// prototypes. Open constructor arguments never enter this matcher.
+    fn match_argument(
+        &mut self,
+        param: &SigParam,
+        arg: &Value,
+        arg_type: Option<&Type>,
+        vars: &mut Vars,
+        lit_error: &mut bool,
+        cx: &Cx,
+    ) -> bool {
+        match (&param.ty, arg.as_node()) {
+            (SigType::Lit(name), _) => match arg {
+                Value::Symbol(s) if s == name => true,
+                Value::Symbol(_) => false,
+                _ => {
+                    *lit_error = true;
+                    false
+                }
+            },
+            (SigType::Func { .. }, Some(Node::Lambda { .. })) => true,
+            (SigType::Func { optional: true, .. }, _) => matches!(arg_type, Some(Type::None | Type::Any)),
+            (SigType::Func { .. }, _) | (_, Some(Node::Lambda { .. })) => false,
+            (SigType::Plain(p), _) => {
+                let ty = match (arg, arg_type) {
+                    (_, Some(t)) => t.clone(),
+                    (Value::Symbol(s), None) => {
+                        let expected = subst(p, vars);
+                        match self.symbol_members(&expected) {
+                            Some(members) if !members.iter().any(|m| m == s) => {
+                                if self
+                                    .members(&expected)
+                                    .iter()
+                                    .any(|m| matches!(m, Type::Font | Type::Image | Type::Vector))
+                                {
+                                    expected
+                                } else {
+                                    return false;
+                                }
+                            }
+                            _ => Type::symbols([&**s]),
+                        }
+                    }
+                    _ => Type::Any,
+                };
+                if !self.bind(p, &ty, vars, 0) {
+                    return false;
+                }
+                let want = subst(p, vars);
+                if list_items(arg).is_some() || record_entries(arg).is_some() {
+                    self.literal_fits(arg, &want, cx)
+                } else {
+                    self.assignable(&ty, &want) || self.assignable(&ty.non_optional(), &want)
+                }
+            }
+        }
     }
 
     /// Whether a list, record or map literal checks against a parameter
@@ -429,7 +446,7 @@ impl<'a> Checker<'a> {
                 }
                 ("M", _) => {
                     let arg = arg.non_optional();
-                    if !matches!(arg, Type::Number | Type::Duration | Type::Angle) {
+                    if !is_modular(&arg) {
                         return false;
                     }
                     match bound {
@@ -546,26 +563,34 @@ fn collect_vars<'t>(ty: &'t Type, out: &mut Vec<&'t str>) {
 
 /// `ty` with bound variables replaced; unbound ones are `any`.
 fn subst(ty: &Type, vars: &Vars) -> Type {
+    replace_vars(ty, &mut |var| vars.map.get(var).cloned().unwrap_or(Type::Any))
+}
+
+fn replace_vars(ty: &Type, variable: &mut impl FnMut(&str) -> Type) -> Type {
     if let Some(var) = type_var(ty) {
-        return vars.map.get(var).cloned().unwrap_or(Type::Any);
+        return variable(var);
     }
     match ty {
-        Type::List(i) => Type::list(subst(i, vars)),
-        Type::Map(i) => Type::map(subst(i, vars)),
-        Type::Optional(i) => Type::optional(subst(i, vars)),
-        Type::Source(i) => Type::Source(Box::new(subst(i, vars))),
-        Type::Handle(i) => Type::Handle(Box::new(subst(i, vars))),
+        Type::List(i) => Type::list(replace_vars(i, variable)),
+        Type::Map(i) => Type::map(replace_vars(i, variable)),
+        Type::Optional(i) => Type::optional(replace_vars(i, variable)),
+        Type::Source(i) => Type::Source(Box::new(replace_vars(i, variable))),
+        Type::Handle(i) => Type::Handle(Box::new(replace_vars(i, variable))),
         Type::Record(fields) => Type::Record(
             fields
                 .iter()
-                .map(|f| Field { name: f.name.clone(), ty: subst(&f.ty, vars) })
+                .map(|f| Field { name: f.name.clone(), ty: replace_vars(&f.ty, variable) })
                 .collect::<Vec<_>>()
                 .into(),
         ),
         Type::Union(members) => {
-            let members: Vec<Type> = members.iter().map(|m| subst(m, vars)).collect();
+            let members: Vec<Type> = members.iter().map(|m| replace_vars(m, variable)).collect();
             if members.contains(&Type::Any) { Type::Any } else { Type::union(members).unwrap_or(Type::Any) }
         }
         other => other.clone(),
     }
+}
+
+fn is_modular(ty: &Type) -> bool {
+    matches!(ty, Type::Number | Type::Duration | Type::Angle)
 }
