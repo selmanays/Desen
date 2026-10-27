@@ -562,6 +562,42 @@ fn functions() {
     clean_home("  state.local: { $l: list<number> = [] }\n  geometry.size.width: first(reverse($l)) ?? 0\n");
 }
 
+#[test]
+fn lambda_numeric_result_is_checked_after_binding() {
+    expect_home(
+        "D2601",
+        "  state.local: { $values: list<number> = [1, 2] }\n  geometry.size.width: sum($values, $value -> \"not numeric\")\n",
+    );
+    clean_home(
+        "  state.local: { $values: list<number> = [1, 2] }\n  geometry.size.width: sum($values, $value -> $value)\n",
+    );
+    clean_home(
+        "  state.local: { $values: list<any> = [] }\n  geometry.size.width: sum($values, $value -> $value)\n",
+    );
+}
+
+#[test]
+fn lambda_numeric_result_rejects_optional_body_values() {
+    expect_home(
+        "D2301",
+        "  state.local: { $values: list<number> = [1, 2], $maybe: number? }\n  geometry.size.width: sum($values, $value -> $maybe)\n",
+    );
+    clean_home(
+        "  state.local: { $values: list<number> = [1, 2], $maybe: number? }\n  geometry.size.width: sum($values, $value -> $maybe ? $maybe : $value)\n",
+    );
+}
+
+#[test]
+fn lambda_result_keeps_variables_already_bound_by_the_source() {
+    expect_home(
+        "D2406",
+        "  state.local: { $root: { children: list<{ value: number, children: list<any> }> } = { children: [] } }\n  content.text.value: format-json(tree-map($root, $node -> 1))\n",
+    );
+    clean_home(
+        "  state.local: { $root: { children: list<{ value: number, children: list<any> }> } = { children: [] } }\n  content.text.value: format-json(tree-map($root, $node -> $node))\n",
+    );
+}
+
 /// 05 §14.2 item 3: an overload checks its arguments as its own call
 /// would, so a record literal with a field its parameter lacks does not
 /// pass that form, and one given for a map is a map (§5.5 item 3).

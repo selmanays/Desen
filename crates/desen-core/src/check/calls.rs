@@ -350,7 +350,12 @@ impl<'a> Checker<'a> {
                 SigType::Func { param: p, result, .. } => {
                     let Some(Node::Lambda { params, body }) = arg.as_node() else { continue };
                     let first = subst(p, &vars);
-                    let want = if has_vars(result) { None } else { Some(subst(result, &vars)) };
+                    let mut result_vars = Vec::new();
+                    collect_vars(result, &mut result_vars);
+                    let want = result_vars
+                        .iter()
+                        .all(|var| vars.map.contains_key(*var))
+                        .then(|| subst(result, &vars));
                     let got = self.lambda(
                         arg,
                         params,
@@ -361,7 +366,20 @@ impl<'a> Checker<'a> {
                         cx,
                     );
                     if want.is_none() {
-                        self.bind(result, &got, &mut vars, 0);
+                        let mut inferred = vars.clone();
+                        if !self.bind(result, &got, &mut inferred, 0) {
+                            self.report(
+                                "D2601",
+                                format!("This lambda's result `{got}` does not satisfy `{result}`."),
+                                At::Value(body),
+                            );
+                        } else {
+                            // Only variables free at the callback site are inferred
+                            // from its body; earlier arguments keep their bindings.
+                            inferred.map.extend(vars.map.iter().map(|(name, ty)| (name.clone(), ty.clone())));
+                            self.fit(&got, &subst(result, &inferred), body);
+                            vars = inferred;
+                        }
                     }
                 }
                 SigType::Lit(name) => {
@@ -516,21 +534,6 @@ impl<'a> Checker<'a> {
             }
             _ => ty,
         }
-    }
-}
-
-pub(super) fn has_vars(ty: &Type) -> bool {
-    match ty {
-        _ if type_var(ty).is_some() => true,
-        Type::List(i)
-        | Type::Map(i)
-        | Type::Optional(i)
-        | Type::Source(i)
-        | Type::Handle(i)
-        | Type::Stream(i) => has_vars(i),
-        Type::Record(fields) => fields.iter().any(|f| has_vars(&f.ty)),
-        Type::Union(members) => members.iter().any(has_vars),
-        _ => false,
     }
 }
 
