@@ -1,6 +1,7 @@
 //! A focused editor read of the actual checker's context. The normal
 //! runtime walk records no scopes; one query keeps only its target.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::{Checker, Context, Cx, EventTy, Local, LocalKind, Model, Site, Slot};
@@ -187,6 +188,7 @@ pub(crate) fn scope(
             values.push(expr(Node::Var { name }));
         }
     }
+    values.push(expr(Node::Event));
     let fields: Vec<Rc<str>> = match &cx.event {
         EventTy::Fields(fields) => fields.iter().map(|(name, _)| name.clone()).collect(),
         EventTy::Record(ty) => match checker.expand(ty) {
@@ -203,24 +205,63 @@ pub(crate) fn scope(
             .map(|info| expr(Node::Thing { name: Rc::from(info.thing.name.as_str()), keys: Vec::new() })),
     );
     let mut bindings = Vec::new();
+    let mut visited = BTreeSet::new();
     for value in values {
-        let mark = checker.out.len();
-        let ty = checker.expr(&value, None, cx);
-        let valid = checker.out.len() == mark;
-        checker.out.truncate(mark);
-        if !valid {
+        let Some(ty) = add_binding(&mut checker, cx, value.clone(), &mut visited, &mut bindings) else {
             continue;
-        }
-        let writable = if matches!(value.as_node(), Some(Node::Var { .. })) {
-            let mark = checker.out.len();
-            let ty = checker.lvalue(&value, cx);
-            let valid = checker.out.len() == mark;
-            checker.out.truncate(mark);
-            valid.then_some(ty)
-        } else {
-            None
         };
-        bindings.push(Binding { value, ty, writable });
+        let mut fields = Vec::new();
+        for member in checker.members(&ty) {
+            if let Some(record) = checker.record_fields(&member) {
+                for field in record.iter() {
+                    if !fields.contains(&field.name) {
+                        fields.push(field.name.clone());
+                    }
+                }
+            }
+        }
+        for name in fields {
+            add_binding(
+                &mut checker,
+                cx,
+                expr(Node::Member { target: value.clone(), name }),
+                &mut visited,
+                &mut bindings,
+            );
+        }
     }
     Some(Scope { expected: captured.expected, bindings })
+}
+
+/// Adds one reference at this path step. Descendant paths are not eagerly
+/// flattened: a small shared type DAG can contain exponentially many.
+fn add_binding(
+    checker: &mut Checker<'_>,
+    cx: &Cx,
+    value: Value,
+    visited: &mut BTreeSet<String>,
+    bindings: &mut Vec<Binding>,
+) -> Option<Type> {
+    let label = crate::syntax::format_value("value", &value, true)?;
+    if !visited.insert(label) {
+        return None;
+    }
+    let mark = checker.out.len();
+    let ty = checker.expr(&value, None, cx);
+    let valid = checker.out.len() == mark;
+    checker.out.truncate(mark);
+    if !valid {
+        return None;
+    }
+    let writable = if matches!(value.as_node(), Some(Node::Var { .. })) {
+        let mark = checker.out.len();
+        let ty = checker.lvalue(&value, cx);
+        let valid = checker.out.len() == mark;
+        checker.out.truncate(mark);
+        valid.then_some(ty)
+    } else {
+        None
+    };
+    bindings.push(Binding { value, ty: ty.clone(), writable });
+    Some(ty)
 }

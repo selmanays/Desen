@@ -791,3 +791,90 @@ fn handle_handler_builders_read_the_optional_result_payload() {
     let builder = choose(builder, "event.result");
     assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
 }
+
+#[test]
+fn event_values_are_offered_for_whole_record_and_scalar_stream_payloads() {
+    let editor = editor(
+        "thing owner\n  state.local: { $count = 0, $change: { value: number, previous: number } = { value: 0, previous: 0 } }\n  logic.when($count, changes): focus none\n",
+    );
+    let builder =
+        editor.value_builder(&LineRef::new(&thing("owner"), "logic.when($count, changes)")).unwrap();
+    let builder = choose(builder, "set $change");
+    let question = builder.question().unwrap();
+    assert!(question.choices.iter().any(|c| c.label == "event"), "{question:#?}");
+    let builder = choose(builder, "event");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+
+    let stream = super::tests::editor(
+        "thing owner\n  state.local: { $pending: handle<stream<number>>?, $seen = 0 }\n\n  thing receiver\n    network.stream($pending): focus none\n",
+    );
+    let builder =
+        stream.value_builder(&LineRef::new(&thing("owner/receiver"), "network.stream($pending)")).unwrap();
+    let builder = choose(builder, "set $seen");
+    let builder = choose(builder, "event");
+    assert!(stream.apply(&builder.finish(&stream).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn record_member_references_use_checked_types_and_optional_prefixes() {
+    let extra = [
+        ("types.dsn", "type User = { name: text, note: text? }\n"),
+        (
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $title: text }\n",
+        ),
+    ];
+    let editor = editor_with_files(
+        "thing owner\n  state.local: { $user: User = { name: \"Before\" } }\n\n  thing form\n    structure.instance: card\n    title: \"Original\"\n",
+        &extra,
+    );
+    let line = LineRef::new(&thing("owner/form"), "title");
+    let builder = editor.value_builder(&line).unwrap();
+    let question = builder.question().unwrap();
+    assert!(question.choices.iter().any(|c| c.label == "$user.name"), "{question:#?}");
+    assert!(!question.choices.iter().any(|c| c.label == "$user.note"));
+    let builder = choose(builder, "$user.name");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+
+    let optional = editor_with_files(
+        "thing owner\n  state.local: { $user: User? }\n\n  thing form\n    structure.instance: card\n    title: \"Original\"\n",
+        &extra,
+    );
+    let builder = optional.value_builder(&line).unwrap();
+    assert!(!builder.question().unwrap().choices.iter().any(|c| c.label == "$user.name"));
+    let builder = choose(builder, "conditional");
+    let builder = choose(builder, "$user");
+    let builder = choose(builder, "$user.name");
+    assert!(!builder.question().unwrap().choices.iter().any(|c| c.label == "$user.name"));
+    let builder = enter(builder, "<text>", "No user");
+    assert!(optional.apply(&builder.finish(&optional).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn shared_record_type_graphs_offer_direct_members_without_flattening_descendants() {
+    let mut types = "type T0 = { value: text? }\n".to_string();
+    for depth in 1..=20 {
+        let previous = depth - 1;
+        types.push_str(&format!("type T{depth} = {{ left: T{previous}?, right: T{previous}? }}\n"));
+    }
+    let editor = editor_with_files(
+        "thing owner\n  state.local: { $node: T20? }\n\n  thing form\n    structure.instance: card\n    payload: 0\n",
+        &[
+            ("types.dsn", types.as_str()),
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: true\n  structure.parameters: { $payload: any }\n",
+            ),
+        ],
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("owner/form"), "payload")).unwrap();
+    let fields = builder
+        .scope()
+        .iter()
+        .filter(|b| b.label.starts_with("$node."))
+        .map(|b| b.label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(fields, ["$node.left", "$node.right"]);
+    let builder = choose(builder, "$node.left");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}

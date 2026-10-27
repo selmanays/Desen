@@ -11,6 +11,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
 
+## 2026-10-27 — Tip DAG yollarını baştan açma
+
+Record referans keşfinde ancestor-cycle kontrolünün yeterli olduğunu düşündüm. Döngüsüz fakat paylaşılan alt tipler, küçük bir kaynaktan üstel sayıda farklı yol üretebilir; kod incelemesinde yakalandı, büyük fixture çalıştırılmadı ve draft teslim edilmedi. Görünür seed'in doğrudan alanlarını keşfet; derin yolu kademeli iste. Süreyi veya keyfî bir derinlik sınırını bu mimari düzeltmenin yerine koyma.
+
 ## 2026-10-27 — Regresyon örneğinin başlangıcı geçerli olmalı
 
 Record/bind kurucu testlerinde instance argument'ını aynı Thing'in henüz oluşmamış state'ine bağladım; record state'inin tipini de yazmadım. D3004/D2411 ile örnek hazırlığında düşen test amaçlanan record/bind davranışının RED'i değildir. Ham makbuzdaki `accepted/base_red` bayrağı bunu kendi başına ayırmaz. Host state'i ancestor'a alınır, record tipi açık yazılır; önce gerçek parse/check ile geçerli başlangıç doğrulanır, sonra aynı testler Git tabanında yeniden koşulur. Özgün log/makbuz değiştirilmez; [sınıflama](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/builder-record/classification-cohort-2.json) ayrı kalır.
