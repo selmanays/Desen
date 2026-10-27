@@ -598,6 +598,79 @@ fn lambda_result_keeps_variables_already_bound_by_the_source() {
     );
 }
 
+#[test]
+fn sort_requires_orderable_elements_without_a_key_callback() {
+    expect_home(
+        "D2601",
+        "  state.local: { $rows: list<{ n: number }> = [{ n: 1 }] }\n  state.derived: { $ordered = sort($rows) }\n",
+    );
+    clean_home(
+        "  state.local: { $flags: list<boolean> = [true, false], $names: list<low | high> = [low, high], $numbers: list<number?> = [none, 1] }\n  state.derived: { $a = sort($flags), $b = sort($names), $c = sort($numbers, descending) }\n",
+    );
+}
+
+#[test]
+fn sort_requires_an_orderable_callback_result_without_restricting_equality_keys() {
+    expect_home(
+        "D2601",
+        "  state.local: { $rows: list<{ n: number }> = [{ n: 1 }] }\n  state.derived: { $ordered = sort($rows, $row -> { n: $row.n }) }\n",
+    );
+    clean_home(
+        "  state.local: { $rows: list<{ n: number }> = [{ n: 1 }] }\n  state.derived: { $ordered = sort($rows, $row -> $row.n), $unique = unique($rows, $row -> { n: $row.n }), $groups = group-by($rows, $row -> { n: $row.n }) }\n",
+    );
+}
+
+#[test]
+fn numeric_call_variables_resolve_named_aliases() {
+    clean(&[
+        ("types.dsn", "type Amount = number\ntype Price = Amount\n"),
+        (
+            "screens/home.dsn",
+            &home("  state.local: { $values: list<Price> = [1, 2] }\n  geometry.size.width: sum($values)\n"),
+        ),
+    ]);
+}
+
+#[test]
+fn modular_call_variables_resolve_named_aliases() {
+    clean(&[
+        ("types.dsn", "type Pulse = duration\ntype Interval = Pulse\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $period: Interval = 100ms, $step: Interval = 30ms }\n  state.derived: { $remainder = mod($period, $step) }\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn named_optional_call_arguments_keep_the_required_value_diagnostic() {
+    let types = "type Amount = number\ntype Values = list<Amount>\ntype MaybeValues = Values?\ntype Pulse = duration\ntype MaybePulse = Pulse?\n";
+    expect(
+        "D2301",
+        &[
+            ("types.dsn", types),
+            (
+                "screens/home.dsn",
+                &home("  state.local: { $values: MaybeValues }\n  geometry.size.width: sum($values)\n"),
+            ),
+        ],
+    );
+    expect(
+        "D2301",
+        &[
+            ("types.dsn", types),
+            (
+                "screens/home.dsn",
+                &home(
+                    "  state.local: { $period: MaybePulse, $step: Pulse = 30ms }\n  state.derived: { $remainder = mod($period, $step) }\n",
+                ),
+            ),
+        ],
+    );
+}
+
 /// 05 §14.2 item 3: an overload checks its arguments as its own call
 /// would, so a record literal with a field its parameter lacks does not
 /// pass that form, and one given for a map is a map (§5.5 item 3).

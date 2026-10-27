@@ -42,12 +42,19 @@ pub(crate) struct SigParam {
     pub default: Option<Rc<str>>,
 }
 
+/// A domain restriction of one overload, not every use of a variable name.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Bound {
+    Key(Rc<str>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Overload {
     pub params: Vec<SigParam>,
     /// The last parameter repeats (`…`).
     pub variadic: bool,
     pub result: Type,
+    pub bounds: Vec<Bound>,
 }
 
 impl Overload {
@@ -89,6 +96,12 @@ impl Overload {
         }
         out.push_str(") → ");
         out.push_str(&self.result.to_string());
+        for (i, bound) in self.bounds.iter().enumerate() {
+            out.push_str(if i == 0 { " where " } else { ", " });
+            match bound {
+                Bound::Key(variable) => out.push_str(&format!("{variable}: Key")),
+            }
+        }
         out
     }
 }
@@ -192,6 +205,25 @@ fn param_type(text: &str) -> Option<SigType> {
 /// Parses one `(params) → result` overload.
 fn overload(text: &str) -> Option<Overload> {
     let text = text.trim();
+    let (text, bounds) = match split_top(text, " where ").as_slice() {
+        [text] => (*text, Vec::new()),
+        [text, bounds] => {
+            let mut out = Vec::new();
+            for bound in split_top(bounds, ",") {
+                let (variable, domain) = bound.split_once(':')?;
+                let variable = variable.trim();
+                if !TYPE_VARS.contains(&variable) {
+                    return None;
+                }
+                out.push(match domain.trim() {
+                    "Key" => Bound::Key(Rc::from(variable)),
+                    _ => return None,
+                });
+            }
+            (*text, out)
+        }
+        _ => return None,
+    };
     let arrow = split_top(text, "→");
     let [params, result] = arrow.as_slice() else { return None };
     let inner = params.strip_prefix('(')?.strip_suffix(')')?;
@@ -212,7 +244,7 @@ fn overload(text: &str) -> Option<Overload> {
             out.push(SigParam { name: Rc::from(name.trim()), ty: param_type(ty)?, default });
         }
     }
-    Some(Overload { params: out, variadic, result: plain_type(result)? })
+    Some(Overload { params: out, variadic, result: plain_type(result)?, bounds })
 }
 
 /// Parses a signature column: overloads joined by `;`.

@@ -86,7 +86,7 @@ impl Checker<'_> {
                     break;
                 }
             }
-            if !valid {
+            if !valid || !self.bounds_fit(form, &known) {
                 continue;
             }
             // Domains are hypotheses of one signature, shared by every
@@ -130,7 +130,7 @@ impl Checker<'_> {
                     }
                     holes[i] = partial.holes;
                 }
-                if !valid {
+                if !valid || !checker.bounds_fit(form, &completed) {
                     continue;
                 }
                 for (i, choices) in parameter_types.iter_mut().enumerate() {

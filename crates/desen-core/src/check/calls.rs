@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::expr::{list_items, record_entries};
-use super::sig::{Overload, SigParam, SigType, type_var};
+use super::sig::{Bound, Overload, SigParam, SigType, type_var};
 use super::types::is_numeric;
 use super::{At, Checker, Cx, LocalKind};
 use crate::eval::CallStatics;
@@ -240,7 +240,7 @@ impl<'a> Checker<'a> {
                 return None;
             }
         }
-        Some(vars)
+        self.bounds_fit(overload, &vars).then_some(vars)
     }
 
     /// The one argument matcher used by complete calls and construction
@@ -295,7 +295,10 @@ impl<'a> Checker<'a> {
                 if list_items(arg).is_some() || record_entries(arg).is_some() {
                     self.literal_fits(arg, &want, cx)
                 } else {
-                    self.assignable(&ty, &want) || self.assignable(&ty.non_optional(), &want)
+                    self.assignable(&ty, &want)
+                        || ty
+                            .receiver_in(self.types)
+                            .is_some_and(|view| self.assignable(&view.present, &want))
                 }
             }
         }
@@ -327,7 +330,6 @@ impl<'a> Checker<'a> {
         args_unresolved: bool,
         cx: &Cx,
     ) -> Type {
-        let _ = at;
         for (i, arg) in args.iter().enumerate() {
             let Some(param) = overload.param(i) else { continue };
             match &param.ty {
@@ -387,7 +389,38 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        if !self.bounds_fit(overload, &vars) {
+            self.report(
+                "D2601",
+                format!("The argument types do not satisfy `{}`.", overload.text()),
+                At::Value(at),
+            );
+        }
         subst(&overload.result, &vars)
+    }
+
+    fn bounds_fit(&self, overload: &Overload, vars: &Vars) -> bool {
+        overload.bounds.iter().all(|bound| {
+            let Bound::Key(variable) = bound;
+            vars.map.get(variable.as_ref()).is_none_or(|ty| {
+                ty.receiver_in(self.types).is_some_and(|view| {
+                    matches!(
+                        view.base,
+                        Type::Any
+                            | Type::Never
+                            | Type::Number
+                            | Type::Length
+                            | Type::Duration
+                            | Type::Angle
+                            | Type::Time
+                            | Type::Text
+                            | Type::Boolean
+                            | Type::Symbol
+                            | Type::Symbols(_)
+                    )
+                })
+            })
+        })
     }
 
     /// Checks a lambda with parameter types; returns its body's type.
@@ -449,27 +482,24 @@ impl<'a> Checker<'a> {
                     vars.map.insert("N".to_string(), node);
                     Some(arg.clone())
                 }
-                ("N", false) => {
-                    let arg = arg.non_optional();
-                    if !is_numeric(&arg) {
+                ("N", false) | ("M", _) => {
+                    let Some(view) = arg.receiver_in(self.types) else { return false };
+                    let arg = view.base;
+                    if arg == Type::Any || (arg == Type::Never && !view.nullable) {
+                        return true;
+                    }
+                    if !(if var == "N" { is_numeric(&arg) } else { is_modular(&arg) }) {
                         return false;
                     }
                     match bound {
                         None => Some(arg),
                         Some(b) if b == arg => Some(b),
-                        Some(Type::Number) if matches!(arg, Type::Length | Type::Angle) => Some(arg),
-                        Some(b @ (Type::Length | Type::Angle)) if arg == Type::Number => Some(b),
-                        Some(_) => return false,
-                    }
-                }
-                ("M", _) => {
-                    let arg = arg.non_optional();
-                    if !is_modular(&arg) {
-                        return false;
-                    }
-                    match bound {
-                        None => Some(arg),
-                        Some(b) if b == arg => Some(b),
+                        Some(Type::Number) if var == "N" && matches!(arg, Type::Length | Type::Angle) => {
+                            Some(arg)
+                        }
+                        Some(b @ (Type::Length | Type::Angle)) if var == "N" && arg == Type::Number => {
+                            Some(b)
+                        }
                         Some(_) => return false,
                     }
                 }
@@ -486,7 +516,8 @@ impl<'a> Checker<'a> {
             }
             return true;
         }
-        match (param, self.expand(&arg.non_optional())) {
+        let present = arg.receiver_in(self.types).map_or(Type::Any, |view| view.base);
+        match (param, present) {
             (Type::List(p), Type::List(a)) | (Type::Map(p), Type::Map(a)) => {
                 self.bind(p, &a, vars, depth + 1)
             }

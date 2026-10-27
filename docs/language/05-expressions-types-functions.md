@@ -1113,7 +1113,7 @@ Space dönüşümü bir function değil, `geometry.space.convert` readout'udur (
 - `index-of(xs: list<T>, v: T) → number?`: derin eşitlikle; `index-of(t: text, part: text) → number?`: ilk grapheme hizalı geçişin grapheme index'i, boş `part` için 0.
 - `filter(xs: list<T>, f: T -> boolean) → list<T>` ve `map(xs: list<T>, f: T -> U) → list<U>`.
 - `all(xs: list<T>, f: T -> boolean) → boolean`: `[]` için true. `some(xs: list<T>, f: T -> boolean) → boolean`: `[]` için false.
-- `sort(xs: list<T>, order: ascending | descending = ascending) → list<T>`, T bir `Key`; ve `sort(xs: list<T>, key: T -> K, order: ascending | descending = ascending) → list<T>`, K bir `Key`.
+- `sort(xs: list<T>, order: ascending | descending = ascending) → list<T> where T: Key` ve `sort(xs: list<T>, key: T -> K, order: ascending | descending = ascending) → list<T> where K: Key`.
   - Overload ikinci argument'ın lambda olup olmamasıyla seçilir.
   - Sıralama stabildir; `none` key'ler iki sırada da sona gider.
   - Karşılaştırılamayan length'ler R7004'tür.

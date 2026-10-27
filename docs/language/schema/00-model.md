@@ -196,6 +196,8 @@ On iki class vardır.
 
 `type` sütunundaki `action | list<action>`, `declarations`, `event-declarations` ve `repeat` schema notasyonudur; kaynakta type olarak yazılamazlar ([05-expressions-types-functions](../05-expressions-types-functions.md)).
 
+Function imzasının `where T: Key` son eki, yalnız o overload’daki T’nin [05 §14.3](../05-expressions-types-functions.md#143-tip-değişkenleri) Key sınırına uymasını ister; birden çok bound virgülle ayrılır. Argument’lardan ve sonra callback sonuçlarından bağlanan tipler aynı kısıtı taşır. Bu schema imza notasyonudur, kaynakta bir type veya function bildirimi sözdizimi değildir. Başka bir overload’ın ya da function’ın aynı harfi kullanan değişkeni bu bound’u devralmaz.
+
 ---
 
 ## 4. Path ağacı

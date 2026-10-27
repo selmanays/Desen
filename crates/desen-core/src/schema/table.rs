@@ -16600,7 +16600,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "logic.functions.collection.sort",
         class: Class::Function,
-        ty: Some("(xs: list<T>, order: ascending | descending = ascending) → list<T>; (xs: list<T>, key: T -> K, order: ascending | descending = ascending) → list<T>"),
+        ty: Some("(xs: list<T>, order: ascending | descending = ascending) → list<T> where T: Key; (xs: list<T>, key: T -> K, order: ascending | descending = ascending) → list<T> where K: Key"),
         default: "none",
         is_static: false,
         bind: Bind::No,
