@@ -546,6 +546,9 @@ pub(crate) struct Checker<'a> {
     pub collect_bindings: bool,
     /// One requested expression occurrence, only during an editor query.
     pub probe: Option<Box<query::Probe>>,
+    /// Exact holes of one immutable editor shadow expression. Normal checks
+    /// have no tolerance; overload trials retain it but suppress captures.
+    pub construction_holes: Option<std::collections::BTreeSet<usize>>,
     /// The facts the evaluator takes from the walk's types
     /// (`eval::statics`), for the runtime and the checker's own constant
     /// calls.
@@ -585,6 +588,7 @@ impl<'a> Checker<'a> {
             typing: None,
             collect_bindings: false,
             probe: None,
+            construction_holes: None,
             statics: Statics::default(),
             writes: None,
             #[cfg(test)]

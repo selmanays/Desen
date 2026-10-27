@@ -49,6 +49,18 @@ pub(super) enum Draft {
     },
 }
 
+#[derive(Clone)]
+pub(super) enum CompletionSlot {
+    Editable(Vec<usize>),
+    ObjectWitness(Vec<usize>),
+    RecordWitnessField(Vec<usize>, Rc<str>),
+}
+
+pub(super) struct PartialDraft {
+    pub value: Value,
+    pub slots: Vec<(CompletionSlot, Vec<usize>, Value)>,
+}
+
 pub(super) struct Cursor {
     pub path: Vec<usize>,
 }
@@ -165,6 +177,95 @@ impl Draft {
                 }
                 expr(Node::Declarations { entries })
             }
+        }
+    }
+
+    pub fn partial(&self) -> Option<PartialDraft> {
+        fn collect(
+            root: &Draft,
+            draft: &Draft,
+            path: &mut Vec<usize>,
+            out: &mut Vec<(CompletionSlot, Vec<usize>, Value)>,
+        ) -> Option<()> {
+            let ast = root.context_path(path)?;
+            match draft {
+                Draft::Hole { seed, .. } => {
+                    out.push((CompletionSlot::Editable(path.clone()), ast.clone(), seed.clone()))
+                }
+                Draft::Object(object) if object.open && object.pending_key => {
+                    let mut at = ast.clone();
+                    at.push(object.entries.len());
+                    out.push((CompletionSlot::ObjectWitness(path.clone()), at, object.witness.clone()));
+                }
+                Draft::Record { entries, required, witness: Value::Record(witness), open: true, .. } => {
+                    let mut index = entries.len();
+                    for name in required.iter().filter(|name| !entries.iter().any(|(key, _)| key == *name)) {
+                        let mut at = ast.clone();
+                        at.push(index);
+                        index += 1;
+                        out.push((
+                            CompletionSlot::RecordWitnessField(path.clone(), name.clone()),
+                            at,
+                            witness.get(name).cloned().unwrap_or(Value::None),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            for (index, child) in draft.children().into_iter().enumerate() {
+                path.push(index);
+                collect(root, child, path, out)?;
+                path.pop();
+            }
+            Some(())
+        }
+        let mut slots = Vec::new();
+        collect(self, self, &mut Vec::new(), &mut slots)?;
+        Some(PartialDraft { value: self.value(false), slots })
+    }
+
+    pub fn complete_slot(&mut self, slot: &CompletionSlot, expected: Type, seed: Value) -> Option<()> {
+        match slot {
+            CompletionSlot::Editable(path) => {
+                let Self::Hole { expected: ty, seed: old, .. } = self.at_mut(path)? else {
+                    return None;
+                };
+                *ty = expected;
+                *old = seed;
+            }
+            CompletionSlot::ObjectWitness(path) => {
+                let Self::Object(object) = self.at_mut(path)? else {
+                    return None;
+                };
+                object.element = expected;
+                object.witness = seed;
+            }
+            CompletionSlot::RecordWitnessField(path, name) => {
+                let Self::Record { witness: Value::Record(record), .. } = self.at_mut(path)? else {
+                    return None;
+                };
+                let mut next = (**record).clone();
+                next.insert(name.clone(), seed);
+                *record = Rc::new(next);
+            }
+        }
+        Some(())
+    }
+
+    pub fn slot_constant(&self, slot: &CompletionSlot) -> Option<bool> {
+        match slot {
+            CompletionSlot::Editable(path) => match self.at(path)? {
+                Self::Hole { constant, .. } => Some(*constant),
+                _ => None,
+            },
+            CompletionSlot::ObjectWitness(path) => match self.at(path)? {
+                Self::Object(object) => Some(object.constant),
+                _ => None,
+            },
+            CompletionSlot::RecordWitnessField(path, _) => match self.at(path)? {
+                Self::Record { constant, .. } => Some(*constant),
+                _ => None,
+            },
         }
     }
 

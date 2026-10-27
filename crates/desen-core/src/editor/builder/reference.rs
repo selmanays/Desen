@@ -319,13 +319,19 @@ impl Frame {
         let Draft::Arguments(arguments) = &builder.draft else {
             return Err(Rejection::new("A call needs its argument draft."));
         };
+        let partials = arguments
+            .iter()
+            .map(Draft::partial)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| Rejection::new("The argument draft has no complete AST projection."))?;
         let states = arguments
             .iter()
-            .map(|argument| {
-                let answered = argument.cursor().is_none();
-                let value =
-                    if matches!(argument, Draft::Hole { .. }) { None } else { Some(argument.value(true)) };
-                ConstructionArgument { value, answered }
+            .zip(&partials)
+            .map(|(argument, partial)| ConstructionArgument {
+                value: Some(partial.value.clone()),
+                answered: argument.cursor().is_none(),
+                holes: partial.slots.iter().map(|(_, path, _)| path.clone()).collect(),
+                seeds: partial.slots.iter().map(|(_, _, seed)| seed.clone()).collect(),
             })
             .collect::<Vec<_>>();
         let plan = self.browser.builder.query_construction(target, &states)?;
@@ -333,17 +339,26 @@ impl Frame {
             let mut next = arguments.clone();
             let mut valid = true;
             for (i, argument) in next.iter_mut().enumerate() {
-                if let Draft::Hole { expected, seed, constant, .. } = argument {
-                    *expected = plan.parameters[i].clone();
-                    let value =
-                        completion.witness.as_ref().and_then(|tuple| tuple.get(i)).cloned().or_else(|| {
-                            builder.simple_seeds(&completion.types[i], *constant, false).into_iter().next()
-                        });
-                    let Some(value) = value else {
+                for (j, (slot, _, _)) in partials[i].slots.iter().enumerate() {
+                    let Some(constant) = argument.slot_constant(slot) else {
                         valid = false;
                         break;
                     };
-                    *seed = value;
+                    let (expected, known_seed) = &completion.holes[i][j];
+                    let seed = known_seed
+                        .clone()
+                        .or_else(|| builder.simple_seeds(expected, constant, false).into_iter().next());
+                    let Some(seed) = seed else {
+                        valid = false;
+                        break;
+                    };
+                    if argument.complete_slot(slot, plan.holes[i][j].clone(), seed).is_none() {
+                        valid = false;
+                        break;
+                    }
+                }
+                if !valid {
+                    break;
                 }
             }
             if !valid {

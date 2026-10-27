@@ -5439,3 +5439,82 @@ fn authoring_generic_list_constructor_preserves_its_free_element_question() {
             .contains("index-of([\"First\"], \"First\")")
     );
 }
+
+#[test]
+fn authoring_generic_call_retypes_inner_conditional_holes_without_rewriting_answers() {
+    let mut session = open_reference_operands("$enabled = true", "");
+    let original = session.document().unwrap().clone();
+    for (kind, first, other, second, ty) in
+        [("<duration>", "10ms", "20ms", "3ms", "duration"), ("<angle>", "10deg", "20deg", "3deg", "angle")]
+    {
+        let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+        let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+        let operand = begin_call_operation(&mut session, &builder, &nav, "mod");
+        let operand = builder_answer(&mut session, &operand, "conditional", None);
+        let operand = builder_answer(&mut session, &operand, "$enabled", None);
+        let operand = builder_answer(&mut session, &operand, kind, Some(first));
+        assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text(ty)));
+        let operand = builder_answer(&mut session, &operand, kind, Some(other));
+        assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text(ty)));
+        let operand = builder_answer(&mut session, &operand, kind, Some(second));
+        let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+        assert_eq!(
+            nav.get("current").unwrap().get("label"),
+            Some(&text(&format!("mod($enabled ? {first} : {other}, {second})")))
+        );
+        assert_eq!(nav.get("current").unwrap().get("type"), Some(&text(ty)));
+        assert!(session.document().unwrap().same(&original));
+    }
+}
+
+#[test]
+fn authoring_generic_inner_holes_keep_presence_narrowing_and_rejected_answer_state() {
+    let mut session = open_reference_operands("$period: duration? = 10ms", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "mod");
+    let operand = builder_answer(&mut session, &operand, "conditional", None);
+    let operand = builder_answer(&mut session, &operand, "$period", None);
+    let operand = builder_answer(&mut session, &operand, "$period", None);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("duration")));
+    let rejected = call(
+        &mut session,
+        "builder-answer",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", operand.get("builder").unwrap().clone()),
+            ("choice", text("not-offered")),
+        ],
+    );
+    assert_eq!(code(&rejected), "invalid-input");
+    let operand = builder_answer(&mut session, &operand, "<duration>", Some("20ms"));
+    let operand = builder_answer(&mut session, &operand, "<duration>", Some("3ms"));
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("mod($period ? $period : 20ms, 3ms)")));
+    assert_eq!(nav.get("current").unwrap().get("writable"), Some(&Json::Null));
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+#[test]
+fn authoring_generic_collection_calls_retype_nested_literal_holes() {
+    let mut session = open_reference_operands("$enabled = true", "");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "min");
+    let operand = builder_answer(&mut session, &operand, "list", None);
+    let operand = builder_answer(&mut session, &operand, "conditional", None);
+    let operand = builder_answer(&mut session, &operand, "$enabled", None);
+    let operand = builder_answer(&mut session, &operand, "<duration>", Some("10ms"));
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("duration")));
+    let operand = builder_answer(&mut session, &operand, "<duration>", Some("20ms"));
+    let operand = builder_answer(&mut session, &operand, "finish", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("min([$enabled ? 10ms : 20ms])")));
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("duration?")));
+    assert_eq!(nav.get("current").unwrap().get("writable"), Some(&Json::Null));
+    assert!(session.document().unwrap().same(&original));
+}

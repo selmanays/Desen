@@ -223,7 +223,13 @@ impl Checker<'_> {
                 (Type::Any, true)
             }
             Node::Hole => {
-                self.report("D6203", "Fill the hole `?`.", At::Value(value));
+                if !self
+                    .construction_holes
+                    .as_ref()
+                    .is_some_and(|holes| holes.contains(&(value as *const Value as usize)))
+                {
+                    self.report("D6203", "Fill the hole `?`.", At::Value(value));
+                }
                 (expected.cloned().unwrap_or(Type::Any), true)
             }
             Node::Wild | Node::Alt { .. } | Node::Tuple { .. } | Node::TypeTest { .. } => {

@@ -29,12 +29,31 @@ struct Capture {
     slot: Option<Slot>,
 }
 
-pub(crate) struct Probe {
-    address: usize,
-    identity: String,
-    site: Site,
+pub(crate) enum Probe {
+    Scope { address: usize, identity: String, site: Site, capture: Box<Captured> },
+    Holes(Vec<(usize, Captured)>),
+}
+
+#[derive(Default)]
+pub(crate) struct Captured {
     found: Option<Capture>,
     ambiguous: bool,
+}
+
+impl Captured {
+    fn observe(&mut self, next: Capture) {
+        if let Some(prior) = &mut self.found {
+            if prior.cx != next.cx || prior.locals != next.locals || prior.slot != next.slot {
+                self.ambiguous = true;
+            } else if prior.expected.is_none() {
+                prior.expected = next.expected;
+            } else if next.expected.is_some() && prior.expected != next.expected {
+                self.ambiguous = true;
+            }
+        } else {
+            self.found = Some(next);
+        }
+    }
 }
 
 pub(crate) struct Binding {
@@ -88,14 +107,26 @@ impl Checker<'_> {
             return;
         }
         let Some(probe) = &mut self.probe else { return };
-        let identity = self.identity.as_deref().unwrap_or("");
-        if probe.address != value as *const Value as usize
-            || cx.site != Some(probe.site)
-            || !(identity == probe.identity
-                || identity.strip_prefix(&probe.identity).is_some_and(|s| s.starts_with(':')))
-        {
-            return;
-        }
+        let address = value as *const Value as usize;
+        let capture = match &mut **probe {
+            Probe::Scope { address: target, identity: owner, site, capture } => {
+                let identity = self.identity.as_deref().unwrap_or("");
+                if *target != address
+                    || cx.site != Some(*site)
+                    || !(identity == owner
+                        || identity.strip_prefix(&**owner).is_some_and(|s| s.starts_with(':')))
+                {
+                    return;
+                }
+                &mut **capture
+            }
+            Probe::Holes(targets) => {
+                let Some((_, capture)) = targets.iter_mut().find(|(target, _)| *target == address) else {
+                    return;
+                };
+                capture
+            }
+        };
         let next = Capture {
             expected: expected.cloned(),
             cx: cx.clone(),
@@ -111,17 +142,7 @@ impl Checker<'_> {
                 .collect(),
             slot,
         };
-        if let Some(prior) = &mut probe.found {
-            if prior.cx != next.cx || prior.locals != next.locals || prior.slot != next.slot {
-                probe.ambiguous = true;
-            } else if prior.expected.is_none() {
-                prior.expected = next.expected;
-            } else if next.expected.is_some() && prior.expected != next.expected {
-                probe.ambiguous = true;
-            }
-        } else {
-            probe.found = Some(next);
-        }
+        capture.observe(next);
     }
 }
 
@@ -175,20 +196,19 @@ fn with_scope<R>(
     let types = super::package_types(package);
     let text = super::locate::TextMap::empty();
     let mut checker = Checker::new(Some(&model), &types, &text);
-    checker.probe = Some(Box::new(Probe {
+    checker.probe = Some(Box::new(Probe::Scope {
         address,
         identity: super::locate::member_identity(owner, key),
         site,
-        found: None,
-        ambiguous: false,
+        capture: Box::default(),
     }));
     checker.tree(site.tree);
     // Lazy binding reads below cannot overwrite the requested capture.
-    let probe = checker.probe.take()?;
-    if probe.ambiguous {
+    let Probe::Scope { capture, .. } = *checker.probe.take()? else { return None };
+    if capture.ambiguous {
         return None;
     }
-    let captured = probe.found?;
+    let captured = capture.found?;
     checker.locals = captured
         .locals
         .iter()
@@ -267,6 +287,117 @@ pub(crate) fn construction(
         checker.construction(&forms, arguments, tree, witness.as_ref(), &captured.cx)
     })
     .flatten()
+}
+
+pub(super) struct PartialArgument {
+    pub ty: Type,
+    pub holes: Vec<(Type, Option<Value>)>,
+}
+
+impl<'a> Checker<'a> {
+    pub(super) fn construction_checker(&self) -> Self {
+        let mut next = Self::new(self.model, self.types, self.text);
+        next.file = self.file.clone();
+        next.identity = self.identity.clone();
+        next.line = self.line;
+        next.locals = self
+            .locals
+            .iter()
+            .map(|local| Local {
+                name: local.name.clone(),
+                ty: local.ty.clone(),
+                kind: local.kind,
+                read: false,
+                at: None,
+                unresolved: local.unresolved,
+            })
+            .collect();
+        next.token_modes = self.token_modes.clone();
+        next
+    }
+
+    pub(super) fn partial_argument(
+        &mut self,
+        value: &Value,
+        expected: &Type,
+        paths: &[Vec<usize>],
+        seeds: &[Vec<Value>],
+        cx: &Cx,
+    ) -> Option<PartialArgument> {
+        let mut targets = Vec::new();
+        for path in paths {
+            let mut hole = value;
+            for index in path {
+                hole = *children(hole).get(*index)?;
+            }
+            if !matches!(hole.as_node(), Some(Node::Hole)) {
+                return None;
+            }
+            let address = hole as *const Value as usize;
+            if occurrences(value, address) != 1 || targets.iter().any(|(at, _)| *at == address) {
+                return None;
+            }
+            targets.push((address, Captured::default()));
+        }
+        self.construction_holes = Some(targets.iter().map(|(at, _)| *at).collect());
+        self.probe = Some(Box::new(Probe::Holes(targets)));
+        let before = self.out.len();
+        let ty = self.expr(value, Some(expected), cx);
+        self.construction_holes = None;
+        let Probe::Holes(targets) = *self.probe.take()? else { return None };
+        if self.out[before..].iter().any(|d| d.is_error()) {
+            return None;
+        }
+        if targets.len() != seeds.len() {
+            return None;
+        }
+        let original_locals = std::mem::take(&mut self.locals);
+        let types = targets
+            .into_iter()
+            .zip(seeds)
+            .map(|((_, capture), seeds)| {
+                if capture.ambiguous {
+                    return None;
+                }
+                let found = capture.found?;
+                let expected = found.expected.unwrap_or(Type::Any);
+                self.locals = found
+                    .locals
+                    .into_iter()
+                    .map(|local| Local {
+                        name: local.name,
+                        ty: local.ty,
+                        kind: local.kind,
+                        read: false,
+                        at: None,
+                        unresolved: local.unresolved,
+                    })
+                    .collect();
+                let seed = seeds
+                    .iter()
+                    .find(|seed| {
+                        let before = self.out.len();
+                        let unresolved = self.unresolved;
+                        let (actual, unknown) = self.operand(seed, &found.cx);
+                        // Contextual literal conversion and numeric assignability
+                        // do not preserve a generic variable’s exact domain.
+                        let fits = !unknown
+                            && !self.out[before..].iter().any(|d| d.is_error())
+                            && (expected == Type::Any
+                                || crate::types::equivalent(&actual, &expected, self.types))
+                            && self.fits(seed, &expected, &found.cx);
+                        self.out.truncate(before);
+                        self.unresolved = unresolved;
+                        fits
+                    })
+                    .cloned();
+                Some((expected, seed))
+            })
+            .collect::<Option<Vec<_>>>();
+        self.locals = original_locals;
+        let types = types?;
+        Some(PartialArgument { ty, holes: types })
+    }
 }
 
 fn call_operations(target: CallTarget, forms: &[Overload], out: &mut Vec<ReferenceOperation>) {
