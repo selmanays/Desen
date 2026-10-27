@@ -55,6 +55,7 @@ preview/apply take expected_revision from the latest response and commands:[{op,
 preview returns a proposal token; apply that exact token with expected_revision and no command fields. \
 Complete free inputs with complete:{query,input,text,expected_revision}. \
 Typed drafts use builder-start:{target,expected_revision}, builder-answer:{builder,choice,text?,expected_revision}, builder-finish:{builder,expected_revision}. \
+Browse references with builder-references:{builder,path:[],expected_revision}; append only returned entry IDs to path to open that prefix's fields. Browsing changes no draft. builder-use-reference:{builder,path,expected_revision} uses a terminal only when usable is true and returns the next builder token. \
 Copy returned revisions and opaque builder/choice/proposal identifiers exactly. \
 Source values can use {\"$desen\":\"...\"} and type nodes {\"$type\":\"...\"}; JSON strings in any-valued slots are text. \
 Unsupported language and runtime features are not promised; check the actual capabilities and errors. \

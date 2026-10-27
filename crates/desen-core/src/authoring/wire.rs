@@ -51,6 +51,9 @@
 //! literal `text` and `expected_revision`. Existing `Editor::complete` validates
 //! it globally and returns a preview token; applying that token commits it.
 //! `builder-start {expected_revision,target}` starts the shared typed builder.
+//! `builder-references {expected_revision,builder,path}` browses offered entry
+//! IDs without answering a value hole. `builder-use-reference` uses that same
+//! path only if its terminal passes the whole draft's checker and judge.
 //! `builder-answer {expected_revision,builder,choice,text?}` answers one question;
 //! every answer rotates the sole retained builder token. Responses contain
 //! `{builder,target,draft:{$desen:source},question:{expected,choices:[{id,label,input}]}|question:null}`.
@@ -258,6 +261,7 @@ pub(super) fn validate_request(request: &Json) -> Result<()> {
         "builder-start" => &["target", "expected_revision"],
         "builder-answer" => &["builder", "choice", "text", "expected_revision"],
         "builder-finish" => &["builder", "expected_revision"],
+        "builder-references" | "builder-use-reference" => &["builder", "path", "expected_revision"],
         "value-controls" => &["target"],
         "tokens-import" => &["files", "tokens", "resolver", "expected_revision"],
         "tokens-export" => &["collections"],

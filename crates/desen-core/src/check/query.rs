@@ -121,6 +121,7 @@ pub(crate) fn scope(
     owner: &str,
     key: &str,
     path: &[usize],
+    prefix: Option<&Value>,
 ) -> Option<Scope> {
     let docs = super::unprinted_file_docs(package.clone());
     let model = Model::new(&docs).with_context(context);
@@ -169,7 +170,18 @@ pub(crate) fn scope(
             unresolved: l.unresolved,
         })
         .collect();
-    let bindings = visible_bindings(&mut checker, &captured.cx);
+    let bindings = if let Some(prefix) = prefix {
+        let mut bindings = Vec::new();
+        let mut visited = BTreeSet::new();
+        if let Some(ty) = add_binding(&mut checker, &captured.cx, prefix.clone(), &mut visited, &mut bindings)
+        {
+            bindings.clear();
+            extend_members(&mut checker, &captured.cx, prefix, &ty, &mut visited, &mut bindings);
+        }
+        bindings
+    } else {
+        visible_bindings(&mut checker, &captured.cx)
+    };
     Some(Scope { expected: captured.expected, bindings })
 }
 
@@ -217,27 +229,37 @@ pub(crate) fn visible_bindings(checker: &mut Checker<'_>, cx: &Cx) -> Vec<Bindin
         let Some(ty) = add_binding(checker, cx, value.clone(), &mut visited, &mut bindings) else {
             continue;
         };
-        let mut fields = Vec::new();
-        for member in checker.members(&ty) {
-            if let Some(record) = checker.record_fields(&member) {
-                for field in record.iter() {
-                    if !fields.contains(&field.name) {
-                        fields.push(field.name.clone());
-                    }
+        extend_members(checker, cx, &value, &ty, &mut visited, &mut bindings);
+    }
+    bindings
+}
+
+fn extend_members(
+    checker: &mut Checker<'_>,
+    cx: &Cx,
+    value: &Value,
+    ty: &Type,
+    visited: &mut BTreeSet<String>,
+    bindings: &mut Vec<Binding>,
+) {
+    // Check the language's source limit before constructing, formatting
+    // or checking another Member node.
+    if value.nesting() >= crate::syntax::lexer::MAX_NESTING {
+        return;
+    }
+    let mut fields = Vec::new();
+    for member in checker.members(ty) {
+        if let Some(record) = checker.record_fields(&member) {
+            for field in record.iter() {
+                if !fields.contains(&field.name) {
+                    fields.push(field.name.clone());
                 }
             }
         }
-        for name in fields {
-            add_binding(
-                checker,
-                cx,
-                expr(Node::Member { target: value.clone(), name }),
-                &mut visited,
-                &mut bindings,
-            );
-        }
     }
-    bindings
+    for name in fields {
+        add_binding(checker, cx, expr(Node::Member { target: value.clone(), name }), visited, bindings);
+    }
 }
 
 /// Adds one reference at this path step. Descendant paths are not eagerly
@@ -249,6 +271,9 @@ fn add_binding(
     visited: &mut BTreeSet<String>,
     bindings: &mut Vec<Binding>,
 ) -> Option<Type> {
+    if value.nesting() > crate::syntax::lexer::MAX_NESTING {
+        return None;
+    }
     let label = crate::syntax::format_value("value", &value, true)?;
     if !visited.insert(label) {
         return None;

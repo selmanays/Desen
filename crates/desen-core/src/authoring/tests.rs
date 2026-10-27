@@ -737,6 +737,247 @@ fn authoring_builder_tokens_bind_answers_to_revision_question_and_latest_start()
     assert_eq!(code(&invalid), "unknown-builder");
 }
 
+fn reference_fixture_clean(session: &mut Session) {
+    let checked = call(session, "check", Vec::new());
+    assert_eq!(result(&checked).get("diagnostics"), Some(&Json::Array(Vec::new())), "{checked:#?}");
+}
+
+fn builder_references(session: &mut Session, builder: &Json, path: Json) -> Json {
+    let revision = session.revision().unwrap();
+    result(&call(
+        session,
+        "builder-references",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", path),
+        ],
+    ))
+    .clone()
+}
+
+fn reference_path(navigation: &Json, label: &str) -> Json {
+    let Json::Array(entries) = navigation.get("entries").unwrap() else { panic!("no references") };
+    let entry = entries
+        .iter()
+        .find(|e| e.get("label") == Some(&text(label)))
+        .unwrap_or_else(|| panic!("{label} missing: {navigation:#?}"));
+    let Json::Array(mut path) = navigation.get("path").unwrap().clone() else { panic!("no path") };
+    path.push(entry.get("id").unwrap().clone());
+    Json::Array(path)
+}
+
+fn use_reference(session: &mut Session, builder: &Json, path: Json) -> Json {
+    let revision = session.revision().unwrap();
+    call(
+        session,
+        "builder-use-reference",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", path),
+        ],
+    )
+}
+
+fn walk_reference(session: &mut Session, builder: &Json, labels: &[&str]) -> Json {
+    let mut navigation = builder_references(session, builder, Json::Array(Vec::new()));
+    for label in labels {
+        let path = reference_path(&navigation, label);
+        navigation = builder_references(session, builder, path);
+    }
+    navigation
+}
+
+#[test]
+fn authoring_reference_navigation_reaches_deep_members_without_source_answers() {
+    let mut session = Session::new();
+    let page = PAGE.replace(
+        "  structure.screen: true",
+        "  state.local: { $user: { profile: { title: text } } = { profile: { title: \"Source\" } } }\n  structure.screen: true",
+    );
+    result(&call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+    ));
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let root = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    assert_eq!(root.get("usable"), Some(&Json::Bool(false)));
+    let parent = walk_reference(&mut session, &builder, &["$user", "$user.profile"]);
+    assert_eq!(parent.get("usable"), Some(&Json::Bool(false)));
+    let path = reference_path(&parent, "$user.profile.title");
+    let leaf = builder_references(&mut session, &builder, path.clone());
+    assert_eq!(leaf.get("usable"), Some(&Json::Bool(true)));
+    let completed = result(&use_reference(&mut session, &builder, path)).clone();
+    assert_eq!(completed.get("question"), Some(&Json::Null));
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let stale = use_reference(&mut session, &builder, Json::Array(Vec::new()));
+    assert_eq!(code(&stale), "unknown-builder");
+    let preview = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", completed.get("builder").unwrap().clone())],
+    );
+    let token = result(&preview).get("proposal").unwrap().clone();
+    assert!(
+        source(result(&preview).get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("content.text.value: $user.profile.title")
+    );
+    result(&call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]));
+}
+
+#[test]
+fn authoring_reference_navigation_uses_the_current_branch_narrowing() {
+    let mut session = Session::new();
+    let page = "page home\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  state.local: { $user: User? }\n\n  thing form\n    structure.instance: card\n    title: \"Original\"\n";
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(page)),
+                ("types.dsn", text("type User = { profile: { title: text } }\n")),
+                (
+                    "templates/card.dsn",
+                    text(
+                        "thing card\n  structure.template: true\n  structure.parameters: { $title: text }\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/form@title");
+    let builder = builder_answer(&mut session, &builder, "conditional", None);
+    let builder = builder_answer(&mut session, &builder, "$user", None);
+    let leaf = walk_reference(&mut session, &builder, &["$user", "$user.profile", "$user.profile.title"]);
+    assert_eq!(leaf.get("usable"), Some(&Json::Bool(true)));
+    let builder = result(&use_reference(&mut session, &builder, leaf.get("path").unwrap().clone())).clone();
+    let leaf = walk_reference(&mut session, &builder, &["$user", "$user.profile", "$user.profile.title"]);
+    assert_eq!(leaf.get("usable"), Some(&Json::Bool(false)));
+    assert_eq!(
+        code(&use_reference(&mut session, &builder, leaf.get("path").unwrap().clone())),
+        "command-refused"
+    );
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("Fallback"));
+    assert_eq!(builder.get("question"), Some(&Json::Null));
+}
+
+#[test]
+fn authoring_reference_navigation_opens_only_the_requested_shared_type_step() {
+    let mut types = "type T0 = { value: text? }\n".to_string();
+    for depth in 1..=20 {
+        let previous = depth - 1;
+        types.push_str(&format!("type T{depth} = {{ left: T{previous}?, right: T{previous}? }}\n"));
+    }
+    let mut session = Session::new();
+    let page = "page home\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  state.local: { $node: T20? }\n\n  thing form\n    structure.instance: card\n    payload: 0\n";
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(page)),
+                ("types.dsn", text(&types)),
+                (
+                    "templates/card.dsn",
+                    text(
+                        "thing card\n  structure.template: true\n  structure.parameters: { $payload: any }\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/form@payload");
+    let mut navigation = walk_reference(&mut session, &builder, &["$node"]);
+    let mut label = "$node".to_string();
+    for _ in 0..20 {
+        let Json::Array(entries) = navigation.get("entries").unwrap() else { panic!("no fields") };
+        assert_eq!(entries.len(), 2);
+        label.push_str(".left");
+        let path = reference_path(&navigation, &label);
+        navigation = builder_references(&mut session, &builder, path);
+    }
+    let Json::Array(entries) = navigation.get("entries").unwrap() else { panic!("no fields") };
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].get("label"), Some(&text(&format!("{label}.value"))));
+}
+
+#[test]
+fn authoring_reference_navigation_preserves_bind_writeability_and_path_ids() {
+    let mut session = Session::new();
+    let page = "page home\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  state.local: { $profile: { nested: { name: text } } = { nested: { name: \"Chosen\" } }, $first = \"First\", $second = \"Second\" }\n  state.derived: { $computed = $profile }\n\n  thing input\n    structure.instance: field\n";
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(page)),
+                (
+                    "templates/field.dsn",
+                    text(
+                        "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text = \"\" }\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/input@value");
+    let readonly =
+        walk_reference(&mut session, &builder, &["$computed", "$computed.nested", "$computed.nested.name"]);
+    assert_eq!(readonly.get("usable"), Some(&Json::Bool(false)));
+    assert_eq!(
+        code(&use_reference(&mut session, &builder, readonly.get("path").unwrap().clone())),
+        "command-refused"
+    );
+    let invalid = use_reference(&mut session, &builder, Json::Array(vec![text("$profile.nested.name")]));
+    assert_eq!(code(&invalid), "invalid-input");
+    let leaf =
+        walk_reference(&mut session, &builder, &["$profile", "$profile.nested", "$profile.nested.name"]);
+    assert_eq!(leaf.get("usable"), Some(&Json::Bool(true)));
+    let completed = result(&use_reference(&mut session, &builder, leaf.get("path").unwrap().clone())).clone();
+    assert_eq!(completed.get("question"), Some(&Json::Null));
+}
+
+#[test]
+fn authoring_reference_navigation_rejects_long_paths_before_reading_entry_ids() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    reference_fixture_clean(&mut session);
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let path = Json::Array(vec![text("not an entry id"); crate::syntax::lexer::MAX_NESTING + 1]);
+    let response = call(
+        &mut session,
+        "builder-references",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", path.clone()),
+        ],
+    );
+    assert_eq!(code(&response), "reference-depth");
+    assert_eq!(code(&use_reference(&mut session, &builder, path)), "reference-depth");
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let completed = builder_answer(&mut session, &builder, "<text>", Some("Still valid"));
+    assert_eq!(completed.get("question"), Some(&Json::Null));
+}
+
 #[test]
 fn authoring_latest_transaction_trace_tracks_exact_applied_preview_and_context() {
     let mut session = Session::new();

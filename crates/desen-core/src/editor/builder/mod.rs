@@ -10,6 +10,8 @@
 mod context;
 mod draft;
 mod object;
+mod reference;
+pub use reference::{ReferenceBrowser, ReferenceEntry};
 #[cfg(test)]
 mod tests;
 
@@ -287,20 +289,7 @@ impl ValueBuilder {
             return Ok(());
         }
         let root = *root;
-        let path = self
-            .draft
-            .context_path(&cursor.path)
-            .ok_or_else(|| Rejection::new("The draft has no context path."))?;
-        let outcome = self.editor.run(&Command::Set(self.line.clone(), self.draft.value(true)))?;
-        let document = outcome.document.as_ref().unwrap_or(self.editor.document());
-        let scope = crate::check::query::scope(
-            document,
-            &self.editor.context,
-            &self.line.thing.identity(),
-            &self.line.key,
-            &path,
-        )
-        .ok_or_else(|| Rejection::new("This draft occurrence has no unambiguous checker context."))?;
+        let scope = self.query_scope(None)?;
         let tokens = self
             .context
             .bindings

@@ -1442,6 +1442,7 @@ impl<'a> Checker<'a> {
 
     /// A `bind` argument: an lvalue of the parameter's exact type (03 §4.3).
     fn bind_argument(&mut self, name: &str, value: &Value, ty: &Type, cx: &Cx) {
+        self.observe_scope(value, Some(ty), cx, None);
         let lvalue = {
             let mut at = value;
             loop {

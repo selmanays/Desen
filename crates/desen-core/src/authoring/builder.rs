@@ -2,7 +2,7 @@
 //! owner and revision. Tokens bind answers to the exact question they read.
 
 use crate::base::json::Json;
-use crate::editor::{self, BuilderPick, Editor, LineRef, ValueBuilder};
+use crate::editor::{self, BuilderPick, Editor, LineRef, ReferenceBrowser, ReferenceEntry, ValueBuilder};
 use crate::syntax;
 use crate::value::Value;
 
@@ -57,6 +57,37 @@ impl Session {
         self.install_builder(state.editor.clone(), builder)
     }
 
+    pub(super) fn builder_references(&mut self, request: &Json) -> Result<Json> {
+        self.guard(request)?;
+        let state = self.builder_state(request)?;
+        let browser = state.references(request)?;
+        Ok(object(vec![
+            ("builder", text(&state.token)),
+            ("target", text(&state.builder.target().identity())),
+            ("path", wire::required(request, "path")?.clone()),
+            ("current", browser.current().map_or(Json::Null, |entry| reference_json(entry, None))),
+            ("usable", Json::Bool(browser.usable())),
+            (
+                "entries",
+                Json::Array(
+                    browser
+                        .entries()
+                        .iter()
+                        .enumerate()
+                        .map(|(id, entry)| reference_json(entry, Some(id)))
+                        .collect(),
+                ),
+            ),
+        ]))
+    }
+
+    pub(super) fn builder_use_reference(&mut self, request: &Json) -> Result<Json> {
+        self.guard(request)?;
+        let state = self.builder_state(request)?;
+        let builder = state.references(request)?.use_current().map_err(Error::rejection)?;
+        self.install_builder(state.editor.clone(), builder)
+    }
+
     pub(super) fn builder_finish(&mut self, request: &Json) -> Result<Json> {
         self.guard(request)?;
         let state = self.builder_state(request)?;
@@ -93,7 +124,48 @@ impl Session {
     }
 }
 
+fn reference_json(entry: &ReferenceEntry, id: Option<usize>) -> Json {
+    let mut fields = vec![
+        ("label", text(&entry.label)),
+        ("type", text(&entry.ty.to_string())),
+        ("writable", entry.writable.as_ref().map_or(Json::Null, |ty| text(&ty.to_string()))),
+    ];
+    if let Some(id) = id {
+        fields.push(("id", text(&id.to_string())));
+    }
+    object(fields)
+}
+
 impl State {
+    fn references(&self, request: &Json) -> Result<ReferenceBrowser> {
+        let Json::Array(path) = wire::required(request, "path")? else {
+            return Err(Error::new("invalid-input", "A reference path is an array of offered entry IDs."));
+        };
+        if path.len() > crate::syntax::lexer::MAX_NESTING {
+            return Err(Error::new(
+                "reference-depth",
+                "The reference path exceeds the language's source nesting limit.",
+            ));
+        }
+        let mut browser = self.builder.references().map_err(Error::rejection)?;
+        for id in path {
+            let Json::String(id) = id else {
+                return Err(Error::new("invalid-input", "A reference entry ID must be text."));
+            };
+            let selected = browser
+                .entries()
+                .iter()
+                .enumerate()
+                .find(|(index, _)| index.to_string() == *id)
+                .map(|(_, entry)| entry.clone())
+                .ok_or_else(|| {
+                    Error::new("invalid-input", "The reference ID is not in this browser step.")
+                })?;
+            browser = browser.open(&selected).map_err(Error::rejection)?;
+        }
+        Ok(browser)
+    }
+
     fn json(&self) -> Result<Json> {
         let line = self.builder.target();
         let draft = syntax::format_value(&line.key, &self.builder.draft(), true)

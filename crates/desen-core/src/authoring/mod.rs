@@ -123,6 +123,8 @@ pub const METHODS: &[&str] = &[
     "builder-start",
     "builder-answer",
     "builder-finish",
+    "builder-references",
+    "builder-use-reference",
     "preview",
     "apply",
 ];
@@ -387,6 +389,8 @@ impl Session {
             "builder-start" => self.builder_start(request),
             "builder-answer" => self.builder_answer(request),
             "builder-finish" => self.builder_finish(request),
+            "builder-references" => self.builder_references(request),
+            "builder-use-reference" => self.builder_use_reference(request),
             "value-controls" => {
                 let document = self.current()?;
                 let target = wire::required_text(request, "target")?;
