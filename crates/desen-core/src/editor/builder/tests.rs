@@ -707,3 +707,87 @@ fn conditional_leaf_holes_offer_none_from_the_checkers_optional_context() {
     let builder = choose(builder, "none");
     assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
 }
+
+#[test]
+fn test_holes_offer_presence_and_any_without_optional_boolean_or_nested_presence() {
+    let editor = editor(
+        "thing owner\n  state.local: { $title: text?, $ready: boolean?, $raw: any = 0 }\n\n  thing label\n    content.text.value: \"Before\"\n",
+    );
+    let line = LineRef::new(&thing("owner/label"), "content.text.value");
+    let start = editor.value_builder(&line).unwrap();
+    let builder = choose(start.clone(), "conditional");
+    let question = builder.question().unwrap();
+    assert!(question.choices.iter().any(|c| c.label == "$title"), "{question:#?}");
+    assert!(question.choices.iter().any(|c| c.label == "$raw"));
+    assert!(!question.choices.iter().any(|c| c.label == "$ready"));
+    let negated = choose(builder.clone(), "not");
+    assert!(!negated.question().unwrap().choices.iter().any(|c| c.label == "$title"));
+    let conjunction = choose(builder.clone(), "and");
+    assert!(!conjunction.question().unwrap().choices.iter().any(|c| c.label == "$title"));
+    let builder = choose(builder, "$title");
+    let builder = choose(builder, "$title");
+    let builder = enter(builder, "<text>", "Empty");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+    let builder = choose(start, "conditional");
+    let builder = choose(builder, "$raw");
+    let builder = enter(builder, "<text>", "Present");
+    let builder = choose(builder, "none");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn custom_handler_builders_read_payload_and_changes_use_the_same_scope_query() {
+    let editor = editor(
+        "thing owner\n  state.local: { $count = 0, $observed = 0 }\n  events.custom: [picked: { amount: number }]\n  events.on.picked: focus none\n  logic.when($count, changes): focus none\n",
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("owner"), "events.on.picked"));
+    assert!(builder.is_ok(), "{builder:?}");
+    let builder = choose(builder.unwrap(), "set $count");
+    let builder = choose(builder, "event.amount");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+    let builder =
+        editor.value_builder(&LineRef::new(&thing("owner"), "logic.when($count, changes)")).unwrap();
+    let builder = choose(builder, "set $observed");
+    let question = builder.question().unwrap();
+    assert!(question.choices.iter().any(|c| c.label == "event.previous"));
+    let builder = choose(builder, "event.value");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn capture_handler_builders_read_the_ontology_event_payload() {
+    let editor = editor(
+        "thing owner\n  state.local: { $count = 0 }\n  events.capture.interaction.pointer.click: focus none\n",
+    );
+    let builder =
+        editor.value_builder(&LineRef::new(&thing("owner"), "events.capture.interaction.pointer.click"));
+    assert!(builder.is_ok(), "{builder:?}");
+    let builder = choose(builder.unwrap(), "set $count");
+    let builder = choose(builder, "event.count");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn listener_handler_builders_read_the_listened_custom_event_payload() {
+    let editor = editor(
+        "thing owner\n  state.local: { $count = 0 }\n\n  thing sender\n    events.custom: [picked: { amount: number }]\n\n  thing listener\n    events.listen.sender.picked: focus none\n",
+    );
+    let builder =
+        editor.value_builder(&LineRef::new(&thing("owner/listener"), "events.listen.sender.picked"));
+    assert!(builder.is_ok(), "{builder:?}");
+    let builder = choose(builder.unwrap(), "set $count");
+    let builder = choose(builder, "event.amount");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn handle_handler_builders_read_the_optional_result_payload() {
+    let editor = editor(
+        "thing owner\n  state.local: { $pending: handle<number>?, $result: number? }\n\n  thing receiver\n    network.response($pending): focus none\n",
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("owner/receiver"), "network.response($pending)"));
+    assert!(builder.is_ok(), "{builder:?}");
+    let builder = choose(builder.unwrap(), "set $result");
+    let builder = choose(builder, "event.result");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}

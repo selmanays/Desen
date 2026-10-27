@@ -79,12 +79,11 @@ impl Context {
                     cx.event = crate::check::payload_of(entry);
                     (Type::Action, false, false, false)
                 }
-                KeyForm::When { .. } => (Type::Action, false, false, false),
-                _ => {
-                    return Err(Rejection::new(
-                        "This handler's scope is not yet supported by the value builder.",
-                    ));
-                }
+                KeyForm::When { .. }
+                | KeyForm::On(_)
+                | KeyForm::Capture(_)
+                | KeyForm::Listen { .. }
+                | KeyForm::Handle { .. } => (Type::Action, false, false, false),
             }
         };
         let source = model.tree(site.tree).ok_or_else(|| Rejection::new("The thing has no source."))?;

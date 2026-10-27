@@ -354,6 +354,14 @@ impl ValueBuilder {
                         add(label, BuilderPick::Value(value));
                     }
                 }
+                if *test {
+                    // A complete test may accept a presence value as well
+                    // as a boolean. The checker rejects invalid test types
+                    // and presence values nested under not/and/or.
+                    for binding in &self.context.bindings {
+                        add(binding.label.clone(), BuilderPick::Value(binding.value.clone()));
+                    }
+                }
                 for kind in self.kinds(expected, 0) {
                     add(kind.label(), BuilderPick::Input(kind));
                 }
