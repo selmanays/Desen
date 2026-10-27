@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::BuilderBinding;
@@ -19,6 +19,7 @@ pub(super) struct Context {
     pub declarations: bool,
     pub lvalue: bool,
     pub used_names: BTreeSet<String>,
+    pub writable: BTreeMap<String, Type>,
 }
 
 impl Context {
@@ -168,7 +169,16 @@ impl Context {
                 writable
             });
         }
-        Ok(Self { expected, bindings, types, constant, declarations, lvalue, used_names })
+        Ok(Self {
+            expected,
+            bindings,
+            types,
+            constant,
+            declarations,
+            lvalue,
+            used_names,
+            writable: BTreeMap::new(),
+        })
     }
 
     pub fn expand(&self, ty: &Type, depth: u32) -> Type {

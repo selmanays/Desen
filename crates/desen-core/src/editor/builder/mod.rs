@@ -131,6 +131,7 @@ impl Editor {
             builder.draft =
                 Draft::hole(builder.context.expected.clone(), seed, builder.context.constant, true);
         }
+        builder.refresh_scope()?;
         if builder.question().is_some_and(|q| q.choices.is_empty()) {
             return Err(Rejection::new("This value builder has no proven completion for the line."));
         }
@@ -272,7 +273,56 @@ impl ValueBuilder {
             return Err(Rejection::new("The value exceeds the language's source nesting limit."));
         }
         next.editor.judge(&Command::Set(next.line.clone(), next.draft.value(true)))?;
+        next.refresh_scope()?;
         Ok(next)
+    }
+
+    fn refresh_scope(&mut self) -> Result<(), Rejection> {
+        let Some(cursor) = self.draft.cursor() else { return Ok(()) };
+        let Some(Draft::Hole { root, .. }) = self.draft.at(&cursor.path) else { return Ok(()) };
+        if self.context.lvalue {
+            return Ok(());
+        }
+        let root = *root;
+        let path = self
+            .draft
+            .context_path(&cursor.path)
+            .ok_or_else(|| Rejection::new("The draft has no context path."))?;
+        let outcome = self.editor.run(&Command::Set(self.line.clone(), self.draft.value(true)))?;
+        let document = outcome.document.as_ref().unwrap_or(self.editor.document());
+        let scope = crate::check::query::scope(
+            document,
+            &self.editor.context,
+            &self.line.thing.identity(),
+            &self.line.key,
+            &path,
+        )
+        .ok_or_else(|| Rejection::new("This draft occurrence has no unambiguous checker context."))?;
+        let tokens = self
+            .context
+            .bindings
+            .iter()
+            .filter(|b| matches!(b.value.as_node(), Some(Node::Variable { .. })))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.context.bindings.clear();
+        self.context.writable.clear();
+        for binding in scope.bindings {
+            if let Some(label) = crate::syntax::format_value("value", &binding.value, true) {
+                if let Some(ty) = binding.writable {
+                    self.context.writable.insert(label.clone(), ty);
+                }
+                self.context.bindings.push(BuilderBinding { label, value: binding.value, ty: binding.ty });
+            }
+        }
+        self.context.bindings.extend(tokens);
+        if !root
+            && let Some(expected) = scope.expected
+            && let Some(Draft::Hole { expected: current, .. }) = self.draft.at_mut(&cursor.path)
+        {
+            *current = expected;
+        }
+        Ok(())
     }
 
     fn candidates(&self, node: &Draft) -> Vec<BuilderChoice> {
@@ -308,7 +358,8 @@ impl ValueBuilder {
                     add(kind.label(), BuilderPick::Input(kind));
                 }
                 if !constant {
-                    if *expected == Type::Boolean {
+                    let operand = self.context.expand(&expected.non_optional(), 0);
+                    if operand == Type::Boolean {
                         add("not".to_string(), BuilderPick::Unary(UnaryOp::Not));
                         for op in [BinaryOp::And, BinaryOp::Or] {
                             add(op.text().to_string(), BuilderPick::Binary(op, Type::Boolean));
@@ -325,10 +376,10 @@ impl ValueBuilder {
                             }
                         }
                     }
-                    if matches!(expected, Type::Number | Type::Length | Type::Duration | Type::Angle) {
+                    if matches!(operand, Type::Number | Type::Length | Type::Duration | Type::Angle) {
                         add("negate".to_string(), BuilderPick::Unary(UnaryOp::Minus));
                         for op in [BinaryOp::Add, BinaryOp::Sub] {
-                            add(op.text().to_string(), BuilderPick::Binary(op, expected.clone()));
+                            add(op.text().to_string(), BuilderPick::Binary(op, operand.clone()));
                         }
                     }
                     if *expected != Type::Action {
@@ -339,13 +390,13 @@ impl ValueBuilder {
                         for binding in &self.context.bindings {
                             if let Some(Node::Var { name }) = binding.value.as_node() {
                                 add(format!("set ${name}"), BuilderPick::SetState(name.to_string()));
-                                if binding.ty == Type::Boolean {
+                                if self.context.writable.get(&binding.label) == Some(&Type::Boolean) {
                                     add(
                                         format!("toggle ${name}"),
                                         BuilderPick::ToggleState(name.to_string()),
                                     );
                                 }
-                                if binding.ty == Type::Number {
+                                if self.context.writable.get(&binding.label) == Some(&Type::Number) {
                                     add(
                                         format!("increment ${name}"),
                                         BuilderPick::IncrementState(name.to_string()),
@@ -484,28 +535,8 @@ impl ValueBuilder {
     fn prior_fields(&self) -> Vec<String> {
         let Some(cursor) = self.draft.cursor() else { return Vec::new() };
         let mut names = Vec::new();
-        let mut add = |mut value: Value, mut draft: &Draft, path: &[usize]| {
-            // A nested record inherits only fields at its own position in
-            // the joined value, never fields from an enclosing record.
-            for index in path {
-                let entries = match draft {
-                    Draft::Object(object) => &object.entries,
-                    Draft::Record { entries, .. } => entries,
-                    _ => return,
-                };
-                let Some((key, child)) = entries.get(*index) else { return };
-                let Value::Record(record) = value else { return };
-                let Some(found) = record.get(key) else { return };
-                value = found.clone();
-                draft = child;
-            }
-            if let Value::Record(record) = value {
-                for (name, _) in record.iter() {
-                    if crate::syntax::lexer::is_name(name) && !names.iter().any(|found| found == &**name) {
-                        names.push(name.to_string());
-                    }
-                }
-            }
+        let mut add = |value: Value, draft: &Draft, path: &[usize]| {
+            object::joined_fields(&value, draft, path, &mut names)
         };
         for (depth, index) in cursor.path.iter().enumerate() {
             let Some(child) = self.draft.at(&cursor.path[..=depth]) else { continue };
@@ -635,7 +666,7 @@ impl ValueBuilder {
             return Ok(match pick {
                 BuilderPick::Value(value) => Draft::Value(value.clone()),
                 BuilderPick::Unary(op) => {
-                    let operand = hole(expected.clone())?;
+                    let operand = hole(expected.non_optional())?;
                     Draft::Unary(*op, Box::new(if *test { operand.test() } else { operand }))
                 }
                 BuilderPick::Binary(op, ty) => {
@@ -655,7 +686,8 @@ impl ValueBuilder {
                 },
                 BuilderPick::SetState(name) => {
                     let binding = self.binding(name)?;
-                    Draft::Set(binding.value.clone(), Box::new(hole(binding.ty.clone())?))
+                    let ty = self.context.writable.get(&binding.label).ok_or_else(unsupported)?;
+                    Draft::Set(binding.value.clone(), Box::new(hole(ty.clone())?))
                 }
                 BuilderPick::ToggleState(name) => {
                     Draft::Value(expr(Node::Toggle { target: self.binding(name)?.value.clone(), item: None }))

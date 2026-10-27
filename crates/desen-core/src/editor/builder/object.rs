@@ -88,3 +88,35 @@ impl Object {
             .unwrap_or(0)
     }
 }
+
+/// Follows the same structural position in a previous joined value.
+/// Lists join all element types, so their indices are not paired.
+pub(super) fn joined_fields(value: &Value, draft: &Draft, path: &[usize], names: &mut Vec<String>) {
+    let Some((index, rest)) = path.split_first() else {
+        if let Value::Record(record) = value {
+            for (name, _) in record.iter() {
+                if lexer::is_name(name) && !names.iter().any(|found| found == &**name) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        return;
+    };
+    match (draft, value) {
+        (Draft::List { items, .. }, Value::List(previous)) => {
+            if let Some(child) = items.get(*index) {
+                for item in previous.iter() {
+                    joined_fields(item, child, rest, names);
+                }
+            }
+        }
+        (Draft::Object(Object { entries, .. }) | Draft::Record { entries, .. }, Value::Record(record)) => {
+            if let Some((key, child)) = entries.get(*index)
+                && let Some(value) = record.get(key)
+            {
+                joined_fields(value, child, rest, names);
+            }
+        }
+        _ => {}
+    }
+}

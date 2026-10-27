@@ -1079,7 +1079,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn tree(&mut self, index: usize) {
+    pub(super) fn tree(&mut self, index: usize) {
         let Some(model) = self.model else { return };
         let Some(tree) = model.tree(index) else { return };
         self.set_file(tree.file);

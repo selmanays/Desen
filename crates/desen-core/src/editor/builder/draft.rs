@@ -200,6 +200,30 @@ impl Draft {
         self.children().get(*index)?.at(rest)
     }
 
+    /// Translates the draft's editable children to the existing AST child
+    /// traversal. Write targets and declaration type nodes are not holes.
+    pub fn context_path(&self, path: &[usize]) -> Option<Vec<usize>> {
+        let mut out = Vec::new();
+        let mut draft = self;
+        for index in path {
+            let at = match draft {
+                Self::Set(..) => index + 1,
+                Self::Declarations { entries, .. } => {
+                    entries
+                        .iter()
+                        .map(|e| usize::from(e.ty.is_some()) + usize::from(e.value.is_some()))
+                        .sum::<usize>()
+                        + index * 2
+                        + 1
+                }
+                _ => *index,
+            };
+            out.push(at);
+            draft = *draft.children().get(*index)?;
+        }
+        Some(out)
+    }
+
     pub fn at_mut(&mut self, path: &[usize]) -> Option<&mut Self> {
         let Some((index, rest)) = path.split_first() else { return Some(self) };
         let child = match self {

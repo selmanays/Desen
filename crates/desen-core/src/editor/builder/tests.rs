@@ -627,3 +627,83 @@ fn repeated_operator_expansion_stops_at_the_language_source_limit() {
     let next = editor.apply(&builder.finish(&editor).unwrap()).unwrap();
     assert!(next.errors().is_empty());
 }
+
+#[test]
+fn nested_list_records_offer_only_fields_at_the_same_join_position() {
+    let editor = editor_with_files(
+        "thing form\n  structure.instance: card\n  items: []\n",
+        &[(
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $items: list<any> = [] }\n",
+        )],
+    );
+    let builder = choose(editor.value_builder(&LineRef::new(&thing("form"), "items")).unwrap(), "list");
+    let builder = choose(builder, "list");
+    let builder = choose(builder, "record");
+    let builder = enter(builder, "<name>", "meta");
+    let builder = choose(builder, "record");
+    let builder = enter(builder, "<name>", "title");
+    let builder = enter(builder, "<text>", "First");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "add field");
+    let builder = enter(builder, "<name>", "outer");
+    let builder = enter(builder, "<number>", "1");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "add item");
+    let builder = choose(builder, "list");
+    let builder = choose(builder, "record");
+    let question = builder.question().unwrap();
+    assert!(question.choices.iter().any(|c| c.label == "meta"), "{question:#?}");
+    assert!(question.choices.iter().any(|c| c.label == "outer"));
+    assert!(!question.choices.iter().any(|c| c.label == "title"));
+    let builder = choose(builder, "meta");
+    let builder = choose(builder, "record");
+    let question = builder.question().unwrap();
+    assert!(question.choices.iter().any(|c| c.label == "title"), "{question:#?}");
+    assert!(!question.choices.iter().any(|c| c.label == "outer"));
+    let builder = choose(builder, "title");
+    let builder = enter(builder, "<text>", "Second");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "finish");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn conditional_questions_use_checker_narrowed_bindings_without_leaking_to_else() {
+    let editor = editor_with_files(
+        "thing owner\n  state.local: { $label: text? }\n\n  thing form\n    structure.instance: card\n    title: \"Before\"\n",
+        &[(
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $title: text }\n",
+        )],
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("owner/form"), "title")).unwrap();
+    let builder = choose(builder, "conditional");
+    let builder = choose(builder, "!= (text?)");
+    let builder = choose(builder, "$label");
+    let builder = choose(builder, "none");
+    let question = builder.question().unwrap();
+    assert!(question.choices.iter().any(|c| c.label == "$label"), "{question:#?}");
+    let builder = choose(builder, "$label");
+    assert!(!builder.question().unwrap().choices.iter().any(|c| c.label == "$label"));
+    let builder = enter(builder, "<text>", "Empty");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn conditional_leaf_holes_offer_none_from_the_checkers_optional_context() {
+    let editor = editor(
+        "thing form\n  state.local: { $ready = false }\n\n  thing label\n    content.text.value: \"Before\"\n",
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("form/label"), "content.text.value")).unwrap();
+    let builder = choose(builder, "conditional");
+    let builder = choose(builder, "$ready");
+    let builder = enter(builder, "<text>", "Ready");
+    let question = builder.question().unwrap();
+    assert!(question.choices.iter().any(|c| c.label == "none"), "{question:#?}");
+    let builder = choose(builder, "none");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}

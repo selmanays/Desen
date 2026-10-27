@@ -44,6 +44,7 @@ mod members;
 mod model;
 mod names;
 mod package;
+pub(crate) mod query;
 mod sig;
 mod token_parts;
 pub(crate) mod tokens;
@@ -367,7 +368,7 @@ pub(crate) enum At<'x> {
 }
 
 /// The type `event` has at a position (05 §6.7).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum EventTy {
     /// There is no payload: reading `event` is D2309.
     Missing,
@@ -398,7 +399,7 @@ pub(crate) struct Site {
 }
 
 /// Limits on what a value may read (D3004, D3113).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Limits {
     /// `existence.mounted` or an instance argument of this thing: its own
     /// `state.local`, `state.derived` and `data.binding` cannot be read.
@@ -417,7 +418,7 @@ pub(crate) struct Limits {
 }
 
 /// What an action slot may hold here (06 §2.1, §4.6).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Slot {
     /// `stop` is allowed: a handler key of a bubbling event.
     pub stop: bool,
@@ -428,7 +429,7 @@ pub(crate) struct Slot {
 }
 
 /// The context of one expression.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Cx {
     pub site: Option<Site>,
     pub event: EventTy,
@@ -543,6 +544,8 @@ pub(crate) struct Checker<'a> {
     pub typing: Option<Typing>,
     /// A focused semantic edit may request the bindings of these exact nodes.
     pub collect_bindings: bool,
+    /// One requested expression occurrence, only during an editor query.
+    pub probe: Option<Box<query::Probe>>,
     /// The facts the evaluator takes from the walk's types
     /// (`eval::statics`), for the runtime and the checker's own constant
     /// calls.
@@ -581,6 +584,7 @@ impl<'a> Checker<'a> {
             unresolved: 0,
             typing: None,
             collect_bindings: false,
+            probe: None,
             statics: Statics::default(),
             writes: None,
             #[cfg(test)]

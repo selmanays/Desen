@@ -77,6 +77,7 @@ impl Checker<'_> {
     /// Checks `value` against `expected`, or synthesizes its type. Reports
     /// a value that does not fit (D2406, D2301) and returns its type.
     pub fn expr(&mut self, value: &Value, expected: Option<&Type>, cx: &Cx) -> Type {
+        self.observe_scope(value, expected, cx, None);
         self.depth += 1;
         let ty = if self.depth > MAX_DEPTH {
             Type::Any
@@ -475,12 +476,16 @@ impl Checker<'_> {
 
     /// Whether `value` checks against `ty` without an error; reports nothing.
     pub fn fits(&mut self, value: &Value, ty: &Type, cx: &Cx) -> bool {
+        // An overload's trial must not publish the context of a form
+        // that the real walk may never choose.
+        let probe = self.probe.take();
         let saved = std::mem::take(&mut self.out);
         let quiet = std::mem::replace(&mut self.quiet, 0);
         self.expr(value, Some(ty), cx);
         let ok = !self.out.iter().any(|d| d.is_error());
         self.out = saved;
         self.quiet = quiet;
+        self.probe = probe;
         ok
     }
 

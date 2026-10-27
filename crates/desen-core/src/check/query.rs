@@ -1,0 +1,226 @@
+//! A focused editor read of the actual checker's context. The normal
+//! runtime walk records no scopes; one query keeps only its target.
+
+use std::rc::Rc;
+
+use super::{Checker, Context, Cx, EventTy, Local, LocalKind, Model, Site, Slot};
+use crate::syntax::document::Package;
+use crate::syntax::node::{Node, expr};
+use crate::types::Type;
+use crate::value::Value;
+
+#[derive(Clone, PartialEq)]
+struct Bound {
+    name: Rc<str>,
+    ty: Type,
+    kind: LocalKind,
+    unresolved: bool,
+}
+
+#[derive(Clone)]
+struct Capture {
+    expected: Option<Type>,
+    cx: Cx,
+    locals: Vec<Bound>,
+    slot: Option<Slot>,
+}
+
+pub(crate) struct Probe {
+    address: usize,
+    identity: String,
+    site: Site,
+    found: Option<Capture>,
+    ambiguous: bool,
+}
+
+pub(crate) struct Binding {
+    pub value: Value,
+    pub ty: Type,
+    pub writable: Option<Type>,
+}
+
+pub(crate) struct Scope {
+    pub expected: Option<Type>,
+    pub bindings: Vec<Binding>,
+}
+
+impl Checker<'_> {
+    pub(super) fn observe_scope(
+        &mut self,
+        value: &Value,
+        expected: Option<&Type>,
+        cx: &Cx,
+        slot: Option<Slot>,
+    ) {
+        if self.quiet != 0 {
+            return;
+        }
+        let Some(probe) = &mut self.probe else { return };
+        let identity = self.identity.as_deref().unwrap_or("");
+        if probe.address != value as *const Value as usize
+            || cx.site != Some(probe.site)
+            || !(identity == probe.identity
+                || identity.strip_prefix(&probe.identity).is_some_and(|s| s.starts_with(':')))
+        {
+            return;
+        }
+        let next = Capture {
+            expected: expected.cloned(),
+            cx: cx.clone(),
+            locals: self
+                .locals
+                .iter()
+                .map(|l| Bound {
+                    name: l.name.clone(),
+                    ty: l.ty.clone(),
+                    kind: l.kind,
+                    unresolved: l.unresolved,
+                })
+                .collect(),
+            slot,
+        };
+        if let Some(prior) = &mut probe.found {
+            if prior.cx != next.cx || prior.locals != next.locals || prior.slot != next.slot {
+                probe.ambiguous = true;
+            } else if prior.expected.is_none() {
+                prior.expected = next.expected;
+            } else if next.expected.is_some() && prior.expected != next.expected {
+                probe.ambiguous = true;
+            }
+        } else {
+            probe.found = Some(next);
+        }
+    }
+}
+
+fn children(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::List(items) => items.iter().collect(),
+        Value::Record(record) => record.iter().map(|(_, value)| value).collect(),
+        Value::Expr(node) => {
+            let mut out = Vec::new();
+            crate::syntax::normal::for_each_child(node, &mut |child| out.push(child));
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn occurrences(value: &Value, address: usize) -> usize {
+    usize::from(value as *const Value as usize == address)
+        + children(value).into_iter().map(|v| occurrences(v, address)).sum::<usize>()
+}
+
+/// `path` indexes the language's existing child traversal, not a printed
+/// source offset. Target addresses are resolved and consumed in this
+/// same model. A shared child appearing twice in the line is ambiguous.
+pub(crate) fn scope(
+    package: &Package,
+    context: &Context,
+    owner: &str,
+    key: &str,
+    path: &[usize],
+) -> Option<Scope> {
+    let docs = super::unprinted_file_docs(package.clone());
+    let mut model = Model::new(&docs);
+    model.context = context.clone();
+    model.variables_unparsed = context.variables_unparsed;
+    let site = model.trees.iter().enumerate().find_map(|(tree, doc)| {
+        doc.things
+            .iter()
+            .position(|info| info.identity == owner)
+            .map(|thing| Site { tree, thing: thing as u32 })
+    })?;
+    let info = model.thing(site.tree, site.thing)?;
+    let member = info.thing.property(key).or_else(|| info.thing.arguments.get(key))?;
+    let mut value = &member.value;
+    for index in path {
+        value = *children(value).get(*index)?;
+    }
+    let address = value as *const Value as usize;
+    if occurrences(&member.value, address) != 1 {
+        return None;
+    }
+    let types = super::package_types(package);
+    let text = super::locate::TextMap::empty();
+    let mut checker = Checker::new(Some(&model), &types, &text);
+    checker.probe = Some(Box::new(Probe {
+        address,
+        identity: super::locate::member_identity(owner, key),
+        site,
+        found: None,
+        ambiguous: false,
+    }));
+    checker.tree(site.tree);
+    // Lazy binding reads below cannot overwrite the requested capture.
+    let probe = checker.probe.take()?;
+    if probe.ambiguous {
+        return None;
+    }
+    let captured = probe.found?;
+    checker.locals = captured
+        .locals
+        .iter()
+        .map(|l| Local {
+            name: l.name.clone(),
+            ty: l.ty.clone(),
+            kind: l.kind,
+            read: false,
+            at: None,
+            unresolved: l.unresolved,
+        })
+        .collect();
+    let cx = &captured.cx;
+    let source = model.tree(site.tree)?;
+    let mut names = Vec::new();
+    for info in source.chain(site.thing).into_iter().filter_map(|id| source.info(id)) {
+        if let Some(each) = &info.each {
+            names.extend(each.item.iter().chain(each.index.iter()).cloned());
+        }
+        names.extend(info.decls.iter().map(|d| d.name.clone()));
+    }
+    names.extend(checker.locals.iter().map(|l| l.name.clone()));
+    let mut values = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for name in names {
+        if seen.insert(name.clone()) && checker.lookup(&name, cx).is_some() {
+            values.push(expr(Node::Var { name }));
+        }
+    }
+    let fields: Vec<Rc<str>> = match &cx.event {
+        EventTy::Fields(fields) => fields.iter().map(|(name, _)| name.clone()).collect(),
+        EventTy::Record(ty) => match checker.expand(ty) {
+            Type::Record(fields) => fields.iter().map(|f| f.name.clone()).collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    values.extend(fields.into_iter().map(|name| expr(Node::Member { target: expr(Node::Event), name })));
+    values.extend(
+        source
+            .things
+            .iter()
+            .map(|info| expr(Node::Thing { name: Rc::from(info.thing.name.as_str()), keys: Vec::new() })),
+    );
+    let mut bindings = Vec::new();
+    for value in values {
+        let mark = checker.out.len();
+        let ty = checker.expr(&value, None, cx);
+        let valid = checker.out.len() == mark;
+        checker.out.truncate(mark);
+        if !valid {
+            continue;
+        }
+        let writable = if matches!(value.as_node(), Some(Node::Var { .. })) {
+            let mark = checker.out.len();
+            let ty = checker.lvalue(&value, cx);
+            let valid = checker.out.len() == mark;
+            checker.out.truncate(mark);
+            valid.then_some(ty)
+        } else {
+            None
+        };
+        bindings.push(Binding { value, ty, writable });
+    }
+    Some(Scope { expected: captured.expected, bindings })
+}

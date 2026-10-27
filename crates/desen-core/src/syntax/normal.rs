@@ -256,7 +256,7 @@ pub(crate) fn node_buffers(node: &Node, name: &mut dyn FnMut(&Rc<str>) -> usize)
 }
 
 /// Calls `f` on every value directly inside `node`.
-pub(crate) fn for_each_child(node: &Node, f: &mut dyn FnMut(&Value)) {
+pub(crate) fn for_each_child<'a>(node: &'a Node, f: &mut dyn FnMut(&'a Value)) {
     match node {
         Node::Var { .. }
         | Node::SelfRef

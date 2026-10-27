@@ -35,6 +35,7 @@ impl Checker<'_> {
     /// action list (a list there is D2707). Facts left by the item for the
     /// items after it are written into `cx`.
     fn action(&mut self, value: &Value, slot: Slot, cx: &mut Cx, in_list: bool) {
+        self.observe_scope(value, Some(&Type::Action), cx, Some(slot));
         self.depth += 1;
         if self.depth > super::MAX_DEPTH {
             self.depth -= 1;
