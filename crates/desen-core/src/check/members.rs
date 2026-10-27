@@ -1253,7 +1253,7 @@ impl Checker<'_> {
                     );
                 }
                 match (&decl.value, &written) {
-                    (None, Some(ty)) if !ty.is_optional() => {
+                    (None, Some(ty)) if !ty.is_optional_in(self.types) => {
                         self.report(
                             "D3104",
                             format!("`${name}` has no default, so its type must be optional: `{ty}?`."),

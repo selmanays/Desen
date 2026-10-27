@@ -979,6 +979,94 @@ fn authoring_reference_navigation_rejects_long_paths_before_reading_entry_ids() 
 }
 
 #[test]
+fn authoring_reference_navigation_reads_self_capabilities_without_own_leaf_cycles() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["self"]);
+    let Json::Array(entries) = navigation.get("entries").unwrap() else { panic!("no capabilities") };
+    assert!(entries.iter().any(|entry| entry.get("label") == Some(&text("self.identity.name"))));
+    assert!(!entries.iter().any(|entry| entry.get("label") == Some(&text("self.content.text.value"))));
+    let path = reference_path(&navigation, "self.identity.name");
+    let navigation = builder_references(&mut session, &builder, path.clone());
+    assert_eq!(navigation.get("usable"), Some(&Json::Bool(true)));
+    assert_eq!(result(&use_reference(&mut session, &builder, path)).get("question"), Some(&Json::Null));
+}
+
+#[test]
+fn authoring_reference_navigation_catalogs_source_handle_and_file_fields() {
+    let mut session = Session::new();
+    let page = PAGE.replace("  structure.screen: true", "  data.binding: { $feed = items() }\n  state.local: { $pending: handle<number>?, $file: file? }\n  structure.screen: true");
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                ("contract.dsn", text("data items(): list<text>\n")),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let source = walk_reference(&mut session, &builder, &["$feed"]);
+    let Json::Array(entries) = source.get("entries").unwrap() else { panic!("no source fields") };
+    assert!(entries.iter().any(|entry| entry.get("label") == Some(&text("$feed.status"))), "{source:#?}");
+    let value = entries.iter().find(|entry| entry.get("label") == Some(&text("$feed.value"))).unwrap();
+    assert_eq!(value.get("type"), Some(&text("list<text>")));
+    assert_eq!(value.get("writable"), Some(&text("list<text>")));
+    let status = entries.iter().find(|entry| entry.get("label") == Some(&text("$feed.status"))).unwrap();
+    assert_eq!(status.get("writable"), Some(&Json::Null));
+    let handle = walk_reference(&mut session, &builder, &["$pending"]);
+    let Json::Array(entries) = handle.get("entries").unwrap() else { panic!("no handle fields") };
+    assert_eq!(entries.len(), 6);
+    assert!(entries.iter().all(|entry| entry.get("writable") == Some(&Json::Null)));
+    let file = walk_reference(&mut session, &builder, &["$file"]);
+    let Json::Array(entries) = file.get("entries").unwrap() else { panic!("no file fields") };
+    assert_eq!(entries.len(), 4);
+    assert!(entries.iter().all(|entry| entry.get("writable") == Some(&Json::Null)));
+}
+
+#[test]
+fn authoring_reference_navigation_preserves_named_present_types_and_key_metadata() {
+    let mut session = Session::new();
+    let page = "page home\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  state.local: { $user: Layer }\n\n  thing form\n    structure.instance: card\n    payload: { id: \"Original\", name: \"Original\" }\n";
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(page)),
+                (
+                    "types.dsn",
+                    text(
+                        "type User key id\n  id: text\n  name: text\n\ntype Maybe = User?\ntype Layer = Maybe?\n",
+                    ),
+                ),
+                (
+                    "templates/card.dsn",
+                    text(
+                        "thing card\n  structure.template: true\n  structure.parameters: { $payload: User }\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/form@payload");
+    let builder = builder_answer(&mut session, &builder, "conditional", None);
+    let builder = builder_answer(&mut session, &builder, "$user", None);
+    let navigation = walk_reference(&mut session, &builder, &["$user"]);
+    assert_eq!(navigation.get("current").unwrap().get("type"), Some(&text("User")));
+    assert_eq!(navigation.get("usable"), Some(&Json::Bool(true)));
+}
+
+#[test]
 fn authoring_latest_transaction_trace_tracks_exact_applied_preview_and_context() {
     let mut session = Session::new();
     result(&open(&mut session, Vec::new()));

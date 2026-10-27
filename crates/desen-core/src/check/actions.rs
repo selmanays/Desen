@@ -484,6 +484,7 @@ impl Checker<'_> {
         {
             root = t;
         }
+        let mut writable = true;
         match root.as_node() {
             Some(Node::Hole) => {
                 self.report("D6203", "Fill the hole `?` with a target.", At::Value(root));
@@ -513,6 +514,7 @@ impl Checker<'_> {
                         _ => None,
                     };
                     if let Some(why) = why {
+                        writable = false;
                         self.report(
                             "D2706",
                             format!("`${name}` cannot be written: {why}."),
@@ -526,23 +528,46 @@ impl Checker<'_> {
         // The type written is the last step's declared type, through
         // optional links (05 §9 item 4); narrowing never applies to it.
         let declared = Cx { facts: Rc::new(Default::default()), ..cx.clone() };
-        self.lvalue_type(target, &declared, cx)
+        self.lvalue_type(target, &declared, cx, writable)
     }
 
-    fn lvalue_type(&mut self, target: &Value, declared: &Cx, read: &Cx) -> Type {
+    fn lvalue_type(&mut self, target: &Value, declared: &Cx, read: &Cx, writable: bool) -> Type {
         match target.as_node() {
             Some(Node::Member { target: t, name }) => {
-                let base = self.lvalue_type(t, declared, read);
-                // A map entry is written as the element type, not the
-                // optional read type.
-                match self.expand(&base.non_optional()) {
+                let base = self.lvalue_type(t, declared, read, writable);
+                let Some(view) = base.receiver_in(self.types) else {
+                    self.note_unresolved();
+                    return Type::Any;
+                };
+                let source_value = name.as_ref() == "value"
+                    && matches!(t.as_node(), Some(Node::Var { name })
+                    if matches!(self.lookup(name, declared), Some(Binding::Decl { kind: DeclKind::Source, .. })));
+                if writable
+                    && (matches!(view.base, Type::File | Type::Handle(_))
+                        || matches!(view.base, Type::Source(_)) && !source_value)
+                {
+                    self.report(
+                        "D2706",
+                        "This reference's fields are read-only; write its owning cell instead.",
+                        At::Value(target),
+                    );
+                    return Type::Any;
+                }
+                // Writes use the last declared field/element type; the
+                // receiver's optional links never make it optional.
+                match view.base {
                     Type::Map(element) => *element,
-                    _ => self.field(target, &base.non_optional(), name),
+                    _ => self.field(target, &view.present, name),
                 }
             }
             Some(Node::Index { target: t, index }) => {
-                let base = self.lvalue_type(t, declared, read);
-                match self.expand(&base.non_optional()) {
+                let base = self.lvalue_type(t, declared, read, writable);
+                let Some(view) = base.receiver_in(self.types) else {
+                    self.note_unresolved();
+                    self.expr(index, None, read);
+                    return Type::Any;
+                };
+                match view.base {
                     Type::List(e) => {
                         self.index_operand(index, &Type::Number, read);
                         *e
@@ -567,7 +592,7 @@ impl Checker<'_> {
                 }
             }
             Some(Node::Select { target: base, field, value, tree }) => {
-                let ty = self.lvalue_type(base, declared, read);
+                let ty = self.lvalue_type(base, declared, read, writable);
                 self.select_from_type(target, &ty, field, value, *tree, read).non_optional()
             }
             _ => self.expr(target, None, declared),

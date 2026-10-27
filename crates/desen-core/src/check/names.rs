@@ -115,11 +115,7 @@ impl<'a> Checker<'a> {
                 self.decl_type(site, index)
             }
         };
-        match cx.facts.get(&format!("${name}")) {
-            Some(super::Narrow::Present) => ty.non_optional(),
-            Some(super::Narrow::To(t)) => t.clone(),
-            None => ty,
-        }
+        self.narrowed(&format!("${name}"), ty, cx)
     }
 
     fn site_unknown(&self, cx: &Cx) -> bool {

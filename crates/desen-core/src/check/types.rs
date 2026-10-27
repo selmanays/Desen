@@ -384,6 +384,58 @@ impl Checker<'_> {
         }
     }
 
+    /// The finite fields of an already resolved receiver. Lookup and
+    /// editor discovery share these exact types; maps and any are open.
+    pub fn readable_fields(&self, base: &Type) -> Option<Rc<[Field]>> {
+        let fields = match base {
+            Type::Record(fields) => return Some(fields.clone()),
+            Type::Source(inner) => {
+                let value = inner.receiver_in(self.types).is_some_and(|view| {
+                    view.nullable || matches!(view.base, Type::List(_) | Type::Map(_) | Type::Any)
+                });
+                vec![
+                    ("value", if value { (**inner).clone() } else { Type::optional((**inner).clone()) }),
+                    ("status", Type::Named(crate::types::TypeName::engine("LoadStatus"))),
+                    ("error", Type::optional(Type::Named(crate::types::TypeName::engine("Error")))),
+                    ("more", Type::Boolean),
+                    ("reloading", Type::Boolean),
+                    ("paging", Type::Boolean),
+                ]
+            }
+            Type::Handle(inner) => {
+                let stream = matches!(**inner, Type::Stream(_));
+                vec![
+                    ("id", Type::Text),
+                    ("status", Type::Named(crate::types::TypeName::engine("HandleStatus"))),
+                    ("progress", Type::optional(Type::Number)),
+                    ("result", if stream { Type::None } else { Type::optional((**inner).clone()) }),
+                    (
+                        "last",
+                        match &**inner {
+                            Type::Stream(item) => Type::optional((**item).clone()),
+                            _ => Type::None,
+                        },
+                    ),
+                    ("error", Type::optional(Type::Named(crate::types::TypeName::engine("Error")))),
+                ]
+            }
+            Type::File => vec![
+                ("name", Type::Text),
+                ("type", Type::Text),
+                ("size", Type::Number),
+                ("image", Type::optional(Type::Image)),
+            ],
+            _ => return None,
+        };
+        Some(
+            fields
+                .into_iter()
+                .map(|(name, ty)| Field { name: Rc::from(name), ty })
+                .collect::<Vec<_>>()
+                .into(),
+        )
+    }
+
     pub fn list_element(&self, ty: &Type) -> Option<Type> {
         match self.expand(ty) {
             Type::List(inner) => Some(*inner),
@@ -419,7 +471,7 @@ impl Checker<'_> {
     pub fn symbol_members(&self, ty: &Type) -> Option<Vec<Rc<str>>> {
         let mut names = Vec::new();
         for member in self.members(ty) {
-            match member {
+            match member.receiver_in(self.types)?.base {
                 Type::Symbol | Type::Any => return None,
                 Type::Symbols(list) => names.extend(list.iter().cloned()),
                 _ => {}
@@ -435,7 +487,7 @@ impl Checker<'_> {
 
     /// Whether a type is `thing` or `thing?`.
     pub fn is_thing(&self, ty: &Type) -> bool {
-        matches!(ty.non_optional(), Type::Thing)
+        ty.receiver_in(self.types).is_some_and(|view| view.base == Type::Thing)
     }
 
     /// J(a, b) of 05 §5.6; `None` when there is no join (D2403).

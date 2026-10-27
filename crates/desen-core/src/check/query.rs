@@ -176,7 +176,7 @@ pub(crate) fn scope(
         if let Some(ty) = add_binding(&mut checker, &captured.cx, prefix.clone(), &mut visited, &mut bindings)
         {
             bindings.clear();
-            extend_members(&mut checker, &captured.cx, prefix, &ty, &mut visited, &mut bindings);
+            extend_members(&mut checker, &captured.cx, prefix, &ty, &mut visited, &mut bindings, true);
         }
         bindings
     } else {
@@ -208,6 +208,8 @@ pub(crate) fn visible_bindings(checker: &mut Checker<'_>, cx: &Cx) -> Vec<Bindin
         }
     }
     values.push(expr(Node::Event));
+    values.push(expr(Node::SelfRef));
+    values.push(expr(Node::Parent));
     let fields: Vec<Rc<str>> = match &cx.event {
         EventTy::Fields(fields) => fields.iter().map(|(name, _)| name.clone()).collect(),
         EventTy::Record(ty) => match checker.expand(ty) {
@@ -229,7 +231,7 @@ pub(crate) fn visible_bindings(checker: &mut Checker<'_>, cx: &Cx) -> Vec<Bindin
         let Some(ty) = add_binding(checker, cx, value.clone(), &mut visited, &mut bindings) else {
             continue;
         };
-        extend_members(checker, cx, &value, &ty, &mut visited, &mut bindings);
+        extend_members(checker, cx, &value, &ty, &mut visited, &mut bindings, false);
     }
     bindings
 }
@@ -241,24 +243,42 @@ fn extend_members(
     ty: &Type,
     visited: &mut BTreeSet<String>,
     bindings: &mut Vec<Binding>,
+    capabilities: bool,
 ) {
     // Check the language's source limit before constructing, formatting
     // or checking another Member node.
     if value.nesting() >= crate::syntax::lexer::MAX_NESTING {
         return;
     }
-    let mut fields = Vec::new();
-    for member in checker.members(ty) {
-        if let Some(record) = checker.record_fields(&member) {
-            for field in record.iter() {
-                if !fields.contains(&field.name) {
-                    fields.push(field.name.clone());
+    let Some(view) = ty.receiver_in(checker.types) else { return };
+    if view.base == Type::Thing {
+        // Thing capabilities are discovered only for an explicitly
+        // opened prefix, never for every thing in the visible scope.
+        if capabilities {
+            for entry in crate::schema::entries() {
+                let count = entry.path.split('.').count();
+                if value.nesting().saturating_add(count) > crate::syntax::lexer::MAX_NESTING {
+                    continue;
                 }
+                let next = entry
+                    .path
+                    .split('.')
+                    .fold(value.clone(), |target, name| expr(Node::Member { target, name: Rc::from(name) }));
+                add_binding(checker, cx, next, visited, bindings);
             }
         }
+        return;
     }
-    for name in fields {
-        add_binding(checker, cx, expr(Node::Member { target: value.clone(), name }), visited, bindings);
+    if let Some(fields) = checker.readable_fields(&view.base) {
+        for field in fields.iter() {
+            add_binding(
+                checker,
+                cx,
+                expr(Node::Member { target: value.clone(), name: field.name.clone() }),
+                visited,
+                bindings,
+            );
+        }
     }
 }
 

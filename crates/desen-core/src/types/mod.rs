@@ -99,6 +99,14 @@ pub enum Type {
     Optional(Box<Type>),
 }
 
+/// A receiver's lookup shape and its present value type. Keep the last
+/// name after an optional link so nominal key metadata survives narrowing.
+pub(crate) struct Receiver {
+    pub base: Type,
+    pub present: Type,
+    pub nullable: bool,
+}
+
 impl TypeName {
     /// About how many heap bytes its names hold, as `count` counts shared
     /// parts.
@@ -431,6 +439,35 @@ impl Type {
             ty = &named.definition;
         }
         ty.is_optional()
+    }
+
+    pub(crate) fn receiver_in(&self, env: &dyn TypeEnv) -> Option<Receiver> {
+        let mut at = self.clone();
+        let mut present = self.clone();
+        let mut nullable = false;
+        let mut seen = BTreeSet::new();
+        loop {
+            match at {
+                Type::Named(ref name) => {
+                    if !seen.insert(name.clone()) {
+                        return None;
+                    }
+                    at = env.named(name)?.definition.clone();
+                }
+                Type::Optional(inner) => {
+                    nullable = true;
+                    at = *inner;
+                    present = at.clone();
+                }
+                Type::None => {
+                    return Some(Receiver { base: Type::Never, present: Type::Never, nullable: true });
+                }
+                base => {
+                    nullable |= base == Type::Any;
+                    return Some(Receiver { base, present, nullable });
+                }
+            }
+        }
     }
 
     /// T with an outer `?` removed.

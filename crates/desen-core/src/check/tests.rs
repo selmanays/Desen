@@ -1752,6 +1752,102 @@ fn unguarded_optional_write_indices_report_presence_diagnostics() {
 }
 
 #[test]
+fn named_optional_receivers_preserve_field_reads_and_presence_narrowing() {
+    let types = "type User key id\n  id: text\n  name: text\n\ntype Maybe = User?\ntype Layer = Maybe?\n";
+    clean(&[
+        ("types.dsn", types),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $user: Layer }\n\n  thing name\n    content.text.value: $user.name ?? \"No user\"\n",
+            ),
+        ),
+    ]);
+    clean(&[
+        ("types.dsn", types),
+        (
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $title: text }\n",
+        ),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $user: Layer }\n\n  thing name\n    structure.instance: card\n    title: $user != none ? $user.name : \"No user\"\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn named_optional_receivers_preserve_declared_index_and_selector_write_types() {
+    clean(&[
+        (
+            "types.dsn",
+            "type Values = list<number?>?\ntype Wrapped = Values?\ntype Labels = map<text?>?\ntype Rows = list<{ key: number, value: text? }>?\n",
+        ),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $values: Wrapped, $labels: Labels, $rows: Rows }\n\n  thing edit\n    lifecycle.mount: [set $values[0] = none, set $labels[\"chosen\"] = none, set $rows[key: 1].value = none]\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn named_boolean_tests_use_the_same_optional_and_logic_rules() {
+    clean(&[
+        ("types.dsn", "type Flag = boolean\ntype MaybeFlag = Flag?\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $ready: Flag = true }\n\n  thing edit\n    logic.when($ready): focus none\n    interaction.pointer.click: if not $ready then focus none\n",
+            ),
+        ),
+    ]);
+    expect(
+        "D2303",
+        &[
+            ("types.dsn", "type MaybeFlag = boolean?\n"),
+            (
+                "screens/home.dsn",
+                &home(
+                    "  state.local: { $ready: MaybeFlag }\n\n  thing edit\n    logic.when($ready): focus none\n",
+                ),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn file_fields_are_readonly_through_every_write_receiver() {
+    expect_home(
+        "D2706",
+        "  state.local: { $file: file? }\n\n  thing edit\n    lifecycle.mount: set $file.name = \"Renamed\"\n",
+    );
+    expect_home(
+        "D2706",
+        "  state.local: { $row: { file: file? } = {} }\n\n  thing edit\n    lifecycle.mount: increment $row.file.size\n",
+    );
+    clean_home("  state.local: { $file: file? }\n\n  thing edit\n    lifecycle.mount: set $file = none\n");
+}
+
+#[test]
+fn handle_fields_are_readonly_while_the_reference_cell_remains_writable() {
+    expect_home(
+        "D2706",
+        "  state.local: { $pending: handle<number>? }\n\n  thing edit\n    lifecycle.mount: set $pending.status = success\n",
+    );
+    expect_home(
+        "D2706",
+        "  state.local: { $pending: handle<{ value: number }>? }\n\n  thing edit\n    lifecycle.mount: set $pending.result.value = 2\n",
+    );
+    clean_home(
+        "  state.local: { $pending: handle<number>? }\n\n  thing edit\n    lifecycle.mount: set $pending = none\n",
+    );
+}
+
+#[test]
 fn bind_arguments_require_distinct_writable_host_cells() {
     let pair = "thing pair\n  structure.template: true\n  structure.parameters: { $left: bind text = \"\", $right: bind text = \"\" }\n";
     expect(
@@ -3171,4 +3267,123 @@ fn variable_part_references_preserve_declared_types_modes_and_policy() {
             ),
         ],
     );
+}
+
+#[test]
+fn named_optional_types_overlap_at_none() {
+    clean(&[
+        ("types.dsn", "type Count = number?\ntype Label = text?\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $count: Count = 1, $label: Label = \"Ready\" }\n\n  thing edit\n    logic.when($count == $label): focus none\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn named_receivers_coalesce_with_the_present_type_and_any_cast() {
+    clean(&[
+        ("types.dsn", "type Label = text?\ntype Wrapped = Label?\ntype Raw = any\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $label: Wrapped = \"Ready\", $raw: Raw = 1, $text = \"\", $number = 0 }\n\n  thing edit\n    lifecycle.mount: [set $text = $label ?? \"Fallback\", set $number = $raw ?? 2]\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn named_any_receiver_accepts_membership() {
+    clean(&[
+        ("types.dsn", "type Raw = any\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $items: Raw = [1], $found = false }\n\n  thing edit\n    lifecycle.mount: set $found = 1 in $items\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn named_optional_membership_receiver_reports_presence_diagnostic() {
+    let d = run(&[
+        ("types.dsn", "type Values = list<number>?\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $items: Values = [1], $found = false }\n\n  thing edit\n    lifecycle.mount: set $found = 1 in $items\n",
+            ),
+        ),
+    ]);
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["D2301"], "{}", show(&d));
+}
+
+#[test]
+fn named_boolean_and_optional_subjects_have_finite_match_spaces() {
+    clean(&[
+        ("types.dsn", "type Flag = boolean\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $flag: Flag = true, $text = \"\" }\n\n  thing edit\n    lifecycle.mount: set $text = match $flag { true: \"Yes\", false: \"No\" }\n",
+            ),
+        ),
+    ]);
+    clean(&[
+        ("types.dsn", "type Flag = boolean?\ntype Wrapped = Flag?\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $flag: Wrapped = true, $text = \"\" }\n\n  thing edit\n    lifecycle.mount: set $text = match $flag { true: \"Yes\", false: \"No\", none: \"Unset\" }\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn named_optional_argument_reports_presence_diagnostic() {
+    let d = run(&[
+        ("types.dsn", "type Label = text?\n"),
+        (
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $title: text }\n",
+        ),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $label: Label = \"Ready\" }\n\n  thing edit\n    structure.instance: card\n    title: $label\n",
+            ),
+        ),
+    ]);
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), ["D2301"], "{}", show(&d));
+}
+
+#[test]
+fn tree_selector_resolves_named_optional_children_lists() {
+    clean(&[
+        ("types.dsn", "type Children = list<Node>?\ntype Node\n  name: text\n  children: Children\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $tree: Node = { name: \"root\", children: [] } }\n\n  thing label\n    content.text.value: $tree[tree name: \"chosen\"].name\n",
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn named_symbol_receiver_keeps_open_symbol_comparisons_and_patterns() {
+    clean(&[
+        ("types.dsn", "type Tag = symbol\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $tag: Tag = idle, $found = false, $text = \"\" }\n\n  thing edit\n    lifecycle.mount: [set $found = $tag == idle, set $text = match $tag { idle: \"Idle\", _: \"Other\" }]\n",
+            ),
+        ),
+    ]);
 }

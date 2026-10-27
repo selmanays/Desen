@@ -11,6 +11,14 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
 
+## 2026-10-27 — RED fixture önce dil kuralına uymalı
+
+Alias regresyonlarının dördünde default'a `= none` yazdım; dil bunu D0120 ile reddeder. Ham koşu gerçek bir assertion failure olsa da hedef davranışa ulaşmaz. O kayıtları ayrı reddettim, kendi yeni başlamış GREEN derlememi somut fixture hatası nedeniyle durdurdum ve beklentileri değiştirmeden geçerli typed başlangıç değerleriyle tabanı yeniden koştum. D0120 gibi ortak başlangıç hatalarını davranış RED'i sayma; actual logu incelemeden sonraki koşuyu başlatma.
+
+## 2026-10-27 — Resolved size, layout bounds değildir
+
+Self gezgini testinde Screen width'e `self.geometry.size.height` okumayı doğrudan uygun sandım. Schema bu okumanın type'ını `length | fill | fit` tutar; laid-out ölçü bounds readout'udur. İlk BASE bu dala ulaşmadan eksik self kökünde durdu; GREEN'den önce örneği gerçek text type'lı `self.identity.name` olarak düzelttim ve aynı son dokuz testi tabanda yeniden koştum. Schema'nın input/read anlamını okumadan örnekteki sayıya dayanarak daha dar type varsayma.
+
 ## 2026-10-27 — Tip DAG yollarını baştan açma
 
 Record referans keşfinde ancestor-cycle kontrolünün yeterli olduğunu düşündüm. Döngüsüz fakat paylaşılan alt tipler, küçük bir kaynaktan üstel sayıda farklı yol üretebilir; kod incelemesinde yakalandı, büyük fixture çalıştırılmadı ve draft teslim edilmedi. Görünür seed'in doğrudan alanlarını keşfet; derin yolu kademeli iste. Süreyi veya keyfî bir derinlik sınırını bu mimari düzeltmenin yerine koyma.

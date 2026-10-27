@@ -204,6 +204,7 @@ Alanların durum tablosu, gated argument'lar ve optimistic yazımlar [04-state-d
 | `last` | tipi `none`, her zaman `none` | `S?`: son chunk |
 | `error` | `desen::Error?` | `desen::Error?` |
 
+- Handle alanları salt okunurdur (D2706); canlı referansın içi state action'larıyla değiştirilmez. Handle tutan yazılabilir state cell'i bütünüyle yeni bir referansla ya da `none` ile değiştirilebilir.
 - `after` ve `every` `handle<none>` döndürür. Handle id'leri ve durum geçişleri [06-behavior](06-behavior.md)'dadır.
 - `handle<S> ≤ handle<T>` sadece S ≡ T olduğunda geçerlidir. Aynısı `source` için de geçerlidir; `source<list<any>>` istisnası §3.7 madde 9'dadır.
 

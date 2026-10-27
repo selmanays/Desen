@@ -98,7 +98,9 @@ impl Checker<'_> {
         if self.assignable(got, expected) {
             return got.clone();
         }
-        if got.is_optional() && *got != Type::Any && self.assignable(&got.non_optional(), expected) {
+        if got.receiver_in(self.types).is_some_and(|view| {
+            view.nullable && view.base != Type::Any && self.assignable(&view.present, expected)
+        }) {
             self.report(
                 "D2301",
                 format!("This value can be `none`, but `{expected}` is required here; give a default with `??` or test it first."),
@@ -262,7 +264,11 @@ impl Checker<'_> {
         }
         let symbol = Type::symbols([name]);
         let Some(expected) = expected else { return symbol };
-        let members = self.members(expected);
+        let members = self
+            .members(expected)
+            .into_iter()
+            .filter_map(|member| member.receiver_in(self.types).map(|view| view.base))
+            .collect::<Vec<_>>();
         if members.iter().any(|m| match m {
             Type::Any | Type::Symbol => true,
             Type::Symbols(list) => list.iter().any(|s| &**s == name),
@@ -510,9 +516,11 @@ impl Checker<'_> {
 
     // ---- Member access and capability reads ----------------------------------
 
-    fn narrowed(&self, path: &str, ty: Type, cx: &Cx) -> Type {
+    pub(super) fn narrowed(&self, path: &str, ty: Type, cx: &Cx) -> Type {
         match cx.facts.get(path) {
-            Some(Narrow::Present) => ty.non_optional(),
+            Some(Narrow::Present) => {
+                ty.receiver_in(self.types).map_or_else(|| ty.non_optional(), |view| view.present)
+            }
             Some(Narrow::To(t)) => t.clone(),
             None => ty,
         }
@@ -578,7 +586,7 @@ impl Checker<'_> {
                 return Read::Value(Type::Any);
             }
             if self.is_thing(&ty) {
-                let optional = ty.is_optional();
+                let optional = ty.is_optional_in(self.types);
                 let rest: Vec<&str> = names.iter().skip(i).map(|n| &**n).collect();
                 // `.parent` is the parent relation, never a path (05 §6.2 item 3).
                 if rest.first() == Some(&"parent") {
@@ -663,63 +671,29 @@ impl Checker<'_> {
 
     /// `.name` on a value of type `ty` (05 §9).
     pub fn field(&mut self, at: &Value, ty: &Type, name: &str) -> Type {
-        let optional = ty.is_optional() && *ty != Type::Any;
-        let base = self.expand(&ty.non_optional());
-        let found = match &base {
+        let Some(view) = ty.receiver_in(self.types) else {
+            self.note_unresolved();
+            return Type::Any;
+        };
+        let found = match &view.base {
             Type::Any => return Type::Any,
-            Type::Record(fields) => match fields.iter().find(|f| &*f.name == name) {
-                Some(f) => f.ty.clone(),
-                None => {
-                    self.report(
-                        "D2505",
-                        format!("`{}` has no field `{name}`.", ty.non_optional()),
-                        At::Value(at),
-                    );
-                    return Type::Any;
-                }
-            },
             Type::Map(element) => Type::optional((**element).clone()),
-            Type::Source(inner) => match name {
-                "value" => match self.expand(inner) {
-                    Type::List(_) | Type::Map(_) | Type::Optional(_) | Type::Any => (**inner).clone(),
-                    _ => Type::optional((**inner).clone()),
-                },
-                "status" => Type::Named(crate::types::TypeName::engine("LoadStatus")),
-                "error" => Type::optional(Type::Named(crate::types::TypeName::engine("Error"))),
-                "more" | "reloading" | "paging" => Type::Boolean,
-                _ => {
-                    self.report("D2505", format!("A source has no field `{name}`."), At::Value(at));
-                    return Type::Any;
-                }
-            },
-            Type::Handle(inner) => {
-                let stream = matches!(**inner, Type::Stream(_));
-                match name {
-                    "id" => Type::Text,
-                    "status" => Type::Named(crate::types::TypeName::engine("HandleStatus")),
-                    "progress" => Type::optional(Type::Number),
-                    "result" if stream => Type::None,
-                    "result" => Type::optional((**inner).clone()),
-                    "last" => match &**inner {
-                        Type::Stream(s) => Type::optional((**s).clone()),
-                        _ => Type::None,
-                    },
-                    "error" => Type::optional(Type::Named(crate::types::TypeName::engine("Error"))),
-                    _ => {
-                        self.report("D2505", format!("A handle has no field `{name}`."), At::Value(at));
+            base @ (Type::Record(_) | Type::Source(_) | Type::Handle(_) | Type::File) => {
+                let fields = self.readable_fields(base);
+                match fields.as_ref().and_then(|fields| fields.iter().find(|field| &*field.name == name)) {
+                    Some(field) => field.ty.clone(),
+                    None => {
+                        let message = match base {
+                            Type::Source(_) => format!("A source has no field `{name}`."),
+                            Type::Handle(_) => format!("A handle has no field `{name}`."),
+                            Type::File => format!("A file has no field `{name}`."),
+                            _ => format!("`{}` has no field `{name}`.", view.present),
+                        };
+                        self.report("D2505", message, At::Value(at));
                         return Type::Any;
                     }
                 }
             }
-            Type::File => match name {
-                "name" | "type" => Type::Text,
-                "size" => Type::Number,
-                "image" => Type::optional(Type::Image),
-                _ => {
-                    self.report("D2505", format!("A file has no field `{name}`."), At::Value(at));
-                    return Type::Any;
-                }
-            },
             Type::Expr => {
                 self.report("D2505", "Read the fields of an `expr` with `get`.", At::Value(at));
                 return Type::Any;
@@ -729,7 +703,7 @@ impl Checker<'_> {
                     "D2505",
                     format!(
                         "`{}` is a union; narrow it with a type-test `match` before reading `.{name}`.",
-                        ty.non_optional()
+                        view.present
                     ),
                     At::Value(at),
                 );
@@ -740,7 +714,7 @@ impl Checker<'_> {
                 return Type::Any;
             }
         };
-        if optional { Type::optional(found) } else { found }
+        if view.nullable { Type::optional(found) } else { found }
     }
 
     /// `event` itself (05 §6.7).
@@ -804,11 +778,15 @@ impl Checker<'_> {
 
     fn index(&mut self, at: &Value, target: &Value, index: &Value, cx: &Cx) -> Type {
         let ty = self.expr(target, None, cx);
-        let optional = ty.is_optional() && ty != Type::Any;
-        let found = match self.expand(&ty.non_optional()) {
+        let Some(view) = ty.receiver_in(self.types) else {
+            self.note_unresolved();
+            self.expr(index, None, cx);
+            return Type::Any;
+        };
+        match view.base {
             Type::Any => {
                 self.expr(index, None, cx);
-                return Type::Any;
+                Type::Any
             }
             Type::List(element) => {
                 self.index_operand(index, &Type::Number, cx);
@@ -820,19 +798,17 @@ impl Checker<'_> {
             }
             Type::Text => {
                 self.report("D2506", "Text cannot be indexed; use `slice(t, i, i + 1)`.", At::Value(at));
-                return Type::Any;
+                Type::Any
             }
             Type::Record(_) => {
                 self.report("D2506", "A record is not indexed; read its field with `.name`.", At::Value(at));
-                return Type::Any;
+                Type::Any
             }
             other => {
                 self.report("D2506", format!("A `{other}` value cannot be indexed."), At::Value(at));
-                return Type::Any;
+                Type::Any
             }
-        };
-        let _ = optional;
-        found
+        }
     }
 
     pub(super) fn index_operand(&mut self, index: &Value, want: &Type, cx: &Cx) {
@@ -843,7 +819,7 @@ impl Checker<'_> {
         if self.assignable(&ty, want) {
             return;
         }
-        if ty.is_optional() && self.assignable(&ty.non_optional(), want) {
+        if ty.receiver_in(self.types).is_some_and(|view| view.nullable && self.assignable(&view.base, want)) {
             self.report("D2301", "An index cannot be `none`; give a default with `??`.", At::Value(index));
             return;
         }
@@ -874,12 +850,17 @@ impl Checker<'_> {
         tree: bool,
         cx: &Cx,
     ) -> Type {
-        if *ty == Type::Any {
+        let Some(view) = ty.receiver_in(self.types) else {
+            self.note_unresolved();
+            self.expr(value, None, cx);
+            return Type::Any;
+        };
+        if view.base == Type::Any {
             self.expr(value, None, cx);
             return Type::Any;
         }
         if tree {
-            let Some(node) = self.tree_node(&ty.non_optional()) else {
+            let Some(node) = self.tree_node(&view.base) else {
                 self.report(
                     "D2704",
                     format!("`[tree {field}: …]` needs a tree: a record with `children`; found `{ty}`."),
@@ -890,7 +871,7 @@ impl Checker<'_> {
             };
             return self.select_field(at, &node, field, value, cx);
         }
-        match self.expand(&ty.non_optional()) {
+        match view.base {
             Type::List(element) => self.select_field(at, &element, field, value, cx),
             Type::Map(_) => {
                 self.report("D2506", "A map is not selected; index it with `[key]`.", At::Value(at));
@@ -932,10 +913,10 @@ impl Checker<'_> {
     pub fn tree_node(&self, ty: &Type) -> Option<Type> {
         let fields = self.record_fields(ty)?;
         let children = fields.iter().find(|f| &*f.name == "children")?;
-        let node = self.list_element(&children.ty.non_optional())?;
+        let node = self.list_element(&children.ty.receiver_in(self.types)?.base)?;
         let node_fields = self.record_fields(&node)?;
         let node_children = node_fields.iter().find(|f| &*f.name == "children")?;
-        self.list_element(&node_children.ty.non_optional())?;
+        self.list_element(&node_children.ty.receiver_in(self.types)?.base)?;
         Some(node)
     }
 
@@ -954,7 +935,7 @@ impl Checker<'_> {
     /// unions split per member.
     fn split(&self, ty: &Type) -> Vec<Type> {
         let mut out = Vec::new();
-        if ty.is_optional() {
+        if ty.is_optional_in(self.types) {
             out.push(Type::None);
         }
         for member in self.members(ty) {
@@ -967,15 +948,23 @@ impl Checker<'_> {
     }
 
     fn not_optional_operand(&mut self, ty: &Type, at: &Value) -> Type {
-        if ty.is_optional() && *ty != Type::Any && *ty != Type::None {
+        let Some(view) = ty.receiver_in(self.types) else {
+            self.note_unresolved();
+            return Type::Any;
+        };
+        if view.nullable && !matches!(view.base, Type::Any | Type::Never) {
             self.report(
                 "D2301",
                 "This operand can be `none`; give a default with `??` or test it first.",
                 At::Value(at),
             );
-            return ty.non_optional();
         }
-        ty.clone()
+        if *ty == Type::None { Type::None } else { view.base }
+    }
+
+    fn condition_type(&self, ty: &Type) -> Type {
+        let Some(view) = ty.receiver_in(self.types) else { return Type::Any };
+        if view.nullable { Type::optional(view.base) } else { view.base }
     }
 
     fn unary(&mut self, at: &Value, op: UnaryOp, operand: &Value, cx: &Cx) -> Type {
@@ -1002,6 +991,7 @@ impl Checker<'_> {
     /// An operand of `and`, `or` or `not` (05 §7.5).
     fn logic_operand(&mut self, operand: &Value, cx: &Cx) {
         let ty = self.expr(operand, None, cx);
+        let ty = self.condition_type(&ty);
         match ty {
             Type::Boolean | Type::Any | Type::Never => {}
             Type::Optional(ref inner) if **inner == Type::Boolean => {
@@ -1036,6 +1026,7 @@ impl Checker<'_> {
     /// 2–3); returns its type.
     pub fn test_type(&mut self, value: &Value, cx: &Cx) -> Type {
         let ty = self.expr(value, None, cx);
+        let ty = self.condition_type(&ty);
         match &ty {
             Type::Boolean | Type::Any | Type::Never => {}
             Type::Optional(inner) if **inner == Type::Boolean => {
@@ -1117,7 +1108,7 @@ impl Checker<'_> {
                     };
                 }
                 let other_ty = self.expr(other, None, cx);
-                let optional = other_ty.is_optional();
+                let optional = other_ty.is_optional_in(self.types);
                 match op {
                     BinaryOp::Eq if !optional && other_ty != Type::Any => {
                         Facts2 { pos: present(path), neg: vec![] }
@@ -1131,8 +1122,10 @@ impl Checker<'_> {
             Some(Node::Binary { operator: BinaryOp::In, left, right }) => {
                 let Some(path) = self.narrowable(left, cx) else { return Facts2::default() };
                 let ty = self.expr(right, None, cx);
-                match self.list_element(&ty.non_optional()) {
-                    Some(element) if !element.is_optional() => Facts2 { pos: present(path), neg: vec![] },
+                match ty.receiver_in(self.types).and_then(|view| self.list_element(&view.base)) {
+                    Some(element) if !element.is_optional_in(self.types) => {
+                        Facts2 { pos: present(path), neg: vec![] }
+                    }
                     _ => Facts2::default(),
                 }
             }
@@ -1140,7 +1133,10 @@ impl Checker<'_> {
                 // A presence test: an optional, non-boolean path.
                 let Some(path) = self.narrowable(cond, cx) else { return Facts2::default() };
                 let ty = self.expr(cond, None, cx);
-                if ty.is_optional() && ty != Type::Any && ty.non_optional() != Type::Boolean {
+                if ty
+                    .receiver_in(self.types)
+                    .is_some_and(|view| view.nullable && !matches!(view.base, Type::Any | Type::Boolean))
+                {
                     Facts2 { pos: present(path), neg: vec![] }
                 } else {
                     Facts2::default()
@@ -1360,7 +1356,7 @@ impl Checker<'_> {
         let b = self.expr(second, None, cx);
         if is_none_literal(second) || is_none_literal(first) {
             let other = if is_none_literal(second) { &a } else { &b };
-            if !other.is_optional() && *other != Type::None {
+            if !other.is_optional_in(self.types) {
                 self.report(
                     "D2308",
                     format!("`{other}` is never `none`, so this test is always {}.", always(op)),
@@ -1413,17 +1409,21 @@ impl Checker<'_> {
             return;
         }
         let b = self.expr(right, None, cx);
-        if b == Type::Any {
+        let Some(view) = b.receiver_in(self.types) else {
+            self.note_unresolved();
+            return;
+        };
+        if view.base == Type::Any {
             return;
         }
-        if b.is_optional() {
+        if view.nullable {
             self.report(
                 "D2301",
                 "The right side of `in` cannot be `none`; give a default with `??`.",
                 At::Value(right),
             );
         }
-        match self.expand(&b.non_optional()) {
+        match view.base {
             Type::List(element) => {
                 if a != Type::Any && !self.overlaps(&a, &element) {
                     self.report("D2502", format!("A `{a}` is never in a `{b}`."), At::Value(left));
@@ -1452,7 +1452,12 @@ impl Checker<'_> {
         cx: &Cx,
     ) -> (Type, bool) {
         let (a, a_unresolved) = self.operand(left, cx);
-        if a == Type::Any {
+        let Some(view) = a.receiver_in(self.types) else {
+            self.note_unresolved();
+            self.expr(right, expected, cx);
+            return (Type::Any, true);
+        };
+        if view.base == Type::Any {
             let b = self.expr(right, expected, cx);
             // 05 §12 item 3: the result has `b`'s type, so a present `a` is
             // cast to it.
@@ -1465,7 +1470,7 @@ impl Checker<'_> {
             }
             return (if b == Type::Any { expected.cloned().unwrap_or(Type::Any) } else { b }, true);
         }
-        if !a.is_optional() {
+        if !view.nullable {
             self.report(
                 "D2308",
                 format!("`{a}` is never `none`, so `??` never uses its right side."),
@@ -1474,7 +1479,7 @@ impl Checker<'_> {
             self.expr(right, None, cx);
             return (a, false);
         }
-        let inner = a.non_optional();
+        let inner = view.present;
         let want = match expected {
             Some(e) if inner == Type::Never => e.clone(),
             _ => inner.clone(),
@@ -1825,23 +1830,31 @@ impl Checker<'_> {
     /// (05 §10 item 5).
     pub fn pattern_space(&self, ty: &Type) -> Vec<Type> {
         let mut out = Vec::new();
-        if ty.is_optional() && *ty != Type::Any {
+        let Some(view) = ty.receiver_in(self.types) else { return Vec::new() };
+        if view.nullable && view.base != Type::Any {
             out.push(Type::None);
         }
-        for member in self.members(ty) {
-            match member {
+        let members = self.members(ty);
+        for member in &members {
+            let Some(member_view) = member.receiver_in(self.types) else { return Vec::new() };
+            match member_view.base {
                 Type::Symbols(list) => out.extend(list.iter().map(|s| Type::symbols([&**s]))),
                 Type::Boolean => {
                     out.push(Type::symbols(["true"]));
                     out.push(Type::symbols(["false"]));
                 }
-                Type::Any | Type::Symbol | Type::Text | Type::Number | Type::Length | Type::Angle => {
-                    return Vec::new();
+                Type::Any => return Vec::new(),
+                Type::Symbol | Type::Text | Type::Number | Type::Length | Type::Angle => {
+                    if members.len() > 1 {
+                        out.push(member.clone());
+                    } else {
+                        return Vec::new();
+                    }
                 }
-                other => {
+                _ => {
                     // Kind-disjoint members are covered by type tests.
-                    if self.members(ty).len() > 1 || ty.is_optional() {
-                        out.push(other);
+                    if members.len() > 1 || view.nullable {
+                        out.push(member.clone());
                     } else {
                         return Vec::new();
                     }
@@ -1884,7 +1897,7 @@ impl Checker<'_> {
                 Pat::Covers(vec![Type::symbols([if *b { "true" } else { "false" }])])
             }
             Value::None => {
-                if !subject.is_optional() {
+                if !subject.is_optional_in(self.types) {
                     self.report("D2307", format!("A `{subject}` is never `none`."), At::Value(pattern));
                 }
                 Pat::Covers(vec![Type::None])

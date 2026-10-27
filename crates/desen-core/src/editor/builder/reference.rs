@@ -33,7 +33,10 @@ impl ValueBuilder {
             .into_iter()
             .filter_map(entry)
             .filter(|entry| {
-                matches!(entry.value.as_node(), Some(Node::Var { .. } | Node::Event | Node::Thing { .. }))
+                matches!(
+                    entry.value.as_node(),
+                    Some(Node::Var { .. } | Node::Event | Node::Thing { .. } | Node::SelfRef | Node::Parent)
+                )
             })
             .collect::<Vec<_>>();
         entries.extend(

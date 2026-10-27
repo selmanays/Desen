@@ -914,3 +914,16 @@ fn state_action_builders_offer_writable_record_members_with_declared_types() {
     let incremented = choose(builder, "increment $profile.count");
     assert!(editor.apply(&incremented.finish(&editor).unwrap()).unwrap().errors().is_empty());
 }
+
+#[test]
+fn reference_roots_include_self_without_eager_thing_capability_expansion() {
+    let editor = editor(
+        "thing owner\n  geometry.size.width: 320\n  geometry.size.height: 240\n\n  thing label\n    content.text.value: \"Original\"\n",
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("owner/label"), "content.text.value")).unwrap();
+    assert!(builder.scope().iter().any(|entry| entry.label == "self"), "{:#?}", builder.scope());
+    assert!(builder.scope().iter().any(|entry| entry.label == "parent"));
+    assert!(!builder.scope().iter().any(|entry| entry.label.starts_with("self.")
+        || entry.label.starts_with("parent.")
+        || entry.label.starts_with("@") && entry.label.contains('.')));
+}
