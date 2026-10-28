@@ -241,6 +241,17 @@ pub(crate) fn scope(
     prefix: Option<&Value>,
 ) -> Option<Scope> {
     with_scope(package, context, owner, key, path, |checker, captured| {
+        if matches!(super::classify(key), Ok(super::KeyForm::Plain(entry))
+            if (entry.is_static || entry.path == "structure.slot")
+                && (entry.path != "structure.example" || path.is_empty()))
+        {
+            return Scope {
+                expected: captured.expected,
+                bindings: Vec::new(),
+                current: None,
+                operations: Vec::new(),
+            };
+        }
         let mut current = None;
         let mut operations = Vec::new();
         let bindings = if let Some(prefix) = prefix {
@@ -269,18 +280,40 @@ pub(crate) fn scope(
     })
 }
 
-pub(crate) fn construction(
+pub(crate) fn construction<R>(
     package: &Package,
     context: &Context,
     owner: &str,
     key: &str,
     path: &[usize],
-    target: &CallTarget,
-    arguments: &[ConstructionArgument],
-) -> Option<ConstructionPlan> {
+    call: (&CallTarget, &[ConstructionArgument]),
+    mut accept: impl FnMut(ConstructionPlan) -> Option<R>,
+) -> Option<R> {
+    let (target, arguments) = call;
     with_scope(package, context, owner, key, path, |checker, captured| {
         let call = describe_call(checker, &captured.cx, target)?;
-        checker.construction(&call.forms, arguments, call.tree, call.witness.as_ref(), &captured.cx)
+        if let Some(plan) =
+            checker.construction(&call.forms, arguments, call.tree, call.witness.as_ref(), &captured.cx, None)
+            && let Some(result) = accept(plan)
+        {
+            return Some(result);
+        }
+        // A plan may exist yet have no whole tuple the caller can use.
+        // Discover native root witnesses only after that real rejection.
+        for binding in visible_bindings(checker, &captured.cx) {
+            if let Some(plan) = checker.construction(
+                &call.forms,
+                arguments,
+                call.tree,
+                call.witness.as_ref(),
+                &captured.cx,
+                Some(&binding.value),
+            ) && let Some(result) = accept(plan)
+            {
+                return Some(result);
+            }
+        }
+        None
     })
     .flatten()
 }

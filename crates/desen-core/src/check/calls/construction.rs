@@ -37,11 +37,12 @@ impl Checker<'_> {
         tree: bool,
         witness: Option<&crate::eval::ConstructionWitness>,
         cx: &Cx,
+        root_witness: Option<&Value>,
     ) -> Option<ConstructionPlan> {
         let probe = self.probe.take();
         let out = std::mem::take(&mut self.out);
         let unresolved = self.unresolved;
-        let result = self.construction_inner(forms, arguments, tree, witness, cx);
+        let result = self.construction_inner(forms, arguments, tree, witness, cx, root_witness);
         self.out = out;
         self.unresolved = unresolved;
         self.probe = probe;
@@ -55,6 +56,7 @@ impl Checker<'_> {
         tree: bool,
         witness: Option<&crate::eval::ConstructionWitness>,
         cx: &Cx,
+        root_witness: Option<&Value>,
     ) -> Option<ConstructionPlan> {
         let mut arg_types = Vec::new();
         for arg in arguments {
@@ -120,7 +122,43 @@ impl Checker<'_> {
             if !valid || !self.bounds_fit(form, &known) {
                 continue;
             }
-            for hypothesis in hypotheses(form, &known) {
+            let mut private = known.clone();
+            let mut root = None;
+            if let Some(value) = root_witness {
+                let first = arguments.iter().position(|arg| !arg.answered);
+                let mut eligible = true;
+                for (i, arg) in arguments.iter().enumerate().filter(|(_, arg)| !arg.answered) {
+                    match &form.param(i)?.ty {
+                        SigType::Plain(_)
+                            if root.is_none()
+                                && first == Some(i)
+                                && matches!(
+                                    arg.value.as_ref().and_then(Value::as_node),
+                                    Some(Node::Hole)
+                                )
+                                && arg.holes == [Vec::<usize>::new()]
+                                && arg.hints == [None] =>
+                        {
+                            root = Some(i)
+                        }
+                        SigType::Func { .. } => {}
+                        _ => {
+                            eligible = false;
+                            break;
+                        }
+                    }
+                }
+                let Some(i) = root.filter(|_| eligible) else { continue };
+                let before = self.out.len();
+                let ty = self.operand(value, cx).0;
+                if self.out[before..].iter().any(|d| d.is_error())
+                    || !self.match_argument(form.param(i)?, value, Some(&ty), &mut private, &mut false, cx)
+                    || !self.bounds_fit(form, &private)
+                {
+                    continue;
+                }
+            }
+            for hypothesis in hypotheses(form, &private) {
                 let mut checker = self.construction_checker();
                 let mut completed = hypothesis.clone();
                 let mut holes = vec![Vec::new(); arguments.len()];
@@ -217,7 +255,13 @@ impl Checker<'_> {
                             .seeds
                             .iter()
                             .map(|seed| {
-                                let mut candidates = vec![seed.clone()];
+                                let mut candidates = Vec::new();
+                                if root == Some(i)
+                                    && let Some(value) = root_witness
+                                {
+                                    candidates.push(value.clone());
+                                }
+                                candidates.push(seed.clone());
                                 if let Some(value) = initial_witness.as_ref().and_then(|tuple| tuple.get(i)) {
                                     candidates.push(value.clone());
                                 }
@@ -236,7 +280,11 @@ impl Checker<'_> {
                             valid = false;
                             break;
                         }
-                        public_holes[i] = partial.holes.iter().map(|(ty, _)| ty.clone()).collect();
+                        public_holes[i] = if root == Some(i) {
+                            vec![parameter_type(param, &known)]
+                        } else {
+                            partial.holes.iter().map(|(ty, _)| ty.clone()).collect()
+                        };
                         holes[i] = partial.holes;
                     }
                 }

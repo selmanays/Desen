@@ -153,11 +153,12 @@ impl ValueBuilder {
         .ok_or_else(|| Rejection::new("This draft occurrence has no unambiguous checker context."))
     }
 
-    fn query_construction(
+    fn query_construction<R>(
         &self,
         target: &CallTarget,
         arguments: &[ConstructionArgument],
-    ) -> Result<ConstructionPlan, Rejection> {
+        accept: impl FnMut(ConstructionPlan) -> Option<R>,
+    ) -> Result<R, Rejection> {
         let cursor = self.draft.cursor().ok_or_else(|| Rejection::new("The outer draft is complete."))?;
         let (value, path) = self.project(&cursor.path, None)?;
         let outcome = self.editor.run(&Command::Set(self.line.clone(), value))?;
@@ -168,8 +169,8 @@ impl ValueBuilder {
             &self.line.thing.identity(),
             &self.line.key,
             &path,
-            target,
-            arguments,
+            (target, arguments),
+            accept,
         )
         .ok_or_else(|| Rejection::new("No call prototype accepts the actual answers."))
     }
@@ -391,49 +392,50 @@ impl Frame {
                 hints: partial.slots.iter().map(|(slot, _, _)| argument.slot_hint(slot)).collect(),
             })
             .collect::<Vec<_>>();
-        let plan = self.browser.builder.query_construction(target, &states)?;
-        for completion in &plan.completions {
-            let mut next = arguments.clone();
-            let mut valid = true;
-            for (i, argument) in next.iter_mut().enumerate() {
-                for (j, (slot, _, _)) in partials[i].slots.iter().enumerate() {
-                    let Some(constant) = argument.slot_constant(slot) else {
-                        valid = false;
+        self.browser.builder.query_construction(target, &states, |plan| {
+            for completion in &plan.completions {
+                let mut next = arguments.clone();
+                let mut valid = true;
+                for (i, argument) in next.iter_mut().enumerate() {
+                    for (j, (slot, _, _)) in partials[i].slots.iter().enumerate() {
+                        let Some(constant) = argument.slot_constant(slot) else {
+                            valid = false;
+                            break;
+                        };
+                        let (expected, known_seed) = &completion.holes[i][j];
+                        let seed = known_seed
+                            .clone()
+                            .or_else(|| builder.simple_seeds(expected, constant, false).into_iter().next());
+                        let Some(seed) = seed else {
+                            valid = false;
+                            break;
+                        };
+                        if argument.complete_slot(slot, plan.holes[i][j].clone(), seed).is_none() {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    if !valid {
                         break;
-                    };
-                    let (expected, known_seed) = &completion.holes[i][j];
-                    let seed = known_seed
-                        .clone()
-                        .or_else(|| builder.simple_seeds(expected, constant, false).into_iter().next());
-                    let Some(seed) = seed else {
-                        valid = false;
-                        break;
-                    };
-                    if argument.complete_slot(slot, plan.holes[i][j].clone(), seed).is_none() {
-                        valid = false;
-                        break;
+                    }
+                    if let Draft::Hole { callbacks, .. } = argument {
+                        *callbacks = plan.callbacks[i].clone();
                     }
                 }
                 if !valid {
-                    break;
+                    continue;
                 }
-                if let Draft::Hole { callbacks, .. } = argument {
-                    *callbacks = plan.callbacks[i].clone();
+                let next = Draft::Arguments(next);
+                if self.validate(next.value(true)).is_ok() {
+                    let scope_expected = next
+                        .cursor()
+                        .and_then(|cursor| cursor.path.first().copied())
+                        .is_none_or(|i| !plan.protected[i]);
+                    return Some((next, scope_expected));
                 }
             }
-            if !valid {
-                continue;
-            }
-            let next = Draft::Arguments(next);
-            if self.validate(next.value(true)).is_ok() {
-                let scope_expected = next
-                    .cursor()
-                    .and_then(|cursor| cursor.path.first().copied())
-                    .is_none_or(|i| !plan.protected[i]);
-                return Ok((next, scope_expected));
-            }
-        }
-        Err(Rejection::new("The answered parts have no supported complete call witness."))
+            None
+        })
     }
 
     fn context_path(&self, path: Vec<usize>) -> Result<Vec<usize>, Rejection> {

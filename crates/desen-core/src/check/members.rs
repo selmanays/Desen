@@ -453,6 +453,8 @@ impl Checker<'_> {
             return;
         }
         if entry.is_static || entry.path == "structure.slot" {
+            let expected = self.property_type(entry, site);
+            self.observe_scope(value, expected.as_ref(), &Cx::new(site, EventTy::Missing), None);
             self.static_leaf(entry, member, site);
             return;
         }
@@ -898,7 +900,6 @@ impl Checker<'_> {
     /// parameters and page file are left out.
     fn example(&mut self, value: &Value, site: Option<Site>) {
         let cx = Cx::new(site, EventTy::Missing);
-        self.observe_scope(value, None, &cx, None);
         let site = site.filter(|_| !self.loose);
         let Some(items) = list_items_ref(value) else {
             match record_entries_ref(value) {

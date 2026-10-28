@@ -192,9 +192,22 @@ impl ValueBuilder {
                         return self.enter_pick(&cursor, pick).is_ok();
                     }
                     let input = self.input(kind);
-                    return facet::samples(&input)
+                    if facet::samples(&input)
                         .into_iter()
-                        .any(|value| self.replaced(&cursor, Draft::Value(value)).is_ok());
+                        .any(|value| self.replaced(&cursor, Draft::Value(value)).is_ok())
+                    {
+                        return true;
+                    }
+                    // An authored literal can witness a format the generic
+                    // samples miss. This value never becomes an answer.
+                    if kind == InputKind::Text
+                        && let Draft::Hole { seed: Value::Text(text), .. } = node
+                    {
+                        return self
+                            .replaced(&cursor, Draft::Value(Value::text(&format!("{text}-1"))))
+                            .is_ok();
+                    }
+                    return false;
                 }
                 self.replacement(node, &choice.pick)
                     .and_then(|replacement| self.replaced(&cursor, replacement))

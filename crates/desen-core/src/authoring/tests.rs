@@ -5943,3 +5943,62 @@ fn authoring_generic_callback_bodies_offer_explicit_numeric_operands() {
             .contains("format-json(map($values, $x1 -> $x1 + $offset))")
     );
 }
+
+#[test]
+fn authoring_tree_callbacks_start_from_visible_root_witnesses_without_binding_public_types() {
+    let mut session = open_reference_operands(
+        "$root: { children: list<{ value: number, children: list<any> }> } = { children: [] }",
+        "",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "tree-map");
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("any")));
+    let operand = builder_answer(&mut session, &operand, "$root", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    let body = builder_answer(&mut session, &body, "$x1", None);
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("tree-map($root, $x1 -> $x1)")));
+    let complete = finish_json_callback(&mut session, &body);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-json(tree-map($root, $x1 -> $x1))")
+    );
+}
+
+#[test]
+fn authoring_literal_static_rows_use_native_contexts_without_expression_choices() {
+    let mut session = Session::new();
+    let page = PAGE
+        .replace("  structure.screen: true", "  structure.screen: true\n  navigation.route: \"/before\"")
+        + "\nthing sketch\n  structure.screen: false\n  geometry.size.width: 100\n  geometry.size.height: 100\n";
+    result(&call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+    ));
+    reference_fixture_clean(&mut session);
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home@navigation.route");
+    assert!(!builder_choice_labels(&builder).iter().any(|label| label == "conditional"));
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    assert_eq!(nav.get("operations"), Some(&Json::Array(Vec::new())));
+    let complete = builder_answer(&mut session, &builder, "<text>", Some("/after"));
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("navigation.route: \"/after\"")
+    );
+    let builder = builder_start(&mut session, "pages/home.dsn#sketch@structure.screen");
+    let complete = builder_answer(&mut session, &builder, "true", None);
+    let preview = finish_call_preview(&mut session, &complete);
+    let source = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    let (_, sketch) = source.split_once("\nthing sketch\n").expect("the edited root is present");
+    assert!(sketch.lines().any(|line| line == "  structure.screen: true"), "{source}");
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+}

@@ -55,6 +55,8 @@ Kurucu genel mimari ve App sunumundaki bütün eksiklerin vizyondan sapmadan sı
 
 **A1 başlangıç/sabit ilerlemesi.** Başlangıç değeri native nonreactive kapsamını, sabit örnek alanı native sabitlik denetimini kullanır. Üç son API testi tabanda aynı baytlarla RED (önceki cell seçeneği yokluğu; sabit örnek kökünde kapsam capture yokluğu; Any gövdede tipli toplama seçeneği yokluğu), yeni kaynakta dört kontrolle 7/7 ve core 1703/0/4 mevcut ignored verdi. [Kabul sınırları](authoring-api-tests.md#28-ekim--a1-başlangıç-ve-sabit-örnek-kapsamı) korunur.
 
+**A1 native kök ilerlemesi.** Tek ilk açık Plain root için görünür binding tanığı, gerçek tuple reddinden sonra ve public tipi bağlamadan denenir. Literal-static root capture ve mevcut text’ten private input tanığı ortak kurucudadır. İki yeni API testi aynı baytlarla tabanda RED; yeni kaynakta önceki yedi kontrolle 9/9 ve core 1705/0/4 mevcut ignored. [Sınırlar](authoring-api-tests.md#28-ekim--a1-native-kök-bağlamı): çoklu root ve optional tree bütünü, tüm literal/text gramerleri kabulü değildir.
+
 **A1 kalanları.** Runtime/live readout kabulü, diğer iç ifade biçimleri, genel T/record/domain tanıklarının bütünü, callback kurucusunun optional/tree bileşimleri ve diğer literal-static kök konumları dahil bütünü ve match, diğer declaration/type biçimleri, genel dil adaptörünün bütünü ve tam bind alias yalıtımı gereklidir. A2–A9 da açıktır. Dar testler gruplanır; tam kapılar ilgili son kaynağa uygulanır. Test/derleme/insan kabulü ayrı tutulur. Kurulu SDK değişmez; farklı arşiv için ayrı somut onay kuralı sürer. App tasarımı genel API → guarded Save → Publish → normal pull ile teslim edilir, App-owned metinler İngilizcedir. Claude canlı kontrolünün insan ertelemesi korunur.
 
 ## Pilot sonrası genel sıra
