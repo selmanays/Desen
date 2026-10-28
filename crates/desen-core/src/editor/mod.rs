@@ -59,8 +59,8 @@ use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
 pub use builder::{
-    BuilderBinding, BuilderChoice, BuilderPick, BuilderQuestion, ReferenceBrowser, ReferenceEntry,
-    ReferenceOperand, ReferenceOperation, ValueBuilder,
+    BuilderBinding, BuilderChoice, BuilderPick, BuilderQuestion, BuilderTarget, ReferenceBrowser,
+    ReferenceEntry, ReferenceOperand, ReferenceOperation, TypeForm, ValueBuilder,
 };
 pub(crate) use collection::zero_entry;
 pub use command::command_value;

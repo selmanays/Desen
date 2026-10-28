@@ -7,9 +7,12 @@ use crate::value::{Record, Value};
 use super::matching::MatchDraft;
 use super::object::Object;
 use super::text::TextTemplate;
+use super::types::TypeDraft;
 
 #[derive(Debug, Clone)]
 pub(super) enum Draft {
+    TypeHole(Value),
+    Type(TypeDraft),
     Hole {
         expected: Type,
         seed: Value,
@@ -79,7 +82,7 @@ pub(super) struct Cursor {
 impl Draft {
     pub fn nesting(&self) -> usize {
         match self {
-            Self::Hole { seed, .. } => seed.nesting().max(1),
+            Self::Hole { seed, .. } | Self::TypeHole(seed) => seed.nesting().max(1),
             Self::Value(value) => value.nesting(),
             Self::Set(target, value) => 1 + target.nesting().max(value.nesting()),
             Self::Object(object) => object.nesting(),
@@ -121,6 +124,14 @@ impl Draft {
 
     pub fn value(&self, complete: bool) -> Value {
         match self {
+            Self::Type(ty) => ty.value(complete),
+            Self::TypeHole(seed) => {
+                if complete {
+                    seed.clone()
+                } else {
+                    expr(Node::Hole)
+                }
+            }
             Self::Hole { seed, .. } => {
                 if complete {
                     seed.clone()
@@ -355,11 +366,13 @@ impl Draft {
         }
         (matches!(
             self,
-            Self::Hole { .. }
+            Self::TypeHole(_)
+                | Self::Hole { .. }
                 | Self::List { open: true, .. }
                 | Self::Record { open: true, .. }
                 | Self::Declarations { open: true, .. }
-        ) || matches!(self, Self::Object(object) if object.open)
+        ) || matches!(self, Self::Type(ty) if ty.open)
+            || matches!(self, Self::Object(object) if object.open)
             || matches!(self, Self::Text(template) if template.open)
             || matches!(self, Self::Match(matched) if matched.open))
         .then(|| Cursor { path: Vec::new() })
@@ -376,10 +389,40 @@ impl Draft {
             Self::Text(template) => template.children(),
             Self::Match(matched) => matched.children(),
             Self::Arguments(arguments) => arguments.iter().collect(),
+            Self::Type(ty) => ty.parts.iter().collect(),
             Self::Object(object) => object.entries.iter().map(|(_, value)| value).collect(),
             Self::Invoke(_, arguments) => arguments.iter().map(|(_, value)| value).collect(),
             Self::Record { entries, .. } => entries.iter().map(|(_, value)| value).collect(),
             Self::Declarations { additions, .. } => additions.iter().map(|(_, _, value)| value).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn type_holes(&self) -> Vec<Vec<usize>> {
+        fn collect(draft: &Draft, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if matches!(draft, Draft::TypeHole(_)) {
+                out.push(path.clone());
+            }
+            for (index, child) in draft.children().into_iter().enumerate() {
+                path.push(index);
+                collect(child, path, out);
+                path.pop();
+            }
+        }
+        let mut out = Vec::new();
+        collect(self, &mut Vec::new(), &mut out);
+        out
+    }
+
+    /// Only authored union members occupy the generated symbol-name group.
+    /// Optional/union syntax does not create another symbol group; generic
+    /// containers and unfinished private witnesses do not contribute names.
+    pub fn authored_type_members(&self) -> Vec<Value> {
+        match self {
+            Self::Value(value) => vec![value.clone()],
+            Self::Type(ty) if matches!(ty.form, super::TypeForm::Optional | super::TypeForm::Union) => {
+                ty.parts.iter().flat_map(Self::authored_type_members).collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -432,6 +475,7 @@ impl Draft {
             Self::Text(template) => template.child_mut(*index),
             Self::Match(matched) => matched.child_mut(*index),
             Self::Arguments(arguments) => arguments.get_mut(*index),
+            Self::Type(ty) => ty.parts.get_mut(*index),
             Self::Object(object) => object.entries.get_mut(*index).map(|(_, value)| value),
             Self::Invoke(_, arguments) => arguments.get_mut(*index).map(|(_, value)| value),
             Self::Record { entries, .. } => entries.get_mut(*index).map(|(_, value)| value),

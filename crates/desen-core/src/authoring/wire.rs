@@ -258,7 +258,7 @@ pub(super) fn validate_request(request: &Json) -> Result<()> {
         "open" => &["files", "expected_revision", "scope"],
         "options" => &["query"],
         "complete" => &["query", "input", "text", "expected_revision"],
-        "builder-start" => &["target", "expected_revision"],
+        "builder-start" => &["target", "part", "expected_revision"],
         "builder-answer" => &["builder", "choice", "text", "expected_revision"],
         "builder-finish" => &["builder", "expected_revision"],
         "builder-references" | "builder-use-reference" => &["builder", "path", "expected_revision"],

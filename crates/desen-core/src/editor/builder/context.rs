@@ -23,6 +23,19 @@ pub(super) struct Context {
 }
 
 impl Context {
+    pub fn for_types(editor: &Editor) -> Self {
+        Self {
+            expected: Type::Any,
+            bindings: Vec::new(),
+            types: crate::check::package_types(editor.document()),
+            constant: true,
+            declarations: false,
+            lvalue: false,
+            used_names: BTreeSet::new(),
+            writable: BTreeMap::new(),
+        }
+    }
+
     pub fn of(editor: &Editor, line: &LineRef) -> Result<Self, Rejection> {
         let files = crate::check::unprinted_file_docs(editor.document().clone());
         let model = Model::new(&files).with_context(&editor.context);

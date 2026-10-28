@@ -6,7 +6,7 @@ scope: core
 
 # Engineering
 
-Son güncelleme: 2026-10-22
+Son güncelleme: 2026-10-28
 
 Desen'in genel kodu bu kurallarla geliştirilir. Belge, nasıl kod yazıp doğrulayacağımızı anlatır; ürün desteğinin güncel sınırı [kapsamda](engine-scope.md), kaynak sahipliği [kaynak haritasında](source-map.md) bulunur.
 
@@ -19,6 +19,12 @@ Desen'in genel kodu bu kurallarla geliştirilir. Belge, nasıl kod yazıp doğru
 - `rustfmt` varsayılan ayarlarla çalışır.
 - `clippy` uyarıları hata sayılır.
 - Türkçe sadece `docs/` klasörlerinde kullanılır; `apps/desen-app/docs/` buna dahildir. Kod, identifier'lar, yorum satırları, test adları, hata mesajları, commit mesajları ve bu klasörlerin dışındaki her dosya İngilizcedir. Yorumlar az olur ve "neden"i anlatır.
+
+## Derleme ve disk rezervi
+
+Bu depolama kısıtlı geliştirme makinesinde agent, yeni Cargo koşusundan önce hedef diskin gerçek boş alanını ölçer; 15 GB altında yeni derleme başlatmaz. Beklenen çıktı bundan büyükse daha fazla rezerv gerekir. Süren derleyici sırf süre veya sessiz log nedeniyle kesilmez; önce PID/cwd ve gerçek disk değişimi incelenir. Tanı koşularında tek Cargo, `CARGO_INCREMENTAL=0` ve aynı sahip/profil/target kullanılır; cache kopyalanmaz.
+
+Bir deney kapanınca gerekli kaynak, patch, log, hash ve kanıt programı korunur; kullanılmayan yeniden üretilebilir cache, açık dosya/derleyici kontrolünden sonra yalnız kesin adaylardan temizlenir. Her küçük adımda bütün eski kanıt ağacı yeniden kopyalanmaz: yeni doğrulanmış snapshot yalnız değişen kanıtları ve önceki snapshot bağlarını taşır. APFS clone tahsisi gerçek kazanım değildir; sonuç `df`/volume free ile ölçülür. Kaynak, kalıcı veri, history, sırlar, kurulu SDK ve tekil kanıt silinmez. [Kanıt sözleşmesi](documentation.md#kanıt-ve-derleme-alanı) korunur.
 
 ## Dependency kuralı
 

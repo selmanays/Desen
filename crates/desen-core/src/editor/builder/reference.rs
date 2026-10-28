@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::check::query::{Binding, ReferenceOperation as CheckedOperation, Scope};
 use crate::check::query::{CallTarget, ConstructionArgument, ConstructionPlan};
-use crate::editor::{Command, Rejection};
+use crate::editor::Rejection;
 use crate::syntax::node::Node;
 use crate::types::Type;
 use crate::value::Value;
@@ -140,13 +140,13 @@ impl ValueBuilder {
             return Err(Rejection::new("Select a value hole before browsing references."));
         }
         let (value, path) = self.project(&cursor.path, None)?;
-        let outcome = self.editor.run(&Command::Set(self.line.clone(), value))?;
+        let outcome = self.editor.run(&self.command(value)?)?;
         let document = outcome.document.as_ref().unwrap_or(self.editor.document());
         crate::check::query::scope(
             document,
             &self.editor.context,
-            &self.line.thing.identity(),
-            &self.line.key,
+            &self.line()?.thing.identity(),
+            &self.line()?.key,
             &path,
             prefix,
         )
@@ -161,13 +161,13 @@ impl ValueBuilder {
     ) -> Result<R, Rejection> {
         let cursor = self.draft.cursor().ok_or_else(|| Rejection::new("The outer draft is complete."))?;
         let (value, path) = self.project(&cursor.path, None)?;
-        let outcome = self.editor.run(&Command::Set(self.line.clone(), value))?;
+        let outcome = self.editor.run(&self.command(value)?)?;
         let document = outcome.document.as_ref().unwrap_or(self.editor.document());
         crate::check::query::construction(
             document,
             &self.editor.context,
-            &self.line.thing.identity(),
-            &self.line.key,
+            &self.line()?.thing.identity(),
+            &self.line()?.key,
             &path,
             (target, arguments),
             accept,
@@ -499,7 +499,7 @@ impl Frame {
         // Bound the combined hypothetical line before any formatter or
         // checker handles the new prefix.
         let (projected, _) = outer.project(&cursor.path, Some(prefix.clone()))?;
-        if crate::syntax::format_value(&outer.line.key, &projected, true).is_none() {
+        if crate::syntax::format_value(outer.target.format_key(), &projected, true).is_none() {
             return Err(Rejection::new("This reference cannot be written in this value."));
         }
         let scope = outer.query_scope(Some(&prefix))?;

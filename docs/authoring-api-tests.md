@@ -317,3 +317,24 @@ Bu bağımsız serbest tip değişkenleri için backtracking, nested root ya da 
 İlk attempt re-export görünürlüğü nedeniyle compile error/0 testte reddedildi. İlk GREEN8 gerçekti ama inceleme üç soundness eksiği buldu: başarısız type karşılaştırma varsayımının sızması; gradual structural atamayı raw type-test input kümesi saymak; tek yönlü cast başarısızlığını literal eşliğinin yokluğu saymak. Aday kaynak/test ve loglar korunmuştur; ilk GREEN8 bütün kabul değildir. Dokuzuncu regresyon ve kontrol dalları eklendi, ürün gerçek HEAD’e dönülerek son BASE9 yeniden alındı. Kapsam kanıtı mevcut Compare’ı fallible-any/missing-optional olmadan kullanır; normal assignment korunur. Literal temsilcileri runtime equality sahibi üretir ve domain fits ile sınanır.
 
 Partial structural test birleşimlerinde kanıtlanamayan bölge mümkün tutulur; yalnız aynı kind’da olma veya tek örnekle exhaustive/unreachable kararı verilmez. Bare source/handle/stream testlerinin mevcut runtime desteği bu dilimle uydurulmadı. Genel tür/domain tanıkları, declaration/type/bind/adaptör/runtime readout A1 işleri ve A2–A9 açıktır.
+
+## 28 Ekim — A1 native tip kurma
+
+Gerçek type alias/alan/contract parameter/result ve mevcut `structure.parameters`/`state.local`/`state.derived` entry tipi, aynı immutable kurucuda ayrı `BuilderTarget` ile düzenlenir. Public tip sorusunun `expected` alanı null’dır, taslak `$type` taşır; sahte LineRef veya expression Cx kurulmaz. Native type atomları ve bütün type constructor biçimleri aynı checker/konuma uygun formatter’dan geçer; bu genel declaration entry kurma yüzeyinin kapanışı değildir.
+
+| Son API regresyonu (`authoring_type_builder_` öneki) | GREEN’de doğrulanan davranış |
+| --- | --- |
+| `constructs_nested_native_type_nodes` | record/list/named optional/map AST; notlar ve preview/Apply/reopen |
+| `uses_native_union_and_recursive_type_rules` | native kind ayrımı; recursive alias ve union reddi |
+| `preserves_contract_result_placement_rules` | parameter file tipi; action result stream sınırı; nested stream reddi |
+| `edits_parameter_types_without_inventing_defaults` | parameter bind/token tipi; public `bind ?`; default yokluğu, sibling aralığı |
+| `keeps_optional_local_entry_metadata_and_scope` | optional list local tipi; default yokluğu; geçersiz source/bind/thing/action seçeneklerinin elenmesi |
+| `generates_names_and_extends_symbol_unions` | üç üyeli union, gerçek ad girişi, generated adın yazılmaması, nested union ve list ad grupları |
+| `keeps_work_scope_and_stale_token_boundaries` | gerçek selection WorkScope; dış target başlatma reddi; Apply ve stale revision |
+| `reseeds_only_unanswered_type_siblings` | text-first union; tamamlanmış cevabı koruyarak açık sibling seed’ini yenileme; özel seed ile Finish reddi |
+
+[Son BASE8](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/type-construction/red-5/run.json) gerçek taban `e58a8455` üzerinde yalnız aynı son test modülüyle 8 assertion failure/exit101 verdi. **Ulaşılan RED sınırı eksik type target/entry part desteğidir**; taban her sonraki native recursion/union/placement/scope assertion’ına ulaşmış sayılmaz. [GREEN8](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/type-construction/green-6/run.json) aynı test baytlarıyla 8/8, exit0’dır. Aynı retained program `b731839e…057a`, 46.871.216 bayt/0555 ile [bütün core](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/type-construction/all-core-2/receipt.json) 1751 pass/0 fail/4 mevcut ignored verdi; 790 owned girdi before=after’dır. Sonradan güncellenen belgeler bu eski derleme envanterine geriye dönük eklenmez.
+
+İlk GREEN compile failure/0 test, ikinci 4/5 (bind draft formatter), üçüncü 7/8 (başlangıç seçeneğinde eksik scoped editor) olarak reddedildi. Dördüncü koşu cleanup guard’ından sonraki shell devamı yüzünden aynı eski kaynakla 7/8’i tekrarladı; yeni kabul kanıtı değildir. Beşinci kaynakta 8/8 geçti. Sonraki Clippy üç gereksiz borrow buldu; yalnız bu üç sözdizimi düzeltmesi sonrası ayrı GREEN6 8/8 ve bütün core yeniden geçti. Gerçek yeniden derleme aynı program SHA’sını üretti; eski koşu yeniden yazılmadı. Fmt/Clippy ikinci koşuda exit0, owned kaynak eşliğiyle geçti; ham makbuzlar değişmez. Scope açığı başlangıçta kapsam dışı seçenek sunulmasıydı; son preview/Apply’ın izin dışı yazdığı iddia edilmez. Shell’de `set -e` hazırlıktan önce konur.
+
+Tanı profili opt1/assertion’ları koruyup debug sembollerini kapatır; normal final framework/CLI-child kapısının yerine geçmez. Bütün çok-hole/composite witness’lar, genel declaration entry kurma, runtime/live ve SDK/App teslimi açık kalır. Son kaynakta fmt/Clippy exit0 ve ortak agent 23/23 geçti; actual test listesi ve retained harness ayrıca hash’lendi. Son belge bakımı ayrı makbuzdur.

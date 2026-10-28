@@ -33,6 +33,34 @@ pub(crate) fn recognizes(identity: &str) -> bool {
     address(identity).is_some()
 }
 
+/// The existing type value at a declaration identity. Key/options are values,
+/// not type sites; the builder shares this native address resolver.
+pub(crate) fn get_type<'a>(document: &'a Package, identity: &str) -> Option<&'a Value> {
+    let at = address(identity)?;
+    let part = at.part?;
+    if at.kind == "type" {
+        let declarations = if at.file == "types.dsn" {
+            &document.types.as_ref()?.types
+        } else {
+            &document.contract.as_ref()?.types
+        };
+        let declaration = declarations.iter().find(|item| item.name == at.name)?;
+        if part == "alias" {
+            return declaration.alias.as_ref();
+        }
+        let name = part.strip_prefix("field:")?;
+        return declaration.fields.iter().find(|field| field.name == name).map(|field| &field.ty);
+    }
+    let contract = document.contract.as_ref()?;
+    let declarations = if at.kind == "action" { &contract.actions } else { &contract.data };
+    let member = declarations.iter().find(|member| member.name == at.name)?;
+    if part == "result" {
+        return Some(&member.result);
+    }
+    let name = part.strip_prefix("param:")?;
+    member.params.iter().find(|parameter| parameter.name == name).map(|parameter| &parameter.ty)
+}
+
 fn missing(identity: &str) -> Rejection {
     Rejection::new(format!("There is no declaration node `{identity}`."))
 }

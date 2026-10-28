@@ -2052,6 +2052,19 @@ pub(crate) fn format_pattern(value: &Value) -> Option<String> {
     Some(printer.out)
 }
 
+/// A source type, or the head type of a template parameter. Only the latter
+/// admits a root `bind`; inner type grammar remains the same native grammar.
+pub fn format_type(value: &Value, parameter: bool) -> Option<String> {
+    let value = printable_value(value)?;
+    let mut printer = Printer::new();
+    if parameter {
+        printer.param_type(&value).ok()?;
+    } else {
+        printer.type_node(&value).ok()?;
+    }
+    Some(printer.out)
+}
+
 /// `format-value(key, value, single_line)` (08 §4.5 item 8).
 pub fn format_value(key: &str, value: &Value, single_line: bool) -> Option<String> {
     let value = printable_value(value)?;

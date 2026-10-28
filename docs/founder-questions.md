@@ -14,6 +14,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-28 — Disk rezervi yeniden 2,8 GB’a indi
+
+**İtiraz.** Kurucu yaklaşık 40 GB alan açmış olmasına rağmen Desen çalışmasının diski yeniden doldurduğunu ve çökme riski yarattığını söyledi; güvenli temizliği devam eden işin önüne aldı.
+
+**Düzeltme.** Yeni Cargo başlatılmadı. Kullanılmayan kesin compiler cache adayları kaldırıldı; gerekli eski programlar eş kopyaları birlikte değerlendirilip decoded SHA/bayt/izinleri korunarak fiziksel sıkıştırıldı. Alan kazandırmayan gruplar geri alındı. 21 manifest dışı Finder `.DS_Store` dosyası temizlendi; 61 snapshot için ilgili son tam doğrulama ve özgün kontrol manifestleri eşliği korundu. 28 Ekim 10:25Z ölçümü 17,46 GB gerçek boş alan verdi; 20 GB hedefi gerçekleşmiş sayılmaz. [Değişmez denemeler ve sonuç](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/disk-recovery-20261028/cleanup-summary.json) ayrıdır.
+
+**Çalışma kuralı.** [Yeni Cargo öncesi en az 15 GB](engineering.md#derleme-ve-disk-rezervi); kapanmış deney cache’ini geciktirmeden kaldır, kanıtları dar delta olarak yedekle. Kaynak, kullanıcı projeleri/history/sırlar ve kurulu SDK korunur. Aynı SSD yedeği disk kaybına koruma değildir. Bu temizlik mimari görevin tamamlanması değildir.
+
 ## 2026-10-28 — Çalışmayı kesmeden süre ve tamamlananlar
 
 **Soru.** Kurucu çalışmayı durdurmadan kalan süreyi ve tamamlanan işleri kısa özetlemeyi istedi.

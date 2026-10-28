@@ -103,6 +103,37 @@ impl CallTarget {
     }
 }
 
+/// Written type atoms come from the native checker/environment catalog. The
+/// complete destination command decides placement, recursion and union fit.
+pub(crate) fn written_type_atoms(document: &Package, types: &super::PackageTypes) -> Vec<Value> {
+    let mut out = Vec::new();
+    for name in super::types::BUILTIN_SIMPLE {
+        let value = expr(Node::TBuiltin { name: name.into(), args: Vec::new() });
+        if !out.contains(&value) {
+            out.push(value);
+        }
+    }
+    for name in types.local_names() {
+        out.push(expr(Node::TNamed { package: None, name: name.into() }));
+    }
+    for name in types.engine().names() {
+        out.push(expr(Node::TNamed { package: Some("desen".into()), name: name.into() }));
+    }
+    for collection in document.variables.keys() {
+        out.push(expr(Node::TToken { collection: collection.as_str().into() }));
+    }
+    out
+}
+
+/// Names already in a written symbol group, through the same native type
+/// lowering/member query used by expression checks. Used only for fresh names.
+pub(crate) fn written_symbol_names(value: &Value, types: &super::PackageTypes) -> Vec<Rc<str>> {
+    let text = super::locate::TextMap::empty();
+    let mut checker = Checker::new(None, types, &text);
+    let ty = checker.written_type(value, super::types::Place::Derived);
+    checker.symbol_members(&ty).unwrap_or_default()
+}
+
 impl Checker<'_> {
     pub(super) fn observe_scope(
         &mut self,

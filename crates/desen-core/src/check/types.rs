@@ -49,7 +49,7 @@ pub(crate) enum Place {
     Pattern,
 }
 
-const BUILTIN_SIMPLE: [&str; 21] = [
+pub(super) const BUILTIN_SIMPLE: [&str; 21] = [
     "action", "any", "angle", "boolean", "color", "datapath", "duration", "expr", "file", "font", "image",
     "length", "none", "number", "path", "symbol", "text", "thing", "time", "vector", "none",
 ];

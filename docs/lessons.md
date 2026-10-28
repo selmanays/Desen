@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-28 — Disk rezervini derlemeden önce koru
+
+Kurucu yaklaşık 40 GB yer açmışken bu çalışmada eski test programları, yedek clone’ları ve compiler çıktıları birikti; gerçek boş alan 2,8 GB’a kadar indi. Küçük temizliklerle derlemeye devam etmek yanlıştı. Yeni Cargo öncesi en az 15 GB gerçek volume rezervi gerekir; daha büyük çıktı daha fazla rezerv ister. Tek profil/target kullan, kapanmış deneyin yeniden üretilebilir cache’ini geciktirmeden temizle, yalnız değişen kanıtları yedekle. Program/hash/log/kaynak kanıtını ve kullanıcı verisini koru; APFS eş kopyaları birlikte değerlendirilmeden tahsis toplamını fiziksel alan sayma. [Operatör ve makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/disk-recovery-20261028/) eski denemeleri değiştirmeden tutulur. [Çalışma kuralı](engineering.md#derleme-ve-disk-rezervi) artık açık rezerv eşiği içerir.
+
 ## 2026-10-28 — Atanabilirlik kapsama kanıtı değildir
 
 İlk pattern analizinde gradual atamayı bütün raw type-test input’larının içerilmesi sandım. Extra alanı projekte eden bir cast, optional alanı bozuk olan özgün input üzerinde başka bir testin sonucunu garanti etmez; any→T de fallible’dır. Ayrıca bir yönde cast olmaması simetrik literal eşliğinin yokluğu değildir. İnceleme bu iki yeni kararı ve eski Compare’ın failed union varsayım sızıntısını yakaladı. Native equality/type-test sahibiyle kanıtı paylaş, varsayımları aktif recursion stack’inde tut; kanıtlanmayan structural bölgeyi mümkün bırak. [Son BASE9/GREEN9 ve korunan ara aday](authoring-api-tests.md#28-ekim--a1-native-pattern-matrix) bu ayrımı açıkça kaydeder; ilk GREEN8 tam kabul sayılmaz.

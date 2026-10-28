@@ -11,6 +11,11 @@
 //! remain incomplete.
 
 mod context;
+mod target;
+mod types;
+pub use target::BuilderTarget;
+use types::TypeDraft;
+pub use types::TypeForm;
 mod draft;
 mod matching;
 mod object;
@@ -45,6 +50,11 @@ pub struct BuilderBinding {
 /// answer; constructing a different answer does not bypass validation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BuilderPick {
+    Type(Value),
+    TypeConstructor(TypeForm),
+    AddType,
+    AddTypeField,
+    TypeName(String),
     Value(Value),
     Input(InputKind),
     Unary(UnaryOp, Type),
@@ -104,7 +114,7 @@ pub struct BuilderQuestion {
 #[derive(Debug, Clone)]
 pub struct ValueBuilder {
     editor: Editor,
-    line: LineRef,
+    target: BuilderTarget,
     context: Context,
     draft: Draft,
     frame: Option<Rc<reference::Frame>>,
@@ -112,13 +122,43 @@ pub struct ValueBuilder {
 }
 
 impl Editor {
+    /// Starts the shared builder at a real line or type site. Entry types use
+    /// their existing entry identity and the explicit `type` part selector.
+    pub fn builder_at(&self, identity: &str, part: Option<&str>) -> Result<ValueBuilder, Rejection> {
+        if part.is_none()
+            && let Some(line) = LineRef::from_identity(identity)
+        {
+            return self.value_builder(&line);
+        }
+        if part.is_some_and(|part| part != "type") {
+            return Err(Rejection::new("The builder part must be type when present."));
+        }
+        let target = BuilderTarget::type_at(self, identity, part.is_some())?;
+        let seed = target
+            .current_type(self)
+            .filter(|value| !crate::syntax::normal::has_hole(value))
+            .unwrap_or_else(|| types::builtin("number"));
+        let builder = ValueBuilder {
+            editor: self.clone(),
+            target,
+            context: Context::for_types(self),
+            draft: Draft::TypeHole(seed),
+            frame: None,
+            scope_expected: false,
+        };
+        if builder.question().is_none_or(|question| question.choices.is_empty()) {
+            return Err(Rejection::new("This type site has no proven completion."));
+        }
+        Ok(builder)
+    }
+
     /// Starts a supported value draft without changing this editor. An
     /// unsupported site or a site with no proven completion is refused.
     pub fn value_builder(&self, line: &LineRef) -> Result<ValueBuilder, Rejection> {
         let context = Context::of(self, line)?;
         let mut builder = ValueBuilder {
             editor: self.clone(),
-            line: line.clone(),
+            target: BuilderTarget::Line(line.clone()),
             context,
             draft: Draft::Value(Value::None),
             frame: None,
@@ -172,8 +212,20 @@ impl Editor {
 }
 
 impl ValueBuilder {
-    pub fn target(&self) -> &LineRef {
-        &self.line
+    pub fn target(&self) -> &BuilderTarget {
+        &self.target
+    }
+
+    pub fn formatted_draft(&self) -> Option<String> {
+        self.target.format(&self.draft())
+    }
+
+    fn line(&self) -> Result<&LineRef, Rejection> {
+        self.target.line()
+    }
+
+    fn command(&self, value: Value) -> Result<Command, Rejection> {
+        self.target.command(&self.editor, value)
     }
 
     /// Names and types at the authored site. A reference is still offered
@@ -201,6 +253,9 @@ impl ValueBuilder {
             .into_iter()
             .filter(|choice| {
                 if let BuilderPick::Input(kind) = choice.pick {
+                    if let Draft::Type(ty) = node {
+                        return self.enter_pick(&cursor, Pick::Name(ty.input_name())).is_ok();
+                    }
                     if matches!(node, Draft::Text(template) if template.pending_literal) {
                         return self.enter_pick(&cursor, Pick::Value(Value::text(""))).is_ok();
                     }
@@ -291,7 +346,7 @@ impl ValueBuilder {
         if crate::syntax::normal::has_hole(&value) {
             return Err(Rejection::new("Complete every hole before applying the value."));
         }
-        let command = Command::Set(self.line.clone(), value);
+        let command = self.command(value)?;
         editor.judge(&command)?;
         Ok(command)
     }
@@ -313,6 +368,7 @@ impl ValueBuilder {
 
     fn enter_pick(&self, cursor: &Cursor, pick: Pick) -> Result<Self, Rejection> {
         match (self.draft.at(&cursor.path), pick) {
+            (Some(Draft::Type(ty)), Pick::Name(name)) => self.replaced(cursor, ty.enter(&name)?),
             (Some(Draft::Match(matched)), pick) => {
                 let next = self.checked_match(matched.enter(pick)?, &cursor.path)?;
                 self.replaced(cursor, Draft::Match(next))
@@ -352,10 +408,12 @@ impl ValueBuilder {
         if !next.draft.text_templates_printable() {
             return Err(Rejection::new("This expression cannot be written inside a text template."));
         }
-        if let Some(frame) = frame {
+        if next.target.is_type() {
+            next.prepare_type(&cursor.path)?;
+        } else if let Some(frame) = frame {
             frame.validate(next.draft.value(true))?;
         } else {
-            next.editor.judge(&Command::Set(next.line.clone(), next.draft.value(true)))?;
+            next.editor.judge(&next.command(next.draft.value(true))?)?;
         }
         next.refresh_scope()?;
         Ok(next)
@@ -412,6 +470,34 @@ impl ValueBuilder {
             out.push(choice);
         };
         match node {
+            Draft::TypeHole(_) => {
+                for value in
+                    crate::check::query::written_type_atoms(self.editor.document(), &self.context.types)
+                {
+                    if let Some(label) = crate::syntax::format_value("value", &value, true) {
+                        add(label, BuilderPick::Type(value));
+                    }
+                }
+                for form in [
+                    TypeForm::Optional,
+                    TypeForm::Bind,
+                    TypeForm::List,
+                    TypeForm::Map,
+                    TypeForm::Source,
+                    TypeForm::Handle,
+                    TypeForm::Stream,
+                    TypeForm::Union,
+                    TypeForm::Record,
+                    TypeForm::Symbol,
+                ] {
+                    add(form.label().to_string(), BuilderPick::TypeConstructor(form));
+                }
+            }
+            Draft::Type(ty) if ty.open => {
+                for choice in ty.choices() {
+                    add(choice.label, choice.pick);
+                }
+            }
             Draft::Hole { expected, constant, root, test, callbacks, .. } => {
                 for (index, callback) in callbacks.iter().enumerate() {
                     let names = callback.params.iter().map(|name| format!("${name}")).collect::<Vec<_>>();
@@ -429,7 +515,7 @@ impl ValueBuilder {
                     if *test && matches!(value, Value::Boolean(_)) {
                         continue;
                     }
-                    if let Some(label) = crate::syntax::format_value(&self.line.key, &value, true) {
+                    if let Some(label) = crate::syntax::format_value(self.target.format_key(), &value, true) {
                         add(label, BuilderPick::Value(value));
                     }
                 }
@@ -717,8 +803,8 @@ impl ValueBuilder {
 
     fn atoms(&self, expected: &Type, constant: bool, root: bool) -> Vec<Value> {
         let mut out = Vec::new();
-        if root {
-            for candidate in facet::candidates(&self.editor, &self.line) {
+        if root && let Ok(line) = self.line() {
+            for candidate in facet::candidates(&self.editor, line) {
                 match candidate {
                     facet::Candidate::Value(value) => out.push(value),
                     facet::Candidate::Input(_) => {}
@@ -821,8 +907,145 @@ impl ValueBuilder {
         vec![kind]
     }
 
+    fn type_symbol_scope(&self, cursor: &Cursor) -> Vec<Rc<str>> {
+        let mut occupied = Vec::new();
+        for depth in (0..cursor.path.len()).rev() {
+            match self.draft.at(&cursor.path[..depth]) {
+                Some(Draft::Type(ty)) if ty.form == TypeForm::Union => {
+                    for (i, part) in ty.parts.iter().enumerate() {
+                        if i != cursor.path[depth] {
+                            for value in part.authored_type_members() {
+                                occupied.extend(crate::check::query::written_symbol_names(
+                                    &value,
+                                    &self.context.types,
+                                ));
+                            }
+                        }
+                    }
+                }
+                Some(Draft::Type(ty)) if ty.form == TypeForm::Optional => {}
+                _ => break,
+            }
+        }
+        occupied
+    }
+
+    fn fresh_type_symbol(&self, cursor: &Cursor) -> String {
+        let occupied = self.type_symbol_scope(cursor);
+        let mut n = 1;
+        while occupied.iter().any(|name| **name == format!("symbol-{n}")) {
+            n += 1;
+        }
+        format!("symbol-{n}")
+    }
+
+    fn type_seeds(&self, cursor: &Cursor, seed: Option<&Value>) -> Vec<Value> {
+        let mut out = Vec::new();
+        if let Some(seed) = seed {
+            out.push(seed.clone());
+        }
+        out.extend(crate::check::query::written_type_atoms(self.editor.document(), &self.context.types));
+        let mut symbols = Vec::new();
+        if let Some(seed) = seed {
+            symbols.extend(crate::check::query::written_symbol_names(seed, &self.context.types));
+        }
+        let occupied = self.type_symbol_scope(cursor);
+        let mut n = 1;
+        for _ in 0..2 {
+            while occupied.iter().any(|name| **name == format!("symbol-{n}")) {
+                n += 1;
+            }
+            symbols.push(format!("symbol-{n}").into());
+            n += 1;
+        }
+        out.extend(symbols.into_iter().map(|name| expr(Node::TSymbol { name })));
+        let mut unique = Vec::new();
+        for value in out {
+            if !unique.contains(&value) {
+                unique.push(value);
+            }
+        }
+        unique
+    }
+
+    fn judge_type(&self, draft: &Draft) -> Result<(), Rejection> {
+        let value = draft.value(true);
+        if self.target.format(&value).is_none() {
+            return Err(Rejection::new("This type cannot be written at its source site."));
+        }
+        self.editor.judge(&self.command(value)?)
+    }
+
+    /// A concrete answer may invalidate an unanswered sibling's private
+    /// witness. Only those holes may change; authored nodes stay intact.
+    /// Every replacement still proves the complete native destination.
+    fn prepare_type(&mut self, answered: &[usize]) -> Result<(), Rejection> {
+        let Err(rejection) = self.judge_type(&self.draft) else { return Ok(()) };
+        for path in self.draft.type_holes().into_iter().filter(|path| !path.starts_with(answered)) {
+            let Some(Draft::TypeHole(seed)) = self.draft.at(&path) else { continue };
+            for next_seed in self.type_seeds(&Cursor { path: path.clone() }, Some(seed)) {
+                if next_seed == *seed {
+                    continue;
+                }
+                let mut next = self.draft.clone();
+                if let Some(Draft::TypeHole(seed)) = next.at_mut(&path) {
+                    *seed = next_seed;
+                }
+                if self.judge_type(&next).is_ok() {
+                    self.draft = next;
+                    return Ok(());
+                }
+            }
+        }
+        Err(rejection)
+    }
+
     fn replacement(&self, node: &Draft, pick: &BuilderPick) -> Result<Draft, Rejection> {
         let unsupported = || Rejection::new("This answer cannot complete the current part.");
+        if let Draft::TypeHole(seed) = node {
+            return match pick {
+                BuilderPick::Type(value) => Ok(Draft::Value(value.clone())),
+                BuilderPick::TypeConstructor(form) => {
+                    let cursor = self.draft.cursor().ok_or_else(unsupported)?;
+                    let mut tried = Vec::new();
+                    let generated_name = self.fresh_type_symbol(&cursor);
+                    self.type_seeds(&cursor, Some(seed))
+                        .into_iter()
+                        .map(|seed| Draft::Type(TypeDraft::new(*form, seed, generated_name.clone())))
+                        .filter(|draft| {
+                            let value = draft.value(true);
+                            if tried.contains(&value) {
+                                false
+                            } else {
+                                tried.push(value);
+                                true
+                            }
+                        })
+                        .find(|draft| self.replaced(&cursor, draft.clone()).is_ok())
+                        .ok_or_else(unsupported)
+                }
+                _ => Err(unsupported()),
+            };
+        }
+        if let Draft::Type(ty) = node {
+            if let BuilderPick::TypeName(name) = pick {
+                return ty.enter(name);
+            }
+            let mut next = ty.choose(pick)?;
+            if matches!(pick, BuilderPick::AddType) {
+                let cursor = self.draft.cursor().ok_or_else(unsupported)?;
+                for seed in self.type_seeds(&cursor, None) {
+                    if let Some(last) = next.parts.last_mut() {
+                        *last = Draft::TypeHole(seed);
+                    }
+                    if self.replaced(&cursor, Draft::Type(next.clone())).is_ok() {
+                        return Ok(Draft::Type(next));
+                    }
+                }
+                return Err(unsupported());
+            }
+            return Ok(Draft::Type(next));
+        }
         if let Draft::Hole { expected, seed, constant, test, callbacks, .. } = node {
             let hole =
                 |ty: Type| self.seed(&ty, *constant).map(|seed| Draft::hole(ty, seed, *constant, false));
@@ -1088,14 +1311,14 @@ impl ValueBuilder {
         cursor: &[usize],
     ) -> Result<crate::check::query::MatchState, Rejection> {
         let (value, path) = self.project(cursor, Some(matched.value(true)))?;
-        let outcome = self.editor.run(&Command::Set(self.line.clone(), value))?;
+        let outcome = self.editor.run(&self.command(value)?)?;
         let document = outcome.document.as_ref().unwrap_or(self.editor.document());
         let authored = expr(Node::Match { subject: matched.subject(true), arms: matched.arms(true) });
         crate::check::query::match_state(
             document,
             &self.editor.context,
-            &self.line.thing.identity(),
-            &self.line.key,
+            &self.line()?.thing.identity(),
+            &self.line()?.key,
             &path,
             &authored,
             false,

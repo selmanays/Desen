@@ -6703,3 +6703,277 @@ fn authoring_tuple_pattern_choices_reject_already_covered_rectangle() {
     let builder = builder_answer(&mut session, &builder, "finish", None);
     finish_call_preview(&mut session, &builder);
 }
+
+fn type_builder_start(session: &mut Session, target: &str, part: Option<&str>) -> Json {
+    let revision = session.revision().unwrap();
+    let mut fields = vec![("expected_revision", text(&revision)), ("target", text(target))];
+    if let Some(part) = part {
+        fields.push(("part", text(part)));
+    }
+    result(&call(session, "builder-start", fields)).clone()
+}
+
+#[test]
+fn authoring_type_builder_constructs_nested_native_type_nodes() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![(
+            "types.dsn",
+            text("type User\n  name: text\n\n// Keep the alias note.\ntype Payload = text\n"),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let original = session.document().unwrap().clone();
+    let builder = type_builder_start(&mut session, "types.dsn#type:Payload/alias", None);
+    assert_eq!(builder.get("question").unwrap().get("expected"), Some(&Json::Null));
+    let builder = builder_answer(&mut session, &builder, "record type", None);
+    let builder = builder_answer(&mut session, &builder, "add field", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("users"));
+    let builder = builder_answer(&mut session, &builder, "list type", None);
+    let builder = builder_answer(&mut session, &builder, "optional type", None);
+    let builder = builder_answer(&mut session, &builder, "User", None);
+    let builder = builder_answer(&mut session, &builder, "add field", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("labels"));
+    let builder = builder_answer(&mut session, &builder, "map type", None);
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    assert_eq!(builder.get("question"), Some(&Json::Null));
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &builder);
+    let snapshot = preview.get("snapshot").unwrap();
+    let file = source(snapshot, "types.dsn");
+    assert!(file.contains("type Payload = { users: list<User?>, labels: map<text> }"), "{file}");
+    assert!(file.contains("// Keep the alias note."));
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    let mut reopened = Session::new();
+    result(&call(&mut reopened, "open", vec![("files", applied.get("files").unwrap().clone())]));
+    reference_fixture_clean(&mut reopened);
+}
+
+#[test]
+fn authoring_type_builder_uses_native_union_and_recursive_type_rules() {
+    let mut session = Session::new();
+    result(&open(&mut session, vec![("types.dsn", text("type Payload\n  value: text\n"))]));
+    reference_fixture_clean(&mut session);
+    let builder = type_builder_start(&mut session, "types.dsn#type:Payload/field:value", None);
+    assert!(!builder_choice_labels(&builder).contains(&"Payload".to_string()), "unguarded recursive type");
+    let builder = builder_answer(&mut session, &builder, "union type", None);
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    let choices = builder_choice_labels(&builder);
+    assert!(!choices.contains(&"length".to_string()) && !choices.contains(&"angle".to_string()));
+    assert!(!choices.contains(&"number".to_string()));
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "types.dsn");
+    assert!(file.contains("value: number | text"), "{file}");
+}
+
+#[test]
+fn authoring_type_builder_preserves_contract_result_placement_rules() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![("contract.dsn", text("data rows(query: text): list<text>\n\naction send(body: text): text\n"))],
+    ));
+    reference_fixture_clean(&mut session);
+    let parameter = type_builder_start(&mut session, "contract.dsn#action:send/param:body", None);
+    let choices = builder_choice_labels(&parameter);
+    assert!(choices.contains(&"file".to_string()));
+    for forbidden in ["stream type", "source type", "handle type", "bind type", "image", "action"] {
+        assert!(!choices.contains(&forbidden.to_string()), "{forbidden}");
+    }
+    let data = type_builder_start(&mut session, "contract.dsn#data:rows/result", None);
+    assert!(!builder_choice_labels(&data).contains(&"stream type".to_string()));
+    let builder = type_builder_start(&mut session, "contract.dsn#action:send/result", None);
+    let builder = builder_answer(&mut session, &builder, "stream type", None);
+    assert!(!builder_choice_labels(&builder).contains(&"stream type".to_string()));
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "contract.dsn");
+    assert!(file.contains("action send(body: text): stream<text>"), "{file}");
+    assert!(file.contains("data rows(query: text): list<text>"));
+}
+
+#[test]
+fn authoring_type_builder_edits_parameter_types_without_inventing_defaults() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![
+            (
+                "templates/field.dsn",
+                text(
+                    "thing field\n  structure.template: true\n  structure.parameters: { $selected: text?, $steps: number range \"1..8\" = 3 }\n",
+                ),
+            ),
+            ("variables/space.dsn", text("variables space: length\n  small: 4\n")),
+        ],
+    ));
+    reference_fixture_clean(&mut session);
+    let original = session.document().unwrap().clone();
+    let target = "templates/field.dsn#field@structure.parameters:$selected";
+    let builder = type_builder_start(&mut session, target, Some("type"));
+    assert!(builder_choice_labels(&builder).contains(&"var(space)".to_string()));
+    let builder = builder_answer(&mut session, &builder, "bind type", None);
+    assert_eq!(builder.get("draft").unwrap().get("$type"), Some(&text("bind ?")));
+    assert!(!builder_choice_labels(&builder).contains(&"bind type".to_string()));
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "templates/field.dsn");
+    assert!(file.contains("$selected: bind text"), "{file}");
+    assert!(!file.contains("$selected: bind text ="), "absent default must stay absent");
+    assert!(file.contains("$steps: number range \"1..8\" = 3"));
+}
+
+#[test]
+fn authoring_type_builder_keeps_optional_local_entry_metadata_and_scope() {
+    let mut session = open_reference_operands("$items: list<text>?, $count = 3", "");
+    let original = session.document().unwrap().clone();
+    let builder = type_builder_start(&mut session, "pages/home.dsn#home@state.local:$items", Some("type"));
+    let choices = builder_choice_labels(&builder);
+    for forbidden in ["source type", "bind type", "thing", "action", "number"] {
+        assert!(!choices.contains(&forbidden.to_string()), "{forbidden}");
+    }
+    let builder = builder_answer(&mut session, &builder, "optional type", None);
+    let builder = builder_answer(&mut session, &builder, "list type", None);
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &builder);
+    let page = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(page.contains("$items: list<number>?"), "{page}");
+    assert!(!page.contains("$items: list<number>? ="));
+    assert!(page.contains("$count = 3"));
+}
+
+#[test]
+fn authoring_type_builder_generates_names_and_extends_symbol_unions() {
+    let mut session = Session::new();
+    result(&open(&mut session, vec![("types.dsn", text("type Choices = symbol-1\n"))]));
+    reference_fixture_clean(&mut session);
+    let builder = type_builder_start(&mut session, "types.dsn#type:Choices/alias", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    assert!(!builder_choice_labels(&builder).contains(&"symbol-1".to_string()), "no-op is not an answer");
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("symbol-2"));
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(source(preview.get("snapshot").unwrap(), "types.dsn").contains("type Choices = symbol-2"));
+
+    let builder = type_builder_start(&mut session, "types.dsn#type:Choices/alias", None);
+    let builder = builder_answer(&mut session, &builder, "union type", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    let builder = builder_answer(&mut session, &builder, "symbol-1", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    let builder = builder_answer(&mut session, &builder, "symbol-2", None);
+    let builder = builder_answer(&mut session, &builder, "add type", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    let builder = builder_answer(&mut session, &builder, "symbol-3", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "types.dsn");
+    assert!(file.contains("type Choices = symbol-1 | symbol-2 | symbol-3"), "{file}");
+
+    let builder = type_builder_start(&mut session, "types.dsn#type:Choices/alias", None);
+    let builder = builder_answer(&mut session, &builder, "union type", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    let builder = builder_answer(&mut session, &builder, "symbol-1", None);
+    let builder = builder_answer(&mut session, &builder, "list type", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    let builder = builder_answer(&mut session, &builder, "symbol-1", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "types.dsn");
+    assert!(
+        file.contains("type Choices = symbol-1 | list<symbol-1>"),
+        "container starts its own group: {file}"
+    );
+
+    let builder = type_builder_start(&mut session, "types.dsn#type:Choices/alias", None);
+    let builder = builder_answer(&mut session, &builder, "union type", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    let builder = builder_answer(&mut session, &builder, "symbol-1", None);
+    let builder = builder_answer(&mut session, &builder, "union type", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    let builder = builder_answer(&mut session, &builder, "symbol-2", None);
+    let builder = builder_answer(&mut session, &builder, "symbol member", None);
+    let builder = builder_answer(&mut session, &builder, "symbol-3", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "types.dsn");
+    assert!(
+        file.contains("type Choices = symbol-1 | symbol-2 | symbol-3"),
+        "nested union shares its group: {file}"
+    );
+}
+
+#[test]
+fn authoring_type_builder_keeps_work_scope_and_stale_token_boundaries() {
+    let mut session = Session::new();
+    let scope = work_scope("selection", Some(&["types.dsn#type:Owned"]), Some(&[]));
+    result(&open_scoped(
+        &mut session,
+        scope,
+        vec![
+            ("package.dsn", text(MANIFEST)),
+            ("pages/home.dsn", text(PAGE)),
+            ("types.dsn", text("type Owned = text\n\ntype Foreign = text\n")),
+        ],
+    ));
+    reference_fixture_clean(&mut session);
+    let revision = session.revision().unwrap();
+    let builder = type_builder_start(&mut session, "types.dsn#type:Owned/alias", None);
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    let refused = call(
+        &mut session,
+        "builder-start",
+        vec![("expected_revision", text(&revision)), ("target", text("types.dsn#type:Foreign/alias"))],
+    );
+    assert_eq!(code(&refused), "command-refused");
+    let preview = finish_call_preview(&mut session, &builder);
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    let file = source(&applied, "types.dsn");
+    assert!(file.contains("type Owned = number"), "{file}");
+    assert!(file.contains("type Foreign = text"), "{file}");
+    let stale = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", builder.get("builder").unwrap().clone())],
+    );
+    assert_eq!(code(&stale), "stale-revision");
+    reference_fixture_clean(&mut session);
+}
+
+#[test]
+fn authoring_type_builder_reseeds_only_unanswered_type_siblings() {
+    let mut session = Session::new();
+    result(&open(&mut session, vec![("types.dsn", text("type Payload = boolean\n"))]));
+    reference_fixture_clean(&mut session);
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = type_builder_start(&mut session, "types.dsn#type:Payload/alias", None);
+    let builder = builder_answer(&mut session, &builder, "union type", None);
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    let choices = builder_choice_labels(&builder);
+    assert!(choices.contains(&"number".to_string()));
+    assert!(!choices.contains(&"text".to_string()));
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(
+        code(&call(
+            &mut session,
+            "builder-finish",
+            vec![
+                ("expected_revision", text(&revision)),
+                ("builder", builder.get("builder").unwrap().clone()),
+            ]
+        )),
+        "command-refused",
+        "private sibling seed is not an authored answer"
+    );
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "types.dsn");
+    assert!(file.contains("type Payload = text | number"), "answered text must stay: {file}");
+}

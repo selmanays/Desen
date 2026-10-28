@@ -3,7 +3,7 @@
 
 use crate::base::json::Json;
 use crate::editor::{
-    self, BuilderPick, BuilderQuestion, Editor, LineRef, ReferenceBrowser, ReferenceEntry, ReferenceOperand,
+    self, BuilderPick, BuilderQuestion, Editor, ReferenceBrowser, ReferenceEntry, ReferenceOperand,
     ValueBuilder,
 };
 use crate::syntax;
@@ -30,11 +30,9 @@ impl Session {
     pub(super) fn builder_start(&mut self, request: &Json) -> Result<Json> {
         self.guard(request)?;
         let target = wire::required_text(request, "target")?;
-        let line = LineRef::from_identity(target).ok_or_else(|| {
-            Error::new("invalid-request", "The builder target must be a document line identity.")
-        })?;
-        let editor = self.current()?.editor()?;
-        let builder = editor.value_builder(&line).map_err(Error::rejection)?;
+        let part = wire::optional_text(request, "part")?;
+        let editor = self.scoped(self.current()?.editor()?);
+        let builder = editor.builder_at(target, part).map_err(Error::rejection)?;
         self.install_builder(editor, builder)
     }
 
@@ -250,8 +248,10 @@ impl State {
     }
 
     fn json(&self) -> Result<Json> {
-        let line = self.builder.target();
-        let draft = syntax::format_value(&line.key, &self.builder.draft(), true)
+        let target = self.builder.target();
+        let draft = self
+            .builder
+            .formatted_draft()
             .ok_or_else(|| Error::new("unprintable-value", "The value draft has no source form."))?;
         let question = self.question().map_or(Json::Null, |question| {
             object(vec![
@@ -295,8 +295,8 @@ impl State {
         };
         Ok(object(vec![
             ("builder", text(&self.token)),
-            ("target", text(&line.identity())),
-            ("draft", object(vec![("$desen", text(&draft))])),
+            ("target", text(&target.identity())),
+            ("draft", object(vec![(if target.is_type() { "$type" } else { "$desen" }, text(&draft))])),
             ("question", question),
             ("navigation", navigation),
         ]))
