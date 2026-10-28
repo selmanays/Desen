@@ -379,6 +379,14 @@ impl Changes {
         })
     }
 
+    /// A complete merged document durably stored by its host. All pending
+    /// transactions must have been excluded before preparing this base.
+    pub(super) fn saved(document: &Document, written: &Written, sequence: usize) -> Result<Changes> {
+        let mut changes = Self::open(document, written)?;
+        changes.acknowledged = sequence;
+        Ok(changes)
+    }
+
     /// The sequence of the last checkpoint; the base's when none is held.
     fn sequence(&self) -> usize {
         self.acknowledged + self.checkpoints.len()

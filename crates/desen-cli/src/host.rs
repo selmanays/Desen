@@ -18,7 +18,10 @@
 //! history, an account or the network. Without `--package` the commands
 //! own no files.
 
+mod driver;
 mod folder;
+mod merge;
+pub use driver::command as merge_command;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -120,6 +123,8 @@ pub struct Package {
     /// The folder's files as the host last read or wrote them, verified
     /// then: they open as the host opens a folder at start.
     stored: Files,
+    merge_preview: Option<merge::Preview>,
+    merge_sequence: u64,
     /// The checkpoint the host last acknowledged as stored; 0 for none.
     acknowledged: usize,
     scope: WorkScope,
@@ -175,7 +180,15 @@ impl Package {
         })?;
         let methods = Methods::excluding(&["open"]).map_err(failed)?;
         session.offer(methods.clone());
-        Ok(Package { root, stored: read.files, acknowledged: 0, scope: options.scope.clone(), methods })
+        Ok(Package {
+            root,
+            stored: read.files,
+            merge_preview: None,
+            merge_sequence: 0,
+            acknowledged: 0,
+            scope: options.scope.clone(),
+            methods,
+        })
     }
 
     /// The scope the session was opened with.
@@ -197,7 +210,8 @@ impl Package {
         match parse_request(bytes) {
             Ok(request) if request.get("host").is_some() => {
                 let id = request.get("id").cloned().unwrap_or(Json::Null);
-                response(id, session.revision(), self.request(session, &request)).to_text()
+                let result = self.request(session, &request);
+                response(id, session.revision(), result).to_text()
             }
             Ok(request) => session.handle(&request).to_text(),
             Err(message) if names_host(bytes) => {
@@ -216,7 +230,16 @@ impl Package {
         let mut seen = BTreeSet::new();
         for (name, _) in members {
             if !seen.insert(name.as_str())
-                || !matches!(name.as_str(), "host" | "id" | "method" | "expected_sequence")
+                || !matches!(
+                    name.as_str(),
+                    "host"
+                        | "id"
+                        | "method"
+                        | "expected_sequence"
+                        | "expected_revision"
+                        | "merge_token"
+                        | "resolutions"
+                )
             {
                 return Err(error(
                     "invalid-request",
@@ -229,8 +252,16 @@ impl Package {
             return Err(error("unsupported-host", "This host accepts host request version 1.", Vec::new()));
         }
         match request.get("method") {
+            Some(Json::String(method)) if method == "merge-preview" => self.merge_preview(session, request),
+            Some(Json::String(method)) if method == "save" && request.get("merge_token").is_some() => {
+                self.save_merge(session, request)
+            }
             Some(Json::String(method)) if method == "save" => {
-                self.save(session, request.get("expected_sequence"))
+                if request.get("expected_revision").is_some() || request.get("resolutions").is_some() {
+                    Err(error("invalid-request", "A merged save needs its reviewed token.", Vec::new()))
+                } else {
+                    self.save(session, request.get("expected_sequence"))
+                }
             }
             Some(Json::String(_)) => {
                 Err(error("unsupported-method", "This host request method is not implemented.", Vec::new()))
@@ -241,12 +272,57 @@ impl Package {
 
     /// The response to a call of the save tool with `arguments`.
     pub fn save_call(&mut self, session: &mut Session, arguments: &Json) -> Json {
-        let result = match arguments {
-            Json::Object(members) if members.len() == 1 && arguments.get("expected_sequence").is_some() => {
-                self.save(session, arguments.get("expected_sequence"))
+        let result = (|| {
+            let Json::Object(members) = arguments else {
+                return Err(error("invalid-request", "desen_save takes an object.", Vec::new()));
+            };
+            let mut seen = BTreeSet::new();
+            for (name, _) in members {
+                if !seen.insert(name.as_str())
+                    || !matches!(
+                        name.as_str(),
+                        "operation"
+                            | "expected_sequence"
+                            | "expected_revision"
+                            | "merge_token"
+                            | "resolutions"
+                    )
+                {
+                    return Err(error(
+                        "invalid-request",
+                        "Unexpected or repeated save argument.",
+                        Vec::new(),
+                    ));
+                }
             }
-            _ => Err(error("invalid-request", "desen_save takes only `expected_sequence`.", Vec::new())),
-        };
+            match arguments.get("operation") {
+                Some(Json::String(op)) if op == "merge-preview" => {
+                    if arguments.get("merge_token").is_some() || arguments.get("resolutions").is_some() {
+                        return Err(error(
+                            "invalid-request",
+                            "A merge preview takes no token or resolutions.",
+                            Vec::new(),
+                        ));
+                    }
+                    self.merge_preview(session, arguments)
+                }
+                None | Some(Json::String(_))
+                    if arguments.get("operation").is_none()
+                        || arguments.get("operation") == Some(&text("save")) =>
+                {
+                    if arguments.get("merge_token").is_some() {
+                        self.save_merge(session, arguments)
+                    } else if arguments.get("expected_revision").is_some()
+                        || arguments.get("resolutions").is_some()
+                    {
+                        Err(error("invalid-request", "A merged save needs its reviewed token.", Vec::new()))
+                    } else {
+                        self.save(session, arguments.get("expected_sequence"))
+                    }
+                }
+                _ => Err(error("invalid-request", "operation is save or merge-preview.", Vec::new())),
+            }
+        })();
         response(Json::Null, session.revision(), result)
     }
 
@@ -312,13 +388,28 @@ impl Package {
                 ));
             }
         };
-        let ChangeSetFiles { record, files, pending } = session.change_set_files()?;
+        let ChangeSetFiles { record, mut files, pending } = session.change_set_files()?;
+        let mut derived = self.stored.clone();
+        let derived_changed = desen_core::editor::requirements::refresh_files(&mut derived).map_err(|d| {
+            error(
+                "parse-failed",
+                "Cannot calculate package requirements.",
+                d.iter().map(|d| text(&d.message)).collect(),
+            )
+        })?;
+        desen_core::editor::requirements::refresh_files(&mut files).map_err(|d| {
+            error(
+                "parse-failed",
+                "Cannot calculate checkpoint requirements.",
+                d.iter().map(|d| text(&d.message)).collect(),
+            )
+        })?;
         let count = |field| match record.get(field) {
             Some(Json::Number(count)) => Ok(*count),
             _ => Err(error("internal-error", format!("The change set has no `{field}`."), Vec::new())),
         };
         let (sequence, transactions) = (count("sequence")? as usize, count("transactions")?);
-        if sequence == 0 {
+        if sequence == 0 && !derived_changed {
             return Err(error(
                 "nothing-to-save",
                 "No checkpoint has closed since the host opened the folder; there is nothing to save.",
@@ -334,7 +425,14 @@ impl Package {
                 Vec::new(),
             ));
         }
-        let changes = self.changes(&record, &files)?;
+        let mut changes = self.changes(&record, &files)?;
+        if derived_changed && !changes.iter().any(|c| c.path == "package.dsn") {
+            let after = files
+                .get("package.dsn")
+                .cloned()
+                .ok_or_else(|| error("internal-error", "Missing recalculated manifest.", Vec::new()))?;
+            changes.push(Change { path: "package.dsn".to_string(), after: Some(after) });
+        }
         let kept = if changes.is_empty() {
             // What the host holds was verified when it was read or written.
             self.unchanged()?;
@@ -547,10 +645,31 @@ pub fn save_descriptor() -> Json {
         ("type", text("object")),
         (
             "properties",
-            object(vec![(
-                "expected_sequence",
-                object(vec![("type", text("integer")), ("minimum", Json::Number(0.0))]),
-            )]),
+            object(vec![
+                (
+                    "expected_sequence",
+                    object(vec![("type", text("integer")), ("minimum", Json::Number(0.0))]),
+                ),
+                (
+                    "operation",
+                    object(vec![
+                        ("type", text("string")),
+                        ("enum", Json::Array(vec![text("save"), text("merge-preview")])),
+                    ]),
+                ),
+                ("expected_revision", object(vec![("type", text("string"))])),
+                ("merge_token", object(vec![("type", text("string"))])),
+                (
+                    "resolutions",
+                    object(vec![
+                        ("type", text("object")),
+                        (
+                            "additionalProperties",
+                            object(vec![("enum", Json::Array(vec![text("ours"), text("theirs")]))]),
+                        ),
+                    ]),
+                ),
+            ]),
         ),
         ("required", Json::Array(vec![text("expected_sequence")])),
         ("additionalProperties", Json::Bool(false)),
@@ -561,7 +680,7 @@ pub fn save_descriptor() -> Json {
         (
             "description",
             text(
-                "Writes this session's change set (what change-set answers, up to its last checkpoint) back into the package folder the host opened. Give expected_sequence, the sequence of the change set you reviewed. It writes only while the folder holds exactly what this host read or last saved, writes only the files the change set changes and never pending transactions; saving the same change set again writes nothing.",
+                "Writes this session's change set (what change-set answers, up to its last checkpoint) back into the package folder the host opened. Give expected_sequence, the sequence of the change set you reviewed. It writes only while the folder holds exactly what this host read or last saved, writes only the files the change set changes and never pending transactions; saving the same change set again writes nothing. To reconcile disk edits, first use operation merge-preview with expected_revision and expected_sequence, review candidate/conflicts, then save with that merge_token and explicit resolutions (ours or theirs).",
             ),
         ),
         ("inputSchema", schema),

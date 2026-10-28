@@ -1019,3 +1019,390 @@ fn document_check_tracks_changed_vendored_axes() {
     assert_eq!(codes(make("brand")), Value::list(vec![text("D2207")]));
     assert_eq!(codes(make("density")), Value::list(Vec::new()));
 }
+
+const A3_MERGE_MANIFEST: &str = "desen 1\n\npackage acme/merge\n  version: \"0.0.0\"\n  engine: \"1.0\"\n";
+
+fn a3_merge_doc(label: &str) -> Value {
+    let page = format!("page home\n\nthing home\n  content.text.value: \"{label}\"\n");
+    field(
+        &parse_package(&text_files(&[("package.dsn", A3_MERGE_MANIFEST), ("pages/home.dsn", &page)])),
+        "document",
+    )
+}
+
+#[test]
+fn a3_merge_package_is_in_the_native_catalog_and_has_a_structural_result_type() {
+    let entry = crate::schema::function("merge-package");
+    assert!(entry.is_some(), "merge-package must be discoverable through the native function catalog");
+    let entry = entry.unwrap();
+    let signature = entry.ty.unwrap();
+    let signatures = crate::check::sig::signatures(signature).expect("native signature must parse");
+    assert_eq!(signatures.len(), 1);
+    assert_eq!(
+        signatures[0].params.iter().map(|p| &*p.name).collect::<Vec<_>>(),
+        ["base", "ours", "theirs", "resolutions"]
+    );
+    assert!(
+        signature.contains("document: desen::Package?") && signature.contains("conflicts: list<"),
+        "{signature}"
+    );
+    let good =
+        crate::check::check_value("geometry.size.width", "count(merge-package($b, $o, $t, {}).conflicts)");
+    assert!(!good.has_errors(), "{:?}", good.diagnostics);
+    let wrong = crate::check::check_value("geometry.size.width", "merge-package($b, $o, $t, {}).document");
+    assert!(wrong.diagnostics.iter().any(|d| d.code == "D2406"), "{:?}", wrong.diagnostics);
+    assert!(!wrong.diagnostics.iter().any(|d| d.code == "D2602"));
+}
+
+#[test]
+fn a3_merge_package_merges_source_and_uses_the_same_required_engine_as_check() {
+    let base = a3_merge_doc("Base");
+    let ours = a3_merge_doc("Agent");
+    let page = "page home\n\nthing home\n  content.text.value: \"Base\"\n  geometry.size.width: 20\n";
+    let stale = A3_MERGE_MANIFEST.replace("engine: \"1.0\"", "engine: \"1.8\"");
+    let theirs =
+        field(&parse_package(&text_files(&[("package.dsn", &stale), ("pages/home.dsn", page)])), "document");
+    let merged = eval(&[("b", base), ("o", ours.clone()), ("t", theirs)], "merge-package($b, $o, $t, {})");
+    assert!(merged.is_ok(), "{merged:?}");
+    let merged = merged.unwrap();
+    assert_eq!(field(&merged, "conflicts"), list(Vec::new()));
+    let document = field(&merged, "document");
+    assert!(!document.is_none());
+    let files = field(&format_package(&document), "files");
+    let page = String::from_utf8(bytes(&field(&files, "pages/home.dsn")).to_vec()).unwrap();
+    assert!(page.contains("\"Agent\"") && page.contains("geometry.size.width: 20"), "{page}");
+    let checked = eval(&[("d", document)], "check($d)").unwrap();
+    assert_eq!(field(&checked, "engine"), text("1.0"));
+    let manifest = String::from_utf8(bytes(&field(&files, "package.dsn")).to_vec()).unwrap();
+    assert!(manifest.contains("engine: \"1.0\""), "{manifest}");
+    let original = field(&format_package(&ours), "files");
+    assert!(
+        !String::from_utf8_lossy(bytes(&field(&original, "pages/home.dsn"))).contains("geometry.size.width")
+    );
+}
+
+#[test]
+fn a3_merge_package_never_exposes_a_provisional_document_until_choices_are_complete() {
+    let vars = [("b", a3_merge_doc("Base")), ("o", a3_merge_doc("Agent")), ("t", a3_merge_doc("Human"))];
+    let preview = eval(&vars, "merge-package($b, $o, $t, {})");
+    assert!(preview.is_ok(), "{preview:?}");
+    let preview = preview.unwrap();
+    assert!(field(&preview, "document").is_none());
+    let Value::List(conflicts) = field(&preview, "conflicts") else { panic!("not a conflict list") };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(field(&conflicts[0], "identity"), text("pages/home.dsn#home@content.text.value"));
+    let resolved =
+        eval(&vars, "merge-package($b, $o, $t, { \"pages/home.dsn#home@content.text.value\": theirs })")
+            .unwrap();
+    assert!(!field(&resolved, "document").is_none());
+    assert_eq!(field(&resolved, "conflicts"), list(Vec::new()));
+    let files = field(&format_package(&field(&resolved, "document")), "files");
+    assert!(String::from_utf8_lossy(bytes(&field(&files, "pages/home.dsn"))).contains("\"Human\""));
+}
+
+#[test]
+fn a3_merge_package_refuses_unknown_resolution_identities_and_values() {
+    let vars = [("b", a3_merge_doc("Base")), ("o", a3_merge_doc("Agent")), ("t", a3_merge_doc("Human"))];
+    for source in [
+        "merge-package($b, $o, $t, { missing: ours })",
+        "merge-package($b, $o, $t, { \"pages/home.dsn#home@content.text.value\": \"theirs\" })",
+    ] {
+        let failure = eval(&vars, source).unwrap_err();
+        assert_eq!(failure.code, "R7006", "{source}: {failure:?}");
+    }
+}
+
+#[test]
+fn a3_merge_package_uses_real_file_bytes_for_budget_and_cache_warmth_does_not_reduce_them() {
+    let stale = A3_MERGE_MANIFEST.replace("1.0", "1.1234");
+    let document = field(
+        &parse_package(&text_files(&[
+            ("package.dsn", &stale),
+            ("pages/home.dsn", "page home\n\nthing home\n  content.text.value: \"A\"\n"),
+            ("assets/vectors/dot.svg", "<svg><path d=\"M0 0L1 1\"/></svg>"),
+        ])),
+        "document",
+    );
+    let files = field(&format_package(&document), "files");
+    let Value::Record(files) = files else { panic!("not files") };
+    let bytes = files.iter().map(|(_, value)| bytes(value).len() as u64).sum::<u64>();
+    let mut env =
+        FakeEnv::new().var("b", document.clone()).var("o", document.clone()).var("t", document.clone());
+    // A call and this list each have one VM node and the same arguments.
+    run_in(&mut env, "[$b, $o, $t, {}]").unwrap();
+    let syntax_steps = env.steps;
+    // Real input has a wider stale minor; the produced source has the
+    // actual schema-derived 1.0 requirement. Charge both exact widths.
+    let produced_bytes = bytes - ("1.1234".len() - "1.0".len()) as u64;
+    let normalized = field(
+        &parse_package(&text_files(&[
+            ("package.dsn", A3_MERGE_MANIFEST),
+            ("pages/home.dsn", "page home\n\nthing home\n  content.text.value: \"A\"\n"),
+            ("assets/vectors/dot.svg", "<svg><path d=\"M0 0L1 1\"/></svg>"),
+        ])),
+        "document",
+    );
+    let checked = eval(&[("d", normalized.clone())], "check($d)").unwrap();
+    let expected_result = record(&[
+        ("document", normalized),
+        ("conflicts", list(Vec::new())),
+        ("diagnostics", field(&checked, "diagnostics")),
+    ]);
+    // Independent oracle uses the existing native expr->field producer,
+    // never the new work helper or the merge implementation.
+    let normalized_document = field(&expected_result, "document");
+    let normalized_files = field(&format_package(&normalized_document), "files");
+    let Value::Record(normalized_files) = normalized_files else { panic!("not files") };
+    let manifest_bytes = self::bytes(normalized_files.get("package.dsn").unwrap()).len() as u64;
+    let identity_bytes = normalized_files
+        .iter()
+        .filter(|(p, _)| p.ends_with(".dsn") && !p.starts_with("packages/") && !p.starts_with("embedded/"))
+        .map(|(_, v)| self::bytes(v).len() as u64)
+        .sum::<u64>();
+    // Real source work also includes each stale manifest's normalized
+    // comparison form and the three native identity-scan source versions.
+    let source_bytes = 3 * bytes + 3 * manifest_bytes + 3 * identity_bytes + produced_bytes;
+    let expected = syntax_steps
+        + 3 * a3_logical_value_work(&document)
+        + a3_logical_value_work(&expected_result)
+        + source_bytes.div_ceil(16);
+    for _ in 0..2 {
+        env.steps = 0;
+        let merged = run_in(&mut env, "merge-package($b, $o, $t, {})");
+        assert!(merged.is_ok(), "{merged:?}");
+        assert_eq!(env.steps, expected, "three real inputs plus their produced candidate");
+    }
+    env.steps = 0;
+    env.budget = expected - 1;
+    let failure = run_in(&mut env, "merge-package($b, $o, $t, {})").unwrap_err();
+    assert_eq!(failure.code, "R7201");
+}
+
+#[test]
+fn a3_merge_package_preserves_native_document_type_errors() {
+    let vars = [("o", a3_merge_doc("Agent")), ("t", a3_merge_doc("Human"))];
+    let failure = eval(&vars, "merge-package(none, $o, $t, {})").unwrap_err();
+    assert_eq!(failure.code, "R7006", "{failure:?}");
+}
+
+/// Native canonical field costs for these bounded oracle fixtures. Node
+/// metadata comes from the pre-existing public node_fields producer.
+fn a3_logical_value_work(value: &Value) -> u64 {
+    match value {
+        Value::Text(t) | Value::Symbol(t) | Value::Path(t) => (t.chars().count() as u64).div_ceil(16),
+        Value::List(v) => v.len() as u64 + v.iter().map(a3_logical_value_work).sum::<u64>(),
+        Value::Record(v) => {
+            v.len() as u64
+                + v.iter()
+                    .map(|(k, v)| (k.chars().count() as u64).div_ceil(16) + a3_logical_value_work(v))
+                    .sum::<u64>()
+        }
+        Value::Expr(node) => a3_logical_value_work(&Value::record(crate::eval::node_map::node_fields(node))),
+        _ => 0,
+    }
+}
+
+#[test]
+fn a3_merge_package_stops_on_the_live_budget_before_source_conversion_or_printing() {
+    let document = a3_merge_doc("Budget");
+    let mut env = FakeEnv::new().var("b", document.clone()).var("o", document.clone()).var("t", document);
+    run_in(&mut env, "[$b, $o, $t, {}]").unwrap();
+    let syntax_steps = env.steps;
+    env.steps = 0;
+    env.budget = syntax_steps + 1;
+    crate::syntax::printer::FILE_PRINTS.with(|n| n.set(0));
+    let failure = run_in(&mut env, "merge-package($b, $o, $t, {})").unwrap_err();
+    assert_eq!(failure.code, "R7201");
+    assert_eq!(
+        crate::syntax::printer::FILE_PRINTS.with(|n| n.get()),
+        0,
+        "the old late-only charge completes source printing before consulting the live VM"
+    );
+}
+
+#[test]
+fn a3_merge_package_type_body_conversion_is_one_resolvable_owner_conflict() {
+    let make = |types: &str| {
+        field(
+            &parse_package(&text_files(&[("package.dsn", A3_MERGE_MANIFEST), ("types.dsn", types)])),
+            "document",
+        )
+    };
+    let base = "type T = number\n\ntype Other\n  keep: number\n";
+    let ours = "type T\n  a: number\n\ntype Other\n  keep: number\n  x: text\n";
+    let theirs = "type T = text\n\ntype Other\n  keep: number\n  y: boolean\n";
+    let vars = [("b", make(base)), ("o", make(ours)), ("t", make(theirs))];
+    let preview = eval(&vars, "merge-package($b, $o, $t, {})").unwrap();
+    let Value::List(conflicts) = field(&preview, "conflicts") else { panic!("not conflicts") };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(field(&conflicts[0], "identity"), text("types.dsn#type:T"));
+    for side in ["ours", "theirs"] {
+        let result =
+            eval(&vars, &format!("merge-package($b, $o, $t, {{ \"types.dsn#type:T\": {side} }})")).unwrap();
+        assert_eq!(field(&result, "conflicts"), list(Vec::new()));
+        let document = field(&result, "document");
+        assert!(!document.is_none(), "{side} must complete without a new whole-file conflict");
+        let files = field(&format_package(&document), "files");
+        let source = String::from_utf8_lossy(bytes(&field(&files, "types.dsn"))).into_owned();
+        assert!(source.contains("x: text") && source.contains("y: boolean"), "{source}");
+        if side == "ours" {
+            assert!(source.contains("a: number") && !source.contains("type T ="), "{source}");
+        } else {
+            assert!(source.contains("type T = text") && !source.contains("a: number"), "{source}");
+        }
+    }
+}
+
+#[test]
+fn a3_merge_package_uses_the_native_value_limit_error_before_document_conversion() {
+    // 257 actual nested lists are small; no over-million collection or huge
+    // metadata fixture is constructed to exercise the generic preflight.
+    let mut too_deep = Value::None;
+    for _ in 0..=crate::eval::limits::VALUE_NESTING {
+        too_deep = list(vec![too_deep]);
+    }
+    let valid = a3_merge_doc("Limits");
+    let failure =
+        eval(&[("b", too_deep), ("o", valid.clone()), ("t", valid)], "merge-package($b, $o, $t, {})")
+            .unwrap_err();
+    assert_eq!(failure.code, "R7008");
+}
+
+#[test]
+fn a3_merge_package_alias_key_race_stays_at_the_type_owner_in_either_direction() {
+    let make = |types: &str| {
+        field(
+            &parse_package(&text_files(&[("package.dsn", A3_MERGE_MANIFEST), ("types.dsn", types)])),
+            "document",
+        )
+    };
+    let base = "type T\n  id: text\n\ntype Other\n  keep: number\n";
+    let alias = "type T = text\n\ntype Other\n  keep: number\n  x: text\n";
+    let keyed = "type T key id\n  id: text\n\ntype Other\n  keep: number\n  y: boolean\n";
+    for (ours, theirs, ours_is_alias) in [(alias, keyed, true), (keyed, alias, false)] {
+        let vars = [("b", make(base)), ("o", make(ours)), ("t", make(theirs))];
+        let preview = eval(&vars, "merge-package($b, $o, $t, {})").unwrap();
+        assert!(field(&preview, "document").is_none());
+        let Value::List(conflicts) = field(&preview, "conflicts") else { panic!("not conflicts") };
+        assert_eq!(conflicts.len(), 1, "a representation race must not widen to the file");
+        assert_eq!(field(&conflicts[0], "identity"), text("types.dsn#type:T"));
+        assert_eq!(field(&conflicts[0], "reason"), Value::symbol("content"));
+        for side in ["ours", "theirs"] {
+            let result =
+                eval(&vars, &format!("merge-package($b, $o, $t, {{ \"types.dsn#type:T\": {side} }})"))
+                    .unwrap();
+            assert_eq!(field(&result, "conflicts"), list(Vec::new()));
+            let document = field(&result, "document");
+            assert!(!document.is_none(), "{side}: a complete representation must be selectable");
+            let files = field(&format_package(&document), "files");
+            let source = String::from_utf8_lossy(bytes(&field(&files, "types.dsn"))).into_owned();
+            let (native, diagnostics) = crate::syntax::parse_file("types.dsn", source.as_bytes());
+            assert!(diagnostics.is_empty(), "{source}\n{diagnostics:?}");
+            let native = native.unwrap();
+            assert_eq!(crate::syntax::printer::format_file(&native).as_deref(), Some(source.as_str()));
+            let crate::syntax::document::File::Types(types) = native else { panic!("not types") };
+            let selected = types.types.iter().find(|decl| decl.name == "T").unwrap();
+            let expect_alias = if side == "ours" { ours_is_alias } else { !ours_is_alias };
+            if expect_alias {
+                assert!(selected.alias.is_some() && selected.key.is_none() && selected.fields.is_empty());
+                assert!(source.contains("type T = text"), "{source}");
+            } else {
+                assert!(selected.alias.is_none());
+                assert_eq!(selected.key.as_deref(), Some("id"));
+                assert_eq!(selected.fields.len(), 1);
+                assert_eq!(selected.fields[0].name, "id");
+            }
+            let other = types.types.iter().find(|decl| decl.name == "Other").unwrap();
+            for name in ["keep", "x", "y"] {
+                assert_eq!(
+                    other.fields.iter().filter(|f| f.name == name).count(),
+                    1,
+                    "both independent changes must survive either owner selection: {source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a3_merge_package_keeps_the_authored_axis_order_for_disjoint_mode_edits() {
+    let base = "variables size: number\n  mode theme: light | dark\n  space\n    light: 1\n    dark: 2\n";
+    let light = base.replace("light: 1", "light: 10");
+    let dark = base.replace("dark: 2", "dark: 20");
+    let make = |source: &str| {
+        let (package, diagnostics) = crate::check::check_files(&[
+            ("package.dsn".to_string(), A3_MERGE_MANIFEST.as_bytes().to_vec()),
+            ("variables/size.dsn".to_string(), source.as_bytes().to_vec()),
+        ]);
+        assert!(package.is_some());
+        assert!(!diagnostics.iter().any(|d| d.severity == crate::diag::Severity::Error), "{diagnostics:?}");
+        field(
+            &parse_package(&text_files(&[
+                ("package.dsn", A3_MERGE_MANIFEST),
+                ("variables/size.dsn", source),
+            ])),
+            "document",
+        )
+    };
+    let base = make(base);
+    let light = make(&light);
+    let dark = make(&dark);
+    for (ours, theirs) in [(light.clone(), dark.clone()), (dark, light)] {
+        let result =
+            eval(&[("b", base.clone()), ("o", ours), ("t", theirs)], "merge-package($b, $o, $t, {})")
+                .unwrap();
+        assert_eq!(field(&result, "conflicts"), list(Vec::new()));
+        let document = field(&result, "document");
+        assert!(!document.is_none());
+        let files = field(&format_package(&document), "files");
+        let source = String::from_utf8_lossy(bytes(&field(&files, "variables/size.dsn"))).into_owned();
+        let (package, diagnostics) = crate::check::check_files(&[
+            ("package.dsn".to_string(), A3_MERGE_MANIFEST.as_bytes().to_vec()),
+            ("variables/size.dsn".to_string(), source.as_bytes().to_vec()),
+        ]);
+        assert!(!diagnostics.iter().any(|d| d.code == "D2205"), "{source}\n{diagnostics:?}");
+        let package = package.unwrap();
+        let collection = &package.variables["size"];
+        assert_eq!(collection.axis.as_ref().unwrap().modes, ["light", "dark"]);
+        let modes = collection.entries[0].modes.as_ref().unwrap();
+        assert_eq!(modes.iter().map(|m| m.mode.as_str()).collect::<Vec<_>>(), ["light", "dark"]);
+        assert_eq!(modes[0].value, Value::Number(10.0));
+        assert_eq!(modes[1].value, Value::Number(20.0));
+    }
+}
+
+#[test]
+fn a3_merge_package_spends_the_live_budget_inside_the_first_duplicate_identity_scan() {
+    let document = a3_merge_doc("Guard");
+    let files = field(&format_package(&document), "files");
+    let Value::Record(files) = files else { panic!("not files") };
+    let input_bytes = files.iter().map(|(_, v)| bytes(v).len() as u64).sum::<u64>();
+    let input_file_count = files
+        .iter()
+        .filter(|(p, _)| p.ends_with(".dsn") && !p.starts_with("packages/") && !p.starts_with("embedded/"))
+        .count();
+    let empty_result = record(&[
+        ("document", Value::None),
+        ("conflicts", list(Vec::new())),
+        ("diagnostics", list(Vec::new())),
+    ]);
+    let mut env =
+        FakeEnv::new().var("b", document.clone()).var("o", document.clone()).var("t", document.clone());
+    run_in(&mut env, "[$b, $o, $t, {}]").unwrap();
+    let syntax_steps = env.steps;
+    env.steps = 0;
+    // Afford all actual input ValueWork and canonical input files, but no
+    // complete next identity-scan source. No product constant is changed.
+    env.budget = syntax_steps
+        + 3 * a3_logical_value_work(&document)
+        + a3_logical_value_work(&empty_result)
+        + (3 * input_bytes).div_ceil(16);
+    crate::syntax::printer::FILE_PRINTS.with(|n| n.set(0));
+    let failure = run_in(&mut env, "merge-package($b, $o, $t, {})").unwrap_err();
+    assert_eq!(failure.code, "R7201");
+    assert_eq!(
+        crate::syntax::printer::FILE_PRINTS.with(|n| n.get()),
+        3 * input_file_count + 1,
+        "the first guard source must stop; unmetered scans run all three versions before the later failure"
+    );
+}

@@ -283,7 +283,7 @@ fn check_prepared(
     checker.variables(&docs);
     checker.root_names();
     checker.page_placements();
-    checker.manifest(order);
+    checker.manifest(order, crate::editor::requirements::required_engine(&normal, context));
     let walks = walk_files(&mut checker, &model, &docs, base.filter(|b| &b.kept.context == context));
     checker.routes();
     checker.recursion();
@@ -818,7 +818,7 @@ impl<'a> Checker<'a> {
 
     // ---- Manifest (02 §5) ------------------------------------------------------
 
-    fn manifest(&mut self, written_order: Vec<String>) {
+    fn manifest(&mut self, written_order: Vec<String>, required: String) {
         let Some(model) = self.model else { return };
         let Some((index, manifest)) = model.manifest else { return };
         self.set_file(index);
@@ -873,33 +873,30 @@ impl<'a> Checker<'a> {
                             ),
                             At::Value(&member.value),
                         );
-                    } else {
-                        let required = required_engine(language.unwrap_or(0));
-                        if **v != *required {
-                            let fix = Fix {
-                                label: format!("Write `engine: \"{required}\"`"),
-                                edits: vec![Edit {
-                                    op: EditOp::Replace,
-                                    target: format!("{root}/option:engine"),
-                                    value: Some(format!("\"{required}\"")),
-                                    field: None,
-                                    index: None,
-                                    name: None,
-                                    location: None,
-                                }],
-                            };
-                            let mut d = Diagnostic::new(
-                                "D6101",
-                                format!("The package requires engine `{required}`, not `{v}`."),
-                            )
-                            .in_file(self.file.clone())
-                            .with_identity(format!("{root}/option:engine"))
-                            .with_fix(fix);
-                            if let Some(location) = self.locate(At::Value(&member.value)) {
-                                d = d.at(location);
-                            }
-                            self.out.push(d);
+                    } else if **v != *required {
+                        let fix = Fix {
+                            label: format!("Write `engine: \"{required}\"`"),
+                            edits: vec![Edit {
+                                op: EditOp::Replace,
+                                target: format!("{root}/option:engine"),
+                                value: Some(format!("\"{required}\"")),
+                                field: None,
+                                index: None,
+                                name: None,
+                                location: None,
+                            }],
+                        };
+                        let mut d = Diagnostic::new(
+                            "D6101",
+                            format!("The package requires engine `{required}`, not `{v}`."),
+                        )
+                        .in_file(self.file.clone())
+                        .with_identity(format!("{root}/option:engine"))
+                        .with_fix(fix);
+                        if let Some(location) = self.locate(At::Value(&member.value)) {
+                            d = d.at(location);
                         }
+                        self.out.push(d);
                     }
                 }
                 ("entry", Value::Symbol(name)) => self.entry_screen(name, &member.value),

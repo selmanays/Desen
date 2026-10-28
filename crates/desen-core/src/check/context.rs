@@ -20,6 +20,8 @@ pub struct Context {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct VendoredAxes {
+    /// Actual source requirements, never dependency manifest declarations.
+    pub engine_minors: BTreeMap<u32, u32>,
     pub axes: Vec<(String, Vec<String>)>,
     pub aliases: BTreeSet<String>,
     pub unseen: bool,
@@ -42,9 +44,18 @@ impl Context {
             .map(|(a, _)| a.clone())
             .collect();
         Self {
-            vendored: Some(Rc::new(VendoredAxes { axes: axes.into_iter().collect(), aliases, unseen })),
+            vendored: Some(Rc::new(VendoredAxes {
+                axes: axes.into_iter().collect(),
+                aliases,
+                unseen,
+                engine_minors: crate::editor::requirements::vendored_minors(folder),
+            })),
             variables_unparsed: unparsed_variables(folder),
         }
+    }
+
+    pub(crate) fn vendored_engine_minor(&self, major: u32) -> u32 {
+        self.vendored.as_ref().and_then(|v| v.engine_minors.get(&major)).copied().unwrap_or(0)
     }
 
     /// Whether every source that can contribute a shared mode axis is known.

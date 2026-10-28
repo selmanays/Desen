@@ -283,11 +283,10 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
         }
         "get" | "put" | "merge" | "delete-at" | "tree-find" | "tree-path" | "tree-flatten"
         | "tree-entries" | "tree-map" | "tree-filter" | "tree-insert" => data::call(ev, &a),
-        "parse-package" | "format-package" | "parse-expr" | "format-expr" | "expr" | "parse-value"
-        | "parse-type" | "format-value" | "parse-key" | "check" | "check-value" | "expand" | "examples"
-        | "run-command" | "run-commands" | "escape-identity" | "value-controls" | "value-builder" => {
-            document::call(ev, &a)
-        }
+        "merge-package" | "parse-package" | "format-package" | "parse-expr" | "format-expr" | "expr"
+        | "parse-value" | "parse-type" | "format-value" | "parse-key" | "check" | "check-value"
+        | "expand" | "examples" | "run-command" | "run-commands" | "escape-identity" | "value-controls"
+        | "value-builder" => document::call(ev, &a),
         _ if UNIMPLEMENTED.contains(&name) => return Err(EvalError::not_implemented(&function(name))),
         _ => return Err(EvalError::new("D2602", format!("There is no function `{name}`."))),
     }?;

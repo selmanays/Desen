@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-28 — Karşı kanıt gerçek üretici ve geçerli fixture ister
+
+Eksik variables klasörü ve native komutun desteklemediği raw entry Set, merge davranışının RED'i değildir; fixture'ı normal dosya/builder akışıyla kurup aynı son assertion'ları tabanda yeniden çalıştır. Metadata ücretini ve kaynak satırı seçimini yalnız genel başarıdan çıkarma: gerçek eski producer/projeksiyon yolunu geri getirip hedef assertion'ın düştüğünü gör. Geçici kaynak denemesi sonunda byte ve mode birebir geri dönmeli; eski mtime'ı geri koymak Cargo'nun farklı prefix programını güncel sanmasına yol açabilir. Gerçek yazım mtime'ını koru ve son kaynak/program bağını doğrula. İlk compile/fixture retleri değişmez kalır. [A3 kanıt sınırı](authoring-api-tests.md#28-ekim--a3-native-merge-ve-kayıt) tam kapının yerine geçmez.
+
 ## 2026-10-28 — Native sahip ve erken ücret aynı yoldan doğrulanmalı
 
 Keşif cevabında eski state cache'ini değiştirmemek yeterli değildir: caller'ın verdiği gerçek immutable owner aynen dönmelidir. Örnek AST denetiminde aynı `contains` assertion'ını tekrarlamak belirli dalın taşındığını kanıtlamaz; kaynak ve checker bağı birlikte okunur. Printer/index guard'ı tek başına yetmez: compaction da aynı traversal'ı kullanmalı, bozuk child edge'ini düşürüp geçerliymiş gibi sunmamalıdır. Eşleme/path/copy tahsisi öncesi gerçek iş kesilir; Format/Resolver ancestor'ları aynı JSON depth sınırını taşır. [A2 karşı kanıtları ve son koşular](authoring-api-tests.md#28-ekim--a2-native-token-mode-ve-kaynak-seçimi) bu sınırları ayrı gösterir.

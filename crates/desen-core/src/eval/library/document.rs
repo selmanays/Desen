@@ -219,7 +219,7 @@ fn check(document: &Value, bindings: Option<&str>) -> EvalResult<(Value, u64)> {
     if let Some(bindings) = bindings {
         found.extend(crate::binding::deploy_check(bindings.as_bytes(), package));
     }
-    let engine = crate::check::required_engine(package.language);
+    let engine = crate::editor::requirements::required_engine(package, &context);
     Ok((
         record(vec![("diagnostics", diagnostics(&found)), ("engine", Value::text(&engine))]),
         bytes.unwrap_or(0),
@@ -228,6 +228,16 @@ fn check(document: &Value, bindings: Option<&str>) -> EvalResult<(Value, u64)> {
 
 pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
     match a.name {
+        "merge-package" => {
+            a.arity(4, 4)?;
+            crate::editor::merge_document::merge_value_budgeted(
+                a.value(0)?,
+                a.value(1)?,
+                a.value(2)?,
+                a.value(3)?,
+                &mut |cost| ev.env.step(cost),
+            )
+        }
         "parse-package" => {
             a.arity(1, 1)?;
             parse_package(a.map(0)?)

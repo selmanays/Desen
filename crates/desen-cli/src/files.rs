@@ -70,6 +70,41 @@ fn run(input: &[u8]) -> Result<Json, String> {
             .collect(),
         _ => Vec::new(),
     };
+    if operation == "merge" {
+        let path = match input.get("path") {
+            Some(Json::String(path))
+                if path.ends_with(".dsn")
+                    && desen_core::base::archive::is_valid_path(path)
+                    && !path.contains(['\\', ':'])
+                    && !path.chars().any(char::is_control) =>
+            {
+                path
+            }
+            _ => return Err("merge needs its actual package-relative .dsn path".into()),
+        };
+        if !not_regular.is_empty() || files.len() != 3 {
+            return Err("merge needs exactly base, ours and theirs".into());
+        }
+        let version = |name: &str| {
+            files
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, bytes)| bytes.as_slice())
+                .ok_or_else(|| format!("merge has no {name} source"))
+        };
+        let merged = desen_core::editor::merge_driver::merge_driver(
+            path,
+            version("base")?,
+            version("ours")?,
+            version("theirs")?,
+        )
+        .map_err(|error| format!("cannot render merge: {error:?}"))?;
+        return Ok(Json::Object(vec![
+            ("exit".into(), Json::Number(if merged.conflicted { 1.0 } else { 0.0 })),
+            ("conflicted".into(), Json::Bool(merged.conflicted)),
+            ("source".into(), Json::String(base64::encode(&merged.bytes))),
+        ]));
+    }
     let (package, mut diagnostics) = check_folder(&files, &not_regular);
     if operation == "bindings" {
         let package = package.ok_or("the published package did not parse")?;

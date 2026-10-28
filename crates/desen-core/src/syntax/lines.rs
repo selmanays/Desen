@@ -106,19 +106,143 @@ pub(crate) fn visit_source_with(package: &Package, observe: &mut dyn FnMut(&str)
 /// `format-package`'s `.dsn` part (08 §5.4): N(d) printed file by file and
 /// the line map; `None` when some node has no normal form (08 §5.2).
 pub fn print_package(package: &Package) -> Option<Printed> {
+    print_package_inner(package, None)
+}
+
+pub(crate) fn print_package_with(
+    package: &Package,
+    observe: &mut dyn FnMut(&str) -> bool,
+) -> Option<Printed> {
+    print_package_inner(package, Some(observe))
+}
+
+fn print_package_inner(
+    package: &Package,
+    mut observe: Option<&mut dyn FnMut(&str) -> bool>,
+) -> Option<Printed> {
     let mut printed = Printed { files: Vec::new(), lines: Vec::new(), texts: Vec::new() };
     for (path, raw) in files_of(package)? {
         if values_too_deep(&raw) {
             return None;
         }
         let file = normalize_file(&raw);
-        let (text, spans) = format_file_nodes(&file)?;
+        let (text, spans) = match &mut observe {
+            Some(observe) => super::printer::format_file_nodes_with(&file, &mut **observe)?,
+            None => format_file_nodes(&file)?,
+        };
         let map = LineMap::new(&text, spans);
-        let mut walk = Walk { path: &path, map: Some(&map), out: Some(&mut printed), identities: None };
+        let mut walk =
+            Walk { path: &path, map: Some(&map), out: Some(&mut printed), identities: None, fragments: None };
         walk.file(&file)?;
         printed.files.push((path, text));
     }
     Some(printed)
+}
+
+/// Canonical text and native identity ranges of one actual source file.
+/// This uses the same walker/printer as print_package, without a fabricated
+/// package manifest or a parallel identity parser.
+pub fn print_file(path: &str, raw: &File) -> Option<Printed> {
+    print_file_inner(path, raw, None)
+}
+
+pub(crate) fn print_file_with(
+    path: &str,
+    raw: &File,
+    observe: &mut dyn FnMut(&str) -> bool,
+) -> Option<Printed> {
+    print_file_inner(path, raw, Some(observe))
+}
+
+fn print_file_inner(
+    path: &str,
+    raw: &File,
+    observe: Option<&mut dyn FnMut(&str) -> bool>,
+) -> Option<Printed> {
+    if values_too_deep(raw) {
+        return None;
+    }
+    let file = normalize_file(raw);
+    let (text, spans) = match observe {
+        Some(observe) => super::printer::format_file_nodes_with(&file, observe)?,
+        None => format_file_nodes(&file)?,
+    };
+    let map = LineMap::new(&text, spans);
+    let mut printed = Printed { files: Vec::new(), lines: Vec::new(), texts: Vec::new() };
+    let mut walk = Walk { path, map: Some(&map), out: Some(&mut printed), identities: None, fragments: None };
+    walk.file(&file)?;
+    printed.files.push((path.to_string(), text));
+    Some(printed)
+}
+
+/// An exact native source fragment, including its own indentation and a
+/// container comma when the node occupies one broken list slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fragment {
+    pub start: usize,
+    pub end: usize,
+    pub indent: usize,
+    /// Shared native syntax context needed to make either selected side a
+    /// complete source. Identity and own start/end remain the exact node.
+    pub context: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FragmentFile {
+    pub text: String,
+    pub nodes: BTreeMap<String, Fragment>,
+}
+
+/// Exact node fragments from the existing identity walker. Inline conflicts
+/// force only their native containing list to break; no second parser or
+/// parallel document tree is built.
+pub fn conflict_fragments(path: &str, raw: &File, conflicts: &BTreeSet<String>) -> Option<FragmentFile> {
+    if values_too_deep(raw) {
+        return None;
+    }
+    let file = normalize_file(raw);
+    let (text, spans) = format_file_nodes(&file)?;
+    let map = LineMap::new(&text, spans);
+    let mut printed = Printed { files: Vec::new(), lines: Vec::new(), texts: Vec::new() };
+    let mut places = BTreeMap::new();
+    Walk { path, map: Some(&map), out: Some(&mut printed), identities: None, fragments: Some(&mut places) }
+        .file(&file)?;
+    let mut unique = BTreeSet::new();
+    let unique_identities = printed.lines.iter().all(|(id, _)| unique.insert(id));
+    drop(unique);
+    if !unique_identities {
+        return None;
+    }
+    let forced = conflicts.iter().filter_map(|id| places.get(id)?.node.map(|(_, addr)| addr)).collect();
+    places.clear();
+    printed.lines.clear();
+    printed.texts.clear();
+    drop(map);
+    drop(text);
+    let (text, spans) = super::printer::format_merge_nodes(&file, forced)?;
+    let map = LineMap::new(&text, spans);
+    Walk { path, map: Some(&map), out: Some(&mut printed), identities: None, fragments: Some(&mut places) }
+        .file(&file)?;
+    let mut nodes: BTreeMap<_, _> = places
+        .into_iter()
+        .map(|(id, place)| {
+            let before = &text[..place.start];
+            let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+            let line_end = text[place.end..].find('\n').map_or(text.len(), |at| place.end + at);
+            let context =
+                (!text[line_start..place.start].trim().is_empty()).then_some((line_start, line_end));
+            (id, Fragment { start: place.start, end: place.end, indent: place.indent, context })
+        })
+        .collect();
+    // A page order conflict owns all its real roots even though root
+    // identities start at the file rather than below the page identity.
+    if let File::Page(page) = &file {
+        nodes.insert(
+            format!("{path}#page:{}", page.name),
+            Fragment { start: 0, end: text.len(), indent: 0, context: None },
+        );
+    }
+    Some(FragmentFile { text, nodes })
 }
 
 /// Native source identities of one local file, collected structurally by
@@ -130,7 +254,7 @@ pub(crate) fn node_identities(package: &Package, path: &str) -> Option<BTreeSet<
     }
     let file = normalize_file(&raw);
     let mut identities = BTreeSet::new();
-    Walk { path, map: None, out: None, identities: Some(&mut identities) }.file(&file)?;
+    Walk { path, map: None, out: None, identities: Some(&mut identities), fragments: None }.file(&file)?;
     Some(identities)
 }
 
@@ -140,13 +264,16 @@ struct Place {
     line: usize,
     first: usize,
     last: usize,
+    start: usize,
+    end: usize,
+    indent: usize,
+    node: Option<(SpanKind, usize)>,
 }
 
 impl Place {
-    /// The place of a node that is a part of its line and has no text of
-    /// its own: that line.
+    /// An axis/mode shares its authored axis line; retain native byte metadata.
     fn line_only(self) -> Place {
-        Place { line: self.line, first: self.line, last: self.line }
+        Place { first: self.line, last: self.line, ..self }
     }
 }
 
@@ -154,7 +281,9 @@ impl Place {
 /// text begins and ends.
 struct LineMap {
     line_starts: Vec<usize>,
-    nodes: BTreeMap<(SpanKind, usize), (usize, usize, usize)>,
+    line_indents: Vec<usize>,
+    text_len: usize,
+    nodes: BTreeMap<(SpanKind, usize), (usize, usize, usize, bool)>,
 }
 
 impl LineMap {
@@ -165,11 +294,17 @@ impl LineMap {
         for span in spans {
             // A node marked twice starts where it was first marked; its
             // text runs over all of its marks.
-            let node = nodes.entry((span.kind, span.addr)).or_insert((span.start, span.start, span.end));
+            let node =
+                nodes.entry((span.kind, span.addr)).or_insert((span.start, span.start, span.end, false));
             node.1 = node.1.min(span.start);
             node.2 = node.2.max(span.end);
         }
-        LineMap { line_starts, nodes }
+        for node in nodes.values_mut() {
+            node.3 = text.as_bytes().get(node.2) == Some(&b',');
+        }
+        let line_indents =
+            text.split('\n').map(|line| line.bytes().take_while(|b| *b == b' ').count()).collect();
+        LineMap { line_starts, line_indents, text_len: text.len(), nodes }
     }
 
     /// The 1-based line of a byte offset.
@@ -182,8 +317,24 @@ impl LineMap {
 
     /// Where `node` starts and the lines of its whole text.
     fn place<T>(&self, kind: SpanKind, node: &T) -> Option<Place> {
-        let &(start, begin, end) = self.nodes.get(&(kind, span_addr(node)))?;
-        Some(Place { line: self.line_of(start), first: self.line_of(begin), last: self.line_of(end) })
+        let &(start, begin, end, followed_by_comma) = self.nodes.get(&(kind, span_addr(node)))?;
+        let first = self.line_of(begin);
+        let indent = self.line_indents.get(first.checked_sub(1)?).copied()?;
+        let line_start = self.line_starts.get(first.checked_sub(1)?).copied()?;
+        let begin = if begin == line_start + indent { line_start } else { begin };
+        let comma =
+            matches!(kind, SpanKind::Entry | SpanKind::Event | SpanKind::Param | SpanKind::CanvasPlacement)
+                && followed_by_comma;
+        let end = end + usize::from(comma);
+        Some(Place {
+            line: self.line_of(start),
+            first,
+            last: self.line_of(end),
+            start: begin,
+            end,
+            indent,
+            node: Some((kind, span_addr(node))),
+        })
     }
 }
 
@@ -192,6 +343,7 @@ struct Walk<'a> {
     map: Option<&'a LineMap>,
     out: Option<&'a mut Printed>,
     identities: Option<&'a mut BTreeSet<String>>,
+    fragments: Option<&'a mut BTreeMap<String, Place>>,
 }
 
 impl Walk<'_> {
@@ -203,6 +355,9 @@ impl Walk<'_> {
             identities.insert(identity.clone());
         }
         if let (Some(place), Some(out)) = (place, self.out.as_mut()) {
+            if let Some(fragments) = &mut self.fragments {
+                fragments.insert(identity.clone(), place);
+            }
             out.lines.push((identity, format!("{}:{}", self.path, place.line)));
             out.texts.push((place.first, place.last));
         }
@@ -305,7 +460,18 @@ impl Walk<'_> {
 
     /// `contract.dsn#file` and `types.dsn#file`: the file's first line.
     fn file_node(&mut self) {
-        self.add(format!("{}#file", self.path), Some(Place { line: 1, first: 1, last: 1 }));
+        self.add(
+            format!("{}#file", self.path),
+            self.map.map(|map| Place {
+                line: 1,
+                first: 1,
+                last: 1,
+                start: 0,
+                end: map.text_len,
+                indent: 0,
+                node: None,
+            }),
+        );
     }
 
     /// The metadata lines of a collection, group or entry `base` (08 §6.1).
@@ -333,7 +499,7 @@ impl Walk<'_> {
             let place = self.place(SpanKind::TypeDecl, decl);
             self.add(base.clone(), place);
             if decl.key.is_some() {
-                self.add(format!("{base}/key"), place.map(Place::line_only));
+                self.add(format!("{base}/key"), self.place(SpanKind::TypeKey, decl));
             }
             if let Some(alias) = &decl.alias {
                 self.add(format!("{base}/alias"), self.place(SpanKind::Value, alias));

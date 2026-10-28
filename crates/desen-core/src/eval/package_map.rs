@@ -61,24 +61,20 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
     Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>())
 }
 
-fn text(text: &str) -> Value {
-    Value::text(text)
+mod fields;
+
+pub(crate) fn validate_text(
+    text: &str,
+    work: &mut crate::eval::limits::ValueWork<'_>,
+) -> crate::eval::env::EvalResult<()> {
+    work.text(text)
 }
 
-fn opt_text(text: &Option<String>) -> Value {
-    text.as_deref().map_or(Value::None, Value::text)
-}
-
-fn texts(items: &[String]) -> Value {
-    Value::list(items.iter().map(|t| Value::text(t)).collect())
-}
-
-fn list<T>(items: &[T], f: impl Fn(&T) -> Value) -> Value {
-    Value::list(items.iter().map(f).collect())
-}
-
-fn map<'a, T: 'a>(entries: impl Iterator<Item = (&'a String, &'a T)>, f: impl Fn(&T) -> Value) -> Value {
-    Value::record(entries.map(|(k, v)| (Rc::from(k.as_str()), f(v))).collect::<Record>())
+pub(crate) fn validate_folder(
+    folder: &Folder,
+    work: &mut crate::eval::limits::ValueWork<'_>,
+) -> crate::eval::env::EvalResult<()> {
+    fields::validate(fields::Part::R(fields::Fields::Folder(folder)), 1, work)
 }
 
 // ---- To values ---------------------------------------------------------------
@@ -100,17 +96,7 @@ pub fn files_value(files: &[(String, Content)]) -> Value {
 
 /// The `desen::Package` of a folder read (08 §1.2).
 pub fn package_value(folder: &Folder) -> Value {
-    let document = written(record(document_fields(
-        &folder.package,
-        [
-            list(&folder.images, asset),
-            list(&folder.vectors, asset),
-            list(&folder.fonts, asset),
-            map(folder.dependencies.iter(), vendored),
-            map(folder.embedded.iter(), vendored),
-        ],
-        None,
-    )));
+    let document = written(fields::record_value(fields::Fields::Folder(folder)));
     crate::check::remember_folder(&document, &crate::check::Context::from_folder(folder));
     document
 }
@@ -213,220 +199,34 @@ fn snapshot<T: PartialEq + SourceValues>(
     convert(current)
 }
 
-fn asset(asset: &Asset) -> Value {
-    record(vec![
-        ("name", text(&asset.name)),
-        ("variant", opt_text(&asset.variant)),
-        ("format", Value::symbol(asset.format.name())),
-        ("data", Value::File(asset.data.clone())),
-    ])
-}
-
-fn vendored(vendored: &Vendored) -> Value {
-    record(vec![("document", package_value(&vendored.folder)), ("files", files_value(&vendored.files))])
-}
-
 fn contract(contract: &Contract) -> Value {
-    record(vec![
-        ("types", list(&contract.types, type_decl)),
-        ("data", list(&contract.data, member_decl)),
-        ("actions", list(&contract.actions, member_decl)),
-        ("file", file_note(&contract.file)),
-    ])
+    fields::value(fields::Part::R(fields::Fields::Contract(contract)))
 }
 
 fn type_file(types: &TypeFile) -> Value {
-    record(vec![("types", list(&types.types, type_decl)), ("file", file_note(&types.file))])
+    fields::value(fields::Part::R(fields::Fields::Types(types)))
 }
 
 fn manifest(manifest: &Manifest) -> Value {
-    record(vec![
-        ("owner", text(&manifest.owner)),
-        ("name", text(&manifest.name)),
-        ("options", members(&manifest.options)),
-        ("uses", manifest.uses.as_ref().map_or(Value::None, |s| section(s, use_entry))),
-        ("renames", manifest.renames.as_ref().map_or(Value::None, |s| section(s, rename))),
-        ("note", note(&manifest.note)),
-        ("file", file_note(&manifest.file)),
-    ])
-}
-
-fn section<T>(section: &Section<T>, entry: fn(&T) -> Value) -> Value {
-    record(vec![("entries", list(&section.entries, entry)), ("note", note(&section.note))])
-}
-
-fn rename(rename: &Rename) -> Value {
-    record(vec![
-        ("kind", text(&rename.kind)),
-        ("from", text(&rename.from)),
-        ("to", text(&rename.to)),
-        ("note", line_note(&rename.note)),
-    ])
-}
-
-fn use_entry(entry: &Use) -> Value {
-    record(vec![("alias", text(&entry.alias)), ("pin", text(&entry.pin)), ("note", line_note(&entry.note))])
-}
-
-fn field(field: &Field) -> Value {
-    record(vec![("name", text(&field.name)), ("type", field.ty.clone()), ("note", line_note(&field.note))])
-}
-
-fn member_decl(decl: &MemberDecl) -> Value {
-    record(vec![
-        ("name", text(&decl.name)),
-        ("params", list(&decl.params, param)),
-        ("result", decl.result.clone()),
-        ("options", members(&decl.options)),
-        ("note", note(&decl.note)),
-    ])
-}
-
-fn param(param: &Param) -> Value {
-    record(vec![("name", text(&param.name)), ("type", param.ty.clone())])
-}
-
-fn type_decl(decl: &TypeDecl) -> Value {
-    record(vec![
-        ("name", text(&decl.name)),
-        ("key", opt_text(&decl.key)),
-        ("fields", list(&decl.fields, field)),
-        ("alias", decl.alias.clone().unwrap_or(Value::None)),
-        ("note", note(&decl.note)),
-    ])
-}
-
-fn axis(axis: &Axis) -> Value {
-    record(vec![("name", text(&axis.name)), ("modes", texts(&axis.modes)), ("note", line_note(&axis.note))])
-}
-
-/// A collection's, group's or entry's metadata fields (02 §8.11).
-fn meta_fields(meta: &TokenMeta) -> [(&'static str, Value); 3] {
-    [
-        ("description", meta.description.as_ref().map_or(Value::None, member)),
-        ("deprecated", meta.deprecated.as_ref().map_or(Value::None, member)),
-        ("extensions", members(&meta.extensions)),
-    ]
+    fields::value(fields::Part::R(fields::Fields::Manifest(manifest)))
 }
 
 fn collection(collection: &Collection) -> Value {
-    let mut fields = vec![
-        ("name", text(&collection.name)),
-        ("type", collection.ty.clone()),
-        ("axis", collection.axis.as_ref().map_or(Value::None, axis)),
-        ("entries", list(&collection.entries, var_entry)),
-        ("note", note(&collection.note)),
-        ("file", file_note(&collection.file)),
-    ];
-    fields.extend(meta_fields(&collection.meta));
-    fields.push(("groups", list(&collection.groups, group)));
-    fields.push((
-        "scope",
-        collection.scope.as_ref().map_or(Value::None, |scope| {
-            record(vec![
-                ("strict", Value::Boolean(scope.strict)),
-                ("paths", texts(&scope.paths)),
-                ("note", line_note(&scope.note)),
-            ])
-        }),
-    ));
-    record(fields)
-}
-
-fn group(group: &Group) -> Value {
-    let mut fields = vec![("path", text(&group.path))];
-    fields.extend(meta_fields(&group.meta));
-    fields.push(("note", note(&group.note)));
-    record(fields)
-}
-
-fn mode_value(mode: &ModeValue) -> Value {
-    record(vec![("mode", text(&mode.mode)), ("value", mode.value.clone()), ("note", line_note(&mode.note))])
+    fields::value(fields::Part::R(fields::Fields::Collection(collection)))
 }
 
 fn sample(sample: &Sample) -> Value {
-    record(vec![
-        ("name", text(&sample.name)),
-        ("options", members(&sample.options)),
-        ("note", note(&sample.note)),
-        ("file", file_note(&sample.file)),
-    ])
-}
-
-fn var_entry(entry: &VarEntry) -> Value {
-    let mut fields = vec![
-        ("name", text(&entry.name)),
-        ("value", entry.value.clone()),
-        ("modes", entry.modes.as_ref().map_or(Value::None, |modes| list(modes, mode_value))),
-        ("note", note(&entry.note)),
-    ];
-    fields.extend(meta_fields(&entry.meta));
-    record(fields)
-}
-
-fn member(member: &Member) -> Value {
-    record(vec![("value", member.value.clone()), ("note", line_note(&member.note))])
-}
-
-fn members(members: &[(String, Member)]) -> Value {
-    map(members.iter().map(|(k, m)| (k, m)), member)
+    fields::value(fields::Part::R(fields::Fields::Sample(sample)))
 }
 
 fn page(page: &DesignPage) -> Value {
-    record(vec![
-        ("name", text(&page.name)),
-        ("things", list(&page.trees, tree)),
-        (
-            "placements",
-            map(page.placements.iter(), |point| {
-                record(vec![("x", Value::Number(point.x)), ("y", Value::Number(point.y))])
-            }),
-        ),
-        ("note", note(&page.note)),
-        ("file", file_note(&page.file)),
-        ("placements-note", line_note(&page.placements_note)),
-    ])
+    fields::value(fields::Part::R(fields::Fields::Page(page)))
 }
 
 fn tree(tree: &ThingTree) -> Value {
     #[cfg(test)]
     TREE_VALUES.with(|count| count.set(count.get() + 1));
-    thing(tree, tree.root)
-}
-
-fn thing(tree: &ThingTree, id: ThingId) -> Value {
-    let Some(thing) = tree.get(id) else { return Value::None };
-    record(vec![
-        ("name", text(&thing.name)),
-        ("arguments", map(thing.arguments.iter(), member)),
-        ("properties", members(&thing.properties)),
-        ("children", Value::list(thing.children.iter().map(|child| self::thing(tree, *child)).collect())),
-        ("note", note(&thing.note)),
-        ("file", file_note(&thing.file)),
-    ])
-}
-
-fn file_note(note: &Option<FileNote>) -> Value {
-    match note {
-        Some(n) => record(vec![("head", texts(&n.head)), ("tail", texts(&n.tail))]),
-        None => Value::None,
-    }
-}
-
-fn line_note(note: &Option<LineNote>) -> Value {
-    match note {
-        Some(n) => record(vec![("before", texts(&n.before)), ("after", opt_text(&n.after))]),
-        None => Value::None,
-    }
-}
-
-fn note(note: &Option<Note>) -> Value {
-    match note {
-        Some(n) => {
-            record(vec![("before", texts(&n.before)), ("after", opt_text(&n.after)), ("end", texts(&n.end))])
-        }
-        None => Value::None,
-    }
+    fields::value(fields::Part::R(fields::Fields::Thing(tree, tree.root)))
 }
 
 // ---- From values -------------------------------------------------------------

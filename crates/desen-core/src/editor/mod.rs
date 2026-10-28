@@ -37,9 +37,13 @@ mod controls;
 mod cover;
 mod declaration;
 mod facet;
+pub mod merge;
+pub mod merge_document;
+pub mod merge_driver;
 mod names;
 mod options;
 mod refs;
+pub mod requirements;
 mod run;
 mod selection;
 mod state;
@@ -787,7 +791,7 @@ impl Editor {
         let force_full = FORCE_FULL_EDITS.get();
         #[cfg(not(test))]
         let force_full = false;
-        let document = if force_full {
+        let mut document = if force_full {
             tree::compact_package(&normalize_package(&document))
         } else {
             tree::compact_edited(
@@ -795,6 +799,7 @@ impl Editor {
                 &self.document,
             )
         };
+        requirements::refresh_package(&mut document, &self.context);
         let follow = |page: &Page| -> Option<Page> {
             let file = map.map(&page.file())?;
             let next = Page::from_file(&file)?;

@@ -5,6 +5,7 @@
 //! whole print fail with `Unprintable`; callers then return no text.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::document::{
@@ -296,6 +297,8 @@ struct Printer<'a> {
     /// Whether each node is also marked over its whole text
     /// (`format_file_nodes`).
     whole: bool,
+    merge_breaks: BTreeSet<usize>,
+    span_entries: BTreeSet<usize>,
 }
 
 /// What a printed span belongs to; a node is named by its address in the
@@ -322,6 +325,10 @@ pub enum SpanKind {
     Event,
     /// The name of a `type` declaration (`TypeDecl`).
     TypeDecl,
+    /// An optional native type key clause.
+    TypeKey,
+    /// A temporary record entry remapped to an actual page placement.
+    RecordEntry,
     /// A field line of a type (`Field`).
     Field,
     /// The `package owner/name` line (`Manifest`).
@@ -372,7 +379,15 @@ fn check(ok: bool) -> Out {
 
 impl<'a> Printer<'a> {
     fn new() -> Self {
-        Printer { out: String::new(), control: None, line_indent: 0, spans: None, whole: false }
+        Printer {
+            out: String::new(),
+            control: None,
+            line_indent: 0,
+            spans: None,
+            whole: false,
+            merge_breaks: BTreeSet::new(),
+            span_entries: BTreeSet::new(),
+        }
     }
 
     /// A printer for a part that is printed apart and then copied in.
@@ -383,6 +398,8 @@ impl<'a> Printer<'a> {
             line_indent: self.line_indent,
             spans: self.spans.as_ref().map(|_| Vec::new()),
             whole: self.whole,
+            merge_breaks: self.merge_breaks.clone(),
+            span_entries: self.span_entries.clone(),
         }
     }
 
@@ -551,7 +568,11 @@ impl<'a> Printer<'a> {
                 self.push(path)?;
             }
             Value::List(items) => self.list(items, ctx, container_breaks(value))?,
-            Value::Record(record) => self.record(record.entries(), ctx, container_breaks(value))?,
+            Value::Record(record) => self.record(
+                record.entries(),
+                ctx,
+                container_breaks(value) || self.merge_breaks.contains(&span_addr(value)),
+            )?,
             Value::Expr(node) => self.node(value, node, min, ctx)?,
             // Runtime kinds have no literal form (08 §5.2 item 1).
             Value::Thing(_) | Value::Time(_) | Value::File(_) | Value::Handle(_) => return Err(Unprintable),
@@ -592,6 +613,7 @@ impl<'a> Printer<'a> {
         spaced: bool,
         mut element: impl FnMut(&mut Self, &T) -> Out,
     ) -> Out {
+        let broken = broken || items.iter().any(|item| self.merge_breaks.contains(&span_addr(item)));
         self.push(open)?;
         if items.is_empty() {
             self.push(close)?;
@@ -633,10 +655,16 @@ impl<'a> Printer<'a> {
         let mut keys: Vec<&str> = entries.iter().map(|(k, _)| &**k).collect();
         keys.sort_unstable();
         check(keys.windows(2).all(|w| w.first() != w.get(1)))?;
-        self.elements("{", "}", entries, broken, true, |p, (key, value)| {
+        self.elements("{", "}", entries, broken, true, |p, entry| {
+            let (key, value) = entry;
+            let begin = p.out.len();
             p.record_key(key, ctx)?;
             p.push(": ")?;
-            p.value(value, P_COND, ctx.expr())
+            p.value(value, P_COND, ctx.expr())?;
+            if p.span_entries.contains(&span_addr(entry)) {
+                p.mark(SpanKind::RecordEntry, entry, begin);
+            }
+            Ok(())
         })
     }
 
@@ -1701,16 +1729,22 @@ impl<'a> Printer<'a> {
             check(decl.fields.is_empty() && decl.key.is_none())?;
             check(decl.note.as_ref().is_none_or(|n| n.end.is_empty()))?;
             check(!depth_exceeds(alias, MAX_NESTING))?;
+            let alias_begin = self.out.len();
             self.push(" = ")?;
             self.type_node(alias)?;
+            self.close(SpanKind::Value, alias, alias_begin);
             self.after(&after)?;
             self.close(SpanKind::TypeDecl, decl, begin);
             return Ok(());
         }
         if let Some(key) = &decl.key {
             check(is_name(key))?;
+            let key_clause_begin = self.out.len();
             self.push(" key ")?;
+            let key_begin = self.out.len();
             self.push(key)?;
+            self.mark(SpanKind::TypeKey, decl, key_begin);
+            self.close(SpanKind::TypeKey, decl, key_clause_begin);
         }
         self.after(&after)?;
         let mut names: Vec<&str> = decl.fields.iter().map(|f| f.name.as_str()).collect();
@@ -2004,6 +2038,17 @@ impl<'a> Printer<'a> {
                 );
             }
             let member = Member { value: Value::record(entries), note: page.placements_note.clone() };
+            let entry_addresses: Vec<_> = match &member.value {
+                Value::Record(entries) if self.spans.is_some() => {
+                    entries.entries().iter().map(span_addr).collect()
+                }
+                _ => Vec::new(),
+            };
+            self.span_entries.extend(entry_addresses.iter().copied());
+            let force = page.placements.values().any(|point| self.merge_breaks.contains(&span_addr(point)));
+            if force {
+                self.merge_breaks.insert(span_addr(&member.value));
+            }
             let first_span = self.spans.as_ref().map_or(0, Vec::len);
             self.marked_member_line(
                 2,
@@ -2012,6 +2057,10 @@ impl<'a> Printer<'a> {
                 None,
                 Some((SpanKind::Placements, span_addr(page))),
             )?;
+            self.merge_breaks.remove(&span_addr(&member.value));
+            for address in entry_addresses {
+                self.span_entries.remove(&address);
+            }
             if let (Some(spans), Value::Record(entries)) = (&mut self.spans, &member.value) {
                 let mut mapped: Vec<Span> = spans[first_span..]
                     .iter()
@@ -2019,10 +2068,15 @@ impl<'a> Printer<'a> {
                     .copied()
                     .collect();
                 for (name, point) in &page.placements {
-                    if let Some(value) = entries.get(name)
+                    if let Some(entry) = entries.entries().iter().find(|(key, _)| &**key == name.as_str())
                         && let Some(span) = spans[first_span..]
                             .iter()
-                            .find(|span| span.kind == SpanKind::Value && span.addr == span_addr(value))
+                            .find(|span| span.kind == SpanKind::RecordEntry && span.addr == span_addr(entry))
+                            .or_else(|| {
+                                spans[first_span..].iter().find(|span| {
+                                    span.kind == SpanKind::Value && span.addr == span_addr(&entry.1)
+                                })
+                            })
                     {
                         mapped.push(Span {
                             kind: SpanKind::CanvasPlacement,
@@ -2257,8 +2311,15 @@ pub fn format_value_spans(key: &str, value: &Value) -> Option<(String, Vec<Span>
     if depth_exceeds(value, MAX_NESTING) {
         return None;
     }
-    let mut printer =
-        Printer { out: String::new(), control: None, line_indent: 0, spans: Some(Vec::new()), whole: false };
+    let mut printer = Printer {
+        out: String::new(),
+        control: None,
+        line_indent: 0,
+        spans: Some(Vec::new()),
+        whole: false,
+        merge_breaks: BTreeSet::new(),
+        span_entries: BTreeSet::new(),
+    };
     let ctx = Ctx { single: true, item: true, interpolation: false };
     let value_key = key.contains('.').then_some(key);
     printer.line_value(value_key, value, ctx).ok()?;
@@ -2364,8 +2425,15 @@ fn print_spans(file: &File, whole: bool) -> Option<(String, Vec<Span>)> {
     if values_too_deep(file) {
         return None;
     }
-    let printer =
-        Printer { out: String::new(), control: None, line_indent: 0, spans: Some(Vec::new()), whole };
+    let printer = Printer {
+        out: String::new(),
+        control: None,
+        line_indent: 0,
+        spans: Some(Vec::new()),
+        whole,
+        merge_breaks: BTreeSet::new(),
+        span_entries: BTreeSet::new(),
+    };
     print_file(file, printer).map(|(text, spans)| (text, spans.unwrap_or_default()))
 }
 
@@ -2512,5 +2580,72 @@ mod collection_streaming_tests {
             "variables measure: number\n  scope strict ",
             "variables measure: number\n  scope strict geometry.size.width, geometry.size.height\n  base: 1\n",
         );
+    }
+}
+
+/// Whole native node spans with the same bounded streaming producer.
+pub(super) fn format_file_nodes_with(
+    file: &File,
+    observe: &mut dyn FnMut(&str) -> bool,
+) -> Option<(String, Vec<Span>)> {
+    #[cfg(test)]
+    FILE_PRINTS.with(|n| n.set(n.get() + 1));
+    if values_too_deep(file) {
+        return None;
+    }
+    let mut printer = Printer::observing(observe);
+    printer.whole = true;
+    printer.spans = Some(Vec::new());
+    print_file(file, printer).map(|(text, spans)| (text, spans.unwrap_or_default()))
+}
+
+/// Conflict metadata configures the existing producer only; ordinary output
+/// and its literal/key/context grammar remain owned by the single Printer.
+pub(super) fn format_merge_nodes(file: &File, nodes: BTreeSet<usize>) -> Option<(String, Vec<Span>)> {
+    if values_too_deep(file) {
+        return None;
+    }
+    let mut printer = Printer::new();
+    printer.whole = true;
+    printer.spans = Some(Vec::new());
+    printer.merge_breaks = nodes;
+    print_file(file, printer).map(|(text, spans)| (text, spans.unwrap_or_default()))
+}
+
+// Candidate-only native printer prefix; original BASE lacks the sink API.
+#[cfg(test)]
+mod a3_meter_tests {
+    use super::*;
+    #[test]
+    fn a3_native_output_sink_stops_inside_a_literal_and_counts_final_bytes_exactly() {
+        let source =
+            format!("page home\n\nthing home\n  content.text.value: \"{}\"\n", "a\\n\\{b\\}".repeat(384));
+        let (file, diagnostics) = crate::syntax::parse_file("pages/home.dsn", source.as_bytes());
+        assert!(diagnostics.is_empty());
+        let file = file.unwrap();
+        let expected = format_file(&file).unwrap();
+        let mut total = 0;
+        let printed = format_file_with(&file, &mut |chunk| {
+            total += chunk.len();
+            true
+        })
+        .unwrap();
+        assert_eq!(printed, expected);
+        assert_eq!(total, expected.len());
+        let mut written = 0;
+        let mut calls = 0;
+        let stopped = format_file_with(&file, &mut |chunk| {
+            let count = chunk.len();
+            calls += 1;
+            if written + count > 1200 {
+                return false;
+            }
+            written += count;
+            true
+        });
+        assert!(stopped.is_none());
+        assert!(written <= 1200 && written < total);
+        assert!(written >= WRITE_CHUNK, "a literal chunk must have been appended before cancellation");
+        assert!(calls > 1, "cancellation must happen during native emission");
     }
 }

@@ -47,6 +47,9 @@ pub(crate) mod operators;
 mod package;
 mod patterns;
 pub(crate) mod query;
+#[cfg(test)]
+pub(crate) mod sig;
+#[cfg(not(test))]
 mod sig;
 mod token_parts;
 pub(crate) mod tokens;

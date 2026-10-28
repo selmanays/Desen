@@ -78,6 +78,9 @@ pub struct Provenance {
     moves: IdentityMap,
     /// The baseline's token policy, read once and shared.
     policy: Rc<std::cell::OnceCell<super::scope::Policy>>,
+    /// Session-created origins retained across an external-source rebase.
+    /// Human-adopted identities are never added to this set.
+    retained_owned: Rc<WordSet<String>>,
 }
 
 impl Provenance {
@@ -88,12 +91,41 @@ impl Provenance {
             context: crate::check::Context::default(),
             moves: IdentityMap::default(),
             policy: Rc::default(),
+            retained_owned: Rc::default(),
         }
     }
 
     pub(super) fn with_context(mut self, context: crate::check::Context) -> Self {
         self.context = context;
         self
+    }
+
+    pub(super) fn source_context(&self) -> &crate::check::Context {
+        &self.context
+    }
+
+    pub(super) fn retained_owned(&self, identity: &str) -> bool {
+        self.retained_owned.contains(identity)
+    }
+
+    /// External reconciliation is a new human-reviewed source epoch, not
+    /// an ordinary checkpoint acknowledgement. Keep only already owned
+    /// origins that survive in the result; new human nodes are baseline.
+    pub(super) fn reconciled(
+        &self,
+        before: &Package,
+        after: Package,
+        context: crate::check::Context,
+    ) -> Provenance {
+        let owned = super::scope::retained_owned(self, before, &after);
+        let policy = super::scope::Policy::reconciled(self, before, &after, &owned);
+        Provenance {
+            baseline: Rc::new(after),
+            context,
+            moves: IdentityMap::default(),
+            policy: Rc::new(std::cell::OnceCell::from(policy)),
+            retained_owned: Rc::new(owned),
+        }
     }
 
     pub fn baseline(&self) -> &Package {
@@ -115,6 +147,9 @@ impl Provenance {
             context: self.context.clone(),
             moves: followed,
             policy: self.policy.clone(),
+            retained_owned: Rc::new(
+                self.retained_owned.iter().filter_map(|id| image_of(moves, id)).collect(),
+            ),
         }
     }
 

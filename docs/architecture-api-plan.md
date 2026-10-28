@@ -89,6 +89,8 @@ Güncel oturum kimliği, sahiplik, bağımlılık ve paket durumu [koordinasyon 
 
 **A2 native core dilimi doğrulandı; App bütünü açık.** Ortak axis/mode rename, authored source seçimi/gerçek dosya bağlamı, saf token codec ve capabilities adaptörü aynı native sahiplerle uygulanmıştır. Printer/index/compaction topology guard'ı ve mevcut VM/JSON sınırları korunur. [Gerçek BASE, semantik ara tabanlar ve son core kanıtları](authoring-api-tests.md#28-ekim--a2-native-token-mode-ve-kaynak-seçimi) tam framework veya App kapısı değildir. App Properties/token/katman/renk arayüzü ve preview teslimi, A1 kalanları ve A3–A9 kapsamı sürer.
 
+**A3 native core/CLI dilimi doğrulandı; App aynı-owner teslimi açık.** Identity temelli üç yönlü merge, görünür native fragment/kararlar, saf `merge-package`, gerçek kaynaktan `engine` gereksinimi ve token/revision/sequence/disk korumalı host kabulü uygulandı. Mevcut writer'ın dayanıklılık kontrolleri ile scope/policy ve authored source seçimi korundu. [Dar ve tam core/CLI kanıtı](authoring-api-tests.md#28-ekim--a3-native-merge-ve-kayıt) son framework/App kapısı değildir. A3'ün canlı App aynı belge sahibi/tek Undo arayüzü, A1/A2 App teslimi ve A4–A9 kapsamı sürer.
+
 ## Pilot sonrası genel sıra
 
 1. Data binding/source yaşam döngüsü; sonra pagination, stream ve credential sözleşmeleri. İptal, stale yanıt, hata ve retry gerçek veriyle sınanır; sırlar belgeye girmez.

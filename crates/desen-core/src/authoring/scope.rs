@@ -253,7 +253,21 @@ fn judged(
         baseline,
     };
     let mut findings = Vec::new();
+    // Engine is derived metadata, not a grant to change the manifest.
+    // The exact native calculation must match; every other manifest or
+    // source change still passes the ordinary scope judgment below.
+    let derived_engine =
+        candidate.manifest.options.iter().find(|(k, _)| k == "engine").is_some_and(|(_, m)| {
+            m.value
+                == Value::text(&crate::editor::requirements::required_engine(
+                    candidate,
+                    provenance.source_context(),
+                ))
+        });
     for (change, identity) in difference.changes() {
+        if derived_engine && change != Change::Removed && identity == "package.dsn#manifest/option:engine" {
+            continue;
+        }
         if let Some(reason) = judge.refusal(change, identity) {
             let identity = identity.to_string();
             findings.push(ScopeFinding { code: ScopeCode::OutOfScope, identity, change, reason });
@@ -321,6 +335,52 @@ fn parameters(tree: &ThingTree) -> Vec<&crate::syntax::node::DeclEntry> {
 }
 
 impl Policy {
+    /// Human-adopted policy is fresh at the new source epoch. Unchanged
+    /// session-owned policy remains free; a human modification or reference
+    /// protects it, including across later unrelated reconciliations.
+    pub(super) fn reconciled(
+        provenance: &Provenance,
+        before: &Package,
+        after: &Package,
+        owned: &WordSet<String>,
+    ) -> Policy {
+        let inherited = provenance.policy();
+        let protected_collections: WordSet<String> =
+            inherited.collections.iter().filter_map(|p| provenance.image(&p.identity)).collect();
+        let protected_parameters: WordSet<String> =
+            inherited.parameters.iter().filter_map(|p| provenance.image(&p.identity)).collect();
+        let protected_used: WordSet<String> =
+            inherited.used.iter().filter_map(|id| provenance.image(id)).collect();
+        let previous = Self::of(before);
+        let mut policy = Self::of(after);
+        let collections: BTreeMap<_, _> =
+            previous.collections.iter().map(|p| (p.identity.as_str(), p)).collect();
+        policy.collections.retain(|p| {
+            !owned.contains(&p.identity)
+                || protected_collections.contains(&p.identity)
+                || collections
+                    .get(p.identity.as_str())
+                    .is_none_or(|old| old.ty != p.ty || old.strict != p.strict || old.covered != p.covered)
+        });
+        let protected: WordSet<String> = policy.collections.iter().map(|p| p.identity.clone()).collect();
+        policy.used.retain(|id| {
+            !owned.contains(id)
+                || protected_used.contains(id)
+                || previous.used.binary_search(id).is_err()
+                || id.split_once("/entry:").is_some_and(|(collection, _)| protected.contains(collection))
+        });
+        let parameters: BTreeMap<_, _> =
+            previous.parameters.iter().map(|p| (p.identity.as_str(), p)).collect();
+        policy.parameters.retain(|p| {
+            !owned.contains(&p.identity)
+                || protected_parameters.contains(&p.identity)
+                || parameters
+                    .get(p.identity.as_str())
+                    .is_none_or(|old| old.range != p.range || old.limit != p.limit)
+        });
+        policy
+    }
+
     pub(crate) fn of(baseline: &Package) -> Policy {
         let types = crate::check::package_types(baseline);
         let collections = baseline
@@ -784,7 +844,7 @@ impl<'a> Judge<'a> {
         };
         if !lineage.is_empty() {
             let (_, images) = self.baseline();
-            if lineage.iter().any(|node| !images.contains(*node)) {
+            if lineage.iter().any(|node| self.provenance.retained_owned(node) || !images.contains(*node)) {
                 return None;
             }
         }
@@ -868,6 +928,77 @@ impl Part {
     fn empty_section(&self) -> bool {
         self.section && self.content.is_empty()
     }
+}
+
+/// A structural index of the real native document, without materializing
+/// runtime nodes or consulting another application's state.
+fn indexed(package: &Package) -> Index {
+    let mut index = Index::default();
+    for (path, source) in sources(package) {
+        source.index(&path, false, &mut index);
+    }
+    index
+}
+
+/// Preserve previous agent-created origins, including their descendants,
+/// while making every independently introduced human identity baseline.
+/// The set is bounded by the current document, not by past merge history.
+pub(super) fn retained_owned(provenance: &Provenance, before: &Package, after: &Package) -> WordSet<String> {
+    let baseline = indexed(provenance.baseline());
+    let protected: WordSet<String> = baseline
+        .parts
+        .iter()
+        .filter_map(|p| provenance.image(&p.identity))
+        .filter(|id| !provenance.retained_owned(id))
+        .collect();
+    let before = indexed(before);
+    let mut inherited = Vec::with_capacity(before.parts.len());
+    let mut owned = WordSet::default();
+    // The native index appends a parent before its children. Propagate
+    // ownership once, without rescanning every ancestor of a deep tree.
+    for part in &before.parts {
+        let is_owned = provenance.retained_owned(&part.identity)
+            || !protected.contains(&part.identity)
+            || part.parent.and_then(|at| inherited.get(at)).copied().unwrap_or(false);
+        inherited.push(is_owned);
+        if is_owned {
+            owned.insert(part.identity.clone());
+        }
+    }
+    let after = indexed(after);
+    let mut inherited = Vec::with_capacity(after.parts.len());
+    let mut retained = WordSet::default();
+    for part in &after.parts {
+        let is_owned = owned.contains(&part.identity)
+            || part.parent.and_then(|at| inherited.get(at)).copied().unwrap_or(false);
+        inherited.push(is_owned);
+        if is_owned {
+            retained.insert(part.identity.clone());
+        }
+    }
+    retained
+}
+
+/// Carry the same grants into the new provenance epoch. A disappeared
+/// root is revoked rather than retargeted to a different human object.
+/// Mode and declaration additions are copied exactly, with no widening.
+pub(super) fn reconciled_scope(
+    scope: &WorkScope,
+    provenance: &Provenance,
+    lines: &[(String, String)],
+    files: &BTreeMap<String, Vec<u8>>,
+) -> WorkScope {
+    // The same native line map that open accepts is the identity authority.
+    // The narrower structural-difference index is not a root catalogue.
+    let nodes: WordSet<&str> = lines.iter().map(|(identity, _)| identity.as_str()).collect();
+    let mut result = scope.clone();
+    result.roots = scope
+        .roots
+        .iter()
+        .filter_map(|root| provenance.image(root))
+        .filter(|root| nodes.contains(root.as_str()) || (!root.contains('#') && files.contains_key(root)))
+        .collect();
+    result
 }
 
 /// The nodes of some files, file by file in the order the printer writes

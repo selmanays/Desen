@@ -175,6 +175,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document` | group | — | — | — | Package documents. The editor uses them; they never run text as code → [L08]. |
 | `logic.functions.document.parse-package` | function | → [L05] | — | call | Parses package files into a document. |
 | `logic.functions.document.format-package` | function | → [L05] | — | call | The canonical files and line map of a document. |
+| `logic.functions.document.merge-package` | function | → [L05] | — | call | Three native package documents merged by source identity with explicit conflicts and choices; pure, no disk or history writes. |
 | `logic.functions.document.check` | function | → [L05] | — | call | Every publish check and the required engine. |
 | `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas trees of a top-level thing named by its canonical source identity; returns a list, including every repeated root. |
 | `logic.functions.document.examples` | function | → [L05] | — | call | The names of a root's examples. |

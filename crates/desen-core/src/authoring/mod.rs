@@ -245,7 +245,149 @@ pub struct Session {
     methods: Methods,
 }
 
+/// A fully validated merge held until the host's durable folder save finishes.
+/// The exclusive session borrow prevents an edit between preparation and
+/// acceptance. Dropping it after any disk failure changes no session state.
+pub struct ReconciledSave<'a> {
+    session: &'a mut Session,
+    state: ReconciledState,
+}
+
+struct ReconciledState {
+    document: Document,
+    changes: changes::Changes,
+    revision: u64,
+    changed: bool,
+    provenance: Option<Rc<Provenance>>,
+    scope: Option<WorkScope>,
+}
+
+impl ReconciledSave<'_> {
+    /// Call only after the host has durably written and verified the exact
+    /// prepared files. Every fallible operation already ran in preparation.
+    pub fn accept(self) {
+        let state = self.state;
+        self.session.document = Some(state.document);
+        self.session.changes = Some(state.changes);
+        self.session.revision = state.revision;
+        self.session.provenance = state.provenance;
+        self.session.scope = state.scope;
+        if state.changed {
+            self.session.proposal = None;
+            self.session.builder = None;
+            self.session.applied = None;
+        }
+    }
+}
+
 impl Session {
+    /// Prepare adoption of the host's reviewed three-way merge. The host
+    /// remains responsible for disk snapshot guards and durable atomic I/O.
+    /// The same WorkScope grants and surviving agent-owned origins remain;
+    /// human-adopted sources form a fresh policy/provenance epoch. A disk
+    /// merge grants no authority over another live owner or saved App project.
+    pub fn prepare_reconciled_save<'a>(
+        &'a mut self,
+        expected_revision: &str,
+        sequence: usize,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> std::result::Result<ReconciledSave<'a>, Json> {
+        let prepare = || -> Result<ReconciledState> {
+            let current = self.current()?;
+            if self.revision.to_string() != expected_revision {
+                return Err(Error::new("stale-revision", "The document changed after the merge preview."));
+            }
+            let journal = self.change_journal()?;
+            if journal.pending() != 0 {
+                return Err(Error::new("pending-merge", "Finish pending transactions before merging."));
+            }
+            if journal.change_set()?.get("sequence") != Some(&Json::Number(sequence as f64)) {
+                return Err(Error::new("stale-sequence", "The checkpoint changed after the merge preview."));
+            }
+            let folder = read_package(
+                files
+                    .iter()
+                    .map(|(path, bytes)| (path.clone(), Content::from_bytes(path, bytes.clone())))
+                    .collect(),
+            )
+            .map_err(|d| Error::diagnostics("parse-failed", "The resolved merge does not parse.", d))?;
+            let context = crate::check::Context::from_folder(&folder);
+            let (diagnostics, _) = crate::check::checked_with(&folder.package, &context);
+            let unsupported = Program::unimplemented(&folder.package);
+            if !runnable(&diagnostics, &unsupported) {
+                return Err(Error::diagnostics(
+                    "not-runnable",
+                    "The resolved merge is not runnable.",
+                    diagnostics.to_vec(),
+                ));
+            }
+            let mut editor = Editor::with_context(&folder.package, context.clone());
+            if let Some(page) = current.page.as_deref().and_then(Page::from_file)
+                && let Ok(opened) = editor.apply(&Command::Open(page))
+            {
+                editor = opened;
+            }
+            if let Some(selected) = current.selection.as_deref()
+                && let Ok(selected) = editor.apply(&Command::SelectNode(selected.to_string()))
+            {
+                editor = selected;
+            }
+            let mut document = Document {
+                value: package_value(&folder),
+                context,
+                page: editor.page().map(Page::file),
+                selection: editor.selection_identity(),
+                hidden: current.hidden.clone(),
+                transaction: None,
+                moves: IdentityMap::default(),
+                trace: Trace::default(),
+            };
+            document.snapshot()?;
+            let written = written_value(&document.value).map_err(Error::unfit)?;
+            let current_written = written_value(&current.value).map_err(Error::unfit)?;
+            let (before, _) = current.print(&current_written)?;
+            let (after, after_lines) = document.print(&written)?;
+            let unchanged = before.len() == after.len()
+                && before
+                    .iter()
+                    .all(|(path, bytes)| after.get(path).is_some_and(|next| next.bytes() == bytes.bytes()))
+                && current.page == document.page
+                && current.selection == document.selection;
+            let revision = if unchanged {
+                document = current.clone();
+                self.revision
+            } else {
+                self.revision.checked_add(1).ok_or_else(|| {
+                    Error::new("revision-exhausted", "This session cannot accept another revision.")
+                })?
+            };
+            let written = written_value(&document.value).map_err(Error::unfit)?;
+            let changes = changes::Changes::saved(&document, &written, sequence)?;
+            let changed = revision != self.revision;
+            let (provenance, scope) = if changed {
+                let scope = match (&self.scope, &self.provenance) {
+                    (Some(scope), Some(provenance)) => {
+                        Some(scope::reconciled_scope(scope, provenance, &after_lines, files))
+                    }
+                    _ => self.scope.clone(),
+                };
+                let provenance = self.provenance.as_ref().map(|previous| {
+                    Rc::new(previous.reconciled(
+                        &current_written.package,
+                        written.package.clone(),
+                        document.context.clone(),
+                    ))
+                });
+                (provenance, scope)
+            } else {
+                (self.provenance.clone(), self.scope.clone())
+            };
+            Ok(ReconciledState { document, changes, revision, changed, provenance, scope })
+        };
+        let state = prepare().map_err(Error::json)?;
+        Ok(ReconciledSave { session: self, state })
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -496,7 +638,7 @@ impl Session {
             .filter(|(path, _)| path.split('/').any(|part| part.starts_with('.')))
             .cloned()
             .collect();
-        let folder = read_package(files).map_err(|diagnostics| {
+        let mut folder = read_package(files).map_err(|diagnostics| {
             Error::diagnostics(
                 "parse-failed",
                 "The package could not be opened without losing unparsed files.",
@@ -504,6 +646,7 @@ impl Session {
             )
         })?;
         let context = crate::check::Context::from_folder(&folder);
+        crate::editor::requirements::refresh_package(&mut folder.package, &context);
         let editor = Editor::with_context(&folder.package, context.clone());
         let document = Document {
             value: package_value(&folder),

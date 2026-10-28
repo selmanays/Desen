@@ -31,6 +31,7 @@ fn main() -> ExitCode {
             println!("desen-engine {major}.{minor}.{patch}");
             ExitCode::SUCCESS
         }
+        Some("merge") => host::merge_command(&args[1..]),
         Some("api") => api::command(&args[1..]),
         Some("mcp") => mcp::command(&args[1..]),
         Some("tokens") => tokens::command(&args[1..]),
