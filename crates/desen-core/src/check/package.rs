@@ -1400,7 +1400,7 @@ impl<'a> Checker<'a> {
             let cx = cx_for(site);
             if *bind {
                 self.bind_argument(name, &member.value, &ty, &cx);
-                if let Some(previous) = bind_paths.insert(&member.value, name) {
+                if let Some(previous) = bind_paths.insert(&member.value, name, self.types, &self.statics) {
                     self.report(
                         "D1103",
                         format!("The bind arguments `{previous}` and `{name}` overlap the same host cell."),

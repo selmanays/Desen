@@ -13,8 +13,8 @@ use super::{
 use crate::check::locate::member_identity;
 use crate::syntax::document::{DesignPage, Member, Package, Thing, ThingId, ThingTree};
 use crate::syntax::node::{DeclEntry, Node};
-use crate::types::{Zero, zero_value};
-use crate::value::{Color, Record, Value};
+use crate::types::zero_value;
+use crate::value::Value;
 
 pub(crate) fn page<'d>(document: &'d Package, page: &Page) -> Option<&'d DesignPage> {
     (page.kind == PageKind::Page).then(|| document.pages.get(&page.name)).flatten()
@@ -548,7 +548,7 @@ impl Edit {
                                 crate::types::lower::lower(ty, crate::types::lower::NameContext::Package).ok()
                             })
                             .and_then(|ty| zero_value(&ty, &types))
-                            .and_then(|zero| zero_value_of(&zero))
+                            .and_then(|zero| crate::syntax::document_zero(&zero))
                     })
                 };
                 match value {
@@ -900,33 +900,4 @@ pub(crate) fn required(entry: &DeclEntry) -> bool {
     }
     !matches!(ty.and_then(Value::as_node), Some(Node::TOptional { .. }))
         && !matches!(ty.and_then(Value::as_node), Some(Node::TBuiltin { name, .. }) if &**name == "none")
-}
-
-/// A zero value as a document value (05 §2.3); a `time` is the constant
-/// call that makes it (08 §2.2 item 3). `none` is never a whole argument.
-pub(crate) fn zero_value_of(zero: &Zero) -> Option<Value> {
-    Some(match zero {
-        Zero::False => Value::Boolean(false),
-        Zero::Zero => Value::Number(0.0),
-        Zero::Duration => Value::Duration(0.0),
-        Zero::Angle => Value::Angle(0.0),
-        Zero::Flex => Value::Flex(0.0),
-        Zero::Color => Value::Color(Color { r: 0, g: 0, b: 0, a: 0 }),
-        Zero::Time => crate::syntax::node::expr(Node::Call {
-            function: Rc::from("time"),
-            args: vec![Value::text("1970-01-01T00:00:00Z")],
-        }),
-        Zero::EmptyText => Value::text(""),
-        Zero::EmptyList => Value::list(Vec::new()),
-        Zero::EmptyMap => Value::record(Record::new()),
-        Zero::None => return None,
-        Zero::Symbol(name) => Value::Symbol(name.clone()),
-        Zero::Record(fields) => {
-            let mut record = Record::new();
-            for (name, field) in fields {
-                record.insert(name.clone(), zero_value_of(field).unwrap_or(Value::None));
-            }
-            Value::record(record)
-        }
-    })
 }

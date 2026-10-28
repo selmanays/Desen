@@ -1,5 +1,7 @@
 //! The value size limits of spec 07 §16 that evaluation enforces.
 
+use std::rc::Rc;
+
 use super::env::{EvalError, EvalResult};
 use crate::value::Value;
 
@@ -68,4 +70,126 @@ pub(crate) fn sublist(items: Vec<Value>) -> Value {
 pub(crate) fn text(text: &str) -> EvalResult<Value> {
     check_text(text)?;
     Ok(Value::text(text))
+}
+
+fn value_work_sum(left: u64, right: u64) -> EvalResult<u64> {
+    left.checked_add(right).ok_or_else(|| EvalError::new("R7201", "The native value work cost overflows."))
+}
+
+/// A summary retains its native immutable owner, so a temporary field view
+/// cannot leave a dangling pointer key that later aliases a different value.
+struct ValueSummary {
+    _owner: Value,
+    cost: u64,
+}
+
+pub(crate) struct ValueWork<'a> {
+    step: &'a mut dyn FnMut(u64) -> EvalResult<()>,
+    total: u64,
+    summaries: std::collections::BTreeMap<(u8, usize, usize), ValueSummary>,
+}
+
+impl<'a> ValueWork<'a> {
+    pub(crate) fn new(step: &'a mut dyn FnMut(u64) -> EvalResult<()>) -> Self {
+        Self { step, total: 0, summaries: std::collections::BTreeMap::new() }
+    }
+    pub(crate) fn total(&self) -> u64 {
+        self.total
+    }
+
+    pub(crate) fn charge(&mut self, cost: u64) -> EvalResult<()> {
+        self.total = value_work_sum(self.total, cost)?;
+        (self.step)(cost)
+    }
+
+    fn text(&mut self, text: &str) -> EvalResult<()> {
+        // At most four UTF-8 bytes encode one code point. Charge this proven
+        // lower bound before scanning text, then the remaining exact work.
+        let prepaid = (text.len() as u64).div_ceil(64);
+        self.charge(prepaid)?;
+        check_text(text)?;
+        let exact = (text.chars().count() as u64).div_ceil(16);
+        self.charge(exact.saturating_sub(prepaid))
+    }
+
+    /// Validates actual immutable Values. Borrowed node-field wrappers describe
+    /// their real collections; they do not add runtime nesting levels.
+    pub(crate) fn validate(&mut self, value: &Value) -> EvalResult<u64> {
+        check_nesting(value)?;
+        let key = match value {
+            Value::List(items) => Some((0, items.as_ptr() as usize, items.len())),
+            Value::Record(fields) => Some((1, Rc::as_ptr(fields) as usize, 0)),
+            Value::Expr(node) => Some((2, &**node as *const crate::syntax::node::Node as usize, 0)),
+            Value::Text(text) | Value::Symbol(text) | Value::Path(text) => {
+                Some((3, text.as_ptr() as usize, text.len()))
+            }
+            _ => None,
+        };
+        if let Some(summary) = key.and_then(|key| self.summaries.get(&key)) {
+            let cost = summary.cost;
+            self.charge(cost)?;
+            return Ok(cost);
+        }
+        let before = self.total;
+        match value {
+            Value::Text(text) | Value::Symbol(text) | Value::Path(text) => self.text(text)?,
+            Value::List(items) => {
+                check_entries(items.len())?;
+                self.charge(items.len() as u64)?;
+                for item in items.iter() {
+                    self.validate(item)?;
+                }
+            }
+            Value::Record(fields) => {
+                check_entries(fields.len())?;
+                self.charge(fields.len() as u64)?;
+                for (name, item) in fields.iter() {
+                    self.validate(&Value::Text(name.clone()))?;
+                    self.validate(item)?;
+                }
+            }
+            Value::Expr(node) => self.map(crate::eval::node_map::FieldMap::Node(node))?,
+            _ => {}
+        }
+        let cost = self.total - before;
+        if let Some(key) = key {
+            self.summaries.insert(key, ValueSummary { _owner: value.clone(), cost });
+        }
+        Ok(cost)
+    }
+
+    fn map(&mut self, map: crate::eval::node_map::FieldMap<'_>) -> EvalResult<()> {
+        check_entries(map.entry_count())?;
+        self.charge(map.entry_count() as u64)?;
+        map.visit(&mut |name, value| {
+            self.text(name)?;
+            self.field(value)
+        })
+    }
+
+    fn field(&mut self, field: crate::eval::node_map::FieldValue<'_>) -> EvalResult<()> {
+        use crate::eval::node_map::FieldValue;
+        match field {
+            FieldValue::Native(value) => {
+                self.validate(value)?;
+            }
+            FieldValue::Text(text) => {
+                self.validate(&Value::Text(text.clone()))?;
+            }
+            FieldValue::StaticText(text) | FieldValue::Symbol(text) => self.text(text)?,
+            FieldValue::List(items) => {
+                check_entries(items.entry_count())?;
+                self.charge(items.entry_count() as u64)?;
+                for i in 0..items.entry_count() {
+                    self.field(items.at(i))?;
+                }
+            }
+            FieldValue::Map(map) => self.map(map)?,
+            FieldValue::Hole => {
+                self.validate(&crate::syntax::node::expr(crate::syntax::node::Node::Hole))?;
+            }
+            FieldValue::Boolean(_) | FieldValue::None => {}
+        }
+        Ok(())
+    }
 }

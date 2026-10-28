@@ -49,6 +49,7 @@ struct Prepared {
     editor: Editor,
     /// The writer's source before normalization, owned by this prepared entry.
     source: Option<Rc<Package>>,
+    builder: Rc<RefCell<super::builder::LanguageCache>>,
 }
 
 #[cfg(test)]
@@ -97,6 +98,26 @@ fn prepared(document: &Value) -> EvalResult<(Editor, Option<Rc<Package>>)> {
     Ok((editor, source))
 }
 
+/// The builder shares run-command's real immutable document owner and cache.
+pub(super) fn prepared_builder(
+    document: &Value,
+) -> EvalResult<(Editor, Rc<RefCell<super::builder::LanguageCache>>)> {
+    let (editor, _) = prepared(document)?;
+    let Value::Record(input) = document else {
+        return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
+    };
+    let builder = PREPARED
+        .with(|cache| {
+            cache
+                .borrow()
+                .iter()
+                .find(|entry| Rc::ptr_eq(&entry.input, input))
+                .map(|entry| entry.builder.clone())
+        })
+        .ok_or_else(|| EvalError::new("R7005", "The prepared document owner was lost."))?;
+    Ok((editor, builder))
+}
+
 /// A prepared document never carries a caller's page or selection.
 fn remember(document: &Value, editor: &Editor, source: Option<Rc<Package>>) {
     let Value::Record(input) = document else { return };
@@ -106,7 +127,15 @@ fn remember(document: &Value, editor: &Editor, source: Option<Rc<Package>>) {
     PREPARED.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.retain(|entry| !Rc::ptr_eq(&entry.input, input));
-        cache.insert(0, Prepared { input: input.clone(), editor, source });
+        cache.insert(
+            0,
+            Prepared {
+                input: input.clone(),
+                editor,
+                source,
+                builder: Rc::new(RefCell::new(super::builder::LanguageCache::default())),
+            },
+        );
         cache.truncate(PREPARED_SIZE);
     });
 }

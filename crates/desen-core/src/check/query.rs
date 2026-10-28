@@ -80,6 +80,7 @@ pub(crate) enum ReferenceOperation {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CallTarget {
     Function(Rc<str>),
+    Thing(Rc<str>),
     Readout(Value),
 }
 
@@ -87,6 +88,7 @@ impl CallTarget {
     pub fn expression(&self, args: Vec<Value>) -> Value {
         expr(match self {
             Self::Function(function) => Node::Call { function: function.clone(), args },
+            Self::Thing(name) => Node::Thing { name: name.clone(), keys: args },
             Self::Readout(target) => Node::Apply { target: target.clone(), args },
         })
     }
@@ -94,6 +96,7 @@ impl CallTarget {
     pub fn split(value: &Value) -> Option<(Self, &[Value])> {
         match value.as_node()? {
             Node::Call { function, args } => Some((Self::Function(function.clone()), args)),
+            Node::Thing { name, keys } => Some((Self::Thing(name.clone()), keys)),
             Node::Apply { target, args } => Some((Self::Readout(target.clone()), args)),
             _ => None,
         }
@@ -340,6 +343,7 @@ pub(crate) fn scope(
                     call_operations(CallTarget::Function(Rc::from(entry.name())), &forms, &mut operations);
                 }
             }
+            named_thing_operations(checker, &captured.cx, &mut operations);
             visible_bindings(checker, &captured.cx)
         };
         Scope { expected: captured.expected, bindings, current, operations }
@@ -401,6 +405,14 @@ fn describe_call(checker: &mut Checker<'_>, cx: &Cx, target: &CallTarget) -> Opt
                 witness: crate::eval::construction_witness(name),
             })
         }
+        CallTarget::Thing(name) => {
+            let value = expr(Node::Thing { name: name.clone(), keys: Vec::new() });
+            checker.named_thing_signature(&value, name, cx).map(|form| CallDescription {
+                forms: vec![form],
+                tree: false,
+                witness: None,
+            })
+        }
         CallTarget::Readout(value) => match checker.read(value, cx) {
             Read::Call { overloads, .. } => {
                 Some(CallDescription { forms: overloads, tree: false, witness: None })
@@ -436,6 +448,7 @@ fn append_call_operation(
 pub(super) struct PartialArgument {
     pub ty: Type,
     pub holes: Vec<(Type, Option<Value>)>,
+    witness_types: Vec<Option<Type>>,
 }
 
 impl<'a> Checker<'a> {
@@ -470,6 +483,30 @@ impl<'a> Checker<'a> {
         cx: &Cx,
     ) -> Option<PartialArgument> {
         self.partial_walk(value, paths, seeds, hints, |checker| checker.expr(value, Some(expected), cx))
+    }
+
+    /// Synthesizes an authored skeleton with private native hole types, then
+    /// lets the ordinary argument matcher bind its resulting composite type.
+    pub(super) fn prototype_argument(
+        &mut self,
+        value: &Value,
+        expected: &Type,
+        paths: &[Vec<usize>],
+        seeds: &[Vec<Value>],
+        hints: &[Option<Type>],
+        cx: &Cx,
+    ) -> Option<PartialArgument> {
+        let discovery = self.partial_argument(value, expected, paths, seeds, hints, cx)?;
+        let private_hints = hints
+            .iter()
+            .zip(&discovery.holes)
+            .zip(&discovery.witness_types)
+            .map(|((hint, (expected, _)), actual)| {
+                hint.clone()
+                    .or_else(|| if *expected == Type::Any { actual.clone() } else { Some(expected.clone()) })
+            })
+            .collect::<Vec<_>>();
+        self.partial_walk(value, paths, seeds, &private_hints, |checker| checker.expr(value, None, cx))
     }
 
     pub(super) fn partial_walk(
@@ -533,30 +570,53 @@ impl<'a> Checker<'a> {
                         unresolved: local.unresolved,
                     })
                     .collect();
-                let seed = seeds
-                    .iter()
-                    .find(|seed| {
-                        let before = self.out.len();
-                        let unresolved = self.unresolved;
-                        let (actual, unknown) = self.operand(seed, &found.cx);
-                        // Contextual literal conversion and numeric assignability
-                        // do not preserve a generic variable’s exact domain.
-                        let fits = !unknown
-                            && !self.out[before..].iter().any(|d| d.is_error())
-                            && (expected == Type::Any
-                                || crate::types::equivalent(&actual, &expected, self.types))
-                            && self.fits(seed, &expected, &found.cx);
-                        self.out.truncate(before);
-                        self.unresolved = unresolved;
-                        fits
-                    })
-                    .cloned();
-                Some((expected, seed))
+                let selected = seeds.iter().find_map(|seed| {
+                    let before = self.out.len();
+                    let unresolved = self.unresolved;
+                    let (actual, unknown) = self.operand(seed, &found.cx);
+                    // Contextual literal conversion and numeric assignability
+                    // do not preserve a generic variable’s exact domain.
+                    let fits = !unknown
+                        && !self.out[before..].iter().any(|d| d.is_error())
+                        && (expected == Type::Any
+                            || crate::types::equivalent(&actual, &expected, self.types))
+                        && self.fits(seed, &expected, &found.cx);
+                    self.out.truncate(before);
+                    self.unresolved = unresolved;
+                    fits.then(|| (seed.clone(), actual))
+                });
+                let (seed, witness_type) = match selected {
+                    Some((seed, ty)) => (Some(seed), Some(ty)),
+                    None => (None, None),
+                };
+                Some(((expected, seed), witness_type))
             })
             .collect::<Option<Vec<_>>>();
         self.locals = original_locals;
-        let types = types?;
-        Some(PartialArgument { ty, holes: types })
+        let (holes, witness_types) = types?.into_iter().unzip();
+        Some(PartialArgument { ty, holes, witness_types })
+    }
+}
+
+/// Repeated declarations need keys before they are legal reference roots.
+/// Native name resolution and key arity remain owned by the names checker.
+fn named_thing_operations(checker: &mut Checker<'_>, cx: &Cx, out: &mut Vec<ReferenceOperation>) {
+    let Some(source) = cx.site.and_then(|site| checker.model?.tree(site.tree)) else { return };
+    let names: BTreeSet<_> = source.things.iter().map(|info| info.thing.name.as_str()).collect();
+    for name in names {
+        let value = expr(Node::Thing { name: name.into(), keys: Vec::new() });
+        let mark = checker.out.len();
+        let unresolved = checker.unresolved;
+        let form = checker.named_thing_signature(&value, name, cx);
+        let valid = checker.out.len() == mark;
+        checker.out.truncate(mark);
+        checker.unresolved = unresolved;
+        if valid
+            && let Some(form) = form
+            && !form.params.is_empty()
+        {
+            call_operations(CallTarget::Thing(name.into()), &[form], out);
+        }
     }
 }
 
@@ -994,5 +1054,190 @@ mod construction_completion_tests {
         let plan = plan.unwrap();
         assert!(!plan.callbacks[1].is_empty());
         assert!(plan.callbacks[1].iter().any(|callback| matches!(callback.seed, Value::Record(_))));
+    }
+}
+
+// A1_PACKET11_TESTS_BEGIN
+#[cfg(test)]
+mod composite_leaf_completion_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn open(value: Value, paths: Vec<Vec<usize>>) -> ConstructionArgument {
+        let count = paths.len();
+        ConstructionArgument {
+            value: Some(value),
+            answered: false,
+            holes: paths,
+            seeds: vec![Value::None; count],
+            hints: vec![None; count],
+        }
+    }
+
+    fn list_hole() -> ConstructionArgument {
+        open(Value::list(vec![expr(Node::Hole)]), vec![vec![0]])
+    }
+
+    #[test]
+    fn list_root_binds_from_a_leaf_witness_without_a_whole_list_binding() {
+        let types = super::super::PackageTypes::new();
+        let text = super::super::locate::TextMap::empty();
+        let mut checker = Checker::new(None, &types, &text);
+        let forms = super::super::sig::signatures("(items: list<T>) → T").unwrap();
+        let pivot = Binding { value: Value::Duration(200.0), ty: Type::Duration, writable: None };
+        let plan = checker.construction(
+            &forms,
+            &[list_hole()],
+            false,
+            None,
+            &Cx::new(None, EventTy::Missing),
+            Some((&pivot, std::slice::from_ref(&pivot))),
+        );
+        assert!(plan.is_some(), "a leaf witness must complete its authored list wrapper");
+        let plan = plan.unwrap();
+        assert_eq!(plan.holes[0], vec![Type::Any], "private witnesses do not type public questions");
+        assert!(
+            plan.completions.iter().any(|c| c.holes[0] == [(Type::Duration, Some(Value::Duration(200.0)))])
+        );
+    }
+
+    #[test]
+    fn independent_composite_roots_bind_their_own_element_domains() {
+        let types = super::super::PackageTypes::new();
+        let text = super::super::locate::TextMap::empty();
+        let mut checker = Checker::new(None, &types, &text);
+        let forms = super::super::sig::signatures("(left: list<T>, right: list<U>) → T").unwrap();
+        let pivot = Binding { value: Value::Duration(200.0), ty: Type::Duration, writable: None };
+        let bindings = [Binding { value: Value::text("leaf"), ty: Type::Text, writable: None }];
+        let plan = checker.construction(
+            &forms,
+            &[list_hole(), list_hole()],
+            false,
+            None,
+            &Cx::new(None, EventTy::Missing),
+            Some((&pivot, &bindings)),
+        );
+        assert!(plan.is_some(), "independent nested T/U roots must use their own witnesses");
+        let plan = plan.unwrap();
+        assert_eq!(plan.holes, vec![vec![Type::Any], vec![Type::Any]]);
+        assert!(plan.completions.iter().any(|c| {
+            c.holes[0] == [(Type::Duration, Some(Value::Duration(200.0)))]
+                && c.holes[1] == [(Type::Text, Some(Value::text("leaf")))]
+        }));
+    }
+
+    #[test]
+    fn record_root_completes_distinct_contextual_holes_from_native_bindings() {
+        let types = super::super::PackageTypes::new();
+        let text = super::super::locate::TextMap::empty();
+        let mut checker = Checker::new(None, &types, &text);
+        let forms = super::super::sig::signatures("(root: { value: T, label: text }) → T").unwrap();
+        let pivot = Binding { value: Value::Duration(200.0), ty: Type::Duration, writable: None };
+        let bindings = [Binding { value: Value::text("leaf"), ty: Type::Text, writable: None }];
+        let argument = open(
+            expr(Node::Record {
+                entries: vec![("value".into(), expr(Node::Hole)), ("label".into(), expr(Node::Hole))],
+            }),
+            vec![vec![0], vec![1]],
+        );
+        let plan = checker.construction(
+            &forms,
+            &[argument],
+            false,
+            None,
+            &Cx::new(None, EventTy::Missing),
+            Some((&pivot, &bindings)),
+        );
+        assert!(plan.is_some(), "a whole record binding must not be required for leaf completion");
+        let plan = plan.unwrap();
+        assert_eq!(plan.holes[0], vec![Type::Any, Type::Text]);
+        assert!(plan.completions.iter().any(|c| {
+            c.holes[0]
+                == [(Type::Duration, Some(Value::Duration(200.0))), (Type::Text, Some(Value::text("leaf")))]
+        }));
+    }
+
+    #[test]
+    fn literal_signature_position_does_not_block_a_later_composite_root() {
+        let types = super::super::PackageTypes::new();
+        let text = super::super::locate::TextMap::empty();
+        let mut checker = Checker::new(None, &types, &text);
+        let forms = super::super::sig::signatures("(mode: lit sample, items: list<T>) → T").unwrap();
+        let pivot = Binding { value: Value::Duration(200.0), ty: Type::Duration, writable: None };
+        let literal = open(expr(Node::Hole), vec![Vec::new()]);
+        let plan = checker.construction(
+            &forms,
+            &[literal, list_hole()],
+            false,
+            None,
+            &Cx::new(None, EventTy::Missing),
+            Some((&pivot, std::slice::from_ref(&pivot))),
+        );
+        assert!(plan.is_some(), "native literal signature metadata must precede a generic root");
+        let plan = plan.unwrap();
+        assert!(plan.completions.iter().any(|c| {
+            c.holes[0] == [(Type::symbols(["sample"]), Some(Value::Symbol("sample".into())))]
+                && c.holes[1] == [(Type::Duration, Some(Value::Duration(200.0)))]
+        }));
+    }
+}
+
+// A1_PACKET16_TESTS_BEGIN
+#[cfg(test)]
+mod callback_document_zero_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn required_callback(result: &str) -> ConstructionPlan {
+        let types = super::super::PackageTypes::new();
+        let text = super::super::locate::TextMap::empty();
+        let mut checker = Checker::new(None, &types, &text);
+        let forms =
+            super::super::sig::signatures(&format!("(value: number, f: number -> {result}) → {result}"))
+                .unwrap();
+        let args = [
+            ConstructionArgument {
+                value: Some(Value::Number(2.0)),
+                answered: true,
+                holes: Vec::new(),
+                seeds: Vec::new(),
+                hints: Vec::new(),
+            },
+            ConstructionArgument {
+                value: Some(expr(Node::Hole)),
+                answered: false,
+                holes: vec![Vec::new()],
+                seeds: vec![Value::None],
+                hints: vec![None],
+            },
+        ];
+        let plan = checker.construction(&forms, &args, false, None, &Cx::new(None, EventTy::Missing), None);
+        assert!(plan.is_some(), "native zero callback completion missing for {result}");
+        plan.unwrap()
+    }
+
+    #[test]
+    fn required_time_callback_has_a_writable_document_witness() {
+        let plan = required_callback("time");
+        assert!(!plan.callbacks[1].is_empty());
+        for prototype in &plan.callbacks[1] {
+            let source = crate::syntax::format_value("value", &prototype.seed, true);
+            assert!(source.is_some(), "a runtime time value cannot witness a document callback");
+            let source = source.unwrap();
+            assert!(crate::syntax::parse_value("value", &source).is_ok(), "{source}");
+            assert!(!matches!(prototype.seed, Value::Time(_)), "runtime-only plain value leaked");
+        }
+    }
+
+    #[test]
+    fn required_record_callback_recursively_uses_document_zero_values() {
+        let plan = required_callback("{ at: time, children: list<any> }");
+        assert!(!plan.callbacks[1].is_empty());
+        for prototype in &plan.callbacks[1] {
+            let source = crate::syntax::format_value("value", &prototype.seed, true);
+            assert!(source.is_some(), "a nested runtime-only time makes the record witness unwritable");
+            let source = source.unwrap();
+            assert!(crate::syntax::parse_value("value", &source).is_ok(), "{source}");
+        }
     }
 }

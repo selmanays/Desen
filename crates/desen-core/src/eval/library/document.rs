@@ -334,6 +334,15 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             limits::check_nesting(&result)?;
             Ok(result)
         }
+        "value-builder" => {
+            a.arity(3, 3)?;
+            let (result, _) =
+                crate::editor::value_builder(a.value(0)?, a.value(1)?, a.value(2)?, &mut |cost| {
+                    ev.env.step(cost)
+                })?;
+            limits::check_nesting(&result)?;
+            Ok(result)
+        }
         "value-controls" => {
             a.arity(2, 2)?;
             crate::editor::value_controls(a.value(0)?, a.text(1)?)

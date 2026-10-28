@@ -382,3 +382,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - GitHub repository bağlantısı, otomatik binding PR’ları ve yukarıda desteklendiği belirtilmeyen CLI komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11). Kayıtlı build için uyumlu yayın seçimi, manuel pull ve shell açılışındaki sürüm politikası uygulanmıştır.
 - GPU renderer ([decisions.md](decisions.md) #13).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, üç boyutlu transform/perspective, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, renkli glyph'ler. Metindeki sınırlar Text bölümündedir.
+
+## 28 Ekim — Genel dil kurucusunun yeni dilimi
+
+`value-builder` native ortak kurucuyu immutable belge/soru sahibiyle sunar; Finish normal komuttur. Taslak persistence key çakışması/uzunluğu, bağımsız composite root, native Time/record tanığı, symbol/path literal ve keyed readout tamamlamaları [32 dar BASE/GREEN testiyle](authoring-api-tests.md#28-ekim--a1-dil-adaptörü-ve-native-sınırlar) doğrulandı. Sabit bind operand eşdeğerliği native evaluator’dan gelir; dinamik yolların aynı runtime hücresine yakınsaması açık kalır. Deep Value sınırları ortak canonical alan yürüyüşündedir; girdi DAG bütçesi native işten önce durur. Cold hazırlama ve yeni kaynak tahsisinin tam erken ücret denetimi, genel A1 bütünü ve SDK/App teslimi henüz kapanmadı.

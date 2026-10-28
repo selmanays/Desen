@@ -78,6 +78,18 @@ pub(crate) fn iso_text(ms: f64) -> String {
     format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milli:03}Z")
 }
 
+/// A time's native zero has a valid ISO spelling; the author still supplies
+/// the text argument. This tuple is private construction proof metadata.
+pub(crate) fn construction_witness(function: &str) -> Option<super::ConstructionWitness> {
+    (function == "time").then_some(super::ConstructionWitness {
+        signature: "(iso: text) → time?",
+        complete: |types| match types {
+            [crate::types::Type::Text] => Some(vec![Value::text(&iso_text(0.0))]),
+            _ => None,
+        },
+    })
+}
+
 /// Reads exactly `n` ASCII digits.
 fn digits(text: &str, at: usize, n: usize) -> Option<i128> {
     let part = text.get(at..at + n)?;

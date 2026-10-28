@@ -60,7 +60,8 @@ use crate::value::Value;
 
 pub use builder::{
     BuilderBinding, BuilderChoice, BuilderPick, BuilderQuestion, BuilderTarget, ReferenceBrowser,
-    ReferenceEntry, ReferenceOperand, ReferenceOperation, TypeForm, ValueBuilder,
+    ReferenceEntry, ReferenceOperand, ReferenceOperation, TypeForm, ValueBuilder, value_builder,
+    value_builder_operations,
 };
 pub(crate) use collection::zero_entry;
 pub use command::command_value;

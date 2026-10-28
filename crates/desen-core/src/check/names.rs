@@ -314,14 +314,8 @@ impl<'a> Checker<'a> {
             );
         }
         // The repeated things crossed on the way down to the target.
-        let crossed: Vec<u32> = tree
-            .chain(target)
-            .into_iter()
-            .filter(|&id| {
-                tree.info(id).is_some_and(|t| t.each.is_some()) && !tree.is_ancestor_or_self(id, site.thing)
-            })
-            .collect();
-        if !crossed.is_empty() && keys.is_empty() {
+        let crossed = crossed_repetitions(tree, site.thing, target);
+        if crossed != 0 && keys.is_empty() {
             self.report(
                 "D1003",
                 format!(
@@ -332,20 +326,42 @@ impl<'a> Checker<'a> {
             return Type::optional(Type::Thing);
         }
         if !keys.is_empty() {
-            if keys.len() != crossed.len() {
+            if keys.len() != crossed {
                 self.report(
                     "D1605",
-                    format!(
-                        "`@{name}` crosses {} repeated things but has {} keys.",
-                        crossed.len(),
-                        keys.len()
-                    ),
+                    format!("`@{name}` crosses {} repeated things but has {} keys.", crossed, keys.len()),
                     At::Value(at),
                 );
             }
             return Type::optional(Type::Thing);
         }
         if self.always_mounted(tree, site.thing, target) { Type::Thing } else { Type::optional(Type::Thing) }
+    }
+
+    /// The native key arity of one named-thing lookup (05 §6.4). The
+    /// constructor reuses an argument pack; keys remain ordinary expressions.
+    pub(super) fn named_thing_signature(
+        &mut self,
+        at: &Value,
+        name: &str,
+        cx: &Cx,
+    ) -> Option<super::sig::Overload> {
+        let (Some(site), Some(model)) = (cx.site, self.model) else { return None };
+        let tree = model.tree(site.tree)?;
+        let target = self.resolve_thing(at, tree, site.thing, name)?;
+        let count = crossed_repetitions(tree, site.thing, target);
+        Some(super::sig::Overload {
+            params: (0..count)
+                .map(|i| super::sig::SigParam {
+                    name: format!("key{}", i + 1).into(),
+                    ty: super::sig::SigType::Plain(Type::Any),
+                    default: None,
+                })
+                .collect(),
+            variadic: false,
+            result: Type::optional(Type::Thing),
+            bounds: Vec::new(),
+        })
     }
 
     /// Resolves `@name` from `from` (05 §6.3 item 1).
@@ -624,4 +640,14 @@ pub(crate) fn scalar_literal_type(value: &Value) -> Option<Type> {
         Value::Boolean(_) => Type::Boolean,
         _ => return None,
     })
+}
+
+/// The same crossing count drives diagnostics and constructor key slots.
+fn crossed_repetitions(tree: &TreeDoc<'_>, from: u32, target: u32) -> usize {
+    tree.chain(target)
+        .into_iter()
+        .filter(|&id| {
+            tree.info(id).is_some_and(|thing| thing.each.is_some()) && !tree.is_ancestor_or_self(id, from)
+        })
+        .count()
 }

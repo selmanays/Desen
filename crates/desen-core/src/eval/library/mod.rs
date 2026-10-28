@@ -32,7 +32,9 @@ mod text;
 mod time;
 
 pub use document::diagnostic_value;
-pub(crate) use math::construction_witness;
+pub(crate) fn construction_witness(function: &str) -> Option<ConstructionWitness> {
+    math::construction_witness(function).or_else(|| time::construction_witness(function))
+}
 pub(crate) use text::{format_json, hex_color, is_symbol};
 pub(crate) use time::{iso_text, parse_iso};
 
@@ -280,7 +282,9 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
         | "tree-entries" | "tree-map" | "tree-filter" | "tree-insert" => data::call(ev, &a),
         "parse-package" | "format-package" | "parse-expr" | "format-expr" | "expr" | "parse-value"
         | "parse-type" | "format-value" | "parse-key" | "check" | "check-value" | "expand" | "examples"
-        | "run-command" | "run-commands" | "escape-identity" | "value-controls" => document::call(ev, &a),
+        | "run-command" | "run-commands" | "escape-identity" | "value-controls" | "value-builder" => {
+            document::call(ev, &a)
+        }
         _ if UNIMPLEMENTED.contains(&name) => return Err(EvalError::not_implemented(&function(name))),
         _ => return Err(EvalError::new("D2602", format!("There is no function `{name}`."))),
     }?;

@@ -889,7 +889,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | beklenen type'ı olmayan bir record literal'inin alanı (§8.6 madde 11) | `field-<n>` |
    | yeni bir symbol: kurulan bir symbol union'ının üyesi, `symbols p`'nin yeni symbol'ü ([schema/00](schema/00-model.md) §15.2) | `symbol-<n>` |
    | `state.local`, `state.derived`, `data.binding` ve `structure.parameters` entry'si | `$state<n>`, `$derived<n>`, `$source<n>`, `$param<n>` |
-   | `state.persistence` key'i | state'in `$`'sız adı, text olarak: `$filter` için `"filter"`; package bu key'i zaten kullanıyorsa en küçük boş `-2`, `-3` … eki ([schema/04](schema/04-state-logic-data.md), [04](04-state-data-contract.md) §3.1) |
+   | `state.persistence` key'i | state'in `$`'sız adı, text olarak: `$filter` için `"filter"`; package bu key'i zaten kullanıyorsa en küçük boş `-2`, `-3` … eki; üretilen key, ek dahil 64 karakteri aşacaksa state adının sonundan gerektiği kadar kısaltılır. Açıkça yazılmış key değiştirilmez ([schema/04](schema/04-state-logic-data.md), [04](04-state-data-contract.md) §3.1) |
    | `let` | `$let<n>` |
    | `structure.each` alias'ları | thing'in ancestor'larında ve descendant'larında hiçbir `structure.each` `$item` ya da `$index` tanımlamıyorsa `as` yazılmaz ve örtük `$item`, `$index` kullanılır; aksi halde `as $item<n>`, index istenirse `as $item<n>, $index<n>` |
    | action `each` alias'ları | `$item<n>`; index istenirse `$index<n>` |

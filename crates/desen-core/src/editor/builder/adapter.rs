@@ -11,7 +11,7 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
     Value::record(fields.into_iter().map(|(name, value)| (name.into(), value)).collect::<Record>())
 }
 
-fn question(question: Option<BuilderQuestion>) -> Value {
+pub(super) fn question(question: Option<BuilderQuestion>) -> Value {
     question.map_or(Value::None, |question| {
         record(vec![
             ("expected", question.expected.as_ref().map_or(Value::None, |ty| Value::text(&ty.to_string()))),

@@ -66,6 +66,7 @@ pub(super) struct FakeEnv {
     pub event: Value,
     pub steps: u64,
     pub budget: u64,
+    pub step_observer: Option<fn(u64)>,
     pub clock: f64,
     pub rng: SplitMix64,
     pub types: Types,
@@ -87,6 +88,7 @@ impl FakeEnv {
             event: Value::None,
             steps: 0,
             budget: u64::MAX,
+            step_observer: None,
             clock: 0.0,
             rng: SplitMix64::new(7),
             types: Types::new(),
@@ -250,6 +252,9 @@ impl Env for FakeEnv {
     }
 
     fn step(&mut self, cost: u64) -> EvalResult<()> {
+        if let Some(observe) = self.step_observer {
+            observe(cost);
+        }
         self.steps += cost;
         if self.steps > self.budget {
             Err(EvalError::new("R7201", "The step budget is spent."))

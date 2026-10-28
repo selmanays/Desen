@@ -15,37 +15,6 @@ use crate::syntax::node::{
 };
 use crate::value::{Record, Value};
 
-fn text(name: &Rc<str>) -> Value {
-    Value::Text(name.clone())
-}
-
-fn opt_text(name: &Option<Rc<str>>) -> Value {
-    name.as_ref().map_or(Value::None, text)
-}
-
-fn opt(value: &Option<Value>) -> Value {
-    value.clone().unwrap_or(Value::None)
-}
-
-fn list(items: &[Value]) -> Value {
-    Value::list(items.to_vec())
-}
-
-fn name_or_hole(name: &NameOrHole) -> Value {
-    match name {
-        NameOrHole::Name(name) => text(name),
-        NameOrHole::Hole => expr(Node::Hole),
-    }
-}
-
-fn ordered_map(entries: &[(Rc<str>, Value)]) -> Value {
-    Value::record(entries.iter().cloned().collect())
-}
-
-fn entry(fields: &[(&str, Value)]) -> Value {
-    Value::record(fields.iter().map(|(k, v)| (Rc::from(*k), v.clone())).collect())
-}
-
 fn unary_text(op: UnaryOp) -> &'static str {
     match op {
         UnaryOp::Minus => "-",
@@ -71,177 +40,347 @@ const BINARY_OPS: [BinaryOp; 15] = [
     BinaryOp::Coalesce,
 ];
 
-/// The field map of a node: `op` and then its fields in table order.
-pub fn node_fields(node: &Node) -> Record {
-    let mut fields: Vec<(&str, Value)> = Vec::new();
+/// A borrowed view of the same native field representation used by get/put
+/// and persistence. Reading it does not materialize large field collections.
+#[derive(Clone, Copy)]
+pub(crate) enum FieldValue<'a> {
+    Native(&'a Value),
+    Text(&'a Rc<str>),
+    StaticText(&'static str),
+    Symbol(&'static str),
+    Boolean(bool),
+    None,
+    Hole,
+    List(FieldList<'a>),
+    Map(FieldMap<'a>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FieldList<'a> {
+    Values(&'a [Value]),
+    Names(&'a [Rc<str>]),
+    Arms(&'a [MatchArm]),
+    Pairs(&'a [(Rc<str>, Value)], &'static str, &'static str),
+    Declarations(&'a [DeclEntry]),
+    Events(&'a [EventDecl]),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FieldMap<'a> {
+    Node(&'a Node),
+    Pairs(&'a [(Rc<str>, Value)]),
+    Arm(&'a MatchArm),
+    Pair(&'a Rc<str>, &'a Value, &'static str, &'static str),
+    Declaration(&'a DeclEntry),
+    Event(&'a EventDecl),
+}
+
+fn field_opt(value: &Option<Value>) -> FieldValue<'_> {
+    value.as_ref().map_or(FieldValue::None, FieldValue::Native)
+}
+fn field_text(value: &Option<Rc<str>>) -> FieldValue<'_> {
+    value.as_ref().map_or(FieldValue::None, FieldValue::Text)
+}
+fn field_name(value: &NameOrHole) -> FieldValue<'_> {
+    match value {
+        NameOrHole::Name(name) => FieldValue::Text(name),
+        NameOrHole::Hole => FieldValue::Hole,
+    }
+}
+
+impl<'a> FieldList<'a> {
+    pub(crate) fn entry_count(self) -> usize {
+        match self {
+            Self::Values(items) => items.len(),
+            Self::Names(items) => items.len(),
+            Self::Arms(items) => items.len(),
+            Self::Pairs(items, ..) => items.len(),
+            Self::Declarations(items) => items.len(),
+            Self::Events(items) => items.len(),
+        }
+    }
+    pub(crate) fn at(self, index: usize) -> FieldValue<'a> {
+        match self {
+            Self::Values(items) => FieldValue::Native(&items[index]),
+            Self::Names(items) => FieldValue::Text(&items[index]),
+            Self::Arms(items) => FieldValue::Map(FieldMap::Arm(&items[index])),
+            Self::Pairs(items, key, value) => {
+                FieldValue::Map(FieldMap::Pair(&items[index].0, &items[index].1, key, value))
+            }
+            Self::Declarations(items) => FieldValue::Map(FieldMap::Declaration(&items[index])),
+            Self::Events(items) => FieldValue::Map(FieldMap::Event(&items[index])),
+        }
+    }
+}
+
+impl<'a> FieldMap<'a> {
+    pub(crate) fn visit<E>(
+        self,
+        visit: &mut dyn FnMut(&str, FieldValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        use FieldValue::{Native as V, Text as T};
+        match self {
+            Self::Node(node) => visit_node_fields(node, visit),
+            Self::Pairs(items) => {
+                for (name, value) in items {
+                    visit(name, V(value))?;
+                }
+                Ok(())
+            }
+            Self::Arm(arm) => {
+                visit("pattern", V(&arm.pattern))?;
+                visit("value", V(&arm.value))
+            }
+            Self::Pair(name, value, name_field, value_field) => {
+                visit(name_field, T(name))?;
+                visit(value_field, V(value))
+            }
+            Self::Declaration(entry) => {
+                visit("name", T(&entry.name))?;
+                visit("type", field_opt(&entry.ty))?;
+                visit("value", field_opt(&entry.value))?;
+                visit("key", field_text(&entry.key))?;
+                visit("range", field_text(&entry.range))
+            }
+            Self::Event(event) => {
+                visit("name", T(&event.name))?;
+                visit("payload", field_opt(&event.payload))
+            }
+        }
+    }
+    pub(crate) fn entry_count(self) -> usize {
+        if let Self::Pairs(items) = self {
+            return items.len();
+        }
+        let mut count = 0;
+        let never: Result<(), std::convert::Infallible> = self.visit(&mut |_, _| {
+            count += 1;
+            Ok(())
+        });
+        match never {
+            Ok(()) => count,
+            Err(never) => match never {},
+        }
+    }
+    fn owned(self) -> Record {
+        let mut record = Record::with_capacity(self.entry_count());
+        let never: Result<(), std::convert::Infallible> = self.visit(&mut |name, value| {
+            record.insert(Rc::from(name), value.owned());
+            Ok(())
+        });
+        match never {
+            Ok(()) => record,
+            Err(never) => match never {},
+        }
+    }
+}
+
+impl FieldValue<'_> {
+    fn owned(self) -> Value {
+        match self {
+            Self::Native(value) => value.clone(),
+            Self::Text(text) => Value::Text(text.clone()),
+            Self::StaticText(text) => Value::text(text),
+            Self::Symbol(symbol) => Value::symbol(symbol),
+            Self::Boolean(value) => Value::Boolean(value),
+            Self::None => Value::None,
+            Self::Hole => expr(Node::Hole),
+            Self::Map(map) => Value::record(map.owned()),
+            Self::List(list) => Value::list((0..list.entry_count()).map(|i| list.at(i).owned()).collect()),
+        }
+    }
+}
+
+/// The one canonical native field layout. Both the owned producer and bounded
+/// validators use this visitor, including metadata and each real collection.
+fn visit_node_fields<'a, E>(
+    node: &'a Node,
+    visit: &mut dyn FnMut(&str, FieldValue<'a>) -> Result<(), E>,
+) -> Result<(), E> {
+    use FieldValue::{Boolean as B, List as L, Map as M, Native as V, StaticText as S, Text as T};
+    visit("op", S(node.op()))?;
     match node {
-        Node::Var { name } => fields.push(("name", text(name))),
-        Node::Thing { name, keys } => fields.extend([("name", text(name)), ("keys", list(keys))]),
-        Node::ThingId { id } => fields.push(("id", id.clone())),
+        Node::Var { name } => visit("name", T(name))?,
+        Node::Thing { name, keys } => {
+            visit("name", T(name))?;
+            visit("keys", L(FieldList::Values(keys)))?;
+        }
+        Node::ThingId { id } => visit("id", V(id))?,
         Node::SelfRef | Node::Parent | Node::Event | Node::Wild | Node::Hole => {}
         Node::Variable { collection, entry } => {
-            fields.extend([("collection", text(collection)), ("entry", text(entry))])
+            visit("collection", T(collection))?;
+            visit("entry", T(entry))?;
         }
         Node::VariablePart { variable, path } => {
-            fields.extend([("variable", variable.clone()), ("path", path.clone())])
+            visit("variable", V(variable))?;
+            visit("path", V(path))?;
         }
         Node::Qualified { package, name } => {
-            fields.extend([("package", text(package)), ("name", text(name))])
+            visit("package", T(package))?;
+            visit("name", T(name))?;
         }
-        Node::Call { function, args } => fields.extend([("fn", text(function)), ("args", list(args))]),
+        Node::Call { function, args } => {
+            visit("fn", T(function))?;
+            visit("args", L(FieldList::Values(args)))?;
+        }
         Node::MemberCall { member, args } => {
-            fields.extend([("member", text(member)), ("args", ordered_map(args))])
+            visit("member", T(member))?;
+            visit("args", M(FieldMap::Pairs(args)))?;
         }
         Node::Member { target, name } | Node::StateOf { target, name } => {
-            fields.extend([("target", target.clone()), ("name", text(name))])
+            visit("target", V(target))?;
+            visit("name", T(name))?;
         }
-        Node::Apply { target, args } => fields.extend([("target", target.clone()), ("args", list(args))]),
+        Node::Apply { target, args } => {
+            visit("target", V(target))?;
+            visit("args", L(FieldList::Values(args)))?;
+        }
         Node::Index { target, index } => {
-            fields.extend([("target", target.clone()), ("index", index.clone())])
+            visit("target", V(target))?;
+            visit("index", V(index))?;
         }
-        Node::Select { target, field, value, tree } => fields.extend([
-            ("target", target.clone()),
-            ("field", text(field)),
-            ("value", value.clone()),
-            ("tree", Value::Boolean(*tree)),
-        ]),
+        Node::Select { target, field, value, tree } => {
+            visit("target", V(target))?;
+            visit("field", T(field))?;
+            visit("value", V(value))?;
+            visit("tree", B(*tree))?;
+        }
         Node::Unary { operator, operand } => {
-            fields.extend([("operator", Value::text(unary_text(*operator))), ("operand", operand.clone())])
+            visit("operator", S(unary_text(*operator)))?;
+            visit("operand", V(operand))?;
         }
-        Node::Binary { operator, left, right } => fields.extend([
-            ("operator", Value::text(operator.text())),
-            ("left", left.clone()),
-            ("right", right.clone()),
-        ]),
+        Node::Binary { operator, left, right } => {
+            visit("operator", S(operator.text()))?;
+            visit("left", V(left))?;
+            visit("right", V(right))?;
+        }
         Node::Cond { test, then, otherwise } => {
-            fields.extend([("test", test.clone()), ("then", then.clone()), ("else", otherwise.clone())])
+            visit("test", V(test))?;
+            visit("then", V(then))?;
+            visit("else", V(otherwise))?;
         }
         Node::Match { subject, arms } => {
             let (form, subject) = match subject {
-                MatchSubject::Subject(value) => ("subject", value.clone()),
-                MatchSubject::Tuple(items) => ("tuple", list(items)),
-                MatchSubject::Guard => ("guard", Value::None),
+                MatchSubject::Subject(value) => ("subject", V(value)),
+                MatchSubject::Tuple(items) => ("tuple", L(FieldList::Values(items))),
+                MatchSubject::Guard => ("guard", FieldValue::None),
             };
-            let arms = arms
-                .iter()
-                .map(|arm| entry(&[("pattern", arm.pattern.clone()), ("value", arm.value.clone())]))
-                .collect();
-            fields.extend([("form", Value::symbol(form)), ("subject", subject), ("arms", Value::list(arms))]);
+            visit("form", FieldValue::Symbol(form))?;
+            visit("subject", subject)?;
+            visit("arms", L(FieldList::Arms(arms)))?;
         }
-        Node::List { items } => fields.push(("items", list(items))),
-        Node::Record { entries } => {
-            let entries =
-                entries.iter().map(|(k, v)| entry(&[("key", text(k)), ("value", v.clone())])).collect();
-            fields.push(("entries", Value::list(entries)));
+        Node::List { items } | Node::Tuple { items } => visit("items", L(FieldList::Values(items)))?,
+        Node::Record { entries } => visit("entries", L(FieldList::Pairs(entries, "key", "value")))?,
+        Node::Text { parts } => visit("parts", L(FieldList::Values(parts)))?,
+        Node::Lambda { params, body } => {
+            visit("params", L(FieldList::Names(params)))?;
+            visit("body", V(body))?;
         }
-        Node::Text { parts } => fields.push(("parts", list(parts))),
-        Node::Lambda { params, body } => fields
-            .extend([("params", Value::list(params.iter().map(text).collect())), ("body", body.clone())]),
-        Node::Alt { options } => fields.push(("options", list(options))),
-        Node::Tuple { items } => fields.push(("items", list(items))),
-        Node::TypeTest { ty } => fields.push(("type", ty.clone())),
-        Node::Set { target, value } => fields.extend([("target", target.clone()), ("value", value.clone())]),
-        Node::Let { name, value } => fields.extend([("name", text(name)), ("value", value.clone())]),
-        Node::Toggle { target, item } => fields.extend([("target", target.clone()), ("item", opt(item))]),
-        Node::Increment { target, by } => fields.extend([("target", target.clone()), ("by", opt(by))]),
+        Node::Alt { options } => visit("options", L(FieldList::Values(options)))?,
+        Node::TypeTest { ty } => visit("type", V(ty))?,
+        Node::Set { target, value } => {
+            visit("target", V(target))?;
+            visit("value", V(value))?;
+        }
+        Node::Let { name, value } => {
+            visit("name", T(name))?;
+            visit("value", V(value))?;
+        }
+        Node::Toggle { target, item } => {
+            visit("target", V(target))?;
+            visit("item", field_opt(item))?;
+        }
+        Node::Increment { target, by } => {
+            visit("target", V(target))?;
+            visit("by", field_opt(by))?;
+        }
         Node::Add { value, target, at } => {
-            fields.extend([("value", value.clone()), ("target", target.clone()), ("at", opt(at))])
+            visit("value", V(value))?;
+            visit("target", V(target))?;
+            visit("at", field_opt(at))?;
         }
         Node::Remove { value, target } => {
-            fields.extend([("value", value.clone()), ("target", target.clone())])
+            visit("value", V(value))?;
+            visit("target", V(target))?;
         }
-        Node::Show { thing } | Node::Hide { thing } | Node::Focus { thing } => {
-            fields.push(("thing", thing.clone()))
+        Node::Show { thing } | Node::Hide { thing } | Node::Focus { thing } => visit("thing", V(thing))?,
+        Node::Scroll { thing, to, animated } => {
+            visit("thing", V(thing))?;
+            visit("to", V(to))?;
+            visit("animated", B(*animated))?;
         }
-        Node::Scroll { thing, to, animated } => fields.extend([
-            ("thing", thing.clone()),
-            ("to", to.clone()),
-            ("animated", Value::Boolean(*animated)),
-        ]),
-        Node::Navigate { screen, arguments, replace, back } => fields.extend([
-            ("screen", screen.as_ref().map_or(Value::None, name_or_hole)),
-            ("arguments", opt(arguments)),
-            ("replace", Value::Boolean(*replace)),
-            ("back", Value::Boolean(*back)),
-        ]),
-        Node::Open { url, target, arguments } => fields.extend([
-            ("url", Value::Boolean(*url)),
-            ("target", target.clone()),
-            ("arguments", opt(arguments)),
-        ]),
-        Node::Copy { value } => fields.push(("value", value.clone())),
+        Node::Navigate { screen, arguments, replace, back } => {
+            visit("screen", screen.as_ref().map_or(FieldValue::None, field_name))?;
+            visit("arguments", field_opt(arguments))?;
+            visit("replace", B(*replace))?;
+            visit("back", B(*back))?;
+        }
+        Node::Open { url, target, arguments } => {
+            visit("url", B(*url))?;
+            visit("target", V(target))?;
+            visit("arguments", field_opt(arguments))?;
+        }
+        Node::Copy { value } => visit("value", V(value))?,
         Node::Invoke { target, arguments } => {
-            fields.extend([("target", name_or_hole(target)), ("arguments", ordered_map(arguments))])
+            visit("target", field_name(target))?;
+            visit("arguments", M(FieldMap::Pairs(arguments)))?;
         }
-        Node::Cancel { handle } => fields.push(("handle", handle.clone())),
-        Node::Reload { source } => fields.push(("source", name_or_hole(source))),
+        Node::Cancel { handle } => visit("handle", V(handle))?,
+        Node::Reload { source } => visit("source", field_name(source))?,
         Node::Emit { event, payload } => {
-            fields.extend([("event", name_or_hole(event)), ("payload", opt(payload))])
+            visit("event", field_name(event))?;
+            visit("payload", field_opt(payload))?;
         }
         Node::Undo { state } | Node::Redo { state } | Node::ClearHistory { state } => {
-            fields.push(("state", name_or_hole(state)))
+            visit("state", field_name(state))?
         }
         Node::GroupHistory { state, key } => {
-            fields.extend([("state", name_or_hole(state)), ("key", key.clone())])
+            visit("state", field_name(state))?;
+            visit("key", V(key))?;
         }
         Node::If { test, then, otherwise } => {
-            fields.extend([("test", test.clone()), ("then", then.clone()), ("else", opt(otherwise))])
+            visit("test", V(test))?;
+            visit("then", V(then))?;
+            visit("else", field_opt(otherwise))?;
         }
-        Node::Each { source, item, index, body } => fields.extend([
-            ("source", source.clone()),
-            ("item", text(item)),
-            ("index", opt_text(index)),
-            ("body", body.clone()),
-        ]),
-        Node::Timer { delay, body, .. } => fields.extend([("delay", delay.clone()), ("body", body.clone())]),
-        Node::Declarations { entries } => {
-            let entries = entries
-                .iter()
-                .map(|e| {
-                    entry(&[
-                        ("name", text(&e.name)),
-                        ("type", opt(&e.ty)),
-                        ("value", opt(&e.value)),
-                        ("key", opt_text(&e.key)),
-                        ("range", opt_text(&e.range)),
-                    ])
-                })
-                .collect();
-            fields.push(("entries", Value::list(entries)));
+        Node::Each { source, item, index, body } => {
+            visit("source", V(source))?;
+            visit("item", T(item))?;
+            visit("index", field_text(index))?;
+            visit("body", V(body))?;
         }
-        Node::EventDeclarations { entries } => {
-            let entries = entries
-                .iter()
-                .map(|e| entry(&[("name", text(&e.name)), ("payload", opt(&e.payload))]))
-                .collect();
-            fields.push(("entries", Value::list(entries)));
+        Node::Timer { delay, body, .. } => {
+            visit("delay", V(delay))?;
+            visit("body", V(body))?;
         }
-        Node::Repeat { source, item, index, key } => fields.extend([
-            ("source", source.clone()),
-            ("item", opt_text(item)),
-            ("index", opt_text(index)),
-            ("key", opt(key)),
-        ]),
-        Node::TBuiltin { name, args } => fields.extend([("name", text(name)), ("args", list(args))]),
+        Node::Declarations { entries } => visit("entries", L(FieldList::Declarations(entries)))?,
+        Node::EventDeclarations { entries } => visit("entries", L(FieldList::Events(entries)))?,
+        Node::Repeat { source, item, index, key } => {
+            visit("source", V(source))?;
+            visit("item", field_text(item))?;
+            visit("index", field_text(index))?;
+            visit("key", field_opt(key))?;
+        }
+        Node::TBuiltin { name, args } => {
+            visit("name", T(name))?;
+            visit("args", L(FieldList::Values(args)))?;
+        }
         Node::TNamed { package, name } => {
-            fields.extend([("package", opt_text(package)), ("name", text(name))])
+            visit("package", field_text(package))?;
+            visit("name", T(name))?;
         }
-        Node::TSymbol { name } => fields.push(("name", text(name))),
-        Node::TToken { collection } => fields.push(("collection", text(collection))),
-        Node::TRecord { fields: record_fields } => {
-            let items =
-                record_fields.iter().map(|(n, t)| entry(&[("name", text(n)), ("type", t.clone())])).collect();
-            fields.push(("fields", Value::list(items)));
-        }
-        Node::TUnion { members } => fields.push(("members", list(members))),
-        Node::TOptional { ty } | Node::TBind { ty } => fields.push(("type", ty.clone())),
+        Node::TSymbol { name } => visit("name", T(name))?,
+        Node::TToken { collection } => visit("collection", T(collection))?,
+        Node::TRecord { fields } => visit("fields", L(FieldList::Pairs(fields, "name", "type")))?,
+        Node::TUnion { members } => visit("members", L(FieldList::Values(members)))?,
+        Node::TOptional { ty } | Node::TBind { ty } => visit("type", V(ty))?,
     }
-    let mut record = Record::new();
-    record.insert(Rc::from("op"), Value::text(node.op()));
-    for (name, value) in fields {
-        record.insert(Rc::from(name), value);
-    }
-    record
+    Ok(())
+}
+
+/// The field map of a node: `op` and then its fields in table order.
+pub fn node_fields(node: &Node) -> Record {
+    FieldMap::Node(node).owned()
 }
 
 /// Reads fields for one op, refusing unknown and missing ones.

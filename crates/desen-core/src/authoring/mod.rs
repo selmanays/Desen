@@ -425,6 +425,20 @@ impl Session {
             ),
             ("value_input", text("json-or-desen-source")),
             ("value_builder", text("typed-partial")),
+            (
+                "native_value_builder",
+                object(vec![
+                    ("function", text("value-builder")),
+                    ("state_owner", text("immutable-document")),
+                    (
+                        "operations",
+                        Json::Array(
+                            editor::value_builder_operations().iter().map(|name| text(name)).collect(),
+                        ),
+                    ),
+                    ("finish", text("ordinary-command")),
+                ]),
+            ),
             ("runtime_support", text("check-current-document")),
             ("work_scope", scope::capabilities()),
         ])

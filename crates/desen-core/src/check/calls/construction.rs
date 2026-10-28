@@ -124,35 +124,43 @@ impl Checker<'_> {
             }
             let mut private = known.clone();
             let mut root = None;
-            if let Some((binding, _)) = root_witness {
-                let value = &binding.value;
-                let first = arguments.iter().position(|arg| !arg.answered);
-                let mut eligible = true;
-                for (i, arg) in arguments.iter().enumerate().filter(|(_, arg)| !arg.answered) {
-                    match &form.param(i)?.ty {
-                        SigType::Plain(_) if arg.value.is_some() && !arg.holes.is_empty() => {
-                            if root.is_none() && first == Some(i) {
-                                root = Some(i);
-                            }
-                        }
-                        SigType::Func { .. } => {}
-                        _ => {
-                            eligible = false;
-                            break;
-                        }
-                    }
-                }
-                let Some(i) = root.filter(|_| eligible) else { continue };
-                let before = self.out.len();
-                let ty = self.operand(value, cx).0;
-                if self.out[before..].iter().any(|d| d.is_error())
-                    || !self.match_argument(form.param(i)?, value, Some(&ty), &mut private, &mut false, cx)
-                    || !self.bounds_fit(form, &private)
+            if let Some((binding, bindings)) = root_witness {
+                root = arguments.iter().enumerate().find_map(|(i, arg)| {
+                    (!arg.answered
+                        && arg.value.is_some()
+                        && !arg.holes.is_empty()
+                        && matches!(form.param(i).map(|param| &param.ty), Some(SigType::Plain(_))))
+                    .then_some(i)
+                });
+                let Some(i) = root else { continue };
+                let arg = &arguments[i];
+                let value = arg.value.as_ref()?;
+                let seeds = arg
+                    .seeds
+                    .iter()
+                    .map(|seed| {
+                        let mut out = vec![binding.value.clone()];
+                        out.extend(bindings.iter().map(|binding| binding.value.clone()));
+                        out.push(seed.clone());
+                        out
+                    })
+                    .collect::<Vec<_>>();
+                let mut checker = self.construction_checker();
+                let param = form.param(i)?;
+                let want = parameter_type(param, &private);
+                let Some(partial) =
+                    checker.prototype_argument(value, &want, &arg.holes, &seeds, &arg.hints, cx)
+                else {
+                    continue;
+                };
+                let SigType::Plain(parameter) = &param.ty else { continue };
+                if !checker.bind(parameter, &partial.ty, &mut private, 0)
+                    || !checker.bounds_fit(form, &private)
                 {
                     continue;
                 }
                 // Other roots may introduce independent variables. Each is bound
-                // from its own normal argument match below, never from the pivot.
+                // from its own native argument prototype, never from the pivot.
             }
             for hypothesis in hypotheses(form, &private) {
                 let mut checker = self.construction_checker();
@@ -247,6 +255,18 @@ impl Checker<'_> {
                             break;
                         }
                     } else {
+                        if let SigType::Lit(name) = &param.ty {
+                            if !matches!(value.as_node(), Some(Node::Hole))
+                                || arg.holes != [Vec::<usize>::new()]
+                            {
+                                valid = false;
+                                break;
+                            }
+                            let ty = Type::symbols([&**name]);
+                            public_holes[i].push(ty.clone());
+                            holes[i].push((ty, Some(Value::Symbol(name.clone()))));
+                            continue;
+                        }
                         let want = parameter_type(param, &completed);
                         if let Some((pivot, bindings)) = root_witness {
                             let candidates =
@@ -258,13 +278,19 @@ impl Checker<'_> {
                                     .seeds
                                     .iter()
                                     .map(|seed| {
-                                        let mut out = vec![seed.clone()];
-                                        out.extend(candidates.iter().map(|binding| binding.value.clone()));
+                                        let mut out = candidates
+                                            .iter()
+                                            .map(|binding| binding.value.clone())
+                                            .collect::<Vec<_>>();
+                                        if root == Some(i) {
+                                            out.extend(bindings.iter().map(|binding| binding.value.clone()));
+                                        }
+                                        out.push(seed.clone());
                                         out
                                     })
                                     .collect::<Vec<_>>();
                                 let Some(partial) = checker
-                                    .partial_argument(value, &want, &arg.holes, &seeds, &arg.hints, cx)
+                                    .prototype_argument(value, &want, &arg.holes, &seeds, &arg.hints, cx)
                                 else {
                                     valid = false;
                                     break;
@@ -275,6 +301,18 @@ impl Checker<'_> {
                                     valid = false;
                                     break;
                                 }
+                                let final_want = parameter_type(param, &completed);
+                                let Some(partial) = checker.partial_argument(
+                                    value,
+                                    &final_want,
+                                    &arg.holes,
+                                    &seeds,
+                                    &arg.hints,
+                                    cx,
+                                ) else {
+                                    valid = false;
+                                    break;
+                                };
                                 let mut public_checker = self.construction_checker();
                                 let public_want = parameter_type(param, &known);
                                 let Some(public) = public_checker.partial_argument(
@@ -406,11 +444,11 @@ impl Checker<'_> {
 
     fn callback_body_witnesses(&mut self, result: &Type, params: &[Rc<str>], cx: &Cx) -> Vec<Value> {
         let mut out = callback_body_candidates(result, params);
-        if let Some(zero) = crate::types::zero_value(result, self.types) {
-            let zero = crate::eval::zero(&zero);
-            if !out.contains(&zero) {
-                out.push(zero);
-            }
+        if let Some(zero) =
+            crate::types::zero_value(result, self.types).and_then(|zero| crate::syntax::document_zero(&zero))
+            && !out.contains(&zero)
+        {
+            out.push(zero);
         }
         for binding in super::super::query::visible_bindings(self, cx) {
             if !out.contains(&binding.value) {

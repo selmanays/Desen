@@ -604,6 +604,7 @@ fn operations(operations: Vec<CheckedOperation>) -> Vec<ReferenceOperation> {
                 CheckedOperation::Call { target, signature, prefilled, .. } => {
                     let target = match target {
                         CallTarget::Function(name) => name.to_string(),
+                        CallTarget::Thing(name) => format!("@{name}"),
                         CallTarget::Readout(value) => {
                             crate::syntax::format_value("value", value, true).unwrap_or_default()
                         }

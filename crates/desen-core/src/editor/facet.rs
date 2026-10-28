@@ -26,6 +26,8 @@ pub enum InputKind {
     Angle,
     Color,
     Fraction,
+    Symbol,
+    Path,
     /// A name (08 §8.7): written or made by a text model.
     Name,
 }
@@ -46,6 +48,8 @@ impl InputKind {
             InputKind::Angle => "angle",
             InputKind::Color => "color",
             InputKind::Fraction => "fraction",
+            InputKind::Symbol => "symbol",
+            InputKind::Path => "path",
             InputKind::Name => "name",
         }
     }
@@ -202,6 +206,8 @@ fn literal_kinds(ty: &Type, env: &dyn TypeEnv, out: &mut Vec<InputKind>, depth: 
         Type::Angle => InputKind::Angle,
         Type::Color => InputKind::Color,
         Type::Flex => InputKind::Fraction,
+        Type::Symbol => InputKind::Symbol,
+        Type::Path => InputKind::Path,
         Type::Union(members) => return members.iter().for_each(|m| literal_kinds(m, env, out, depth + 1)),
         Type::Optional(inner) => return literal_kinds(inner, env, out, depth + 1),
         Type::Named(name) => {
@@ -566,7 +572,20 @@ pub(crate) fn document_candidates(
     if let Some(t) = &ty {
         literal_kinds(t, &env, &mut kinds, 0);
     }
-    for kind in kinds {
+    // Property facets own their named/catalog choices. The temporary free
+    // property literals are the scalar kinds in 08 §8.6; generic symbol/path
+    // grammar remains available to typed arguments and the partial builder.
+    for kind in kinds.into_iter().filter(|kind| {
+        matches!(
+            kind,
+            InputKind::Number
+                | InputKind::Length
+                | InputKind::Duration
+                | InputKind::Angle
+                | InputKind::Color
+                | InputKind::Fraction
+        )
+    }) {
         out.input(Input { kind, key: line.key.clone(), range: entry.range });
     }
     out.0
@@ -743,6 +762,11 @@ fn boolean(ty: &Type, env: &dyn TypeEnv, depth: u32) -> bool {
 
 /// Whether `value` is a literal of the input's kind.
 fn fits(kind: InputKind, value: &Value) -> bool {
+    // A bare NAME has the document representation of a symbol, even when
+    // the native expected-path rule reads it as a one-segment ontology path.
+    if let (InputKind::Path, Value::Symbol(name)) = (kind, value) {
+        return schema::entry(name).is_some_and(|entry| entry.class != Class::Value);
+    }
     matches!(
         (kind, value),
         (InputKind::Number, Value::Number(_))
@@ -752,12 +776,26 @@ fn fits(kind: InputKind, value: &Value) -> bool {
             | (InputKind::Color, Value::Color(_))
             | (InputKind::Fraction, Value::Flex(_))
             | (InputKind::Text, Value::Text(_))
+            | (InputKind::Symbol, Value::Symbol(_))
+            | (InputKind::Path, Value::Path(_))
     )
 }
 
 /// Values a free input could take, tried in turn to tell whether some
 /// value completes the line (08 §8.6 item 4): the line's default first.
 pub(crate) fn samples(input: &Input) -> Vec<Value> {
+    if input.kind == InputKind::Path {
+        // A real native schema path witnesses only the input route. It is
+        // never selected as the author's value or used as a fallback.
+        return schema::entries()
+            .iter()
+            .filter(|entry| entry.class != Class::Value && entry.path.contains('.'))
+            .find_map(|entry| {
+                crate::syntax::parse_expr(entry.path).ok().filter(|value| fits(InputKind::Path, value))
+            })
+            .into_iter()
+            .collect();
+    }
     let default = schema::entry(&input.key)
         .and_then(|e| crate::syntax::parse_expr(e.default).ok())
         .filter(Value::is_plain);
@@ -769,7 +807,8 @@ pub(crate) fn samples(input: &Input) -> Vec<Value> {
         InputKind::Color => &["#000000", "#FFFFFF"],
         InputKind::Fraction => &["1fr", "2fr"],
         InputKind::Text => &["\"Text\"", "\"\""],
-        InputKind::Name => &[],
+        InputKind::Symbol => &["member"],
+        InputKind::Path | InputKind::Name => &[],
     };
     let mut out: Vec<Value> = Vec::new();
     for value in default.into_iter().chain(texts.iter().filter_map(|t| crate::syntax::parse_expr(t).ok())) {

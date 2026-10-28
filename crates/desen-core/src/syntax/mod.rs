@@ -14,6 +14,8 @@ pub(crate) mod order;
 pub(crate) mod parser;
 pub mod printer;
 pub(crate) mod source;
+mod zero;
+pub(crate) use zero::document_zero;
 
 use crate::diag::{Diagnostic, Edit, Fix, Location, Related};
 use crate::value::Value;

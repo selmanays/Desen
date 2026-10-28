@@ -156,7 +156,7 @@ pub(crate) fn zero_entry(document: &Package, ty: &Value) -> Option<Value> {
     crate::types::lower::lower(ty, crate::types::lower::NameContext::Package)
         .ok()
         .and_then(|lowered| crate::types::zero_value(&lowered, &types))
-        .and_then(|zero| super::tree::zero_value_of(&zero))
+        .and_then(|zero| crate::syntax::document_zero(&zero))
 }
 
 /// A symbol or text name of a command value's field.

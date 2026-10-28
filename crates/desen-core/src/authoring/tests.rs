@@ -7586,3 +7586,463 @@ fn authoring_declaration_builder_preserves_selected_entry_write_scope() {
     assert!(file.contains("$count: number = 9"), "{file}");
     assert!(file.contains("$spare = 4"), "{file}");
 }
+
+#[test]
+fn authoring_persistence_draft_keys_reserve_pending_explicit_entries() {
+    let mut session = open_reference_operands("$first = 1, $second = 2", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.persistence");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "first", None);
+    let builder = builder_answer(&mut session, &builder, "edit key", None);
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("second"));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    assert!(
+        builder_choice_labels(&builder).contains(&"add entry".to_string()),
+        "the pending explicit key hid the next valid entry"
+    );
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "second", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("$first key \"second\""), "{file}");
+    assert!(file.contains("$second key \"second-2\""), "{file}");
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    let mut reopened = Session::new();
+    result(&call(&mut reopened, "open", vec![("files", applied.get("files").unwrap().clone())]));
+    reference_fixture_clean(&mut reopened);
+}
+
+#[test]
+fn authoring_capabilities_discover_the_registered_native_value_builder() {
+    let mut session = Session::new();
+    let response = call(&mut session, "capabilities", Vec::new());
+    let capability = result(&response).get("native_value_builder");
+    assert!(capability.is_some(), "native language builder capability was not published");
+    let capability = capability.unwrap();
+    assert_eq!(capability.get("function"), Some(&text("value-builder")));
+    assert_eq!(capability.get("state_owner"), Some(&text("immutable-document")));
+    assert_eq!(capability.get("finish"), Some(&text("ordinary-command")));
+    let Some(Json::Array(operations)) = capability.get("operations") else { panic!("no operations") };
+    for operation in
+        ["start", "answer", "references", "reference-operation", "use-reference", "finish", "close"]
+    {
+        assert!(operations.contains(&text(operation)), "missing {operation}");
+    }
+    assert!(crate::schema::function("value-builder").is_some());
+}
+
+fn folded_bind_alias_check(states: &str, left: &str, right: &str) -> Json {
+    let page = format!(
+        "page home\nthing home\n  structure.screen: true\n  state.local: {{ {states} }}\n\n  thing field\n    structure.instance: pair\n    left: {left}\n    right: {right}\n",
+    );
+    let mut session = Session::new();
+    let opened = call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                (
+                    "templates/pair.dsn",
+                    text(
+                        "thing pair\n  structure.template: true\n  structure.parameters: { $left: bind any, $right: bind any }\n",
+                    ),
+                ),
+            ]),
+        )],
+    );
+    result(&opened);
+    let check = call(&mut session, "check", Vec::new());
+    result(&check).clone()
+}
+
+#[test]
+fn authoring_check_rejects_bind_indices_with_the_same_native_constant_result() {
+    let checked =
+        folded_bind_alias_check("$items: list<text> = [\"A\", \"B\"]", "$items[0]", "$items[0 + 0]");
+    assert!(
+        list(&checked, "diagnostics").iter().any(|d| d.get("code") == Some(&text("D1103"))),
+        "{checked:#?}"
+    );
+    let distinct =
+        folded_bind_alias_check("$items: list<text> = [\"A\", \"B\"]", "$items[0]", "$items[1 + 0]");
+    assert!(list(&distinct, "diagnostics").is_empty(), "{distinct:#?}");
+}
+
+#[test]
+fn authoring_check_rejects_bind_member_and_folded_text_index_aliases() {
+    let checked = folded_bind_alias_check(
+        "$values: map<text> = { key: \"A\", other: \"B\" }",
+        "$values.key",
+        "$values[trim(\" key \")]",
+    );
+    assert!(
+        list(&checked, "diagnostics").iter().any(|d| d.get("code") == Some(&text("D1103"))),
+        "{checked:#?}"
+    );
+    let distinct = folded_bind_alias_check(
+        "$values: map<text> = { key: \"A\", other: \"B\" }",
+        "$values.key",
+        "$values[trim(\" other \")]",
+    );
+    assert!(list(&distinct, "diagnostics").is_empty(), "{distinct:#?}");
+}
+
+#[test]
+fn authoring_check_rejects_bind_selectors_with_equivalent_constant_operands() {
+    let checked = folded_bind_alias_check(
+        "$rows: list<{ key: number, value: text }> = [{ key: 1, value: \"A\" }, { key: 2, value: \"B\" }]",
+        "$rows[key: 1].value",
+        "$rows[key: 0 + 1].value",
+    );
+    assert!(
+        list(&checked, "diagnostics").iter().any(|d| d.get("code") == Some(&text("D1103"))),
+        "{checked:#?}"
+    );
+    let distinct = folded_bind_alias_check(
+        "$rows: list<{ key: number, value: text }> = [{ key: 1, value: \"A\" }, { key: 2, value: \"B\" }]",
+        "$rows[key: 1].value",
+        "$rows[key: 1 + 1].value",
+    );
+    assert!(list(&distinct, "diagnostics").is_empty(), "{distinct:#?}");
+}
+
+#[test]
+fn authoring_time_argument_without_an_authored_seed_uses_native_construction_proofs() {
+    let page = format!("{PAGE}\n  thing clock\n    structure.instance: clock\n");
+    let mut session = Session::new();
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                (
+                    "templates/clock.dsn",
+                    text(
+                        "thing clock\n  structure.template: true\n  structure.parameters: { $value: time }\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/clock@value");
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "time");
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("2026-10-28T12:30:00Z"));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(Vec::new()))).clone();
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("value: time(\"2026-10-28T12:30:00Z\")"), "{file}");
+    assert!(!file.contains("1970-01-01"), "private zero witness leaked into authored source");
+    result(&apply_proposal(&mut session, &preview));
+    reference_fixture_clean(&mut session);
+}
+
+#[test]
+fn authoring_keyed_copy_readouts_use_authored_dynamic_keys_and_react_in_engine() {
+    use crate::base::archive::{Archive, Entry};
+    use desen_frame::{Input, InputKind, KeyInput, KeyPhase, Launch, Load, Message, MessageBody, Modifiers};
+    let page = PAGE.replace("  structure.screen: true", "  state.local: { $key = \"a\", $items: list<{ id: text, label: text }> = [{ id: \"a\", label: \"First\" }, { id: \"b\", label: \"Second\" }] }\n  state.derived: { $read = @field.content.text.value }\n  interaction.keyboard.key(\"n\"): set $key = \"b\"\n  structure.screen: true")
+        + "\n  thing row\n    structure.each: $items as $row key $row.id\n    state.derived: { $label = $row.label }\n\n  thing field\n    structure.instance: field\n";
+    let mut session = Session::new();
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                (
+                    "templates/field.dsn",
+                    text(
+                        "thing field\n  structure.template: true\n  structure.parameters: { $value: text? }\n  content.text.value: $value ?? \"Missing\"\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/field@value");
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "@row");
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("any")));
+    let ready = builder_answer(&mut session, &operand, "$key", None);
+    let nav = builder_references(&mut session, &ready, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("@row[$key]")));
+    assert!(!has_argument_extension(&nav), "native copy key arity cannot be extended");
+    let path = reference_path(&nav, "@row[$key].$label");
+    let readout = builder_references(&mut session, &ready, path.clone());
+    assert_eq!(readout.get("current").unwrap().get("type"), Some(&text("text?")));
+    assert_eq!(readout.get("current").unwrap().get("writable"), Some(&Json::Null));
+    let complete = result(&use_reference(&mut session, &ready, path)).clone();
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    assert!(source(&applied, "pages/home.dsn").contains("value: @row[$key].$label"));
+    reference_fixture_clean(&mut session);
+    let Json::Object(files) = applied.get("files").unwrap() else { panic!("no files") };
+    let entries = files
+        .iter()
+        .map(|(path, value)| {
+            let Json::String(source) = value else { panic!("fixture has text only") };
+            Entry { path: path.to_string(), bytes: source.as_bytes().to_vec() }
+        })
+        .collect();
+    let archive = Archive::from_entries(entries).unwrap().to_bytes();
+    let mut engine = crate::engine::Engine::new();
+    let crate::engine::Reply::Load(loaded) = engine
+        .send(Message { t: 1.0, body: MessageBody::Load(Load { archive, hash: None, bindings: None }) })
+    else {
+        panic!("no load")
+    };
+    assert!(loaded.ok, "{:#?}", loaded.diagnostics);
+    engine.send(Message {
+        t: 2.0,
+        body: MessageBody::Launch(Launch {
+            seed: 7,
+            environment: crate::engine::default_environment(),
+            storage: Vec::new(),
+            deep_link: None,
+            cursors: Vec::new(),
+        }),
+    });
+    let crate::engine::Reply::Tick(out) = engine.send(Message { t: 3.0, body: MessageBody::Tick }) else {
+        panic!("no tick")
+    };
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(engine.state("screens/home.dsn#home", "read"), Some(Value::text("First")));
+    engine.send(Message {
+        t: 10.0,
+        body: MessageBody::Input(Input {
+            id: 1,
+            kind: InputKind::Key(KeyInput {
+                kind: KeyPhase::Down,
+                key: "n".into(),
+                physical: "n".into(),
+                text: None,
+                repeat: false,
+                modifiers: Modifiers::default(),
+                clipboard: None,
+            }),
+        }),
+    });
+    let crate::engine::Reply::Tick(out) = engine.send(Message { t: 11.0, body: MessageBody::Tick }) else {
+        panic!("no tick")
+    };
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(engine.state("screens/home.dsn#home", "read"), Some(Value::text("Second")));
+}
+
+#[test]
+fn authoring_nested_copy_lookup_requires_each_native_crossed_key_in_order() {
+    let page = format!(
+        "{PAGE}\n  thing group\n    structure.each: [{{ id: \"g\", rows: [{{ id: \"r\", label: \"Nested\" }}] }}] as $group key $group.id\n\n    thing leaf\n      structure.each: $group.rows as $row key $row.id\n      state.derived: {{ $label = $row.label }}\n\n  thing field\n    structure.instance: field\n"
+    );
+    let mut session = Session::new();
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                (
+                    "templates/field.dsn",
+                    text(
+                        "thing field\n  structure.template: true\n  structure.parameters: { $value: text? }\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/field@value");
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "@leaf");
+    let first = builder_answer(&mut session, &operand, "<text>", Some("g"));
+    assert_eq!(first.get("navigation").unwrap().get("kind"), Some(&text("operand")));
+    let revision = session.revision().unwrap();
+    let unfinished = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", first.get("builder").unwrap().clone())],
+    );
+    assert_eq!(code(&unfinished), "command-refused");
+    let ready = builder_answer(&mut session, &first, "<text>", Some("r"));
+    let nav = builder_references(&mut session, &ready, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("@leaf[\"g\"][\"r\"]")));
+    assert!(!has_argument_extension(&nav));
+    let path = reference_path(&nav, "@leaf[\"g\"][\"r\"].$label");
+    let complete = result(&use_reference(&mut session, &ready, path)).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("value: @leaf[\"g\"][\"r\"].$label")
+    );
+}
+
+fn primitive_argument_session(ty: &str, example: &str) -> Session {
+    let page = format!("{PAGE}\n  thing field\n    structure.instance: primitive\n");
+    let mut session = Session::new();
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                (
+                    "templates/primitive.dsn",
+                    text(&format!(
+                        "thing primitive\n  structure.template: true\n  structure.parameters: {{ $value: {ty} }}\n  structure.example: {{ value: {example} }}\n"
+                    )),
+                ),
+            ]),
+        )],
+    ));
+    session
+}
+
+fn reject_primitive_literal(session: &mut Session, builder: &Json, label: &str, literal: &str) {
+    let Some(Json::Array(choices)) = builder.get("question").unwrap().get("choices") else {
+        panic!("no choices")
+    };
+    let choice = choices.iter().find(|choice| choice.get("label") == Some(&text(label))).unwrap();
+    let revision = session.revision().unwrap();
+    let response = call(
+        session,
+        "builder-answer",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("choice", choice.get("id").unwrap().clone()),
+            ("text", text(literal)),
+        ],
+    );
+    assert_eq!(code(&response), "command-refused");
+}
+
+#[test]
+fn authoring_free_symbol_literals_are_typed_inputs_without_source_escape() {
+    let mut session = primitive_argument_session("symbol", "active");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/field@value");
+    assert!(builder_choice_labels(&builder).contains(&"<symbol>".to_string()));
+    reject_primitive_literal(&mut session, &builder, "<symbol>", "trim(\"code\")");
+    let complete = builder_answer(&mut session, &builder, "<symbol>", Some("active"));
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("value: active"));
+    result(&apply_proposal(&mut session, &preview));
+    reference_fixture_clean(&mut session);
+}
+
+#[test]
+fn authoring_path_literals_use_native_schema_validation_and_preserve_refused_state() {
+    let mut session = primitive_argument_session("path", "geometry.size.width");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/field@value");
+    assert!(builder_choice_labels(&builder).contains(&"<path>".to_string()));
+    reject_primitive_literal(&mut session, &builder, "<path>", "invented.missing.path");
+    reject_primitive_literal(&mut session, &builder, "<path>", "1 + 2");
+    let complete = builder_answer(&mut session, &builder, "<path>", Some("geometry.size.width"));
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("value: geometry.size.width")
+    );
+    result(&apply_proposal(&mut session, &preview));
+    reference_fixture_clean(&mut session);
+}
+
+#[test]
+fn authoring_single_segment_path_uses_native_catalog_and_retains_refused_answers() {
+    let mut session = primitive_argument_session("path", "geometry.size.width");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/field@value");
+    assert!(builder_choice_labels(&builder).contains(&"<path>".to_string()));
+    for literal in ["not_a_schema_root", "géometry", "geometry.size.width + 1"] {
+        reject_primitive_literal(&mut session, &builder, "<path>", literal);
+    }
+    let ready = builder_answer(&mut session, &builder, "<path>", Some("geometry"));
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &ready);
+    assert!(source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("value: geometry"));
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    let mut reopened = Session::new();
+    result(&call(&mut reopened, "open", vec![("files", applied.get("files").unwrap().clone())]));
+    reference_fixture_clean(&mut reopened);
+}
+
+#[test]
+fn authoring_generated_persistence_keys_fit_native_limits_and_preserve_explicit_keys() {
+    for (name_length, explicit) in [(64, None), (65, None), (64, Some("authored.keep"))] {
+        let name = "a".repeat(name_length);
+        let occupied_base = "a".repeat(64);
+        let occupied_numbered = (2..10).map(|n| format!("{}-{n}", "a".repeat(62))).collect::<Vec<_>>();
+        let mut keys = vec![occupied_base];
+        keys.extend(occupied_numbered);
+        let locals = (0..keys.len()).map(|i| format!("$reserved{i} = 0")).collect::<Vec<_>>().join(", ");
+        let persistence = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| format!("$reserved{i} key \"{key}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut page = PAGE.replace(
+            "  structure.screen: true",
+            &format!("  state.local: {{ ${name} = 1 }}\n  structure.screen: true"),
+        );
+        page.push_str(&format!(
+            "\n  thing reserved\n    state.local: {{ {locals} }}\n    state.persistence: {{ {persistence} }}\n"
+        ));
+        let mut session = Session::new();
+        result(&call(
+            &mut session,
+            "open",
+            vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+        ));
+        reference_fixture_clean(&mut session);
+        let original = session.document().unwrap().clone();
+        let builder = builder_start(&mut session, "pages/home.dsn#home@state.persistence");
+        let builder = builder_answer(&mut session, &builder, "add entry", None);
+        let builder = builder_answer(&mut session, &builder, &name, None);
+        let builder = if let Some(key) = explicit {
+            let pending = builder_answer(&mut session, &builder, "edit key", None);
+            for invalid in ["clé".to_string(), "z".repeat(65)] {
+                reject_primitive_literal(&mut session, &pending, "<text>", &invalid);
+            }
+            builder_answer(&mut session, &pending, "<text>", Some(key))
+        } else {
+            builder
+        };
+        let builder = builder_answer(&mut session, &builder, "finish entry", None);
+        let builder = builder_answer(&mut session, &builder, "finish", None);
+        assert!(session.document().unwrap().same(&original));
+        let preview = finish_call_preview(&mut session, &builder);
+        let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+        let expected = explicit.map(str::to_string).unwrap_or_else(|| format!("{}-10", "a".repeat(61)));
+        assert!(file.contains(&format!("${name} key \"{expected}\"")), "{file}");
+        assert!(expected.len() <= 64 && expected.is_ascii());
+        for key in &keys {
+            assert!(file.contains(&format!("key \"{key}\"")), "a different owner's key changed: {file}");
+        }
+        let applied = result(&apply_proposal(&mut session, &preview)).clone();
+        let mut reopened = Session::new();
+        result(&call(&mut reopened, "open", vec![("files", applied.get("files").unwrap().clone())]));
+        reference_fixture_clean(&mut reopened);
+    }
+}

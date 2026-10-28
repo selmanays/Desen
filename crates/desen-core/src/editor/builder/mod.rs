@@ -11,6 +11,9 @@
 //! remain incomplete.
 
 mod adapter;
+mod language;
+pub(in crate::editor) use language::LanguageCache;
+pub use language::{value_builder, value_builder_operations};
 mod context;
 mod declaration;
 mod target;
@@ -361,10 +364,15 @@ impl ValueBuilder {
                     if let Draft::Entry(entry) = node {
                         let pick = match entry.pending_text {
                             Some(declaration::TextPart::Range) => Pick::Value(Value::text("0..100")),
-                            Some(declaration::TextPart::Key) => Pick::Value(Value::text(&format!(
-                                "{}-2",
-                                entry.name.chars().take(62).collect::<String>()
-                            ))),
+                            Some(declaration::TextPart::Key) => {
+                                let current = cursor.path.first().copied().unwrap_or(usize::MAX);
+                                let mut occupied = self.persistence_keys(current);
+                                occupied.extend(entry.key.iter().cloned());
+                                let Some(key) = Self::persistence_key(&entry.name, &occupied) else {
+                                    return false;
+                                };
+                                Pick::Value(Value::text(&key))
+                            }
                             None => Pick::Name(entry.name.clone()),
                         };
                         return self.enter_pick(&cursor, pick).is_ok();
@@ -900,7 +908,7 @@ impl ValueBuilder {
         // an atom offered to the author: required fields still need answers.
         for record in self.record_types(expected, 0) {
             if let Some(value) = crate::types::zero_value(&record, &self.context.types)
-                .and_then(|zero| tree::zero_value_of(&zero))
+                .and_then(|zero| crate::syntax::document_zero(&zero))
             {
                 out.push(value);
             }
@@ -912,6 +920,14 @@ impl ValueBuilder {
         let mut out = self.atoms(expected, constant, root);
         for kind in self.kinds(expected, 0) {
             out.extend(facet::samples(&self.input(kind)));
+        }
+        // Native zero values are completion witnesses, never authored choices.
+        // Their document producer also handles types without literal syntax.
+        if let Some(value) = crate::types::zero_value(expected, &self.context.types)
+            .and_then(|zero| crate::syntax::document_zero(&zero))
+            && !out.contains(&value)
+        {
+            out.push(value);
         }
         out
     }
@@ -1070,6 +1086,8 @@ impl ValueBuilder {
                     InputKind::Angle,
                     InputKind::Color,
                     InputKind::Fraction,
+                    InputKind::Symbol,
+                    InputKind::Path,
                 ];
             }
             Type::Text => InputKind::Text,
@@ -1079,6 +1097,8 @@ impl ValueBuilder {
             Type::Angle => InputKind::Angle,
             Type::Color => InputKind::Color,
             Type::Flex => InputKind::Fraction,
+            Type::Symbol => InputKind::Symbol,
+            Type::Path => InputKind::Path,
             Type::Optional(inner) => return self.kinds(&inner, depth + 1),
             Type::Union(members) => {
                 let mut out = Vec::new();
@@ -1628,6 +1648,77 @@ impl ValueBuilder {
         Ok(arguments)
     }
 
+    /// The effective draft line replaces its source line. Count other draft
+    /// entries as well as other source owners, and omit only the entry whose
+    /// generated key is being chosen (including an existing-entry replacement).
+    fn persistence_keys(&self, current: usize) -> std::collections::BTreeSet<Rc<str>> {
+        let own = self.line().ok().and_then(|line| tree::thing(self.editor.document(), &line.thing));
+        let mut keys = std::collections::BTreeSet::new();
+        for (_, source) in self.editor.document().source_trees() {
+            for thing in &source.things {
+                if own.is_some_and(|own| std::ptr::eq(thing, own)) {
+                    continue;
+                }
+                if let Some(Node::Declarations { entries }) =
+                    thing.property("state.persistence").and_then(|member| member.value.as_node())
+                {
+                    keys.extend(entries.iter().filter_map(|entry| entry.key.clone()));
+                }
+            }
+        }
+        if let Draft::Declarations { entries, additions, .. } = &self.draft {
+            let replaced = additions
+                .iter()
+                .filter_map(|draft| match draft {
+                    Draft::Entry(entry) => entry.position,
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            keys.extend(
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| !replaced.contains(index))
+                    .filter_map(|(_, entry)| entry.key.clone()),
+            );
+            keys.extend(additions.iter().enumerate().filter(|(index, _)| *index != current).filter_map(
+                |(_, draft)| match draft {
+                    Draft::Entry(entry) if entry.kind == declaration::Kind::Persistence => entry.key.clone(),
+                    _ => None,
+                },
+            ));
+        }
+        keys
+    }
+
+    /// Find the smallest free suffix while keeping every candidate within the
+    /// native key grammar. NAME is ASCII; char iteration also keeps an invalid
+    /// source name from being split or silently transliterated into another key.
+    fn persistence_key(name: &str, occupied: &std::collections::BTreeSet<Rc<str>>) -> Option<String> {
+        if !crate::syntax::lexer::is_name(name) {
+            return None;
+        }
+        let mut n = 1usize;
+        loop {
+            let suffix = if n == 1 { String::new() } else { format!("-{n}") };
+            let mut prefix = String::new();
+            for ch in name.chars() {
+                if !crate::check::persistence_key_ok(&format!("{prefix}{ch}{suffix}")) {
+                    break;
+                }
+                prefix.push(ch);
+            }
+            if prefix.is_empty() {
+                return None;
+            }
+            let candidate = format!("{prefix}{suffix}");
+            if !occupied.contains(candidate.as_str()) {
+                return Some(candidate);
+            }
+            n = n.checked_add(1)?;
+        }
+    }
+
     fn prepare_declarations(&mut self) {
         let Draft::Declarations { additions, .. } = &self.draft else { return };
         let mut prepared = additions.clone();
@@ -1651,19 +1742,10 @@ impl ValueBuilder {
                         );
                 }
                 declaration::Kind::Persistence => {
-                    if entry.key_generated {
-                        let key = &entry.name;
-                        let mut n = 1;
-                        let mut candidate = key.to_string();
-                        let used = |key: &str| {
-                            self.editor.document().source_trees().any(|(_, tree)| tree.things.iter().any(|thing| {
-                            matches!(thing.property("state.persistence").and_then(|member| member.value.as_node()), Some(Node::Declarations { entries }) if entries.iter().any(|entry| entry.key.as_deref() == Some(key)))
-                        }))
-                        };
-                        while used(&candidate) {
-                            n += 1;
-                            candidate = format!("{key}-{n}");
-                        }
+                    if entry.key_generated
+                        && let Some(candidate) =
+                            Self::persistence_key(&entry.name, &self.persistence_keys(index))
+                    {
                         // Only the generated initial key is selected here. An explicit
                         // text answer is checked by the native uniqueness rule.
                         entry.key = Some(candidate.into());

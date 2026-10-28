@@ -512,3 +512,520 @@ fn page_placement_and_entry_commands_are_available_through_the_language() {
     assert_eq!(message, "`thing-1` is not a screen.");
     assert_canonical(&d);
 }
+
+fn native_builder(document: &Value, state: &Value, request: Value) -> Value {
+    let result = eval(
+        &[("document", document.clone()), ("state", state.clone()), ("request", request)],
+        "value-builder($document, $state, $request)",
+    );
+    assert!(result.is_ok(), "the native builder function is unavailable: {result:?}");
+    result.unwrap()
+}
+
+fn native_choice(view: &Value, label: &str) -> Value {
+    let Value::List(choices) = field(&field(view, "question"), "choices") else {
+        panic!("no builder choices")
+    };
+    choices
+        .iter()
+        .find(|choice| field(choice, "label") == text(label))
+        .map(|choice| field(choice, "id"))
+        .unwrap_or_else(|| panic!("{label} not offered: {choices:?}"))
+}
+
+fn native_answer(document: &Value, view: &Value, label: &str, literal: Option<&str>) -> Value {
+    native_builder(
+        document,
+        &field(view, "state"),
+        record(&[
+            ("op", Value::symbol("answer")),
+            ("question-id", field(view, "question-id")),
+            ("choice", native_choice(view, label)),
+            ("text", literal.map_or(Value::None, text)),
+        ]),
+    )
+}
+
+fn native_finish(document: &Value, view: &Value) -> Value {
+    native_builder(
+        document,
+        &field(view, "state"),
+        record(&[("op", Value::symbol("finish")), ("question-id", field(view, "question-id"))]),
+    )
+}
+
+#[test]
+fn native_language_builder_produces_an_ordinary_command_without_editing_its_document() {
+    let document = document();
+    let before = eval(&[("document", document.clone())], "format-package($document)").unwrap();
+    let view = native_builder(
+        &document,
+        &Value::None,
+        record(&[
+            ("op", Value::symbol("start")),
+            ("target", text("pages/home.dsn#home/frame/label@content.text.value")),
+        ]),
+    );
+    assert_eq!(field(&view, "refusal"), Value::None);
+    let view = native_answer(&document, &view, "<text>", Some("Built"));
+    assert_eq!(field(&view, "question"), Value::None);
+    let finished = native_finish(&document, &view);
+    assert_eq!(field(&finished, "refusal"), Value::None);
+    let command = field(&finished, "command");
+    assert!(!matches!(command, Value::None));
+    assert_eq!(eval(&[("document", document.clone())], "format-package($document)").unwrap(), before);
+    let applied =
+        eval(&[("document", document), ("command", command)], "run-command($document, $command)").unwrap();
+    assert_eq!(field(&applied, "refusal"), Value::None);
+    let files =
+        eval(&[("document", field(&applied, "document"))], "format-package($document).files").unwrap();
+    assert!(
+        matches!(field(&files, "pages/home.dsn"), Value::Text(source) if source.contains("content.text.value: \"Built\""))
+    );
+}
+
+#[test]
+fn native_language_builder_rejects_stale_questions_invalid_literals_and_changed_document_owners() {
+    let document = document();
+    let view = native_builder(
+        &document,
+        &Value::None,
+        record(&[
+            ("op", Value::symbol("start")),
+            ("target", text("pages/home.dsn#home/frame@existence.opacity")),
+        ]),
+    );
+    assert_eq!(field(&view, "refusal"), Value::None);
+    let state = field(&view, "state");
+    let refused = native_builder(
+        &document,
+        &state,
+        record(&[
+            ("op", Value::symbol("answer")),
+            ("question-id", text("stale")),
+            ("choice", native_choice(&view, "<number>")),
+            ("text", text("0.5")),
+        ]),
+    );
+    assert!(matches!(field(&refused, "refusal"), Value::Text(_)));
+    assert_eq!(field(&refused, "state"), state);
+    let refused = native_answer(&document, &view, "<number>", Some("1 + 2"));
+    assert!(matches!(field(&refused, "refusal"), Value::Text(_)));
+    assert_eq!(field(&refused, "state"), state);
+    let completed = native_answer(&document, &view, "<number>", Some("0.5"));
+    let changed = run_command(
+        &document,
+        "{ op: set, target: \"pages/home.dsn#home/frame@existence.opacity\", value: 0.75 }",
+        None,
+    );
+    let changed_document = field(&changed, "document");
+    let refused = native_finish(&changed_document, &completed);
+    assert!(matches!(field(&refused, "refusal"), Value::Text(_)));
+    assert_eq!(field(&refused, "command"), Value::None);
+    for request in [
+        record(&[
+            ("op", Value::symbol("start")),
+            ("target", text("pages/home.dsn#missing@content.text.value")),
+        ]),
+        record(&[("op", Value::symbol("close"))]),
+    ] {
+        let result = native_builder(&document, &Value::None, request);
+        for name in ["target", "type", "draft", "source", "question", "navigation", "question-id", "command"]
+        {
+            assert_eq!(field(&result, name), Value::None);
+        }
+    }
+    let files = eval(&[("document", changed_document)], "format-package($document).files").unwrap();
+    assert!(
+        matches!(field(&files, "pages/home.dsn"), Value::Text(source) if source.contains("existence.opacity: 0.75"))
+    );
+}
+
+#[test]
+fn native_language_builder_uses_the_existing_reference_operand_and_call_frames() {
+    let document = document();
+    let view = native_builder(
+        &document,
+        &Value::None,
+        record(&[
+            ("op", Value::symbol("start")),
+            ("target", text("pages/home.dsn#home/frame/label@content.text.value")),
+        ]),
+    );
+    let browsing =
+        native_builder(&document, &field(&view, "state"), record(&[("op", Value::symbol("references"))]));
+    let navigation = field(&browsing, "navigation");
+    let browser = field(&navigation, "browser");
+    let Value::List(operations) = field(&browser, "operations") else { panic!("no native operations") };
+    let operation = operations.iter().find(|operation| matches!(field(operation, "label"), Value::Text(label) if label.starts_with("call trim(")))
+        .map(|operation| field(operation, "id")).expect("the ordinary trim operation");
+    let operand = native_builder(
+        &document,
+        &field(&view, "state"),
+        record(&[
+            ("op", Value::symbol("reference-operation")),
+            ("question-id", field(&view, "question-id")),
+            ("operation", operation),
+            ("path", list(Vec::new())),
+        ]),
+    );
+    let ready = native_answer(&document, &operand, "<text>", Some("  Native  "));
+    let used = native_builder(
+        &document,
+        &field(&ready, "state"),
+        record(&[
+            ("op", Value::symbol("use-reference")),
+            ("question-id", field(&ready, "question-id")),
+            ("path", list(Vec::new())),
+        ]),
+    );
+    assert_eq!(field(&used, "question"), Value::None);
+    let finished = native_finish(&document, &used);
+    assert_eq!(field(&finished, "refusal"), Value::None);
+    let applied = eval(
+        &[("document", document), ("command", field(&finished, "command"))],
+        "run-command($document, $command)",
+    )
+    .unwrap();
+    assert_eq!(field(&applied, "refusal"), Value::None);
+    let files =
+        eval(&[("document", field(&applied, "document"))], "format-package($document).files").unwrap();
+    assert!(
+        matches!(field(&files, "pages/home.dsn"), Value::Text(source) if source.contains("trim(\"  Native  \" )") || source.contains("trim(\"  Native  \")"))
+    );
+}
+
+fn metered_builder(document: &Value, state: &Value, request: Value, budget: u64) -> (EvalResult<Value>, u64) {
+    let mut env = FakeEnv::new();
+    env.budget = budget;
+    env.vars.insert("document".into(), document.clone());
+    env.vars.insert("state".into(), state.clone());
+    env.vars.insert("request".into(), request);
+    let result = run_in(&mut env, "value-builder($document, $state, $request)");
+    (result, env.steps)
+}
+
+fn metered_start(document: &Value) -> Value {
+    let (result, _) = metered_builder(
+        document,
+        &Value::None,
+        record(&[
+            ("op", text("start")),
+            ("target", text("pages/home.dsn#home/frame/label@content.text.value")),
+        ]),
+        u64::MAX,
+    );
+    assert!(result.is_ok(), "native builder start failed: {result:?}");
+    result.unwrap()
+}
+
+fn metered_text_answer(view: &Value, literal: &str) -> Value {
+    let Value::List(choices) = field(&field(view, "question"), "choices") else { panic!("no choices") };
+    let choice = choices
+        .iter()
+        .find(|choice| field(choice, "label") == text("<text>"))
+        .map(|choice| field(choice, "id"))
+        .expect("typed text input");
+    record(&[
+        ("op", text("answer")),
+        ("question-id", field(view, "question-id")),
+        ("choice", choice),
+        ("text", text(literal)),
+    ])
+}
+
+fn metered_finish(view: &Value) -> Value {
+    record(&[("op", text("finish")), ("question-id", field(view, "question-id"))])
+}
+
+#[test]
+fn native_builder_nested_answer_text_contributes_real_work_units() {
+    let document = document();
+    let start = metered_start(&document);
+    let small = "x".repeat(64);
+    let large = "x".repeat(65_536);
+    let (short, short_steps) =
+        metered_builder(&document, &field(&start, "state"), metered_text_answer(&start, &small), u64::MAX);
+    assert!(short.is_ok(), "{short:?}");
+    let (long, long_steps) =
+        metered_builder(&document, &field(&start, "state"), metered_text_answer(&start, &large), u64::MAX);
+    assert!(long.is_ok(), "{long:?}");
+    let text_work = ((large.len() - small.len()) as u64).div_ceil(16);
+    assert!(
+        long_steps >= short_steps + text_work,
+        "nested answer work disappeared: short={short_steps}, long={long_steps}, text={text_work}"
+    );
+    let (limited, _) =
+        metered_builder(&document, &field(&start, "state"), metered_text_answer(&start, &large), short_steps);
+    assert_eq!(limited.unwrap_err().code, "R7201");
+}
+
+#[test]
+fn native_builder_work_and_budget_are_identical_for_warm_clear_and_evicted_state() {
+    let document = document();
+    let start = metered_start(&document);
+    let literal = "x".repeat(65_536);
+    let (ready, _) =
+        metered_builder(&document, &field(&start, "state"), metered_text_answer(&start, &literal), u64::MAX);
+    let ready = ready.unwrap();
+    let state = field(&ready, "state");
+    let (warm, warm_steps) = metered_builder(&document, &state, metered_finish(&ready), u64::MAX);
+    let warm = warm.unwrap();
+    assert!(
+        warm_steps >= (literal.len() as u64).div_ceil(16),
+        "Finish omitted transcript/generated text work: {warm_steps}"
+    );
+    crate::editor::clear_cache();
+    let (cold, cold_steps) = metered_builder(&document, &state, metered_finish(&ready), u64::MAX);
+    assert_eq!(cold.unwrap(), warm);
+    assert_eq!(cold_steps, warm_steps);
+    let (hit, hit_steps) = metered_builder(&document, &state, metered_finish(&ready), u64::MAX);
+    assert_eq!(hit.unwrap(), warm);
+    assert_eq!(hit_steps, warm_steps);
+    // Each fresh immutable top-level record occupies the existing four-entry
+    // prepared cache; five inputs evict the retained document without a new limit.
+    for _ in 0..5 {
+        let Value::Record(fields) = &document else { panic!("no document record") };
+        let foreign = Value::record((**fields).clone());
+        metered_start(&foreign);
+    }
+    let (evicted, evicted_steps) = metered_builder(&document, &state, metered_finish(&ready), u64::MAX);
+    assert_eq!(evicted.unwrap(), warm);
+    assert_eq!(evicted_steps, warm_steps);
+    for clear in [false, true] {
+        if clear {
+            crate::editor::clear_cache();
+        }
+        let (limited, spent) = metered_builder(&document, &state, metered_finish(&ready), warm_steps - 1);
+        assert_eq!(limited.unwrap_err().code, "R7201");
+        assert_eq!(spent, warm_steps);
+    }
+}
+
+#[test]
+fn native_builder_rejects_generated_source_over_the_native_text_limit_after_escaping() {
+    let document = document();
+    let start = metered_start(&document);
+    // Input is below the real limit; every quote needs escaping in source.
+    let literal = "\"".repeat(super::super::limits::TEXT_CODE_POINTS / 2 + 1);
+    assert!(literal.chars().count() < super::super::limits::TEXT_CODE_POINTS);
+    let (result, _) =
+        metered_builder(&document, &field(&start, "state"), metered_text_answer(&start, &literal), u64::MAX);
+    assert!(result.is_err(), "escaped source exceeded the native text limit but was accepted");
+    assert_eq!(result.unwrap_err().code, "R7007");
+}
+
+#[test]
+fn native_builder_replay_rejects_the_same_unknown_fields_as_a_live_request() {
+    let document = document();
+    let start = metered_start(&document);
+    let request = metered_text_answer(&start, "Built");
+    let (ready, _) = metered_builder(&document, &field(&start, "state"), request.clone(), u64::MAX);
+    let ready = ready.unwrap();
+    let Value::Record(fields) = request else { panic!("no request") };
+    let mut forged_step = (*fields).clone();
+    forged_step.insert("unexpected".into(), text("must be rejected"));
+    let forged_step = Value::record(forged_step);
+    let Value::Record(state) = field(&ready, "state") else { panic!("no state") };
+    let mut forged = (*state).clone();
+    forged.insert("steps".into(), list(vec![forged_step.clone()]));
+    crate::editor::clear_cache();
+    let (replayed, _) = metered_builder(&document, &Value::record(forged), metered_finish(&ready), u64::MAX);
+    assert_eq!(replayed.expect_err("replay accepted an unknown request field").code, "R7005");
+    let (live, _) = metered_builder(&document, &field(&start, "state"), forged_step, u64::MAX);
+    assert_eq!(live.unwrap_err().code, "R7005");
+}
+
+#[test]
+fn native_document_zero_records_are_expressions_that_evaluate_nested_time() {
+    use crate::syntax::node::Node;
+    let package = crate::eval::package_map::written_value(&document()).unwrap().package;
+    let ty = crate::syntax::parse_type("{ at: time, nested: { at: time, optional: text? }, label: text }")
+        .unwrap();
+    // Exercise the existing native producer through its pre-existing entry API.
+    let document = crate::editor::zero_entry(&package, &ty).unwrap();
+    assert!(
+        matches!(document.as_node(), Some(Node::Record { .. })),
+        "a record containing a time call is an expression, not a plain runtime record"
+    );
+    let source = crate::syntax::format_value("value", &document, true).unwrap();
+    let reparsed = crate::syntax::parse_value("value", &source).unwrap();
+    assert_eq!(reparsed, document, "the native document zero must already have the parser's representation");
+    let evaluated = evaluate(&document, &mut Locals::new(), &mut FakeEnv::new()).unwrap();
+    assert_eq!(field(&evaluated, "at"), Value::Time(0.0));
+    assert_eq!(field(&field(&evaluated, "nested"), "at"), Value::Time(0.0));
+    assert_eq!(field(&field(&evaluated, "nested"), "optional"), Value::None);
+    assert_eq!(field(&evaluated, "label"), text(""));
+
+    let plain_type = crate::syntax::parse_type("{ count: number }").unwrap();
+    let plain = crate::editor::zero_entry(&package, &plain_type).unwrap();
+    assert!(matches!(plain, Value::Record(_)), "literal-only records stay plain");
+}
+
+#[test]
+fn run_command_required_record_zero_is_canonical_and_computes_its_time_fields() {
+    use crate::syntax::node::Node;
+
+    let files = record(&[
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(HOME)),
+        (
+            "templates/clock.dsn",
+            text(
+                "thing clock\n  structure.template: true\n  structure.parameters: { $value: { at: time, nested: { at: time } } }\n",
+            ),
+        ),
+    ]);
+    let parsed = eval(&[("files", files)], "parse-package($files)").unwrap();
+    assert_eq!(field(&parsed, "diagnostics"), list(Vec::new()));
+    let start = field(&parsed, "document");
+    let (document, _) = accepted(
+        &start,
+        &format!("{{ op: set, target: \"{FRAME}/label@structure.instance\", value: clock }}"),
+        None,
+    );
+    assert_canonical(&document);
+    let written = crate::eval::package_map::written_value(&document)
+        .unwrap_or_else(|_| panic!("the accepted command must return a document"));
+    let page = &written.package.pages["home"];
+    let instance = page.trees[0].things.iter().find(|thing| thing.name == "label").unwrap();
+    let argument = &instance.arguments["value"].value;
+    assert!(matches!(argument.as_node(), Some(Node::Record { .. })));
+    let value = evaluate(argument, &mut Locals::new(), &mut FakeEnv::new()).unwrap();
+    assert_eq!(field(&value, "at"), Value::Time(0.0));
+    assert_eq!(field(&field(&value, "nested"), "at"), Value::Time(0.0));
+    let checked = eval(&[("document", document)], "check($document).diagnostics").unwrap();
+    assert_eq!(checked, list(Vec::new()));
+}
+
+thread_local! {
+    static NATIVE_BUDGET_STEPS: std::cell::RefCell<Vec<(u64, usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn observe_native_budget(cost: u64) {
+    let checks = crate::check::CHECKS.with(std::cell::Cell::get);
+    let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+    NATIVE_BUDGET_STEPS.with(|events| events.borrow_mut().push((cost, checks, prints)));
+}
+
+#[test]
+fn native_builder_budget_interrupts_bounded_shared_dags_before_native_work() {
+    let document = document();
+    for depth in [10, 12] {
+        let mut dag = Value::None;
+        for _ in 0..depth {
+            dag = Value::list(vec![dag.clone(), dag.clone()]);
+        }
+        for warm in [false, true] {
+            crate::editor::clear_cache();
+            crate::check::clear_cache();
+            if warm {
+                metered_start(&document);
+            }
+            let checks = crate::check::CHECKS.with(std::cell::Cell::get);
+            let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+            NATIVE_BUDGET_STEPS.with(|events| events.borrow_mut().clear());
+            let request = record(&[
+                ("op", text("start")),
+                ("path", dag.clone()),
+                ("target", text("pages/home.dsn#home/frame/label@content.text.value")),
+            ]);
+            let mut env = FakeEnv::new();
+            env.budget = 64;
+            env.step_observer = Some(observe_native_budget);
+            env.vars.insert("document".into(), document.clone());
+            env.vars.insert("state".into(), Value::None);
+            env.vars.insert("request".into(), request);
+            let result = run_in(&mut env, "value-builder($document, $state, $request)");
+            assert_eq!(result.unwrap_err().code, "R7201");
+            let events = NATIVE_BUDGET_STEPS.with(|events| events.borrow().clone());
+            assert!(
+                events.iter().all(|(cost, _, _)| *cost <= 64),
+                "depth{depth}/warm{warm}: a late bulk fee ran after native work: {events:?}"
+            );
+            assert!(
+                events.iter().all(|(_, c, p)| *c == checks && *p == prints),
+                "depth{depth}/warm{warm}: format/check work ran before the budget stopped traversal: {events:?}"
+            );
+            assert_eq!(crate::check::CHECKS.with(std::cell::Cell::get), checks);
+            assert_eq!(crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get), prints);
+        }
+    }
+}
+
+fn native_metadata_close(document: &Value, node: crate::syntax::node::Node) -> EvalResult<Value> {
+    let request = record(&[("op", text("close")), ("path", crate::syntax::node::expr(node))]);
+    metered_builder(document, &Value::None, request, u64::MAX).0
+}
+
+#[test]
+fn native_builder_validates_text_in_var_names_record_keys_and_lambda_params() {
+    use crate::syntax::node::Node;
+    let document = document();
+    let long: std::rc::Rc<str> = "x".repeat(super::super::limits::TEXT_CODE_POINTS + 1).into();
+    for node in [
+        Node::Var { name: long.clone() },
+        Node::Record { entries: vec![(long.clone(), Value::None)] },
+        Node::Lambda { params: vec![long.clone()], body: Value::None },
+    ] {
+        assert_eq!(
+            native_metadata_close(&document, node).expect_err("native metadata text escaped its limit").code,
+            "R7007"
+        );
+    }
+}
+
+#[test]
+fn native_builder_validates_valueless_declaration_names_keys_and_ranges() {
+    use crate::syntax::node::{DeclEntry, EventDecl, Node};
+    let document = document();
+    let long: std::rc::Rc<str> = "x".repeat(super::super::limits::TEXT_CODE_POINTS + 1).into();
+    for entry in [
+        DeclEntry { name: long.clone(), ty: None, value: None, key: None, range: None },
+        DeclEntry { name: "x".into(), ty: None, value: None, key: Some(long.clone()), range: None },
+        DeclEntry { name: "x".into(), ty: None, value: None, key: None, range: Some(long.clone()) },
+    ] {
+        assert_eq!(
+            native_metadata_close(&document, Node::Declarations { entries: vec![entry] })
+                .expect_err("valueless declaration metadata escaped its text limit")
+                .code,
+            "R7007"
+        );
+    }
+    assert_eq!(
+        native_metadata_close(
+            &document,
+            Node::EventDeclarations { entries: vec![EventDecl { name: long, payload: None },] }
+        )
+        .expect_err("payloadless event name escaped its text limit")
+        .code,
+        "R7007"
+    );
+}
+
+#[test]
+fn native_builder_applies_the_limit_to_match_arms_without_flattening_their_fields() {
+    use crate::syntax::node::{MatchArm, MatchSubject, Node};
+    let document = document();
+    // Each native arm has two Value fields. The real arms list is within its
+    // limit even though flattening those fields would exceed one collection.
+    let count = super::super::limits::COLLECTION_ENTRIES / 2 + 1;
+    let arms = vec![MatchArm { pattern: Value::Boolean(true), value: Value::None }; count];
+    let result = native_metadata_close(&document, Node::Match { subject: MatchSubject::Guard, arms });
+    assert!(result.is_ok(), "the actual native arms list was falsely rejected: {result:?}");
+}
+
+#[test]
+fn native_builder_counts_valueless_declarations_as_their_actual_native_list() {
+    use crate::syntax::node::{DeclEntry, Node};
+    let document = document();
+    let entries = vec![
+        DeclEntry { name: "x".into(), ty: None, value: None, key: None, range: None };
+        super::super::limits::COLLECTION_ENTRIES + 1
+    ];
+    let result = native_metadata_close(&document, Node::Declarations { entries });
+    assert_eq!(
+        result.expect_err("valueless declarations disappeared from the collection count").code,
+        "R7007"
+    );
+}

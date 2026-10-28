@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::env::PackageTypes;
+use crate::eval::Statics;
 use crate::syntax::node::Node;
 use crate::value::Value;
 
@@ -23,8 +25,14 @@ pub(super) struct BindPaths(BTreeMap<Vec<Step>, String>);
 impl BindPaths {
     /// Returns the earlier argument when this path is equal to it or
     /// either path is a prefix. Otherwise remembers this distinct path.
-    pub fn insert(&mut self, value: &Value, name: &str) -> Option<String> {
-        let path = path(value)?;
+    pub fn insert(
+        &mut self,
+        value: &Value,
+        name: &str,
+        types: &PackageTypes,
+        statics: &Statics,
+    ) -> Option<String> {
+        let path = path(value, types, statics)?;
         for end in 1..=path.len() {
             if let Some(previous) = self.0.get(&path[..end]) {
                 return Some(previous.clone());
@@ -40,7 +48,7 @@ impl BindPaths {
     }
 }
 
-fn path(mut value: &Value) -> Option<Vec<Step>> {
+fn path(mut value: &Value, types: &PackageTypes, statics: &Statics) -> Option<Vec<Step>> {
     let mut parts = Vec::new();
     loop {
         match value.as_node()? {
@@ -54,21 +62,35 @@ fn path(mut value: &Value) -> Option<Vec<Step>> {
                 value = target;
             }
             Node::Index { target, index } => {
-                parts.push(match index {
+                let index = constant_operand(index, types, statics);
+                parts.push(match &index {
                     Value::Text(key) => Step::Key(key.clone()),
-                    _ => Step::Index(crate::syntax::format_value("value", index, true)?),
+                    _ => Step::Index(crate::syntax::format_value("value", &index, true)?),
                 });
                 value = target;
             }
             Node::Select { target, field, value: selected, tree } => {
                 parts.push(Step::Select {
                     field: field.clone(),
-                    value: crate::syntax::format_value("value", selected, true)?,
+                    value: crate::syntax::format_value(
+                        "value",
+                        &constant_operand(selected, types, statics),
+                        true,
+                    )?,
                     tree: *tree,
                 });
                 value = target;
             }
             _ => return None,
         }
+    }
+}
+
+/// Only actual native constant results identify another spelling of a path.
+/// Unknown or failing operands retain their source identity.
+fn constant_operand(value: &Value, types: &PackageTypes, statics: &Statics) -> Value {
+    match super::constant::evaluate_constant(value, types, statics) {
+        super::constant::Outcome::Value(value) => value,
+        _ => value.clone(),
     }
 }
