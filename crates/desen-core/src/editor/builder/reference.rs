@@ -426,7 +426,7 @@ impl Frame {
                     continue;
                 }
                 let next = Draft::Arguments(next);
-                if self.validate(next.value(true)).is_ok() {
+                if next.text_templates_printable() && self.validate(next.value(true)).is_ok() {
                     let scope_expected = next
                         .cursor()
                         .and_then(|cursor| cursor.path.first().copied())
@@ -498,7 +498,10 @@ impl Frame {
         }
         // Bound the combined hypothetical line before any formatter or
         // checker handles the new prefix.
-        outer.project(&cursor.path, Some(prefix.clone()))?;
+        let (projected, _) = outer.project(&cursor.path, Some(prefix.clone()))?;
+        if crate::syntax::format_value(&outer.line.key, &projected, true).is_none() {
+            return Err(Rejection::new("This reference cannot be written in this value."));
+        }
         let scope = outer.query_scope(Some(&prefix))?;
         scope.current.ok_or_else(|| Rejection::new("This operand does not form a valid reference."))?;
         Ok(())

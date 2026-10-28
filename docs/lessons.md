@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-28 — İç taslak dış grameri göremez
+
+Interpolation gramerini yalnız Text Draft’ın çocuklarında kontrol ettim; reference-call başladığında aktif Draft Arguments olur, dış şablon frame.browser.builder’da kalır. İnceleme son Use’ta reddedilecek literal argument’ın ara adımda sunulabildiğini yakaladı. Ortak Frame kabulünde tam projected satırı native formatter’dan geçir; constructor tanıkları ve gerçek cevaplar aynı guard’ı kullansın. [Dördüncü regresyon](authoring-api-tests.md#28-ekim--a1-metin-şablonları) görünür text referansını koruyup yasak literal input’u baştan eler. İlk GREEN33 ve inceleme makbuzu değiştirilmedi; geçersiz belge yazımı olmuş gibi raporlanmaz.
+
 ## 2026-10-28 — APFS tahsisini gerçek boş alan sanma
 
 Soğuk kanıttaki üç dosyanın native sıkıştırma pilotu decoded byte/mode/owner/mtime/ACL/xattr sözleşmesini korudu; Finder creation time farkı ayrıca kayıtlıydı. st_blocks 176 MB azalsa da gerçek boş alan 112 MB azaldı; toplu işlem yapılmadı. Paylaşılan APFS blokları kaynak kopyası değiştirilince hemen boşalmaz. Sonraki native private-size ölçümü 1.941 adayda sıfır bildirdi; allocated toplamından fiziksel reclaim çıkarılmaz. Önce native özel blok/gerçek df ve küçük pilot sonucu ölçülür; başarısız pilot genişletilmez. [Operatör ve değişmez makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/disk-recovery-20261028/) tutulur; unique kanıt, sıcak target veya kullanıcı verisi silinmedi. ENOSPC’den sonra dar core tanısı opt1/assertion’ları koruyan ayrı debug0 profilinde sürdü; bu son normal kapının yerine geçmez.

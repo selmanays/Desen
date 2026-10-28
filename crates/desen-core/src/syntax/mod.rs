@@ -21,6 +21,7 @@ use document::{File, FileKind, Package};
 pub(crate) use folder::stem_error;
 pub use folder::{parse_folder, parse_package, read_folder};
 pub use lexer::is_pkgref;
+pub(crate) use printer::format_interpolation_part;
 pub use printer::{
     Span, SpanKind, format_file, format_file_spans, format_value, format_value_spans, span_addr,
 };

@@ -2024,8 +2024,7 @@ pub(crate) fn inline_text(value: &Value) -> Option<String> {
     Some(printer.out)
 }
 
-/// `format-value(key, value, single_line)` (08 §4.5 item 8).
-pub fn format_value(key: &str, value: &Value, single_line: bool) -> Option<String> {
+fn printable_value(value: &Value) -> Option<Value> {
     if depth_exceeds(value, RAW_DEPTH_LIMIT) {
         return None;
     }
@@ -2033,6 +2032,21 @@ pub fn format_value(key: &str, value: &Value, single_line: bool) -> Option<Strin
     if depth_exceeds(&value, MAX_NESTING) {
         return None;
     }
+    Some(value)
+}
+
+/// Formats one expression inside a text interpolation with the native
+/// grammar, including its prohibition on nested text literals.
+pub(crate) fn format_interpolation_part(value: &Value) -> Option<String> {
+    let value = printable_value(value)?;
+    let mut printer = Printer::new();
+    printer.value(&value, P_COND, Ctx { single: true, item: false, interpolation: true }).ok()?;
+    Some(printer.out)
+}
+
+/// `format-value(key, value, single_line)` (08 §4.5 item 8).
+pub fn format_value(key: &str, value: &Value, single_line: bool) -> Option<String> {
+    let value = printable_value(value)?;
     let mut printer = Printer::new();
     let ctx = Ctx { single: single_line, item: true, interpolation: false };
     let value_key = key.contains('.').then_some(key);

@@ -14,6 +14,7 @@ mod context;
 mod draft;
 mod object;
 mod reference;
+mod text;
 pub use reference::{ReferenceBrowser, ReferenceEntry, ReferenceOperand, ReferenceOperation};
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ use crate::value::Value;
 use context::Context;
 use draft::{Cursor, Draft};
 use object::{Object, ObjectKind};
+use text::TextTemplate;
 
 /// A reference resolved and typed by the package checker at the draft site.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +48,9 @@ pub enum BuilderPick {
     Binary(BinaryOp, Type, Type),
     Conditional,
     Lambda(usize),
+    TextTemplate,
+    AddText,
+    AddTextExpression,
     SetState(String),
     ToggleState(String),
     IncrementState(String),
@@ -175,6 +180,7 @@ impl ValueBuilder {
         let expected = match node {
             Draft::Hole { expected, .. } => Some(expected.clone()),
             Draft::Object(object) if object.pending_key && object.kind == ObjectKind::Map => Some(Type::Text),
+            Draft::Text(template) if template.pending_literal => Some(Type::Text),
             _ => None,
         };
         let choices = self
@@ -182,6 +188,9 @@ impl ValueBuilder {
             .into_iter()
             .filter(|choice| {
                 if let BuilderPick::Input(kind) = choice.pick {
+                    if matches!(node, Draft::Text(template) if template.pending_literal) {
+                        return self.enter_pick(&cursor, Pick::Value(Value::text(""))).is_ok();
+                    }
                     if let Draft::Object(object) = node {
                         let key = object.fresh_name();
                         let pick = if kind == InputKind::Name {
@@ -279,6 +288,9 @@ impl ValueBuilder {
 
     fn enter_pick(&self, cursor: &Cursor, pick: Pick) -> Result<Self, Rejection> {
         match (self.draft.at(&cursor.path), pick) {
+            (Some(Draft::Text(template)), Pick::Value(Value::Text(text))) if template.pending_literal => {
+                self.replaced(cursor, Draft::Text(template.with_literal(&text)?))
+            }
             (Some(Draft::Object(object)), Pick::Name(name)) if object.kind == ObjectKind::Record => {
                 self.replaced(cursor, Draft::Object(object.with_key(&name)?))
             }
@@ -302,10 +314,16 @@ impl ValueBuilder {
         if next.draft.nesting() > crate::syntax::lexer::MAX_NESTING {
             return Err(Rejection::new("The value exceeds the language's source nesting limit."));
         }
-        if let Some(frame) = next.frame.clone() {
+        let frame = next.frame.clone();
+        if let Some(frame) = &frame {
             let (draft, scope_expected) = frame.prepare(&next)?;
             next.draft = draft;
             next.scope_expected = scope_expected;
+        }
+        if !next.draft.text_templates_printable() {
+            return Err(Rejection::new("This expression cannot be written inside a text template."));
+        }
+        if let Some(frame) = frame {
             frame.validate(next.draft.value(true))?;
         } else {
             next.editor.judge(&Command::Set(next.line.clone(), next.draft.value(true)))?;
@@ -398,6 +416,7 @@ impl ValueBuilder {
                     add(kind.label(), BuilderPick::Input(kind));
                 }
                 if !constant {
+                    add("text template".to_string(), BuilderPick::TextTemplate);
                     let operand = self.context.expand(&expected.non_optional(), 0);
                     for (op, ty) in crate::check::operators::unary_prototypes() {
                         if ty == operand || operand == Type::Any {
@@ -485,6 +504,15 @@ impl ValueBuilder {
                 for object in self.object_types(expected, 0) {
                     let label = if object == Type::Any { "record" } else { "map" };
                     add(label.to_string(), BuilderPick::Object(object));
+                }
+            }
+            Draft::Text(template) if template.open => {
+                if template.pending_literal {
+                    add(InputKind::Text.label(), BuilderPick::Input(InputKind::Text));
+                } else {
+                    add("add text".to_string(), BuilderPick::AddText);
+                    add("add expression".to_string(), BuilderPick::AddTextExpression);
+                    add("finish".to_string(), BuilderPick::Done);
                 }
             }
             Draft::List { open: true, .. } => {
@@ -754,6 +782,7 @@ impl ValueBuilder {
                 |ty: Type| self.seed(&ty, *constant).map(|seed| Draft::hole(ty, seed, *constant, false));
             return Ok(match pick {
                 BuilderPick::Value(value) => Draft::Value(value.clone()),
+                BuilderPick::TextTemplate => Draft::Text(TextTemplate::new(*constant)),
                 BuilderPick::Lambda(index) => {
                     let callback = callbacks.get(*index).ok_or_else(unsupported)?;
                     Draft::Lambda {
@@ -884,6 +913,24 @@ impl ValueBuilder {
             });
         }
         match (node, pick) {
+            (Draft::Text(template), BuilderPick::AddText) if !template.pending_literal => {
+                let mut next = template.clone();
+                next.pending_literal = true;
+                Ok(Draft::Text(next))
+            }
+            (Draft::Text(template), BuilderPick::AddTextExpression) if !template.pending_literal => {
+                Ok(Draft::Text(template.with_expression(Draft::hole(
+                    Type::Any,
+                    Value::None,
+                    template.constant,
+                    false,
+                ))))
+            }
+            (Draft::Text(template), BuilderPick::Done) if !template.pending_literal => {
+                let mut next = template.clone();
+                next.open = false;
+                Ok(Draft::Text(next))
+            }
             (Draft::Object(object), BuilderPick::ObjectKey(key)) => Ok(Draft::Object(object.with_key(key)?)),
             (Draft::Object(object), BuilderPick::AddEntry) if !object.pending_key => {
                 let mut next = object.clone();

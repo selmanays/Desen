@@ -5,6 +5,7 @@ use crate::types::{Field, Type};
 use crate::value::{Record, Value};
 
 use super::object::Object;
+use super::text::TextTemplate;
 
 #[derive(Debug, Clone)]
 pub(super) enum Draft {
@@ -18,6 +19,7 @@ pub(super) enum Draft {
         callbacks: Vec<crate::check::query::CallbackPrototype>,
     },
     Value(Value),
+    Text(TextTemplate),
     Arguments(Vec<Draft>),
     Lambda {
         params: Vec<Rc<str>>,
@@ -123,6 +125,7 @@ impl Draft {
                 }
             }
             Self::Value(value) => value.clone(),
+            Self::Text(template) => template.value(complete),
             Self::Arguments(arguments) => {
                 Value::list(arguments.iter().map(|arg| arg.value(complete)).collect())
             }
@@ -298,6 +301,15 @@ impl Draft {
         }
     }
 
+    pub fn text_templates_printable(&self) -> bool {
+        if let Self::Text(template) = self
+            && !template.printable()
+        {
+            return false;
+        }
+        self.children().into_iter().all(Self::text_templates_printable)
+    }
+
     pub fn cursor(&self) -> Option<Cursor> {
         for (index, child) in self.children().into_iter().enumerate() {
             if let Some(mut cursor) = child.cursor() {
@@ -311,7 +323,8 @@ impl Draft {
                 | Self::List { open: true, .. }
                 | Self::Record { open: true, .. }
                 | Self::Declarations { open: true, .. }
-        ) || matches!(self, Self::Object(object) if object.open))
+        ) || matches!(self, Self::Object(object) if object.open)
+            || matches!(self, Self::Text(template) if template.open))
         .then(|| Cursor { path: Vec::new() })
     }
 
@@ -323,6 +336,7 @@ impl Draft {
             Self::Binary(_, left, right) => vec![left, right],
             Self::Conditional { test, then, otherwise, .. } => vec![test, then, otherwise],
             Self::List { items, .. } => items.iter().collect(),
+            Self::Text(template) => template.children(),
             Self::Arguments(arguments) => arguments.iter().collect(),
             Self::Object(object) => object.entries.iter().map(|(_, value)| value).collect(),
             Self::Invoke(_, arguments) => arguments.iter().map(|(_, value)| value).collect(),
@@ -345,6 +359,7 @@ impl Draft {
         for index in path {
             let at = match draft {
                 Self::Set(..) => index + 1,
+                Self::Text(template) => template.context_index(*index)?,
                 Self::Declarations { entries, .. } => {
                     entries
                         .iter()
@@ -375,6 +390,7 @@ impl Draft {
             Self::Conditional { then, .. } if *index == 1 => Some(&mut **then),
             Self::Conditional { otherwise, .. } if *index == 2 => Some(&mut **otherwise),
             Self::List { items, .. } => items.get_mut(*index),
+            Self::Text(template) => template.child_mut(*index),
             Self::Arguments(arguments) => arguments.get_mut(*index),
             Self::Object(object) => object.entries.get_mut(*index).map(|(_, value)| value),
             Self::Invoke(_, arguments) => arguments.get_mut(*index).map(|(_, value)| value),

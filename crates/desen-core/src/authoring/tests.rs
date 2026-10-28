@@ -6396,3 +6396,118 @@ fn authoring_binary_coalesce_uses_the_present_or_cast_result_type() {
         );
     }
 }
+
+fn template_literal(session: &mut Session, builder: &Json, literal: &str) -> Json {
+    let pending = builder_answer(session, builder, "add text", None);
+    builder_answer(session, &pending, "<text>", Some(literal))
+}
+
+#[test]
+fn authoring_text_templates_build_scoped_optional_interpolation() {
+    let mut session =
+        open_reference_operands("$count = 2, $name: text? = \"Ada\", $flag = true, $delay = 1ms", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "text template", None);
+    let builder = template_literal(&mut session, &builder, "Count: ");
+    let expression = builder_answer(&mut session, &builder, "add expression", None);
+    let labels = builder_choice_labels(&expression);
+    assert!(!labels.iter().any(|label| label == "$flag" || label == "$delay" || label == "<text>"));
+    let builder = builder_answer(&mut session, &expression, "$count", None);
+    let builder = template_literal(&mut session, &builder, "; name: ");
+    let expression = builder_answer(&mut session, &builder, "add expression", None);
+    let builder = builder_answer(&mut session, &expression, "$name", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains(r#"content.text.value: "Count: {$count}; name: {$name}""#)
+    );
+}
+
+#[test]
+fn authoring_text_template_literals_keep_escaping_and_expression_paths() {
+    let mut session = open_reference_operands("$count = 2", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "text template", None);
+    let builder = template_literal(&mut session, &builder, "");
+    let builder = template_literal(&mut session, &builder, "{items} ");
+    let builder = template_literal(&mut session, &builder, r#""quoted"\end "#);
+    let expression = builder_answer(&mut session, &builder, "add expression", None);
+    let builder = builder_answer(&mut session, &expression, "$count", None);
+    let builder = template_literal(&mut session, &builder, "");
+    let expression = builder_answer(&mut session, &builder, "add expression", None);
+    let builder = builder_answer(&mut session, &expression, "$count", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &builder);
+    let snapshot = preview.get("snapshot").unwrap();
+    let page = source(snapshot, "pages/home.dsn");
+    assert!(page.contains(r#"content.text.value: "\{items\} \"quoted\"\\end {$count}{$count}""#), "{page}");
+    let mut reopened = Session::new();
+    let opened =
+        result(&call(&mut reopened, "open", vec![("files", snapshot.get("files").unwrap().clone())])).clone();
+    reference_fixture_clean(&mut reopened);
+    assert_eq!(source(&opened, "pages/home.dsn"), page);
+}
+
+#[test]
+fn authoring_text_templates_share_generic_callback_frames_and_typed_expressions() {
+    let mut session = open_reference_operands("$values: list<number> = [1, 2], $offset = 3", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "map");
+    let operand = builder_answer(&mut session, &operand, "$values", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    let body = builder_answer(&mut session, &body, "text template", None);
+    let body = template_literal(&mut session, &body, "Item ");
+    let expression = builder_answer(&mut session, &body, "add expression", None);
+    let expression = builder_answer(&mut session, &expression, "+ (number)", None);
+    assert_eq!(expression.get("question").unwrap().get("expected"), Some(&text("number")));
+    let expression = builder_answer(&mut session, &expression, "$x1", None);
+    let body = builder_answer(&mut session, &expression, "$offset", None);
+    let body = builder_answer(&mut session, &body, "finish", None);
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("list<text>")));
+    let complete = finish_json_callback(&mut session, &body);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains(r#"format-json(map($values, $x1 -> "Item {$x1 + $offset}"))"#)
+    );
+}
+
+#[test]
+fn authoring_text_template_call_arguments_keep_the_whole_interpolation_grammar() {
+    let mut session = open_reference_operands("$word = \"READY\"", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "text template", None);
+    let builder = template_literal(&mut session, &builder, "Lower ");
+    let expression = builder_answer(&mut session, &builder, "add expression", None);
+    let nav = builder_references(&mut session, &expression, Json::Array(Vec::new()));
+    let argument = begin_call_operation(&mut session, &expression, &nav, "lower");
+    let labels = builder_choice_labels(&argument);
+    assert!(!labels.iter().any(|label| label == "<text>"), "{labels:?}");
+    assert!(labels.iter().any(|label| label == "$word"));
+    let complete = builder_answer(&mut session, &argument, "$word", None);
+    let builder = result(&use_reference(&mut session, &complete, Json::Array(Vec::new()))).clone();
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains(r#"content.text.value: "Lower {lower($word)}""#)
+    );
+}
