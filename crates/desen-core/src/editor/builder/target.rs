@@ -41,6 +41,19 @@ impl BuilderTarget {
         }
     }
 
+    pub(super) fn format_with(&self, value: &Value, observe: &mut dyn FnMut(&str) -> bool) -> Option<String> {
+        match self {
+            Self::Line(line) | Self::Entry { line, .. } => {
+                crate::syntax::printer::format_value_with(&line.key, value, true, observe)
+            }
+            _ => crate::syntax::printer::format_type_with(
+                value,
+                matches!(self, Self::EntryType { line, .. } if line.key == "structure.parameters"),
+                observe,
+            ),
+        }
+    }
+
     pub(super) fn format_key(&self) -> &str {
         match self {
             Self::Line(line) | Self::Entry { line, .. } => &line.key,

@@ -173,17 +173,22 @@ impl Cursor {
 
     /// Fingerprints the real native question and navigation, not a client view.
     /// Delimited lengths prevent labels, source or IDs from sharing an encoding.
-    fn question_id(&self) -> Result<String, Rejection> {
-        let mut bytes = Vec::new();
+    fn question_id(
+        &self,
+        source: &str,
+        operand_source: Option<&str>,
+        question: &Option<BuilderQuestion>,
+    ) -> Result<String, Rejection> {
+        let mut hash = crate::base::sha256::Sha256::new();
         let mut add = |text: &str| {
-            bytes.extend_from_slice(&(text.len() as u64).to_be_bytes());
-            bytes.extend_from_slice(text.as_bytes());
+            hash.update(&(text.len() as u64).to_be_bytes());
+            hash.update(text.as_bytes());
         };
         add(&self.builder.target().identity());
-        add(&self.builder.formatted_draft().ok_or_else(|| refusal("The draft has no source form."))?);
-        if let Some(question) = self.question() {
-            add(&question.expected.map_or_else(String::new, |ty| ty.to_string()));
-            for choice in question.choices {
+        add(source);
+        if let Some(question) = question {
+            add(&question.expected.as_ref().map_or_else(String::new, |ty| ty.to_string()));
+            for choice in &question.choices {
                 add(&choice.label);
                 if let BuilderPick::Input(kind) = choice.pick {
                     add(kind.name());
@@ -196,11 +201,9 @@ impl Cursor {
         }
         match &self.navigation {
             None => add("main"),
-            Some(Navigation::Operand(operand)) => {
+            Some(Navigation::Operand(_)) => {
                 add("operand");
-                let source = crate::syntax::format_value("value", &operand.display_draft()?, true)
-                    .ok_or_else(|| refusal("The operand has no source form."))?;
-                add(&source);
+                add(operand_source.ok_or_else(|| refusal("The operand has no source form."))?);
             }
             Some(Navigation::Browse(browser)) => {
                 add("browse");
@@ -218,16 +221,19 @@ impl Cursor {
                 }
             }
         }
-        Ok(crate::base::sha256::to_hex(&crate::base::sha256::sha256(&bytes)))
+        Ok(crate::base::sha256::to_hex(&hash.finish()))
     }
 
-    fn view(&self) -> Result<Record, Rejection> {
-        let Value::Record(view) = self.builder.state_value()? else {
+    fn view(&self, source: &str, operand_source: Option<&str>) -> Result<Record, Rejection> {
+        let question = self.question();
+        let question_id = self.question_id(source, operand_source, &question)?;
+        let Value::Record(view) =
+            self.builder.state_value_with_source(source, super::adapter::question(question))
+        else {
             return Err(refusal("The builder has no native value view."));
         };
         let mut view = (*view).clone();
-        view.insert("question".into(), super::adapter::question(self.question()));
-        view.insert("question-id".into(), Value::text(&self.question_id()?));
+        view.insert("question-id".into(), Value::text(&question_id));
         view.insert(
             "navigation".into(),
             match &self.navigation {
@@ -243,10 +249,15 @@ impl Cursor {
         Ok(view)
     }
 
-    fn step(&self, request: &Value) -> Result<Self, Rejection> {
+    fn step(
+        &self,
+        request: &Value,
+        question_id: &str,
+        guard: &mut dyn FnMut(&ValueBuilder) -> Result<(), Rejection>,
+    ) -> Result<Self, Rejection> {
         let request = request_fields(request)?;
         let operation = text(request, "op")?;
-        if text(request, "question-id")? != self.question_id()? {
+        if text(request, "question-id")? != question_id {
             return Err(refusal("The builder question changed before this answer."));
         }
         let mut next = self.clone();
@@ -257,14 +268,14 @@ impl Cursor {
                     ("text", optional_text(request, "text")?.map_or(Value::None, Value::text)),
                 ]);
                 if let Some(operand) = self.operand() {
-                    next.navigation = Some(Self::completed(operand.answer_value(&answer)?)?);
+                    next.navigation = Some(Self::completed(operand.answer_value_with(&answer, guard)?)?);
                 } else {
-                    next.builder = self.builder.answer_value(&answer)?;
+                    next.builder = self.builder.answer_value_with(&answer, guard)?;
                     next.navigation = None;
                 }
             }
             "use-reference" => {
-                let builder = self.references(&path(request)?)?.use_current()?;
+                let builder = self.references(&path(request)?)?.use_current_with(guard)?;
                 if let Some(operand) = ReferenceOperand::resume(builder.clone()) {
                     next.navigation = Some(Self::completed(operand)?);
                 } else {
@@ -274,8 +285,9 @@ impl Cursor {
             }
             "reference-operation" => {
                 let browser = self.references(&path(request)?)?;
-                next.navigation =
-                    Some(Self::completed(browser.begin_value(&Value::text(text(request, "operation")?))?)?);
+                next.navigation = Some(Self::completed(
+                    browser.begin_value_with(&Value::text(text(request, "operation")?), guard)?,
+                )?);
             }
             "reference-back" => {
                 let path = path(request)?;
@@ -307,23 +319,83 @@ pub(in crate::editor) struct LanguageCache {
     history_cost: u64,
 }
 
-/// Generated native views and source are checked and charged while produced.
+/// The actual native canonical producer consults the shared exact sink
+/// before allocating each bounded chunk. It owns escaping and grammar.
+fn measured_source(
+    work: &mut Work<'_>,
+    produce: impl FnOnce(&mut dyn FnMut(&str) -> bool) -> Option<String>,
+) -> EvalResult<Option<String>> {
+    let mut source = limits::SourceWork::new(work);
+    let mut failure = None;
+    let printed = produce(&mut |chunk| match source.write(chunk) {
+        Ok(()) => true,
+        Err(error) => {
+            failure = Some(error);
+            false
+        }
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(printed)
+}
+
+/// Guard every actual replacement before native preparation, and its settled
+/// witness before validation. These are actual produced candidate sources,
+/// never estimates based on input length or a second serialization grammar.
+fn checked_step(
+    cursor: &Cursor,
+    view: &Record,
+    request: &Value,
+    work: &mut Work<'_>,
+) -> EvalResult<Result<Cursor, Rejection>> {
+    let mut failure = None;
+    let question_id = text(view, "question-id").map_err(|error| domain(error.message))?;
+    let result = cursor.step(request, question_id, &mut |candidate| {
+        let checked: EvalResult<()> = (|| {
+            work.validate(&candidate.draft())?;
+            // Intermediate private witnesses can still lack a source form.
+            // Native preparation keeps authority over that construction; only
+            // resource failures from a real emitted chunk abort this guard.
+            measured_source(work, |observe| candidate.candidate_source_with(observe).ok().flatten())?;
+            Ok(())
+        })();
+        match checked {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let message = error.message.clone();
+                failure = Some(error);
+                Err(refusal(message))
+            }
+        }
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(result)
+}
+
+/// Source is streamed before views/fingerprints allocate their copies. The
+/// fingerprint reuses that exact source with the existing incremental SHA256.
 fn measured_view(cursor: &Cursor, work: &mut Work<'_>) -> EvalResult<Record> {
     work.before_native(cursor)?;
-    let view = cursor.view().map_err(|error| domain(error.message))?;
-    work.validate(&Value::record(view.clone()))?;
-    if let Some(Value::Text(source)) = view.get("source") {
-        work.charge((source.len() as u64).div_ceil(16))?;
-    }
-    if let Some(operand) = cursor.operand() {
+    let source = measured_source(work, |observe| cursor.builder.formatted_draft_with(observe))?
+        .ok_or_else(|| domain("The draft has no source form."))?;
+    let operand_source = if let Some(operand) = cursor.operand() {
         work.charge(1)?;
         let draft = operand.display_draft().map_err(|error| domain(error.message))?;
         work.validate(&draft)?;
-        let source = crate::syntax::format_value("value", &draft, true)
-            .ok_or_else(|| domain("The operand has no source form."))?;
-        work.charge((source.len() as u64).div_ceil(16))?;
-        limits::check_text(&source)?;
-    }
+        Some(
+            measured_source(work, |observe| {
+                crate::syntax::printer::format_value_with("value", &draft, true, observe)
+            })?
+            .ok_or_else(|| domain("The operand has no source form."))?,
+        )
+    } else {
+        None
+    };
+    let view = cursor.view(&source, operand_source.as_deref()).map_err(|error| domain(error.message))?;
+    work.validate(&Value::record(view.clone()))?;
     Ok(view)
 }
 
@@ -376,11 +448,10 @@ fn begin(
     work: &mut Work<'_>,
 ) -> EvalResult<(Result<Cursor, Rejection>, Option<Record>, u64)> {
     let before = work.total();
-    work.charge(document_cost)?;
     work.charge(1)?;
     let cursor = Cursor::start(editor, target, part);
     let view = if let Ok(cursor) = &cursor { Some(measured_view(cursor, work)?) } else { None };
-    Ok((cursor, view, work.total() - before))
+    Ok((cursor, view, add_cost(document_cost, work.total() - before)?))
 }
 
 /// The caller's existing VM budget is consulted during value traversal and
@@ -399,11 +470,8 @@ pub fn value_builder(
     let request_fields = request_fields(request).map_err(|error| domain(error.message))?;
     let operation = text(request_fields, "op").map_err(|error| domain(error.message))?;
     work.charge(1)?;
-    let (editor, cache) = crate::editor::run::prepared_builder(document)?;
-    let document_cost =
-        editor.canonical_bytes().ok_or_else(|| domain("The document has no normal form."))?.div_ceil(16);
+    let (editor, cache, document_cost) = crate::editor::run::prepared_builder(document, &mut work)?;
     if operation == "close" {
-        work.charge(document_cost)?;
         let result = output(Value::None, None, None, Value::None, None, &mut work)?;
         *cache.borrow_mut() = LanguageCache::default();
         return Ok(result);
@@ -456,7 +524,11 @@ pub fn value_builder(
             }
         };
         let (cursor, view, history) = if let Some((cursor, view, history)) = cached {
-            work.charge(history)?;
+            work.charge(
+                history
+                    .checked_sub(document_cost)
+                    .ok_or_else(|| domain("The native history lost its initial document fee."))?,
+            )?;
             (cursor, view, history)
         } else {
             let (cursor, view, mut history) =
@@ -468,7 +540,8 @@ pub fn value_builder(
                 work.validate(step)?;
                 work.charge(document_cost)?;
                 work.before_native(&cursor)?;
-                cursor = cursor.step(step).map_err(|error| domain(error.message))?;
+                cursor =
+                    checked_step(&cursor, &view, step, &mut work)?.map_err(|error| domain(error.message))?;
                 view = measured_view(&cursor, &mut work)?;
                 history = add_cost(history, work.total() - before)?;
             }
@@ -496,7 +569,7 @@ pub fn value_builder(
         let expected = text(request_fields, "question-id").map_err(|error| domain(error.message))?;
         work.charge(document_cost)?;
         work.before_native(&cursor)?;
-        let command = if expected != cursor.question_id().map_err(|error| domain(error.message))? {
+        let command = if expected != text(&view, "question-id").map_err(|error| domain(error.message))? {
             Err(refusal("The builder question changed before Finish."))
         } else {
             cursor.builder.finish_value(&cursor.editor)
@@ -514,7 +587,7 @@ pub fn value_builder(
         let before = work.total();
         work.charge(document_cost)?;
         work.before_native(&cursor)?;
-        cursor = match cursor.step(request) {
+        cursor = match checked_step(&cursor, &view, request, &mut work)? {
             Ok(cursor) => cursor,
             Err(error) => {
                 return output(

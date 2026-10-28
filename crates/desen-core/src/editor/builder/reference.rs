@@ -282,6 +282,14 @@ impl ReferenceBrowser {
     }
 
     pub fn begin(&self, operation: &ReferenceOperation) -> Result<ReferenceOperand, Rejection> {
+        self.begin_with(operation, &mut |_| Ok(()))
+    }
+
+    pub(super) fn begin_with(
+        &self,
+        operation: &ReferenceOperation,
+        guard: &mut dyn FnMut(&ValueBuilder) -> Result<(), Rejection>,
+    ) -> Result<ReferenceOperand, Rejection> {
         if !self.operations.contains(operation) {
             return Err(Rejection::new("This operation is not offered by this browser step."));
         }
@@ -323,9 +331,11 @@ impl ReferenceBrowser {
                 .ok_or_else(|| Rejection::new("This reference operand has no supported completion."))?;
             Draft::hole(expected, seed, constant, false)
         };
+        guard(&builder)?;
         let (draft, scope_expected) = frame.prepare(&builder)?;
         builder.draft = draft;
         builder.scope_expected = scope_expected;
+        guard(&builder)?;
         builder.refresh_scope()?;
         Ok(ReferenceOperand { builder })
     }
@@ -369,10 +379,17 @@ impl ReferenceBrowser {
     }
 
     pub fn use_current(&self) -> Result<ValueBuilder, Rejection> {
+        self.use_current_with(&mut |_| Ok(()))
+    }
+
+    pub(super) fn use_current_with(
+        &self,
+        guard: &mut dyn FnMut(&ValueBuilder) -> Result<(), Rejection>,
+    ) -> Result<ValueBuilder, Rejection> {
         let selected = self.current.as_ref().ok_or_else(|| Rejection::new("Select a reference first."))?;
         let cursor =
             self.builder.draft.cursor().ok_or_else(|| Rejection::new("The draft is already complete."))?;
-        self.builder.replaced(&cursor, Draft::Value(selected.value.clone()))
+        self.builder.replaced_with(&cursor, Draft::Value(selected.value.clone()), guard)
     }
 }
 
@@ -461,7 +478,7 @@ impl Frame {
         }
     }
 
-    fn expression(&self, operand: Value) -> Result<Value, Rejection> {
+    pub(super) fn expression(&self, operand: Value) -> Result<Value, Rejection> {
         if let CheckedOperation::Call { target, arity, .. } = &self.operation.operation {
             let Value::List(arguments) = operand else {
                 return Err(Rejection::new("A call needs its typed argument pack."));
@@ -561,6 +578,14 @@ impl ReferenceOperand {
 
     pub fn choose(&self, choice: &super::BuilderChoice) -> Result<Self, Rejection> {
         self.builder.choose(choice).map(|builder| Self { builder })
+    }
+
+    pub(super) fn answer_with(
+        &self,
+        value: &Value,
+        guard: &mut dyn FnMut(&ValueBuilder) -> Result<(), Rejection>,
+    ) -> Result<Self, Rejection> {
+        self.builder.answer_value_with(value, guard).map(|builder| Self { builder })
     }
 
     pub fn enter(&self, choice: &super::BuilderChoice, text: &str) -> Result<Self, Rejection> {

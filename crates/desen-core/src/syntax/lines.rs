@@ -43,7 +43,7 @@ pub(crate) fn names_written(package: &Package) -> bool {
 
 /// The document's files before printing, by path; `None` when a map key is
 /// not its node's name (08 §5.2 item 3).
-fn files_of(package: &Package) -> Option<Vec<(String, File)>> {
+pub(crate) fn files_of(package: &Package) -> Option<Vec<(String, File)>> {
     if !names_written(package) {
         return None;
     }

@@ -63,6 +63,13 @@ fn unprintable() -> EvalError {
 
 /// Only the exact immutable input can reuse its validation and normal form.
 fn prepared(document: &Value) -> EvalResult<(Editor, Option<Rc<Package>>)> {
+    prepared_with(document, &mut |_, _| Ok(()))
+}
+
+fn prepared_with(
+    document: &Value,
+    before: &mut dyn FnMut(&Package, Option<u64>) -> EvalResult<()>,
+) -> EvalResult<(Editor, Option<Rc<Package>>)> {
     if let Value::Record(input) = document
         && let Some(editor) = PREPARED.with(|cache| {
             let mut cache = cache.borrow_mut();
@@ -73,6 +80,7 @@ fn prepared(document: &Value) -> EvalResult<(Editor, Option<Rc<Package>>)> {
             Some(editor)
         })
     {
+        before(editor.0.document(), editor.0.canonical_bytes())?;
         return Ok(editor);
     }
     #[cfg(test)]
@@ -87,6 +95,7 @@ fn prepared(document: &Value) -> EvalResult<(Editor, Option<Rc<Package>>)> {
             ));
         }
     };
+    before(&written.package, None)?;
     let context = crate::check::document_context(document, &written.files);
     let editor = Editor::with_context(&written.package, context);
     editor.canonical_bytes().ok_or_else(unprintable)?;
@@ -101,8 +110,34 @@ fn prepared(document: &Value) -> EvalResult<(Editor, Option<Rc<Package>>)> {
 /// The builder shares run-command's real immutable document owner and cache.
 pub(super) fn prepared_builder(
     document: &Value,
-) -> EvalResult<(Editor, Rc<RefCell<super::builder::LanguageCache>>)> {
-    let (editor, _) = prepared(document)?;
+    work: &mut crate::eval::limits::ValueWork<'_>,
+) -> EvalResult<(Editor, Rc<RefCell<super::builder::LanguageCache>>, u64)> {
+    let before = work.total();
+    let (editor, _) = prepared_with(document, &mut |package, cached_bytes| {
+        if let Some(bytes) = cached_bytes {
+            return work.charge(bytes.div_ceil(16));
+        }
+        let mut source = crate::eval::limits::ByteWork::new(work);
+        for (_, file) in crate::syntax::lines::files_of(package).ok_or_else(unprintable)? {
+            let mut failure = None;
+            let printed =
+                crate::syntax::printer::format_file_with(&file, &mut |chunk| match source.write(chunk) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        failure = Some(error);
+                        false
+                    }
+                });
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            if printed.is_none() {
+                return Err(unprintable());
+            }
+        }
+        Ok(())
+    })?;
+    let cost = work.total() - before;
     let Value::Record(input) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
     };
@@ -115,7 +150,7 @@ pub(super) fn prepared_builder(
                 .map(|entry| entry.builder.clone())
         })
         .ok_or_else(|| EvalError::new("R7005", "The prepared document owner was lost."))?;
-    Ok((editor, builder))
+    Ok((editor, builder, cost))
 }
 
 /// A prepared document never carries a caller's page or selection.

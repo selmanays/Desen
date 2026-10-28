@@ -327,6 +327,23 @@ impl ValueBuilder {
         self.target.format(&self.draft())
     }
 
+    pub(super) fn formatted_draft_with(&self, observe: &mut dyn FnMut(&str) -> bool) -> Option<String> {
+        self.target.format_with(&self.draft(), observe)
+    }
+
+    pub(super) fn candidate_source_with(
+        &self,
+        observe: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<Option<String>, Rejection> {
+        let value = self.draft();
+        if let Some(frame) = &self.frame {
+            let value = frame.expression(value)?;
+            Ok(crate::syntax::printer::format_value_with("value", &value, true, observe))
+        } else {
+            Ok(self.target.format_with(&value, observe))
+        }
+    }
+
     fn line(&self) -> Result<&LineRef, Rejection> {
         self.target.line()
     }
@@ -447,6 +464,14 @@ impl ValueBuilder {
     /// completed with `enter` so their text is read by the existing input
     /// parser rather than accepted as Desen source.
     pub fn choose(&self, choice: &BuilderChoice) -> Result<Self, Rejection> {
+        self.choose_with(choice, &mut |_| Ok(()))
+    }
+
+    fn choose_with(
+        &self,
+        choice: &BuilderChoice,
+        guard: &mut dyn FnMut(&Self) -> Result<(), Rejection>,
+    ) -> Result<Self, Rejection> {
         self.require_choice(choice)?;
         if matches!(choice.pick, BuilderPick::Input(_)) {
             return Err(Rejection::new("Complete a literal input with enter."));
@@ -454,17 +479,26 @@ impl ValueBuilder {
         let cursor = self.draft.cursor().ok_or_else(|| Rejection::new("The draft is already complete."))?;
         let node =
             self.draft.at(&cursor.path).ok_or_else(|| Rejection::new("The draft has no current part."))?;
-        self.replaced(&cursor, self.replacement(node, &choice.pick)?)
+        self.replaced_with(&cursor, self.replacement(node, &choice.pick)?, guard)
     }
 
     pub fn enter(&self, choice: &BuilderChoice, text: &str) -> Result<Self, Rejection> {
+        self.enter_with(choice, text, &mut |_| Ok(()))
+    }
+
+    fn enter_with(
+        &self,
+        choice: &BuilderChoice,
+        text: &str,
+        guard: &mut dyn FnMut(&Self) -> Result<(), Rejection>,
+    ) -> Result<Self, Rejection> {
         self.require_choice(choice)?;
         let BuilderPick::Input(kind) = choice.pick else {
             return Err(Rejection::new("This answer is not a literal input."));
         };
         let pick = self.input(kind).read(text)?;
         let cursor = self.draft.cursor().ok_or_else(|| Rejection::new("The draft is already complete."))?;
-        self.enter_pick(&cursor, pick)
+        self.enter_pick_with(&cursor, pick, guard)
     }
 
     /// Returns the globally valid command. A draft read from an older
@@ -503,36 +537,57 @@ impl ValueBuilder {
         Input { kind, key: "value".to_string(), range: None }
     }
 
+    /// Ordinary question/proof construction has no language-host resource guard.
     fn enter_pick(&self, cursor: &Cursor, pick: Pick) -> Result<Self, Rejection> {
+        self.enter_pick_with(cursor, pick, &mut |_| Ok(()))
+    }
+
+    fn enter_pick_with(
+        &self,
+        cursor: &Cursor,
+        pick: Pick,
+        guard: &mut dyn FnMut(&Self) -> Result<(), Rejection>,
+    ) -> Result<Self, Rejection> {
         match (self.draft.at(&cursor.path), pick) {
             (Some(Draft::Entry(entry)), Pick::Value(Value::Text(text))) => {
-                self.replaced(cursor, Draft::Entry(entry.enter_text(&text)?))
+                self.replaced_with(cursor, Draft::Entry(entry.enter_text(&text)?), guard)
             }
             (Some(Draft::Entry(entry)), Pick::Name(name)) => {
-                self.replaced(cursor, Draft::Entry(entry.enter(&name)?))
+                self.replaced_with(cursor, Draft::Entry(entry.enter(&name)?), guard)
             }
-            (Some(Draft::Type(ty)), Pick::Name(name)) => self.replaced(cursor, ty.enter(&name)?),
+            (Some(Draft::Type(ty)), Pick::Name(name)) => self.replaced_with(cursor, ty.enter(&name)?, guard),
             (Some(Draft::Match(matched)), pick) => {
                 let next = self.checked_match(matched.enter(pick)?, &cursor.path)?;
-                self.replaced(cursor, Draft::Match(next))
+                self.replaced_with(cursor, Draft::Match(next), guard)
             }
             (Some(Draft::Text(template)), Pick::Value(Value::Text(text))) if template.pending_literal => {
-                self.replaced(cursor, Draft::Text(template.with_literal(&text)?))
+                self.replaced_with(cursor, Draft::Text(template.with_literal(&text)?), guard)
             }
             (Some(Draft::Object(object)), Pick::Name(name)) if object.kind == ObjectKind::Record => {
-                self.replaced(cursor, Draft::Object(object.with_key(&name)?))
+                self.replaced_with(cursor, Draft::Object(object.with_key(&name)?), guard)
             }
             (Some(Draft::Object(object)), Pick::Value(Value::Text(key)))
                 if object.kind == ObjectKind::Map =>
             {
-                self.replaced(cursor, Draft::Object(object.with_key(&key)?))
+                self.replaced_with(cursor, Draft::Object(object.with_key(&key)?), guard)
             }
-            (Some(Draft::Hole { .. }), Pick::Value(value)) => self.replaced(cursor, Draft::Value(value)),
+            (Some(Draft::Hole { .. }), Pick::Value(value)) => {
+                self.replaced_with(cursor, Draft::Value(value), guard)
+            }
             _ => Err(Rejection::new("The input cannot answer the current part.")),
         }
     }
 
     fn replaced(&self, cursor: &Cursor, replacement: Draft) -> Result<Self, Rejection> {
+        self.replaced_with(cursor, replacement, &mut |_| Ok(()))
+    }
+
+    fn replaced_with(
+        &self,
+        cursor: &Cursor,
+        replacement: Draft,
+        guard: &mut dyn FnMut(&Self) -> Result<(), Rejection>,
+    ) -> Result<Self, Rejection> {
         let mut next = self.clone();
         let target = next
             .draft
@@ -542,6 +597,7 @@ impl ValueBuilder {
         if next.draft.nesting() > crate::syntax::lexer::MAX_NESTING {
             return Err(Rejection::new("The value exceeds the language's source nesting limit."));
         }
+        guard(&next)?;
         let frame = next.frame.clone();
         if let Some(frame) = &frame {
             let (draft, scope_expected) = frame.prepare(&next)?;
@@ -555,6 +611,7 @@ impl ValueBuilder {
         if next.draft.value(true).nesting() > crate::syntax::lexer::MAX_NESTING {
             return Err(Rejection::new("The value exceeds the language's source nesting limit."));
         }
+        guard(&next)?;
         if next.target.is_type()
             || matches!(self.draft.at(&cursor.path), Some(Draft::TypeHole(_) | Draft::Type(_)))
         {

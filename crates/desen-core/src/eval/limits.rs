@@ -193,3 +193,43 @@ impl<'a> ValueWork<'a> {
         Ok(())
     }
 }
+
+/// Exact canonical byte cost, independent of a formatter grammar. Internal
+/// checked file strings keep native file diagnostics; they are not runtime
+/// text Values and acquire no new runtime text limit here.
+pub(crate) struct ByteWork<'w, 'a> {
+    work: &'w mut ValueWork<'a>,
+    bytes: u64,
+}
+impl<'w, 'a> ByteWork<'w, 'a> {
+    pub(crate) fn new(work: &'w mut ValueWork<'a>) -> Self {
+        Self { work, bytes: 0 }
+    }
+    pub(crate) fn write(&mut self, chunk: &str) -> EvalResult<()> {
+        let bytes = value_work_sum(self.bytes, chunk.len() as u64)?;
+        self.work.charge(bytes.div_ceil(16) - self.bytes.div_ceil(16))?;
+        self.bytes = bytes;
+        Ok(())
+    }
+}
+
+/// A real runtime source text uses the same exact byte sink and the existing
+/// code-point limit. Check each chunk before a destination allocates it.
+pub(crate) struct SourceWork<'w, 'a> {
+    bytes: ByteWork<'w, 'a>,
+    points: usize,
+}
+impl<'w, 'a> SourceWork<'w, 'a> {
+    pub(crate) fn new(work: &'w mut ValueWork<'a>) -> Self {
+        Self { bytes: ByteWork::new(work), points: 0 }
+    }
+    pub(crate) fn write(&mut self, chunk: &str) -> EvalResult<()> {
+        let points = self.points.checked_add(chunk.chars().count()).ok_or_else(too_long_text)?;
+        if points > TEXT_CODE_POINTS {
+            return Err(too_long_text());
+        }
+        self.bytes.write(chunk)?;
+        self.points = points;
+        Ok(())
+    }
+}

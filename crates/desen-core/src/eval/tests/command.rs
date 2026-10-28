@@ -1029,3 +1029,124 @@ fn native_builder_counts_valueless_declarations_as_their_actual_native_list() {
         "R7007"
     );
 }
+
+fn direct_builder_inputs(document: &Value, state: &Value, request: &Value) -> u64 {
+    let mut accept = |_| Ok(());
+    let mut work = super::super::limits::ValueWork::new(&mut accept);
+    work.validate(state).unwrap();
+    work.validate(request).unwrap();
+    work.validate(document).unwrap();
+    work.total() + 1
+}
+
+fn native_value_cost(value: &Value) -> u64 {
+    let mut accept = |_| Ok(());
+    let mut work = super::super::limits::ValueWork::new(&mut accept);
+    work.validate(value).unwrap()
+}
+
+fn direct_metered_builder(
+    document: &Value,
+    state: &Value,
+    request: &Value,
+    budget: u64,
+) -> (EvalResult<(Value, u64)>, u64) {
+    let mut spent = 0_u64;
+    let result = crate::editor::value_builder(document, state, request, &mut |cost| {
+        observe_native_budget(cost);
+        spent = spent.checked_add(cost).ok_or_else(|| EvalError::new("R7201", "Test budget overflows."))?;
+        if spent > budget { Err(EvalError::new("R7201", "Test native budget exhausted.")) } else { Ok(()) }
+    });
+    (result, spent)
+}
+
+#[test]
+fn native_builder_cold_preparation_stops_inside_canonical_print_before_check() {
+    let document = document();
+    let request = record(&[
+        ("op", text("start")),
+        ("target", text("pages/home.dsn#home/frame/label@content.text.value")),
+    ]);
+    let input_cost = direct_builder_inputs(&document, &Value::None, &request);
+    crate::editor::clear_cache();
+    crate::check::clear_cache();
+    let checks = crate::check::CHECKS.with(std::cell::Cell::get);
+    let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+    NATIVE_BUDGET_STEPS.with(|events| events.borrow_mut().clear());
+    // All input traversal is affordable. The next real canonical source
+    // chunk is not: the cold checker must not start before its byte fee.
+    let (result, _) = direct_metered_builder(&document, &Value::None, &request, input_cost);
+    assert_eq!(result.unwrap_err().code, "R7201");
+    let events = NATIVE_BUDGET_STEPS.with(|events| events.borrow().clone());
+    assert_eq!(
+        crate::check::CHECKS.with(std::cell::Cell::get),
+        checks,
+        "cold preparation checked the document before charging its canonical source: {events:?}"
+    );
+    let final_prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+    assert!(
+        final_prints <= prints + 1,
+        "the depleted budget allowed whole-package formatting: before={prints}, after={final_prints}, events={events:?}"
+    );
+    assert!(events.iter().all(|(_, actual_checks, _)| *actual_checks == checks));
+}
+
+#[test]
+fn native_builder_new_literal_source_is_budgeted_before_its_native_candidate_check() {
+    let document = document();
+    let start_request = record(&[
+        ("op", text("start")),
+        ("target", text("pages/home.dsn#home/frame/label@content.text.value")),
+    ]);
+    crate::editor::clear_cache();
+    let (started, _) = direct_metered_builder(&document, &Value::None, &start_request, u64::MAX);
+    let (start, start_cost) = started.unwrap();
+    let state = field(&start, "state");
+    // The native transcript history excludes current argument and final
+    // result validation, and includes its initial canonical document read.
+    let history = start_cost
+        - direct_builder_inputs(&document, &Value::None, &start_request)
+        - native_value_cost(&start);
+    let written = super::super::package_map::written_value(&document).unwrap();
+    let native_editor = crate::editor::Editor::new(&written.package);
+    let native_builder =
+        native_editor.builder_at("pages/home.dsn#home/frame/label@content.text.value", None).unwrap();
+    let document_cost = native_editor.canonical_bytes().unwrap().div_ceil(16);
+    let literal = "\"".repeat(8192);
+    let request = metered_text_answer(&start, &literal);
+    let small_answer = record(&[("choice", field(&request, "choice")), ("text", text("small"))]);
+    // Same native operation, with a small successful literal, gives the
+    // actual checker/formatter count including offered-choice validation.
+    crate::check::clear_cache();
+    let checks = crate::check::CHECKS.with(std::cell::Cell::get);
+    let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+    native_builder.answer_value(&small_answer).unwrap();
+    let full_checks = crate::check::CHECKS.with(std::cell::Cell::get) - checks;
+    let full_prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get) - prints;
+    assert!(full_checks > 0 && full_prints > 0);
+
+    // The current input, verified native history, old draft, and complete
+    // new literal traversal all fit. Only eight source units remain, so
+    // the native escaping producer must stop before the new candidate's
+    // full checker sees that literal. No source-length estimate is used.
+    let budget = direct_builder_inputs(&document, &state, &request)
+        + history
+        + document_cost
+        + 2
+        + native_value_cost(&field(&start, "draft"))
+        + native_value_cost(&text(&literal))
+        + 8;
+    crate::check::clear_cache();
+    let checks = crate::check::CHECKS.with(std::cell::Cell::get);
+    let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+    NATIVE_BUDGET_STEPS.with(|events| events.borrow_mut().clear());
+    let (result, _) = direct_metered_builder(&document, &state, &request, budget);
+    assert_eq!(result.unwrap_err().code, "R7201");
+    let actual_checks = crate::check::CHECKS.with(std::cell::Cell::get) - checks;
+    let actual_prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get) - prints;
+    let events = NATIVE_BUDGET_STEPS.with(|events| events.borrow().clone());
+    assert!(
+        actual_checks < full_checks && actual_prints < full_prints,
+        "new literal reached its native candidate checker before its source fee: checks={actual_checks}/{full_checks}, prints={actual_prints}/{full_prints}, events={events:?}"
+    );
+}

@@ -4,6 +4,7 @@
 //! The printer writes N(d). A node without a normal form (08 §5.2) makes the
 //! whole print fail with `Unprintable`; callers then return no text.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::document::{
@@ -192,42 +193,55 @@ fn color_text(color: Color) -> String {
     }
 }
 
-/// A text literal with the escapes of 08 §4.4.
+/// Escaping is emitted by the one native producer in bounded UTF-8 chunks.
+/// The sink sees every byte before the destination allocates it.
+const WRITE_CHUNK: usize = 1024;
+fn escaped_chunks(text: &str, emit: &mut dyn FnMut(&str) -> Out) -> Out {
+    let mut buffer = [0_u8; WRITE_CHUNK + 16];
+    let mut used = 0;
+    for c in text.chars() {
+        let mut scalar = [0_u8; 4];
+        let escaped;
+        let part: &str = match c {
+            '\\' => "\\\\",
+            '"' => "\\\"",
+            '{' => "\\{",
+            '}' => "\\}",
+            '\n' => "\\n",
+            '\t' => "\\t",
+            c if is_escaped(c) => {
+                escaped = format!("\\u{{{:X}}}", c as u32);
+                &escaped
+            }
+            c => c.encode_utf8(&mut scalar),
+        };
+        buffer[used..used + part.len()].copy_from_slice(part.as_bytes());
+        used += part.len();
+        if used >= WRITE_CHUNK {
+            emit(std::str::from_utf8(&buffer[..used]).map_err(|_| Unprintable)?)?;
+            used = 0;
+        }
+    }
+    if used != 0 {
+        emit(std::str::from_utf8(&buffer[..used]).map_err(|_| Unprintable)?)?;
+    }
+    Ok(())
+}
+
+/// A text literal with the escapes of08§4.4, using the same chunk producer.
 pub(crate) fn text_literal(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
+    let mut out = String::new();
     out.push('"');
-    escape_into(text, &mut out);
+    let _ = escaped_chunks(text, &mut |chunk| {
+        out.push_str(chunk);
+        Ok(())
+    });
     out.push('"');
     out
 }
 
-fn escape_into(text: &str, out: &mut String) {
-    for c in text.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '{' => out.push_str("\\{"),
-            '}' => out.push_str("\\}"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            c if is_escaped(c) => out.push_str(&format!("\\u{{{:X}}}", c as u32)),
-            c => out.push(c),
-        }
-    }
-}
-
 fn is_dotted_names(text: &str) -> bool {
     text.split('.').all(is_name)
-}
-
-fn record_key_text(key: &str, ctx: Ctx) -> Result<String, Unprintable> {
-    if is_dotted_names(key) {
-        return Ok(key.to_string());
-    }
-    if ctx.interpolation {
-        return Err(Unprintable);
-    }
-    Ok(text_literal(key))
 }
 
 fn is_symbol_name(name: &str) -> bool {
@@ -247,8 +261,15 @@ fn is_scope_path(text: &str) -> bool {
 
 // ---- The printer -------------------------------------------------------------
 
-struct Printer {
+struct WriteControl<'a> {
+    observe: &'a mut dyn FnMut(&str) -> bool,
+    failed: bool,
+}
+type Control<'a> = Rc<RefCell<WriteControl<'a>>>;
+
+struct Printer<'a> {
     out: String,
+    control: Option<Control<'a>>,
     /// Indentation of the current physical line.
     line_indent: usize,
     /// The byte ranges of printed nodes, when a caller asked for them.
@@ -324,23 +345,20 @@ pub fn span_addr<T>(node: &T) -> usize {
     node as *const T as usize
 }
 
-fn var_text(name: &str) -> Result<String, Unprintable> {
-    if is_var_name(name) { Ok(format!("${name}")) } else { Err(Unprintable) }
-}
-
 fn check(ok: bool) -> Out {
     if ok { Ok(()) } else { Err(Unprintable) }
 }
 
-impl Printer {
+impl<'a> Printer<'a> {
     fn new() -> Self {
-        Printer { out: String::new(), line_indent: 0, spans: None, whole: false }
+        Printer { out: String::new(), control: None, line_indent: 0, spans: None, whole: false }
     }
 
     /// A printer for a part that is printed apart and then copied in.
-    fn probe(&self) -> Printer {
+    fn probe(&self) -> Printer<'a> {
         Printer {
             out: String::new(),
+            control: self.control.clone(),
             line_indent: self.line_indent,
             spans: self.spans.as_ref().map(|_| Vec::new()),
             whole: self.whole,
@@ -348,13 +366,17 @@ impl Printer {
     }
 
     /// Copies a probe's text and spans in at the current end.
-    fn take_probe(&mut self, probe: Printer) {
+    fn take_probe(&mut self, probe: Printer<'a>) -> Out {
+        self.sink_ok()?;
         let base = self.out.len();
         if let (Some(spans), Some(found)) = (&mut self.spans, probe.spans) {
             spans.extend(found.into_iter().map(|s| Span { start: s.start + base, end: s.end + base, ..s }));
         }
-        self.push(&probe.out);
+        // Probe bytes were already observed before their first allocation.
+        // They enter final output once; copying them cannot charge them again.
+        self.out.push_str(&probe.out);
         self.line_indent = probe.line_indent;
+        Ok(())
     }
 
     fn mark<T>(&mut self, kind: SpanKind, node: &T, start: usize) {
@@ -386,20 +408,75 @@ impl Printer {
         }
     }
 
-    fn push(&mut self, text: &str) {
-        self.out.push_str(text);
+    fn observing(observe: &'a mut dyn FnMut(&str) -> bool) -> Self {
+        let mut printer = Self::new();
+        printer.control = Some(Rc::new(RefCell::new(WriteControl { observe, failed: false })));
+        printer
     }
 
-    fn newline(&mut self, indent: usize) {
-        self.out.push('\n');
+    fn sink_ok(&self) -> Out {
+        check(!self.control.as_ref().is_some_and(|control| control.borrow().failed))
+    }
+
+    fn emit(&mut self, mut text: &str) -> Out {
+        self.sink_ok()?;
+        while !text.is_empty() {
+            let mut end = text.len().min(WRITE_CHUNK);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let (chunk, rest) = text.split_at(end);
+            if let Some(control) = &self.control {
+                let mut control = control.borrow_mut();
+                if !(control.observe)(chunk) {
+                    control.failed = true;
+                    return Err(Unprintable);
+                }
+            }
+            self.out.push_str(chunk);
+            text = rest;
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, text: &str) -> Out {
+        self.emit(text)
+    }
+
+    fn literal(&mut self, text: &str) -> Out {
+        self.emit("\"")?;
+        escaped_chunks(text, &mut |chunk| self.emit(chunk))?;
+        self.emit("\"")
+    }
+
+    fn variable(&mut self, name: &str) -> Out {
+        check(is_var_name(name))?;
+        self.push("$")?;
+        self.push(name)
+    }
+
+    fn record_key(&mut self, key: &str, ctx: Ctx) -> Out {
+        if is_dotted_names(key) {
+            self.emit(key)
+        } else if ctx.interpolation {
+            Err(Unprintable)
+        } else {
+            self.literal(key)
+        }
+    }
+
+    fn newline(&mut self, indent: usize) -> Out {
+        self.push("\n")?;
         for _ in 0..indent {
-            self.out.push(' ');
+            self.push(" ")?;
         }
         self.line_indent = indent;
+        Ok(())
     }
 
     /// Writes `value` at a position that requires precedence `min`.
     fn value(&mut self, value: &Value, min: u8, ctx: Ctx) -> Out {
+        self.sink_ok()?;
         let start = self.out.len();
         self.value_text(value, min, ctx)?;
         self.mark(SpanKind::Value, value, start);
@@ -408,13 +485,13 @@ impl Printer {
 
     fn value_text(&mut self, value: &Value, min: u8, ctx: Ctx) -> Out {
         match value {
-            Value::None => self.push("none"),
-            Value::Boolean(b) => self.push(if *b { "true" } else { "false" }),
+            Value::None => self.push("none")?,
+            Value::Boolean(b) => self.push(if *b { "true" } else { "false" })?,
             Value::Number(x) => {
                 let text = number_text(*x).ok_or(Unprintable)?;
-                self.paren_open(*x < 0.0 && min > P_UNARY);
-                self.push(&text);
-                self.paren_close(*x < 0.0 && min > P_UNARY);
+                self.paren_open(*x < 0.0 && min > P_UNARY)?;
+                self.push(&text)?;
+                self.paren_close(*x < 0.0 && min > P_UNARY)?;
             }
             Value::Length { px, pct } => {
                 let percent = number_text(*pct).ok_or(Unprintable)?;
@@ -426,31 +503,31 @@ impl Printer {
                     P_ATOM
                 };
                 let wrap = precedence < min;
-                self.paren_open(wrap);
-                self.push(&percent);
-                self.push("%");
+                self.paren_open(wrap)?;
+                self.push(&percent)?;
+                self.push("%")?;
                 if *px != 0.0 {
                     let magnitude = number_text(px.abs()).ok_or(Unprintable)?;
-                    self.push(if *px > 0.0 { " + " } else { " - " });
-                    self.push(&magnitude);
+                    self.push(if *px > 0.0 { " + " } else { " - " })?;
+                    self.push(&magnitude)?;
                 }
-                self.paren_close(wrap);
+                self.paren_close(wrap)?;
             }
             Value::Flex(x) => self.signed(number_text(*x).map(|t| format!("{t}fr")), *x < 0.0, min)?,
             Value::Duration(x) => self.signed(duration_text(*x), *x < 0.0, min)?,
             Value::Angle(x) => self.signed(number_text(*x).map(|t| format!("{t}deg")), *x < 0.0, min)?,
-            Value::Color(color) => self.push(&color_text(*color)),
+            Value::Color(color) => self.push(&color_text(*color))?,
             Value::Text(text) => {
                 check(!ctx.interpolation)?;
-                self.push(&text_literal(text));
+                self.literal(text)?;
             }
             Value::Symbol(name) => {
                 check(is_symbol_name(name))?;
-                self.push(name);
+                self.push(name)?;
             }
             Value::Path(path) => {
                 check(is_path_text(path))?;
-                self.push(path);
+                self.push(path)?;
             }
             Value::List(items) => self.list(items, ctx, container_breaks(value))?,
             Value::Record(record) => self.record(record.entries(), ctx, container_breaks(value))?,
@@ -464,22 +541,24 @@ impl Printer {
     fn signed(&mut self, text: Option<String>, negative: bool, min: u8) -> Out {
         let text = text.ok_or(Unprintable)?;
         let wrap = negative && min > P_UNARY;
-        self.paren_open(wrap);
-        self.push(&text);
-        self.paren_close(wrap);
+        self.paren_open(wrap)?;
+        self.push(&text)?;
+        self.paren_close(wrap)?;
         Ok(())
     }
 
-    fn paren_open(&mut self, wrap: bool) {
+    fn paren_open(&mut self, wrap: bool) -> Out {
         if wrap {
-            self.push("(");
+            self.push("(")?;
         }
+        Ok(())
     }
 
-    fn paren_close(&mut self, wrap: bool) {
+    fn paren_close(&mut self, wrap: bool) -> Out {
         if wrap {
-            self.push(")");
+            self.push(")")?;
         }
+        Ok(())
     }
 
     /// Writes elements on one line or broken, each through `element`.
@@ -492,34 +571,34 @@ impl Printer {
         spaced: bool,
         mut element: impl FnMut(&mut Self, &T) -> Out,
     ) -> Out {
-        self.push(open);
+        self.push(open)?;
         if items.is_empty() {
-            self.push(close);
+            self.push(close)?;
             return Ok(());
         }
         if broken {
             let base = self.line_indent;
             for item in items {
-                self.newline(base + 2);
+                self.newline(base + 2)?;
                 element(self, item)?;
-                self.push(",");
+                self.push(",")?;
             }
-            self.newline(base);
+            self.newline(base)?;
         } else {
             if spaced {
-                self.push(" ");
+                self.push(" ")?;
             }
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
-                    self.push(", ");
+                    self.push(", ")?;
                 }
                 element(self, item)?;
             }
             if spaced {
-                self.push(" ");
+                self.push(" ")?;
             }
         }
-        self.push(close);
+        self.push(close)?;
         Ok(())
     }
 
@@ -534,8 +613,8 @@ impl Printer {
         keys.sort_unstable();
         check(keys.windows(2).all(|w| w.first() != w.get(1)))?;
         self.elements("{", "}", entries, broken, true, |p, (key, value)| {
-            p.push(&record_key_text(key, ctx)?);
-            p.push(": ");
+            p.record_key(key, ctx)?;
+            p.push(": ")?;
             p.value(value, P_COND, ctx.expr())
         })
     }
@@ -550,17 +629,17 @@ impl Printer {
         probe.value(value, P_COND, ctx.item())?;
         // The probe's text is reused, so each subtree is printed once.
         let wrap = reads_as_action(&probe.out);
-        self.paren_open(wrap);
-        self.take_probe(probe);
-        self.paren_close(wrap);
+        self.paren_open(wrap)?;
+        self.take_probe(probe)?;
+        self.paren_close(wrap)?;
         Ok(())
     }
 
     fn args(&mut self, args: &[Value], ctx: Ctx) -> Out {
-        self.push("(");
+        self.push("(")?;
         for (i, arg) in args.iter().enumerate() {
             if i > 0 {
-                self.push(", ");
+                self.push(", ")?;
             }
             if let Some(Node::Lambda { params, body }) = arg.as_node() {
                 let start = self.out.len();
@@ -570,20 +649,23 @@ impl Printer {
                 self.value(arg, P_COND, ctx.expr())?;
             }
         }
-        self.push(")");
+        self.push(")")?;
         Ok(())
     }
 
     fn lambda(&mut self, params: &[Rc<str>], body: &Value, ctx: Ctx) -> Out {
         match params {
-            [one] => self.push(&var_text(one)?),
+            [one] => self.variable(one)?,
             [a, b] => {
-                let text = format!("({}, {})", var_text(a)?, var_text(b)?);
-                self.push(&text);
+                self.push("(")?;
+                self.variable(a)?;
+                self.push(", ")?;
+                self.variable(b)?;
+                self.push(")")?;
             }
             _ => return Err(Unprintable),
         }
-        self.push(" -> ");
+        self.push(" -> ")?;
         self.value(body, P_COND, ctx.expr())
     }
 
@@ -591,17 +673,17 @@ impl Printer {
         let mut names: Vec<&str> = args.iter().map(|(k, _)| &**k).collect();
         names.sort_unstable();
         check(names.windows(2).all(|w| w.first() != w.get(1)))?;
-        self.push("(");
+        self.push("(")?;
         for (i, (name, value)) in args.iter().enumerate() {
             check(is_name(name))?;
             if i > 0 {
-                self.push(", ");
+                self.push(", ")?;
             }
-            self.push(name);
-            self.push(": ");
+            self.push(name)?;
+            self.push(": ")?;
             self.value(value, P_COND, ctx.expr())?;
         }
-        self.push(")");
+        self.push(")")?;
         Ok(())
     }
 
@@ -622,9 +704,9 @@ impl Printer {
             _ => false,
         };
         if wrap {
-            self.push("(");
+            self.push("(")?;
             self.value(target, P_COND, ctx.expr())?;
-            self.push(")");
+            self.push(")")?;
             return Ok(());
         }
         self.value(target, P_ATOM, ctx.expr())
@@ -656,11 +738,11 @@ impl Printer {
 
     fn name_or_hole(&mut self, name: &NameOrHole, var: bool) -> Out {
         match name {
-            NameOrHole::Hole => self.push("?"),
-            NameOrHole::Name(n) if var => self.push(&var_text(n)?),
+            NameOrHole::Hole => self.push("?")?,
+            NameOrHole::Name(n) if var => self.variable(n)?,
             NameOrHole::Name(n) => {
                 check(is_name(n))?;
-                self.push(n);
+                self.push(n)?;
             }
         }
         Ok(())
@@ -670,7 +752,7 @@ impl Printer {
         match value {
             None => Ok(()),
             Some(v) if matches!(v, Value::Record(_)) || matches!(v.as_node(), Some(Node::Record { .. })) => {
-                self.push(" ");
+                self.push(" ")?;
                 self.value(v, P_ATOM, ctx.expr())
             }
             Some(_) => Err(Unprintable),
@@ -683,28 +765,32 @@ impl Printer {
         }
         let e = ctx.expr();
         match node {
-            Node::Var { name } => self.push(&var_text(name)?),
+            Node::Var { name } => self.variable(name)?,
             Node::Thing { name, keys } => {
                 check(is_name(name))?;
-                self.push("@");
-                self.push(name);
+                self.push("@")?;
+                self.push(name)?;
                 for key in keys {
-                    self.push("[");
+                    self.push("[")?;
                     self.value(key, P_COND, e)?;
-                    self.push("]");
+                    self.push("]")?;
                 }
             }
             Node::ThingId { id } => {
-                self.push("@{");
+                self.push("@{")?;
                 self.value(id, P_COND, e)?;
-                self.push("}");
+                self.push("}")?;
             }
-            Node::SelfRef => self.push("self"),
-            Node::Parent => self.push("parent"),
-            Node::Event => self.push("event"),
+            Node::SelfRef => self.push("self")?,
+            Node::Parent => self.push("parent")?,
+            Node::Event => self.push("event")?,
             Node::Variable { collection, entry } => {
                 check(is_name(collection) && crate::syntax::lexer::is_entry_path(entry))?;
-                self.push(&format!("var({collection}.{entry})"));
+                self.push("var(")?;
+                self.push(collection)?;
+                self.push(".")?;
+                self.push(entry)?;
+                self.push(")")?;
             }
             Node::VariablePart { variable, path } => {
                 let Some(Node::Variable { collection, entry }) = variable.as_node() else {
@@ -715,29 +801,35 @@ impl Printer {
                         && crate::syntax::lexer::is_entry_path(entry)
                         && crate::syntax::node::variable_path(path),
                 )?;
-                self.push(&format!("var({collection}.{entry}, "));
+                self.push("var(")?;
+                self.push(collection)?;
+                self.push(".")?;
+                self.push(entry)?;
+                self.push(", ")?;
                 self.value(path, P_COND, e)?;
-                self.push(")");
+                self.push(")")?;
             }
             Node::Qualified { package, name } => {
                 check(is_symbol_name(package) && is_name(name))?;
-                self.push(&format!("{package}::{name}"));
+                self.push(package)?;
+                self.push("::")?;
+                self.push(name)?;
             }
             Node::Call { function, args } => {
                 check(is_symbol_name(function))?;
-                self.push(function);
+                self.push(function)?;
                 self.args(args, ctx)?;
             }
             Node::Member { target, name } => {
                 check(is_name(name))?;
                 self.target(target, '.', ctx)?;
-                self.push(".");
-                self.push(name);
+                self.push(".")?;
+                self.push(name)?;
             }
             Node::StateOf { target, name } => {
                 self.target(target, '.', ctx)?;
-                self.push(".");
-                self.push(&var_text(name)?);
+                self.push(".")?;
+                self.variable(name)?;
             }
             Node::Apply { target, args } => {
                 check(!args.iter().any(|a| matches!(a.as_node(), Some(Node::Lambda { .. }))))?;
@@ -746,65 +838,65 @@ impl Printer {
             }
             Node::Index { target, index } => {
                 self.target(target, '[', ctx)?;
-                self.push("[");
+                self.push("[")?;
                 self.value(index, P_COND, e)?;
-                self.push("]");
+                self.push("]")?;
             }
             Node::Select { target, field, value: v, tree } => {
                 check(is_name(field))?;
                 self.target(target, '[', ctx)?;
-                self.push(if *tree { "[tree " } else { "[" });
-                self.push(field);
-                self.push(": ");
+                self.push(if *tree { "[tree " } else { "[" })?;
+                self.push(field)?;
+                self.push(": ")?;
                 self.value(v, P_COND, e)?;
-                self.push("]");
+                self.push("]")?;
             }
             Node::Unary { operator: UnaryOp::Minus, operand } => {
                 let wrap = min > P_UNARY;
-                self.paren_open(wrap);
-                self.push("-");
+                self.paren_open(wrap)?;
+                self.push("-")?;
                 self.value(operand, P_UNARY, e)?;
-                self.paren_close(wrap);
+                self.paren_close(wrap)?;
             }
             Node::Unary { operator: UnaryOp::Not, operand } => {
                 let wrap = min > P_NOT;
-                self.paren_open(wrap);
-                self.push("not ");
+                self.paren_open(wrap)?;
+                self.push("not ")?;
                 self.value(operand, P_NOT, e)?;
-                self.paren_close(wrap);
+                self.paren_close(wrap)?;
             }
             Node::Binary { operator, left, right } => self.binary(*operator, left, right, min, e)?,
             Node::Cond { test, then, otherwise } => {
                 let wrap = min > P_COND;
-                self.paren_open(wrap);
+                self.paren_open(wrap)?;
                 self.value(test, P_OR, e)?;
-                self.push(" ? ");
+                self.push(" ? ")?;
                 self.value(then, P_COND, e)?;
-                self.push(" : ");
+                self.push(" : ")?;
                 self.value(otherwise, P_COND, e)?;
-                self.paren_close(wrap);
+                self.paren_close(wrap)?;
             }
             Node::Match { subject, arms } => self.match_node(value, subject, arms, ctx)?,
             Node::List { items } => self.list(items, ctx, container_breaks(value))?,
             Node::Record { entries } => self.record(entries, ctx, container_breaks(value))?,
             Node::Text { parts } => {
                 check(!ctx.interpolation)?;
-                self.push("\"");
+                self.push("\"")?;
                 for part in parts {
                     match part {
-                        Value::Text(text) => escape_into(text, &mut self.out),
+                        Value::Text(text) => escaped_chunks(text, &mut |chunk| self.emit(chunk))?,
                         other => {
-                            self.push("{");
+                            self.push("{")?;
                             self.value(
                                 other,
                                 P_COND,
                                 Ctx { single: true, item: false, interpolation: true },
                             )?;
-                            self.push("}");
+                            self.push("}")?;
                         }
                     }
                 }
-                self.push("\"");
+                self.push("\"")?;
             }
             Node::Lambda { .. }
             | Node::MemberCall { .. }
@@ -814,187 +906,189 @@ impl Printer {
             Node::Wild | Node::Alt { .. } | Node::Tuple { .. } | Node::TypeTest { .. } => {
                 return Err(Unprintable);
             }
-            Node::Hole => self.push("?"),
+            Node::Hole => self.push("?")?,
             Node::Set { target, value: v } => {
-                self.push("set ");
+                self.push("set ")?;
                 self.lvalue(target, ctx)?;
-                self.push(" = ");
+                self.push(" = ")?;
                 self.item(v, ctx)?;
             }
             Node::Let { name, value: v } => {
-                self.push("let ");
-                self.push(&var_text(name)?);
-                self.push(" = ");
+                self.push("let ")?;
+                self.variable(name)?;
+                self.push(" = ")?;
                 self.item(v, ctx)?;
             }
             Node::Toggle { target, item } => {
-                self.push("toggle ");
+                self.push("toggle ")?;
                 if let Some(item) = item {
                     check(!item.is_none())?;
                     self.value(item, P_SUM, e)?;
-                    self.push(" in ");
+                    self.push(" in ")?;
                 }
                 self.lvalue(target, ctx)?;
             }
             Node::Increment { target, by } => {
-                self.push("increment ");
+                self.push("increment ")?;
                 self.lvalue(target, ctx)?;
                 self.optional_operand(" by ", by, e)?;
             }
             Node::Add { value: v, target, at } => {
-                self.push("add ");
+                self.push("add ")?;
                 self.value(v, P_COND, e)?;
-                self.push(" to ");
+                self.push(" to ")?;
                 self.lvalue(target, ctx)?;
                 self.optional_operand(" at ", at, e)?;
             }
             Node::Remove { value: v, target } => {
-                self.push("remove ");
+                self.push("remove ")?;
                 self.value(v, P_COND, e)?;
-                self.push(" from ");
+                self.push(" from ")?;
                 self.lvalue(target, ctx)?;
             }
             Node::Show { thing } => {
-                self.push("show ");
+                self.push("show ")?;
                 self.thingref(thing, ctx)?;
             }
             Node::Hide { thing } => {
-                self.push("hide ");
+                self.push("hide ")?;
                 self.thingref(thing, ctx)?;
             }
             Node::Focus { thing } => {
-                self.push("focus ");
+                self.push("focus ")?;
                 if thing.is_none() {
-                    self.push("none");
+                    self.push("none")?;
                 } else {
                     self.thingref(thing, ctx)?;
                 }
             }
             Node::Scroll { thing, to, animated } => {
-                self.push("scroll ");
+                self.push("scroll ")?;
                 self.thingref(thing, ctx)?;
-                self.push(" to ");
+                self.push(" to ")?;
                 self.value(to, P_COND, e)?;
                 if *animated {
-                    self.push(" animated");
+                    self.push(" animated")?;
                 }
             }
             Node::Navigate { screen, arguments, replace, back } => {
-                self.push("navigate ");
+                self.push("navigate ")?;
                 match (screen, back) {
                     (None, true) => {
                         check(arguments.is_none() && !replace)?;
-                        self.push("back");
+                        self.push("back")?;
                     }
                     (Some(NameOrHole::Hole), false) => {
                         check(arguments.is_none() && !replace)?;
-                        self.push("?");
+                        self.push("?")?;
                     }
                     (Some(NameOrHole::Name(name)), false) => {
                         check(is_name(name) && &**name != "back")?;
-                        self.push(name);
+                        self.push(name)?;
                         self.record_operand(arguments, ctx)?;
                         if *replace {
-                            self.push(" replace");
+                            self.push(" replace")?;
                         }
                     }
                     _ => return Err(Unprintable),
                 }
             }
             Node::Open { url, target, arguments } => {
-                self.push("open ");
+                self.push("open ")?;
                 if *url {
                     check(arguments.is_none())?;
-                    self.push("url ");
+                    self.push("url ")?;
                     self.value(target, P_COND, e)?;
                 } else {
                     match target {
                         Value::Text(name) if is_name(name) && !matches!(&**name, "url") => {
-                            self.push(name);
+                            self.push(name)?;
                             self.record_operand(arguments, ctx)?;
                         }
-                        v if matches!(v.as_node(), Some(Node::Hole)) && arguments.is_none() => self.push("?"),
+                        v if matches!(v.as_node(), Some(Node::Hole)) && arguments.is_none() => {
+                            self.push("?")?
+                        }
                         _ => return Err(Unprintable),
                     }
                 }
             }
             Node::Copy { value: v } => {
-                self.push("copy ");
+                self.push("copy ")?;
                 self.value(v, P_COND, e)?;
             }
             Node::Invoke { target, arguments } => {
-                self.push("invoke ");
+                self.push("invoke ")?;
                 match target {
                     NameOrHole::Hole => {
                         check(arguments.is_empty())?;
-                        self.push("?");
+                        self.push("?")?;
                     }
                     NameOrHole::Name(name) => {
                         check(is_dotted_names(name))?;
-                        self.push(name);
+                        self.push(name)?;
                         self.named_args(arguments, ctx)?;
                     }
                 }
             }
             Node::Cancel { handle } => {
-                self.push("cancel ");
+                self.push("cancel ")?;
                 self.value(handle, P_COND, e)?;
             }
             Node::Reload { source } => {
-                self.push("reload ");
+                self.push("reload ")?;
                 self.name_or_hole(source, true)?;
             }
             Node::Emit { event, payload } => {
-                self.push("emit ");
+                self.push("emit ")?;
                 self.name_or_hole(event, false)?;
                 self.record_operand(payload, ctx)?;
             }
             Node::Undo { state } => {
-                self.push("undo ");
+                self.push("undo ")?;
                 self.name_or_hole(state, true)?;
             }
             Node::Redo { state } => {
-                self.push("redo ");
+                self.push("redo ")?;
                 self.name_or_hole(state, true)?;
             }
             Node::ClearHistory { state } => {
-                self.push("clear-history ");
+                self.push("clear-history ")?;
                 self.name_or_hole(state, true)?;
             }
             Node::GroupHistory { state, key } => {
-                self.push("group-history ");
+                self.push("group-history ")?;
                 self.name_or_hole(state, true)?;
-                self.push(" by ");
+                self.push(" by ")?;
                 self.value(key, P_COND, e)?;
             }
             Node::If { test, then, otherwise } => {
-                self.push("if ");
+                self.push("if ")?;
                 self.value(test, P_COND, e)?;
-                self.push(" then ");
+                self.push(" then ")?;
                 self.item(then, ctx)?;
                 if let Some(otherwise) = otherwise {
                     check(!otherwise.is_none())?;
-                    self.push(" else ");
+                    self.push(" else ")?;
                     self.item(otherwise, ctx)?;
                 }
             }
             Node::Each { source, item, index, body } => {
-                self.push("each ");
+                self.push("each ")?;
                 self.value(source, P_COND, e)?;
-                self.push(" as ");
-                self.push(&var_text(item)?);
+                self.push(" as ")?;
+                self.variable(item)?;
                 if let Some(index) = index {
-                    self.push(", ");
-                    self.push(&var_text(index)?);
+                    self.push(", ")?;
+                    self.variable(index)?;
                 }
-                self.push(" do ");
+                self.push(" do ")?;
                 self.item(body, ctx)?;
             }
             Node::Timer { op, delay, body } => {
-                self.push(op.text());
-                self.push(" ");
+                self.push(op.text())?;
+                self.push(" ")?;
                 self.value(delay, P_COND, e)?;
-                self.push(" do ");
+                self.push(" do ")?;
                 self.item(body, ctx)?;
             }
             node if node.is_type() => self.type_node(value)?,
@@ -1006,7 +1100,7 @@ impl Printer {
     fn optional_operand(&mut self, connector: &str, operand: &Option<Value>, ctx: Ctx) -> Out {
         if let Some(v) = operand {
             check(!v.is_none())?;
-            self.push(connector);
+            self.push(connector)?;
             self.value(v, P_COND, ctx)?;
         }
         Ok(())
@@ -1023,13 +1117,13 @@ impl Printer {
             _ => (P_PROD, P_PROD, P_UNARY),
         };
         let wrap = prec < min;
-        self.paren_open(wrap);
+        self.paren_open(wrap)?;
         self.value(left, left_min, ctx)?;
-        self.push(" ");
-        self.push(op.text());
-        self.push(" ");
+        self.push(" ")?;
+        self.push(op.text())?;
+        self.push(" ")?;
         self.value(right, right_min, ctx)?;
-        self.paren_close(wrap);
+        self.paren_close(wrap)?;
         Ok(())
     }
 
@@ -1041,28 +1135,28 @@ impl Printer {
         ctx: Ctx,
     ) -> Out {
         let e = ctx.expr();
-        self.push("match ");
+        self.push("match ")?;
         let guard = matches!(subject, MatchSubject::Guard);
         match subject {
             MatchSubject::Subject(s) => {
                 let mut probe = self.probe();
                 probe.value(s, P_COAL, e)?;
                 let wrap = probe.out.starts_with('{');
-                self.paren_open(wrap);
-                self.take_probe(probe);
-                self.paren_close(wrap);
-                self.push(" ");
+                self.paren_open(wrap)?;
+                self.take_probe(probe)?;
+                self.paren_close(wrap)?;
+                self.push(" ")?;
             }
             MatchSubject::Tuple(items) => {
                 check(items.len() >= 2)?;
-                self.push("(");
+                self.push("(")?;
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
-                        self.push(", ");
+                        self.push(", ")?;
                     }
                     self.value(item, P_COND, e)?;
                 }
-                self.push(") ");
+                self.push(") ")?;
             }
             MatchSubject::Guard => {}
         }
@@ -1070,19 +1164,20 @@ impl Printer {
         self.elements("{", "}", arms, broken, true, |p, arm| {
             if guard {
                 match &arm.pattern {
-                    Value::Expr(node) if matches!(**node, Node::Wild) => p.push("_"),
-                    Value::Symbol(name) if &**name == "_" => p.push("(_)"),
+                    Value::Expr(node) if matches!(**node, Node::Wild) => p.push("_")?,
+                    Value::Symbol(name) if &**name == "_" => p.push("(_)")?,
                     pattern => p.value(pattern, P_OR, e)?,
                 }
             } else {
                 p.pattern(&arm.pattern)?;
             }
-            p.push(": ");
+            p.push(": ")?;
             p.item(&arm.value, ctx)
         })
     }
 
     fn pattern(&mut self, pattern: &Value) -> Out {
+        self.sink_ok()?;
         match pattern {
             Value::Symbol(name) => {
                 check(
@@ -1091,37 +1186,37 @@ impl Printer {
                         && !is_builtin_type(name)
                         && &**name != "_",
                 )?;
-                self.push(name);
+                self.push(name)?;
             }
             Value::List(_) | Value::Record(_) => return Err(Unprintable),
             Value::Expr(node) => match &**node {
-                Node::Wild => self.push("_"),
-                Node::Hole => self.push("?"),
+                Node::Wild => self.push("_")?,
+                Node::Hole => self.push("?")?,
                 Node::Alt { options } => {
                     check(options.len() >= 2)?;
                     for (i, option) in options.iter().enumerate() {
                         check(!matches!(option.as_node(), Some(Node::Alt { .. })))?;
                         if i > 0 {
-                            self.push(" | ");
+                            self.push(" | ")?;
                         }
                         self.pattern(option)?;
                     }
                 }
                 Node::Tuple { items } => {
                     check(items.len() >= 2)?;
-                    self.push("(");
+                    self.push("(")?;
                     for (i, item) in items.iter().enumerate() {
                         if i > 0 {
-                            self.push(", ");
+                            self.push(", ")?;
                         }
                         self.pattern(item)?;
                     }
-                    self.push(")");
+                    self.push(")")?;
                 }
                 Node::TypeTest { ty } => match ty.as_node() {
                     Some(Node::TBuiltin { name, args }) if args.is_empty() && &**name != "none" => {
                         check(is_builtin_type(name))?;
-                        self.push(name);
+                        self.push(name)?;
                     }
                     Some(Node::TNamed { .. }) => self.type_node(ty)?,
                     _ => return Err(Unprintable),
@@ -1133,7 +1228,7 @@ impl Printer {
             },
             Value::Path(path) => {
                 check(is_path_text(path))?;
-                self.push(path);
+                self.push(path)?;
             }
             Value::Length { px, .. } if *px != 0.0 => return Err(Unprintable),
             literal => {
@@ -1144,6 +1239,7 @@ impl Printer {
     }
 
     fn type_node(&mut self, ty: &Value) -> Out {
+        self.sink_ok()?;
         let start = self.out.len();
         self.type_text(ty)?;
         self.mark(SpanKind::Value, ty, start);
@@ -1155,59 +1251,61 @@ impl Printer {
             return Err(Unprintable);
         };
         match node {
-            Node::Hole => self.push("?"),
+            Node::Hole => self.push("?")?,
             Node::TBuiltin { name, args } => {
                 check(is_builtin_type(name))?;
-                self.push(name);
+                self.push(name)?;
                 if GENERIC_TYPES.contains(&&**name) {
                     check(!args.is_empty())?;
                 }
                 if !args.is_empty() {
-                    self.push("<");
+                    self.push("<")?;
                     for (i, arg) in args.iter().enumerate() {
                         if i > 0 {
-                            self.push(", ");
+                            self.push(", ")?;
                         }
                         self.union_member_or_union(arg)?;
                     }
-                    self.push(">");
+                    self.push(">")?;
                 }
             }
             Node::TNamed { package, name } => {
                 check(is_type_name(name))?;
                 if let Some(package) = package {
                     check(is_symbol_name(package))?;
-                    self.push(package);
-                    self.push("::");
+                    self.push(package)?;
+                    self.push("::")?;
                 }
-                self.push(name);
+                self.push(name)?;
             }
             Node::TSymbol { name } => {
                 check(is_name(name) && !is_type_name(name) && !is_builtin_type(name) && &**name != "bind")?;
-                self.push(name);
+                self.push(name)?;
             }
             Node::TToken { collection } => {
                 check(is_name(collection))?;
-                self.push(&format!("var({collection})"));
+                self.push("var(")?;
+                self.push(collection)?;
+                self.push(")")?;
             }
             Node::TRecord { fields } => {
                 let mut names: Vec<&str> = fields.iter().map(|(k, _)| &**k).collect();
                 names.sort_unstable();
                 check(names.windows(2).all(|w| w.first() != w.get(1)))?;
                 if fields.is_empty() {
-                    self.push("{}");
+                    self.push("{}")?;
                 } else {
-                    self.push("{ ");
+                    self.push("{ ")?;
                     for (i, (name, field)) in fields.iter().enumerate() {
                         check(is_name(name))?;
                         if i > 0 {
-                            self.push(", ");
+                            self.push(", ")?;
                         }
-                        self.push(name);
-                        self.push(": ");
+                        self.push(name)?;
+                        self.push(": ")?;
                         self.union_member_or_union(field)?;
                     }
-                    self.push(" }");
+                    self.push(" }")?;
                 }
             }
             Node::TUnion { members } => {
@@ -1218,7 +1316,7 @@ impl Printer {
                         Some(Node::TUnion { .. } | Node::TOptional { .. } | Node::TBind { .. })
                     ))?;
                     if i > 0 {
-                        self.push(" | ");
+                        self.push(" | ")?;
                     }
                     self.type_node(member)?;
                 }
@@ -1226,14 +1324,14 @@ impl Printer {
             Node::TOptional { ty: inner } => {
                 match inner.as_node() {
                     Some(Node::TUnion { .. } | Node::Hole) => {
-                        self.push("(");
+                        self.push("(")?;
                         self.type_node(inner)?;
-                        self.push(")");
+                        self.push(")")?;
                     }
                     Some(Node::TOptional { .. } | Node::TBind { .. }) => return Err(Unprintable),
                     _ => self.type_node(inner)?,
                 }
-                self.push("?");
+                self.push("?")?;
             }
             Node::TBind { .. } => return Err(Unprintable),
             _ => return Err(Unprintable),
@@ -1249,7 +1347,7 @@ impl Printer {
     /// A parameter type: `bind` only at its head (01 §6.11).
     fn param_type(&mut self, ty: &Value) -> Out {
         if let Some(Node::TBind { ty: inner }) = ty.as_node() {
-            self.push("bind ");
+            self.push("bind ")?;
             return self.union_member_or_union(inner);
         }
         self.type_node(ty)
@@ -1264,7 +1362,7 @@ impl Printer {
             }
             (Some("data.binding"), _) => match value {
                 Value::Record(record) if record.is_empty() => {
-                    self.push("{}");
+                    self.push("{}")?;
                     Ok(())
                 }
                 _ => Err(Unprintable),
@@ -1277,9 +1375,9 @@ impl Printer {
                 self.elements("[", "]", entries, broken, false, |p, entry| {
                     check(is_name(&entry.name))?;
                     let start = p.out.len();
-                    p.push(&entry.name);
+                    p.push(&entry.name)?;
                     if let Some(payload) = &entry.payload {
-                        p.push(": ");
+                        p.push(": ")?;
                         p.type_node(payload)?;
                     }
                     p.mark(SpanKind::Event, entry, start);
@@ -1288,7 +1386,7 @@ impl Printer {
             }
             (Some("events.custom"), _) => match value {
                 Value::List(items) if items.is_empty() => {
-                    self.push("[]");
+                    self.push("[]")?;
                     Ok(())
                 }
                 _ => Err(Unprintable),
@@ -1297,11 +1395,11 @@ impl Printer {
                 self.value(source, P_COND, ctx.expr())?;
                 match (item, index) {
                     (Some(item), index) => {
-                        self.push(" as ");
-                        self.push(&var_text(item)?);
+                        self.push(" as ")?;
+                        self.variable(item)?;
                         if let Some(index) = index {
-                            self.push(", ");
-                            self.push(&var_text(index)?);
+                            self.push(", ")?;
+                            self.variable(index)?;
                         }
                     }
                     (None, None) => {}
@@ -1309,7 +1407,7 @@ impl Printer {
                 }
                 if let Some(key) = key {
                     check(!key.is_none())?;
-                    self.push(" key ");
+                    self.push(" key ")?;
                     self.value(key, P_COND, ctx.expr())?;
                 }
                 Ok(())
@@ -1343,39 +1441,39 @@ impl Printer {
     }
 
     fn decl_entry(&mut self, entry: &super::node::DeclEntry, binding: bool, ctx: Ctx) -> Out {
-        self.push(&var_text(&entry.name)?);
+        self.variable(&entry.name)?;
         if binding {
             check(entry.ty.is_none() && entry.key.is_none())?;
-            self.push(" = ");
+            self.push(" = ")?;
             return match entry.value.as_ref().and_then(Value::as_node) {
                 Some(Node::MemberCall { member, args }) => {
                     check(is_symbol_name(member))?;
-                    self.push(member);
+                    self.push(member)?;
                     self.named_args(args, ctx)
                 }
                 Some(Node::Hole) => {
-                    self.push("?");
+                    self.push("?")?;
                     Ok(())
                 }
                 _ => Err(Unprintable),
             };
         }
         if let Some(ty) = &entry.ty {
-            self.push(": ");
+            self.push(": ")?;
             self.param_type(ty)?;
         }
         if let Some(range) = &entry.range {
-            self.push(" range ");
-            self.push(&text_literal(range));
+            self.push(" range ")?;
+            self.literal(range)?;
         }
         if let Some(v) = &entry.value {
             check(!v.is_none())?;
-            self.push(" = ");
+            self.push(" = ")?;
             self.value(v, P_COND, ctx.expr())?;
         }
         if let Some(key) = &entry.key {
-            self.push(" key ");
-            self.push(&text_literal(key));
+            self.push(" key ")?;
+            self.literal(key)?;
         }
         Ok(())
     }
@@ -1384,34 +1482,37 @@ impl Printer {
 
     /// Writes `// text` on a new line at `indent`; returns where it starts.
     fn comment_line(&mut self, indent: usize, text: &str) -> Result<usize, Unprintable> {
+        self.sink_ok()?;
         check(comment_ok(text))?;
-        self.indent_line(indent);
+        self.indent_line(indent)?;
         let start = self.out.len();
         if text.is_empty() {
-            self.push("//");
+            self.push("//")?;
         } else {
-            self.push("// ");
-            self.push(text);
+            self.push("// ")?;
+            self.push(text)?;
         }
         Ok(start)
     }
 
     /// Starts a new physical line at `indent`, unless the output is empty.
-    fn indent_line(&mut self, indent: usize) {
+    fn indent_line(&mut self, indent: usize) -> Out {
         if self.out.is_empty() {
             for _ in 0..indent {
-                self.out.push(' ');
+                self.push(" ")?;
             }
             self.line_indent = indent;
         } else {
-            self.newline(indent);
+            self.newline(indent)?;
         }
+        Ok(())
     }
 
-    fn blank_line(&mut self) {
+    fn blank_line(&mut self) -> Out {
         if !self.out.is_empty() {
-            self.out.push('\n');
+            self.push("\n")?;
         }
+        Ok(())
     }
 
     /// Writes a node's `before` comments and starts its own line, all at
@@ -1423,7 +1524,7 @@ impl Printer {
             let start = self.comment_line(indent, text)?;
             begin.get_or_insert(start);
         }
-        self.indent_line(indent);
+        self.indent_line(indent)?;
         Ok(begin.unwrap_or(self.out.len()))
     }
 
@@ -1431,10 +1532,10 @@ impl Printer {
         if let Some(text) = after {
             check(comment_ok(text))?;
             if text.is_empty() {
-                self.push(" //");
+                self.push(" //")?;
             } else {
-                self.push(" // ");
-                self.push(text);
+                self.push(" // ")?;
+                self.push(text)?;
             }
         }
         Ok(())
@@ -1484,9 +1585,9 @@ impl Printer {
         if let (Some((kind, addr)), Some(spans)) = (node, &mut self.spans) {
             spans.push(Span { kind, addr, start, end: start });
         }
-        self.push(key);
+        self.push(key)?;
         self.mark(SpanKind::Key, member, start);
-        self.push(": ");
+        self.push(": ")?;
         let level = indent / 2;
         check(!depth_exceeds(&member.value, MAX_NESTING.saturating_sub(level)))?;
         let ctx = Ctx { single: false, item: true, interpolation: false };
@@ -1505,7 +1606,7 @@ impl Printer {
                 self.comment_line(0, text)?;
             }
             if !note.head.is_empty() {
-                self.blank_line();
+                self.blank_line()?;
             }
         }
         Ok(())
@@ -1515,7 +1616,7 @@ impl Printer {
         if let Some(note) = file
             && !note.tail.is_empty()
         {
-            self.blank_line();
+            self.blank_line()?;
             for text in &note.tail {
                 self.comment_line(0, text)?;
             }
@@ -1523,9 +1624,9 @@ impl Printer {
         Ok(())
     }
 
-    fn finish(mut self) -> String {
-        self.out.push('\n');
-        self.out
+    fn finish(mut self) -> Option<String> {
+        self.emit("\n").ok()?;
+        Some(self.out)
     }
 
     fn thing(&mut self, tree: &ThingTree, id: ThingId, indent: usize, visited: &mut Vec<bool>) -> Out {
@@ -1538,9 +1639,9 @@ impl Printer {
         check(indent == 0 || thing.file.is_none())?;
         let (before, after) = Self::note_parts(&thing.note);
         let begin = self.open(indent, before)?;
-        self.push("thing ");
+        self.push("thing ")?;
         let start = self.out.len();
-        self.push(&thing.name);
+        self.push(&thing.name)?;
         self.mark(SpanKind::Thing, thing, start);
         self.after(&after)?;
         let body = indent + 2;
@@ -1559,7 +1660,7 @@ impl Printer {
         let mut first_line = thing.arguments.is_empty() && thing.properties.is_empty();
         for child in &thing.children {
             if !first_line {
-                self.blank_line();
+                self.blank_line()?;
             }
             first_line = false;
             self.thing(tree, *child, body, visited)?;
@@ -1573,15 +1674,15 @@ impl Printer {
         check(is_type_name(&decl.name))?;
         let (before, after) = Self::note_parts(&decl.note);
         let begin = self.open(0, before)?;
-        self.push("type ");
+        self.push("type ")?;
         let start = self.out.len();
-        self.push(&decl.name);
+        self.push(&decl.name)?;
         self.mark(SpanKind::TypeDecl, decl, start);
         if let Some(alias) = &decl.alias {
             check(decl.fields.is_empty() && decl.key.is_none())?;
             check(decl.note.as_ref().is_none_or(|n| n.end.is_empty()))?;
             check(!depth_exceeds(alias, MAX_NESTING))?;
-            self.push(" = ");
+            self.push(" = ")?;
             self.type_node(alias)?;
             self.after(&after)?;
             self.close(SpanKind::TypeDecl, decl, begin);
@@ -1589,8 +1690,8 @@ impl Printer {
         }
         if let Some(key) = &decl.key {
             check(is_name(key))?;
-            self.push(" key ");
-            self.push(key);
+            self.push(" key ")?;
+            self.push(key)?;
         }
         self.after(&after)?;
         let mut names: Vec<&str> = decl.fields.iter().map(|f| f.name.as_str()).collect();
@@ -1602,8 +1703,8 @@ impl Printer {
             let (before, after) = Self::line_note_parts(&field.note);
             let field_begin = self.open(2, before)?;
             let start = self.out.len();
-            self.push(&field.name);
-            self.push(": ");
+            self.push(&field.name)?;
+            self.push(": ")?;
             self.type_node(&field.ty)?;
             self.mark(SpanKind::Field, field, start);
             self.after(&after)?;
@@ -1619,9 +1720,9 @@ impl Printer {
         let (before, after) = Self::note_parts(&decl.note);
         let begin = self.open(0, before)?;
         self.mark_start(SpanKind::MemberDecl, decl);
-        self.push(word);
-        self.push(" ");
-        self.push(&decl.name);
+        self.push(word)?;
+        self.push(" ")?;
+        self.push(&decl.name)?;
         // A parameter written twice prints as written; the checker reports
         // it (D4003).
         let broken = decl.params.len() > 4;
@@ -1630,13 +1731,13 @@ impl Printer {
             check(!depth_exceeds(&param.ty, MAX_NESTING - 1))?;
             let start = p.out.len();
             p.mark_start(SpanKind::Param, param);
-            p.push(&param.name);
-            p.push(": ");
+            p.push(&param.name)?;
+            p.push(": ")?;
             p.type_node(&param.ty)?;
             p.close(SpanKind::Param, param, start);
             Ok(())
         })?;
-        self.push(": ");
+        self.push(": ")?;
         check(!depth_exceeds(&decl.result, MAX_NESTING))?;
         self.type_node(&decl.result)?;
         self.after(&after)?;
@@ -1664,7 +1765,7 @@ impl Printer {
         let mut first = true;
         for decl in &contract.types {
             if !first {
-                self.blank_line();
+                self.blank_line()?;
             }
             first = false;
             self.type_decl(decl)?;
@@ -1672,7 +1773,7 @@ impl Printer {
         for (word, decls) in [("data", &contract.data), ("action", &contract.actions)] {
             for decl in decls {
                 if !first {
-                    self.blank_line();
+                    self.blank_line()?;
                 }
                 first = false;
                 self.member_decl(word, decl)?;
@@ -1686,7 +1787,7 @@ impl Printer {
         self.file_head(&types.file)?;
         for (i, decl) in types.types.iter().enumerate() {
             if i > 0 {
-                self.blank_line();
+                self.blank_line()?;
             }
             self.type_decl(decl)?;
         }
@@ -1699,9 +1800,9 @@ impl Printer {
         let (before, after) = Self::note_parts(&collection.note);
         let begin = self.open(0, before)?;
         self.mark_start(SpanKind::Collection, collection);
-        self.push("variables ");
-        self.push(&collection.name);
-        self.push(": ");
+        self.push("variables ")?;
+        self.push(&collection.name)?;
+        self.push(": ")?;
         check(!depth_exceeds(&collection.ty, MAX_NESTING))?;
         self.type_node(&collection.ty)?;
         self.after(&after)?;
@@ -1710,10 +1811,10 @@ impl Printer {
             let (before, after) = Self::line_note_parts(&axis.note);
             let axis_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Axis, axis);
-            self.push("mode ");
-            self.push(&axis.name);
-            self.push(": ");
-            self.push(&axis.modes.join(" | "));
+            self.push("mode ")?;
+            self.push(&axis.name)?;
+            self.push(": ")?;
+            self.push(&axis.modes.join(" | "))?;
             self.after(&after)?;
             self.close(SpanKind::Axis, axis, axis_begin);
         }
@@ -1726,8 +1827,8 @@ impl Printer {
             let (before, after) = Self::line_note_parts(&scope.note);
             let scope_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Scope, scope);
-            self.push(if scope.strict { "scope strict " } else { "scope " });
-            self.push(&scope.paths.join(", "));
+            self.push(if scope.strict { "scope strict " } else { "scope " })?;
+            self.push(&scope.paths.join(", "))?;
             self.after(&after)?;
             self.close(SpanKind::Scope, scope, scope_begin);
         }
@@ -1737,8 +1838,8 @@ impl Printer {
             let (before, after) = Self::note_parts(&group.note);
             let group_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Group, group);
-            self.push("group ");
-            self.push(&group.path);
+            self.push("group ")?;
+            self.push(&group.path)?;
             self.after(&after)?;
             self.meta_lines(4, &group.meta)?;
             self.end(2, &group.note)?;
@@ -1755,8 +1856,8 @@ impl Printer {
                     let entry_begin = self.open(2, before)?;
                     self.mark_start(SpanKind::VarEntry, entry);
                     let start = self.out.len();
-                    self.push(&entry.name);
-                    self.push(": ");
+                    self.push(&entry.name)?;
+                    self.push(": ")?;
                     check(!depth_exceeds(&entry.value, MAX_NESTING.saturating_sub(1)))?;
                     let ctx = Ctx { single: false, item: true, interpolation: false };
                     self.line_value(None, &entry.value, ctx)?;
@@ -1781,7 +1882,7 @@ impl Printer {
                     let (before, after) = Self::note_parts(&entry.note);
                     let entry_begin = self.open(2, before)?;
                     self.mark_start(SpanKind::VarEntry, entry);
-                    self.push(&entry.name);
+                    self.push(&entry.name)?;
                     self.after(&after)?;
                     self.meta_lines(4, &entry.meta)?;
                     let mut names: Vec<&str> = modes.iter().map(|m| m.mode.as_str()).collect();
@@ -1817,17 +1918,30 @@ impl Printer {
         check(meta.extensions.windows(2).all(|w| w[0].0.as_bytes() < w[1].0.as_bytes()))?;
         for (key, member) in &meta.extensions {
             check(member.value.is_plain())?;
-            self.keyword_line(indent, &format!("extension {}: ", text_literal(key)), member)?;
+            self.keyword_line_with(indent, member, |printer| {
+                printer.push("extension ")?;
+                printer.literal(key)?;
+                printer.push(": ")
+            })?;
         }
         Ok(())
     }
 
     /// A line that is a keyword and a value: `prefix` then `member`'s value.
     fn keyword_line(&mut self, indent: usize, prefix: &str, member: &Member) -> Out {
+        self.keyword_line_with(indent, member, |printer| printer.push(prefix))
+    }
+
+    fn keyword_line_with(
+        &mut self,
+        indent: usize,
+        member: &Member,
+        prefix: impl FnOnce(&mut Self) -> Out,
+    ) -> Out {
         let (before, after) = Self::line_note_parts(&member.note);
         let begin = self.open(indent, before)?;
         let start = self.out.len();
-        self.push(prefix);
+        prefix(self)?;
         self.mark(SpanKind::Key, member, start);
         let level = indent / 2;
         check(!depth_exceeds(&member.value, MAX_NESTING.saturating_sub(level)))?;
@@ -1844,8 +1958,8 @@ impl Printer {
         let (before, after) = Self::note_parts(&page.note);
         let begin = self.open(0, before)?;
         self.mark_start(SpanKind::Page, page);
-        self.push("page ");
-        self.push(&page.name);
+        self.push("page ")?;
+        self.push(&page.name)?;
         self.after(&after)?;
         if !page.placements.is_empty() || page.placements_note.is_some() {
             let mut entries = crate::value::Record::new();
@@ -1898,7 +2012,7 @@ impl Printer {
         self.close(SpanKind::Page, page, begin);
         for tree in &page.trees {
             check(tree.root().is_some_and(|root| root.file.is_none()))?;
-            self.blank_line();
+            self.blank_line()?;
             let mut visited = vec![false; tree.things.len()];
             self.thing(tree, tree.root, 0, &mut visited)?;
         }
@@ -1911,8 +2025,8 @@ impl Printer {
         let (before, after) = Self::note_parts(&sample.note);
         let begin = self.open(0, before)?;
         self.mark_start(SpanKind::Sample, sample);
-        self.push("sample ");
-        self.push(&sample.name);
+        self.push("sample ")?;
+        self.push(&sample.name)?;
         self.after(&after)?;
         self.options(2, &sample.options, &super::parser::SAMPLE_OPTIONS)?;
         self.end(0, &sample.note)?;
@@ -1923,12 +2037,15 @@ impl Printer {
     fn manifest(&mut self, language: u32, manifest: &Manifest) -> Out {
         check(lexer::is_package_part(&manifest.owner) && lexer::is_package_part(&manifest.name))?;
         check(manifest.file.as_ref().is_none_or(|f| f.head.is_empty()))?;
-        self.push(&format!("desen {language}"));
-        self.blank_line();
+        self.push(&format!("desen {language}"))?;
+        self.blank_line()?;
         let (before, after) = Self::note_parts(&manifest.note);
         let begin = self.open(0, before)?;
         self.mark_start(SpanKind::Manifest, manifest);
-        self.push(&format!("package {}/{}", manifest.owner, manifest.name));
+        self.push("package ")?;
+        self.push(&manifest.owner)?;
+        self.push("/")?;
+        self.push(&manifest.name)?;
         self.after(&after)?;
         for (name, member) in &manifest.options {
             let ok = match (name.as_str(), &member.value) {
@@ -1945,16 +2062,16 @@ impl Printer {
             let (before, after) = Self::note_parts(&uses.note);
             let section_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Section, uses);
-            self.push("uses");
+            self.push("uses")?;
             self.after(&after)?;
             for entry in &uses.entries {
                 check(is_name(&entry.alias))?;
                 let (before, after) = Self::line_note_parts(&entry.note);
                 let entry_begin = self.open(4, before)?;
                 self.mark_start(SpanKind::Use, entry);
-                self.push(&entry.alias);
-                self.push(": ");
-                self.push(&text_literal(&entry.pin));
+                self.push(&entry.alias)?;
+                self.push(": ")?;
+                self.literal(&entry.pin)?;
                 self.after(&after)?;
                 self.close(SpanKind::Use, entry, entry_begin);
             }
@@ -1966,14 +2083,18 @@ impl Printer {
             let (before, after) = Self::note_parts(&renames.note);
             let section_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Section, renames);
-            self.push("renames");
+            self.push("renames")?;
             self.after(&after)?;
             for entry in &renames.entries {
                 check(is_name(&entry.kind) && is_rename_ref(&entry.from) && is_rename_ref(&entry.to))?;
                 let (before, after) = Self::line_note_parts(&entry.note);
                 let entry_begin = self.open(4, before)?;
                 self.mark_start(SpanKind::Rename, entry);
-                self.push(&format!("{} {} -> {}", entry.kind, entry.from, entry.to));
+                self.push(&entry.kind)?;
+                self.push(" ")?;
+                self.push(&entry.from)?;
+                self.push(" -> ")?;
+                self.push(&entry.to)?;
                 self.after(&after)?;
                 self.close(SpanKind::Rename, entry, entry_begin);
             }
@@ -2055,23 +2176,49 @@ pub(crate) fn format_pattern(value: &Value) -> Option<String> {
 /// A source type, or the head type of a template parameter. Only the latter
 /// admits a root `bind`; inner type grammar remains the same native grammar.
 pub fn format_type(value: &Value, parameter: bool) -> Option<String> {
+    type_with_printer(value, parameter, Printer::new())
+}
+pub(crate) fn format_type_with(
+    value: &Value,
+    parameter: bool,
+    observe: &mut dyn FnMut(&str) -> bool,
+) -> Option<String> {
+    type_with_printer(value, parameter, Printer::observing(observe))
+}
+fn type_with_printer(value: &Value, parameter: bool, mut printer: Printer<'_>) -> Option<String> {
     let value = printable_value(value)?;
-    let mut printer = Printer::new();
     if parameter {
         printer.param_type(&value).ok()?;
     } else {
         printer.type_node(&value).ok()?;
     }
+    printer.sink_ok().ok()?;
     Some(printer.out)
 }
 
-/// `format-value(key, value, single_line)` (08 §4.5 item 8).
+/// `format-value(key, value, single_line)` (08§4.5 item8).
 pub fn format_value(key: &str, value: &Value, single_line: bool) -> Option<String> {
+    value_with_printer(key, value, single_line, Printer::new())
+}
+pub(crate) fn format_value_with(
+    key: &str,
+    value: &Value,
+    single_line: bool,
+    observe: &mut dyn FnMut(&str) -> bool,
+) -> Option<String> {
+    value_with_printer(key, value, single_line, Printer::observing(observe))
+}
+fn value_with_printer(
+    key: &str,
+    value: &Value,
+    single_line: bool,
+    mut printer: Printer<'_>,
+) -> Option<String> {
     let value = printable_value(value)?;
-    let mut printer = Printer::new();
     let ctx = Ctx { single: single_line, item: true, interpolation: false };
     let value_key = key.contains('.').then_some(key);
     printer.line_value(value_key, &value, ctx).ok()?;
+    printer.sink_ok().ok()?;
     Some(printer.out)
 }
 
@@ -2081,7 +2228,8 @@ pub fn format_value_spans(key: &str, value: &Value) -> Option<(String, Vec<Span>
     if depth_exceeds(value, MAX_NESTING) {
         return None;
     }
-    let mut printer = Printer { out: String::new(), line_indent: 0, spans: Some(Vec::new()), whole: false };
+    let mut printer =
+        Printer { out: String::new(), control: None, line_indent: 0, spans: Some(Vec::new()), whole: false };
     let ctx = Ctx { single: true, item: true, interpolation: false };
     let value_key = key.contains('.').then_some(key);
     printer.line_value(value_key, value, ctx).ok()?;
@@ -2151,6 +2299,18 @@ thread_local! {
     pub(crate) static FILE_PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The normal canonical file producer with a sink consulted before each
+/// bounded UTF-8 chunk is appended. Probes are charged only on first write.
+pub(crate) fn format_file_with(file: &File, observe: &mut dyn FnMut(&str) -> bool) -> Option<String> {
+    #[cfg(test)]
+    FILE_PRINTS.with(|n| n.set(n.get() + 1));
+    if values_too_deep(file) {
+        return None;
+    }
+    let file = normalize_file(file);
+    print_file(&file, Printer::observing(observe)).map(|(text, _)| text)
+}
+
 /// The text of a document already in normal form (`normalize_file`), with
 /// the byte range of every printed node. A span names its node by address
 /// (`span_addr`) in `file` itself, so the spans hold only while `file` is
@@ -2175,11 +2335,12 @@ fn print_spans(file: &File, whole: bool) -> Option<(String, Vec<Span>)> {
     if values_too_deep(file) {
         return None;
     }
-    let printer = Printer { out: String::new(), line_indent: 0, spans: Some(Vec::new()), whole };
+    let printer =
+        Printer { out: String::new(), control: None, line_indent: 0, spans: Some(Vec::new()), whole };
     print_file(file, printer).map(|(text, spans)| (text, spans.unwrap_or_default()))
 }
 
-fn print_file(file: &File, mut printer: Printer) -> Option<(String, Option<Vec<Span>>)> {
+fn print_file(file: &File, mut printer: Printer<'_>) -> Option<(String, Option<Vec<Span>>)> {
     let result = match file {
         File::Package { language, manifest } => printer.manifest(*language, manifest),
         File::Contract(contract) => printer.contract(contract),
@@ -2204,5 +2365,5 @@ fn print_file(file: &File, mut printer: Printer) -> Option<(String, Option<Vec<S
     };
     result.ok()?;
     let spans = printer.spans.take();
-    Some((printer.finish(), spans))
+    Some((printer.finish()?, spans))
 }
