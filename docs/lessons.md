@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-28 — Native sahip ve erken ücret aynı yoldan doğrulanmalı
+
+Keşif cevabında eski state cache'ini değiştirmemek yeterli değildir: caller'ın verdiği gerçek immutable owner aynen dönmelidir. Örnek AST denetiminde aynı `contains` assertion'ını tekrarlamak belirli dalın taşındığını kanıtlamaz; kaynak ve checker bağı birlikte okunur. Printer/index guard'ı tek başına yetmez: compaction da aynı traversal'ı kullanmalı, bozuk child edge'ini düşürüp geçerliymiş gibi sunmamalıdır. Eşleme/path/copy tahsisi öncesi gerçek iş kesilir; Format/Resolver ancestor'ları aynı JSON depth sınırını taşır. [A2 karşı kanıtları ve son koşular](authoring-api-tests.md#28-ekim--a2-native-token-mode-ve-kaynak-seçimi) bu sınırları ayrı gösterir.
+
 ## 2026-10-28 — Disk rezervini derlemeden önce koru
 
 Kurucu yaklaşık 40 GB yer açmışken bu çalışmada eski test programları, yedek clone’ları ve compiler çıktıları birikti; gerçek boş alan 2,8 GB’a kadar indi. Küçük temizliklerle derlemeye devam etmek yanlıştı. Yeni Cargo öncesi en az 15 GB gerçek volume rezervi gerekir; daha büyük çıktı daha fazla rezerv ister. Tek profil/target kullan, kapanmış deneyin yeniden üretilebilir cache’ini geciktirmeden temizle, yalnız değişen kanıtları yedekle. Program/hash/log/kaynak kanıtını ve kullanıcı verisini koru; APFS eş kopyaları birlikte değerlendirilmeden tahsis toplamını fiziksel alan sayma. [Operatör ve makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/disk-recovery-20261028/) eski denemeleri değiştirmeden tutulur. [Çalışma kuralı](engineering.md#derleme-ve-disk-rezervi) artık açık rezerv eşiği içerir.

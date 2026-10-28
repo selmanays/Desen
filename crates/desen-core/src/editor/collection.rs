@@ -2,6 +2,8 @@
 //! collection, its type, axis, scope and metadata, its groups and its
 //! entries and their mode values, named by their identities (08 §6.1).
 
+mod modes;
+
 use std::rc::Rc;
 
 use super::Rejection;
@@ -424,6 +426,13 @@ pub(crate) fn remove(edit: &mut Edit, identity: &str) -> Result<(), Rejection> {
 /// packages (02 §8.9), so a published package records no rename.
 pub(crate) fn rename(edit: &mut Edit, identity: &str, name: &str) -> Result<(), Rejection> {
     let at = address(identity).ok_or_else(|| missing(identity))?;
+    if at.part == Some("axis") {
+        return modes::rename(edit, at.collection, None, name, identity);
+    }
+    if let Some(mode) = at.part.and_then(|part| part.strip_prefix("axis/mode:")) {
+        let mode = crate::syntax::identity::unescape(mode).ok_or_else(|| missing(identity))?;
+        return modes::rename(edit, at.collection, Some(&mode), name, identity);
+    }
     let old = at.collection.to_string();
     let entry_path = at.part.and_then(|part| part.strip_prefix("entry:")).filter(|p| !p.contains('/'));
     match at.part {

@@ -86,7 +86,7 @@ use crate::base::json::Json;
 use crate::base::sha256::{Digest, sha256, to_hex};
 use crate::compile::Program;
 use crate::diag::Diagnostic;
-use crate::editor::{self, Command, IdentityMap, Page, ThingRef, new_diagnostics};
+use crate::editor::{self, Command, IdentityMap, Page, new_diagnostics};
 use crate::eval::limits::COLLECTION_ENTRIES;
 use crate::eval::package_map::{Written, written_value};
 use crate::syntax::document::Content;
@@ -338,8 +338,8 @@ pub(super) fn composed(before: &Value, transaction: &CommandTransaction) -> Resu
     if let Some(page) = page.as_deref().and_then(Page::from_file) {
         composed.push(editor::command_value(&Command::Open(page)));
     }
-    let selection = selection.as_deref().and_then(ThingRef::from_identity);
-    composed.push(editor::command_value(&Command::Select(selection)));
+    let selected = selection.map_or(Command::Select(None), Command::SelectNode);
+    composed.push(editor::command_value(&selected));
     composed.extend(commands.iter().cloned());
     Ok(composed)
 }

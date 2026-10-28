@@ -10,6 +10,7 @@ use crate::eval::{EvalError, EvalResult, limits};
 use crate::value::{Record, Value};
 
 const OPERATIONS: &[&str] = &[
+    "capabilities",
     "start",
     "answer",
     "references",
@@ -413,6 +414,7 @@ fn output(
             .map(|name| (name.into(), Value::None))
             .collect()
     });
+    view.insert("capabilities".into(), Value::None);
     view.insert("state".into(), state);
     view.insert("refusal".into(), refusal.map_or(Value::None, Value::text));
     view.insert("command".into(), command);
@@ -469,6 +471,62 @@ pub fn value_builder(
     work.validate(document)?;
     let request_fields = request_fields(request).map_err(|error| domain(error.message))?;
     let operation = text(request_fields, "op").map_err(|error| domain(error.message))?;
+    if operation == "capabilities" {
+        work.charge(1)?;
+        let written = crate::eval::package_map::written_value(document).map_err(|error| match error {
+            crate::eval::package_map::Unfit::Unprintable => domain("The document has no normal form."),
+            crate::eval::package_map::Unfit::Type(place) => {
+                EvalError::new("R7006", format!("The document does not fit `desen::Package`: {place}."))
+            }
+        })?;
+        work.charge(1)?;
+        let mut bytes = limits::ByteWork::new(&mut work);
+        let mut failure = None;
+        let printed = crate::syntax::lines::visit_source_with(&written.package, &mut |chunk| match bytes
+            .write(chunk)
+        {
+            Ok(()) => true,
+            Err(error) => {
+                failure = Some(error);
+                false
+            }
+        });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        printed.ok_or_else(|| domain("The document has no canonical source."))?;
+        let mut view = Record::new();
+        for name in [
+            "state",
+            "target",
+            "type",
+            "draft",
+            "source",
+            "question",
+            "navigation",
+            "question-id",
+            "command",
+            "refusal",
+        ] {
+            view.insert(Rc::from(name), Value::None);
+        }
+        view.insert("state".into(), state.clone());
+        view.insert(
+            "capabilities".into(),
+            record(vec![
+                ("function", Value::text("value-builder")),
+                ("state_owner", Value::text("immutable-document")),
+                ("finish", Value::text("ordinary-command")),
+                (
+                    "operations",
+                    limits::list(value_builder_operations().iter().map(|name| Value::text(name)).collect())?,
+                ),
+            ]),
+        );
+        let result = Value::record(view);
+        work.validate(&result)?;
+        return Ok((result, work.total()));
+    }
     work.charge(1)?;
     let (editor, cache, document_cost) = crate::editor::run::prepared_builder(document, &mut work)?;
     if operation == "close" {

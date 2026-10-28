@@ -35,7 +35,7 @@ pub mod map;
 pub mod resolver;
 mod shadow;
 
-pub use export::{Exported, export};
+pub use export::{ExportError, ExportSink, ExportWork, Exported, export, export_controlled, export_with};
 pub use import::{Imported, Source, Summary, import};
 
 /// The font families of a package's files, in name order: each folder
@@ -378,3 +378,8 @@ pub(crate) fn repeated_names(node: &JsonNode, out: &mut Vec<Finding>) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+pub(crate) mod legacy_export;
+#[cfg(test)]
+mod legacy_json;

@@ -154,7 +154,19 @@ thread_local! {
 fn compact(tree: &ThingTree) -> ThingTree {
     #[cfg(test)]
     COMPACTED_TREES.with(|n| n.set(n.get() + 1));
-    let order = preorder(tree);
+    // Compaction removes unreachable arena storage, not invalid authored edges.
+    // Reuse the printer's native guards before an invalid child could be dropped.
+    let mut visited = crate::syntax::printer::TreeVisit::new(tree);
+    let mut order = Vec::new();
+    let mut pending = vec![(tree.root, Vec::new(), 0)];
+    while let Some((id, mut path, depth)) = pending.pop() {
+        let Ok(thing) = visited.enter(tree, id, depth) else { return tree.clone() };
+        path.push(thing.name.clone());
+        for &child in thing.children.iter().rev() {
+            pending.push((child, path.clone(), depth + 1));
+        }
+        order.push((id, path));
+    }
     let mut index = vec![None; tree.things.len()];
     for (new, (id, _)) in order.iter().enumerate() {
         if let Some(slot) = index.get_mut(id.0 as usize) {
@@ -279,7 +291,7 @@ impl Edit {
 
     pub fn run(&mut self, command: &Command) -> Result<(), Rejection> {
         match command {
-            Command::Open(_) | Command::Select(_) => Ok(()),
+            Command::Open(_) | Command::Select(_) | Command::SelectNode(_) => Ok(()),
             Command::Add(placement) => self.add(placement, None).map(|_| ()),
             Command::AddPlaced(placement, position) => {
                 let created = self.add(placement, None)?;

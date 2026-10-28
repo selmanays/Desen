@@ -49,6 +49,7 @@ pub(crate) enum Write {
     Each(String, EachKey),
     Condition((String, String), Value),
     Binding(Value, Option<String>),
+    ExampleState((String, String), Option<String>),
     Key((String, String), Vec<Value>),
 }
 
@@ -70,9 +71,15 @@ pub struct Typing {
     statics: Statics,
     bindings: BTreeMap<usize, (Value, BTreeSet<Option<String>>)>,
     keys: BTreeMap<(String, String), Vec<Value>>,
+    example_states: BTreeMap<(String, String), Option<String>>,
 }
 
 impl Typing {
+    /// The native checker's target for an example's local-state override.
+    pub(crate) fn example_state_target(&self, owner: &str, key: &str) -> Option<&str> {
+        self.example_states.get(&(owner.to_string(), key.to_string())).and_then(Option::as_deref)
+    }
+
     pub(crate) fn binding_targets(&self, at: &Value) -> Option<&BTreeSet<Option<String>>> {
         let Value::Expr(node) = at else { return None };
         self.bindings
@@ -99,6 +106,9 @@ impl Typing {
         other: &Typing,
         other_normal: &crate::syntax::document::Package,
     ) -> Result<(), String> {
+        if self.example_states != other.example_states {
+            return Err("the example state targets differ".to_string());
+        }
         if self.each != other.each {
             return Err("the each keys differ".to_string());
         }
@@ -182,6 +192,28 @@ impl Checker<'_> {
     pub(crate) fn record_call(&mut self, at: &Value, call: Option<CallStatics>) {
         let insert = call.is_some();
         self.write(Write::Fact(at.clone(), insert, Fact::Call(call)));
+    }
+
+    /// Persist the result of the existing example path resolver, including an
+    /// inactive/unresolved path. Incremental checks replay the same provenance.
+    pub(crate) fn record_example_state(&mut self, owner: Site, key: &str, target: Option<(Site, usize)>) {
+        if !self.collect_bindings {
+            return;
+        }
+        let Some(owner) = self.site_path(owner) else {
+            return;
+        };
+        let target = target.and_then(|(site, index)| {
+            let info = self.model?.thing(site.tree, site.thing)?;
+            let entry = info.decls.get(index)?;
+            let owner = self.site_path(site)?;
+            Some(crate::syntax::identity::entry_identity(
+                &crate::syntax::identity::member_identity(&owner, "state.local"),
+                &entry.name,
+                true,
+            ))
+        });
+        self.write(Write::ExampleState((owner, key.to_string()), target));
     }
 
     /// Records whether a `copy` operand may be a handle (deferred copy).
@@ -268,6 +300,11 @@ impl Checker<'_> {
     pub(crate) fn replay(&mut self, writes: &[Write]) {
         for write in writes {
             match write {
+                Write::ExampleState(key, target) => {
+                    if let Some(typing) = &mut self.typing {
+                        typing.example_states.insert(key.clone(), target.clone());
+                    }
+                }
                 Write::Binding(at, target) => {
                     if let Some(typing) = &mut self.typing
                         && let Value::Expr(node) = at

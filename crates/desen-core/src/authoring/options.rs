@@ -26,6 +26,7 @@ pub(super) fn options(editor: &Editor, input: &Json) -> Result<Json> {
                 Pick::Selection(selection) => {
                     ("selection", selection.as_ref().map_or(Json::Null, |thing| text(&thing.identity())))
                 }
+                Pick::SourceSelection(identity) => ("selection", text(&identity)),
                 Pick::Placement(placement) => ("placement", placement_json(&placement)),
                 Pick::Level(Level::Path(path)) => ("level", text(&path)),
                 Pick::Level(Level::Arguments) => ("level", text("arguments")),

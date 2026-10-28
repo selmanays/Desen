@@ -41,6 +41,7 @@ mod names;
 mod options;
 mod refs;
 mod run;
+mod selection;
 mod state;
 #[cfg(test)]
 pub(crate) use run::clear_cache;
@@ -70,6 +71,7 @@ pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
 pub(crate) use run::{Ran, command_context, run_command_traced, run_commands_traced};
 pub use run::{run_command, run_commands};
+pub use selection::SelectedNode;
 
 use validity::Errors;
 pub(crate) use validity::{IdentityMap, new_diagnostics, within};
@@ -277,6 +279,8 @@ pub enum Command {
     Open(Page),
     /// Selects a document thing, or nothing.
     Select(Option<ThingRef>),
+    /// Select any existing native authored node by its source identity.
+    SelectNode(String),
     /// Makes a thing without lines, named by 08 §8.7, and selects it.
     Add(Placement),
     /// Adds an independent root at its authored workspace coordinates in one edit.
@@ -405,6 +409,8 @@ pub enum Pick {
     Command(CommandKind),
     Page(Page),
     Selection(Option<ThingRef>),
+    /// An existing authored source node, with the same native select wire op.
+    SourceSelection(String),
     Placement(Placement),
     /// Descends one level of the property tree.
     Level(Level),
@@ -465,7 +471,8 @@ pub struct Editor {
     document: Rc<Package>,
     context: crate::check::Context,
     page: Option<Page>,
-    selection: Option<ThingRef>,
+    selection: Option<SelectedNode>,
+    source_nodes: Rc<selection::NodeIndex>,
     /// The document's errors, for telling new ones (08 §8.4 item 4).
     errors: Errors,
     /// The host's rule for this document, if any.
@@ -484,7 +491,8 @@ struct Outcome {
     /// `None` when the command does not touch the document.
     document: Option<Package>,
     page: Option<Page>,
-    selection: Option<ThingRef>,
+    selection: Option<SelectedNode>,
+    source_nodes: Rc<selection::NodeIndex>,
     /// How identities moved.
     map: IdentityMap,
     /// The identities of the nodes the command wrote (08 §8.4 item 1).
@@ -528,6 +536,7 @@ impl Editor {
             context,
             page,
             selection: None,
+            source_nodes: Rc::new(selection::NodeIndex::default()),
             errors,
             admission: None,
             tokens: std::cell::OnceCell::new(),
@@ -555,7 +564,15 @@ impl Editor {
     }
 
     pub fn selection(&self) -> Option<&ThingRef> {
+        self.selection.as_ref().and_then(SelectedNode::thing)
+    }
+
+    /// The single selected native node, including authored rows/declarations.
+    pub fn selected_node(&self) -> Option<&SelectedNode> {
         self.selection.as_ref()
+    }
+    pub fn selection_identity(&self) -> Option<String> {
+        self.selection.as_ref().map(SelectedNode::identity)
     }
 
     /// The document's errors, as the checker reports them.
@@ -569,14 +586,27 @@ impl Editor {
         self.errors.bytes()
     }
 
-    /// The edited node S (08 §8.2 item 4): the selected thing.
+    /// The selected Thing projection of the native edited node (08 §8.2).
     pub fn edited(&self) -> Option<&ThingRef> {
-        self.selection.as_ref()
+        self.selection()
     }
 
-    /// The edited file's page: the edited node's, else the open page.
-    pub fn edited_page(&self) -> Option<&Page> {
-        self.selection.as_ref().map(|thing| &thing.page).or(self.page.as_ref())
+    /// The native edited source identity, including authored row nodes.
+    pub fn edited_identity(&self) -> Option<String> {
+        self.selection_identity()
+    }
+
+    /// The selected node's actual file, otherwise the open workspace file.
+    pub fn edited_file(&self) -> Option<String> {
+        self.selection_identity()
+            .and_then(|identity| identity.split_once('#').map(|(file, _)| file.to_string()))
+            .or_else(|| self.page.as_ref().map(Page::file))
+    }
+
+    /// The edited file's workspace, derived from the one source owner.
+    /// A selected declaration without a workspace does not select the open page.
+    pub fn edited_page(&self) -> Option<Page> {
+        self.edited_file().as_deref().and_then(Page::from_file)
     }
 
     /// Runs a command. A refused command changes nothing (08 §8.4 item 1):
@@ -595,6 +625,7 @@ impl Editor {
                 context: self.context.clone(),
                 page: outcome.page,
                 selection: outcome.selection,
+                source_nodes: outcome.source_nodes,
                 errors: self.errors.clone(),
                 admission: self.admission.clone(),
                 tokens: self.tokens.clone(),
@@ -619,6 +650,7 @@ impl Editor {
             context: self.context.clone(),
             page: outcome.page,
             selection: outcome.selection,
+            source_nodes: outcome.source_nodes,
             errors,
             admission: None,
             tokens: std::cell::OnceCell::new(),
@@ -709,10 +741,11 @@ impl Editor {
     }
 
     fn run(&self, command: &Command) -> Result<Outcome, Rejection> {
-        let unchanged = |page: Option<Page>, selection: Option<ThingRef>| Outcome {
+        let unchanged = |page: Option<Page>, selection: Option<SelectedNode>| Outcome {
             document: None,
             page,
             selection,
+            source_nodes: self.source_nodes.clone(),
             map: IdentityMap::default(),
             written: Vec::new(),
         };
@@ -723,12 +756,20 @@ impl Editor {
                 }
                 Ok(unchanged(Some(page.clone()), None))
             }
+            Command::SelectNode(identity) => {
+                if self.canonical_bytes().is_none() {
+                    return Err(Rejection::new("The document has no canonical source identity index."));
+                }
+                let selected = SelectedNode::resolve(&self.document, identity, &self.source_nodes)
+                    .ok_or_else(|| Rejection::new(format!("There is no authored node `{identity}`.")))?;
+                Ok(unchanged(self.page.clone(), Some(selected)))
+            }
             Command::Select(None) => Ok(unchanged(self.page.clone(), None)),
             Command::Select(Some(thing)) => {
                 if tree::thing(&self.document, thing).is_none() {
                     return Err(Rejection::new(format!("There is no thing `{}`.", thing.identity())));
                 }
-                Ok(unchanged(self.page.clone(), Some(thing.clone())))
+                Ok(unchanged(self.page.clone(), Some(SelectedNode::Thing(thing.clone()))))
             }
             _ => {
                 let mut edit = tree::Edit::with_context(&self.document, self.context.clone());
@@ -767,15 +808,16 @@ impl Editor {
             Some(page) => Some(page),
             None => self.page.as_ref().and_then(follow).or_else(|| initial_page(&document)),
         };
+        let source_nodes = Rc::new(selection::NodeIndex::default());
         let selection = match created {
-            Some(thing) => Some(thing),
+            Some(thing) => Some(SelectedNode::Thing(thing)),
             None if reopened => None,
             None => self
                 .selection
                 .as_ref()
-                .and_then(|thing| map.map(&thing.identity()))
-                .and_then(|identity| tree::thing_at(&document, &identity)),
+                .and_then(|node| map.map(&node.identity()))
+                .and_then(|identity| SelectedNode::resolve(&document, &identity, &source_nodes)),
         };
-        Outcome { document: Some(document), page, selection, map, written }
+        Outcome { document: Some(document), page, selection, source_nodes, map, written }
     }
 }

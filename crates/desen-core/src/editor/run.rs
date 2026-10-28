@@ -237,19 +237,20 @@ pub(crate) fn run_command_traced(
                     selection: next.selection(),
                 },
             );
-            let document = if matches!(command, Command::Open(_) | Command::Select(_)) {
-                document.clone()
-            } else {
-                // The editor writes only nodes with a normal form (08 §8.4).
-                bytes += next.canonical_bytes().unwrap_or(0);
-                let document = with_package_from(original, source.as_deref(), next.document());
-                remember(&document, &next, Some(next.document.clone()));
-                document
-            };
-            (document, next.page().cloned(), next.selection().cloned(), None, moves)
+            let document =
+                if matches!(command, Command::Open(_) | Command::Select(_) | Command::SelectNode(_)) {
+                    document.clone()
+                } else {
+                    // The editor writes only nodes with a normal form (08 §8.4).
+                    bytes += next.canonical_bytes().unwrap_or(0);
+                    let document = with_package_from(original, source.as_deref(), next.document());
+                    remember(&document, &next, Some(next.document.clone()));
+                    document
+                };
+            (document, next.page().cloned(), next.selected_node().cloned(), None, moves)
         }
         Err(refusal) => {
-            let (page, selection) = (editor.page().cloned(), editor.selection().cloned());
+            let (page, selection) = (editor.page().cloned(), editor.selected_node().cloned());
             (document.clone(), page, selection, Some(refusal), IdentityMap::default())
         }
     };
@@ -260,7 +261,7 @@ pub(crate) fn run_command_traced(
     let fields = [
         ("document", document),
         ("page", page.map_or(Value::None, |page| Value::text(&page.file()))),
-        ("selection", selection.map_or(Value::None, |thing| Value::text(&thing.identity()))),
+        ("selection", selection.map_or(Value::None, |node| Value::text(&node.identity()))),
         ("refusal", message),
         ("diagnostics", Value::list(diagnostics.iter().map(diagnostic_value).collect())),
     ];
@@ -278,7 +279,7 @@ pub(crate) fn command_context(
     let (editor, _) = prepared(document)?;
     let page = optional_text(page, "page")?;
     let editor = selected(opened(editor, page), optional_text(selection, "selection")?);
-    Ok((editor.page().map(Page::file), editor.selection().map(ThingRef::identity)))
+    Ok((editor.page().map(Page::file), editor.selection_identity()))
 }
 
 /// A command transaction uses ordinary edits in order and checks only its final
@@ -338,6 +339,7 @@ pub(crate) fn run_commands_traced(
         }
         let page_before = std::mem::replace(&mut candidate.page, outcome.page);
         candidate.selection = outcome.selection;
+        candidate.source_nodes = outcome.source_nodes;
         observe(
             index,
             Ran {
@@ -346,7 +348,7 @@ pub(crate) fn run_commands_traced(
                 moves: &outcome.map,
                 page_before: page_before.as_ref(),
                 page: candidate.page.as_ref(),
-                selection: candidate.selection.as_ref(),
+                selection: candidate.selection(),
             },
         );
     }
@@ -385,7 +387,7 @@ pub(crate) fn run_commands_traced(
         ("document", next_document),
         ("draft", draft),
         ("page", next.page().map_or(Value::None, |page| Value::text(&page.file()))),
-        ("selection", next.selection().map_or(Value::None, |thing| Value::text(&thing.identity()))),
+        ("selection", next.selection_identity().map_or(Value::None, |identity| Value::text(&identity))),
         ("refusal", message),
         ("diagnostics", Value::list(diagnostics.iter().map(diagnostic_value).collect())),
     ];
@@ -426,11 +428,13 @@ fn opened(editor: Editor, page: Option<&str>) -> Editor {
     }
 }
 
-/// The editor with `selection` selected, when it names a thing of the
-/// document; otherwise with nothing selected.
+/// The editor with an existing native source node selected; an invalid
+/// context identity leaves nothing selected.
 fn selected(editor: Editor, selection: Option<&str>) -> Editor {
-    let Some(thing) = selection.and_then(ThingRef::from_identity) else { return editor };
-    match editor.apply(&Command::Select(Some(thing))) {
+    let Some(identity) = selection else {
+        return editor;
+    };
+    match editor.apply(&Command::SelectNode(identity.to_string())) {
         Ok(selected) => selected,
         Err(_) => editor,
     }
@@ -606,9 +610,7 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
         }
         "select" => match text(command, "target") {
             None => Ok(Command::Select(None)),
-            Some(target) => ThingRef::from_identity(&target)
-                .map(|thing| Command::Select(Some(thing)))
-                .ok_or_else(|| unsupported("select", &target)),
+            Some(target) => Ok(Command::SelectNode(target)),
         },
         "add" => {
             let placement = placement(command, "add")?;

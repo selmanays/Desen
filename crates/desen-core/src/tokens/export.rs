@@ -30,6 +30,73 @@ pub struct Exported {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Mapping diagnostics and a caller-owned output sink failure stay distinct.
+#[derive(Debug, Clone)]
+pub enum ExportError<E> {
+    Diagnostics(Vec<Diagnostic>),
+    Write(E),
+}
+
+/// Actual borrowed mapping/copy inputs, observed before materialization.
+pub enum ExportWork<'a> {
+    Step(u64),
+    Text(&'a str),
+    Value(&'a Value),
+    Json(&'a Json),
+    Members(&'a [(String, Json)]),
+}
+/// The caller owns cancellation and text production; the codec has no VM/I/O.
+pub trait ExportSink {
+    type Error;
+    fn before(&mut self, work: ExportWork<'_>) -> Result<(), Self::Error>;
+    fn write(&mut self, value: &Json) -> Result<String, Self::Error>;
+}
+struct CallbackSink<'a, E> {
+    write: &'a mut dyn FnMut(&Json) -> Result<String, E>,
+}
+impl<E> ExportSink for CallbackSink<'_, E> {
+    type Error = E;
+    fn before(&mut self, _: ExportWork<'_>) -> Result<(), E> {
+        Ok(())
+    }
+    fn write(&mut self, value: &Json) -> Result<String, E> {
+        (self.write)(value)
+    }
+}
+enum MapFailure<E> {
+    Value(String),
+    Work(E),
+}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static EXPORT_MAP_STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static EXPORT_VALUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static EXPORT_COPY_STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static EXPORT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static EXPORT_PATH_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static EXPORT_PATH_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static EXPORT_PATH_MUTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+struct ExportPathScope;
+#[cfg(test)]
+impl ExportPathScope {
+    fn enter() -> Self {
+        EXPORT_PATH_ACTIVE.with(|active| active.set(true));
+        Self
+    }
+}
+#[cfg(test)]
+impl Drop for ExportPathScope {
+    fn drop(&mut self) {
+        EXPORT_PATH_ACTIVE.with(|active| active.set(false));
+    }
+}
+
 /// The CSS numbers of the named easings (readers.json §3 cubicBezier):
 /// written as the DTCG value, with the Desen source under `run.desen` so
 /// an import gives back the symbol.
@@ -52,6 +119,29 @@ type Axes = BTreeMap<String, (Vec<String>, BTreeMap<String, Vec<(String, Json)>>
 /// DTCG form, or any entry without one, is D4612 and nothing is exported; a
 /// collection skipped by an export of all collections is W D4613.
 pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Vec<Diagnostic>> {
+    let mut write = |value: &Json| Ok::<_, std::convert::Infallible>(value.to_pretty_text());
+    match export_with(package, only, &mut write) {
+        Ok(exported) => Ok(exported),
+        Err(ExportError::Diagnostics(found)) => Err(found),
+        Err(ExportError::Write(never)) => match never {},
+    }
+}
+
+/// The same pure native mapping with a caller-owned source producer. It does
+/// not know VM budgets, I/O or accounts; a sink failure is returned unchanged.
+pub fn export_with<E>(
+    package: &Package,
+    only: Option<&[String]>,
+    write: &mut dyn FnMut(&Json) -> Result<String, E>,
+) -> Result<Exported, ExportError<E>> {
+    export_controlled(package, only, &mut CallbackSink { write })
+}
+
+pub fn export_controlled<E>(
+    package: &Package,
+    only: Option<&[String]>,
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<Exported, ExportError<E>> {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut root: Vec<(String, Json)> = Vec::new();
@@ -62,6 +152,11 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
         if !named {
             continue;
         }
+        #[cfg(test)]
+        EXPORT_MAP_STARTS.with(|n| n.set(n.get() + 1));
+        sink.before(ExportWork::Step(1)).map_err(ExportError::Write)?;
+        sink.before(ExportWork::Text(name)).map_err(ExportError::Write)?;
+        sink.before(ExportWork::Value(&collection.ty)).map_err(ExportError::Write)?;
         let file = format!("variables/{name}.dsn");
         let type_text =
             lower(&collection.ty, NameContext::Package).map(|t| t.to_string()).unwrap_or_default();
@@ -79,9 +174,14 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
             }
         };
         let mut group = vec![("$type".to_string(), Json::String(ty.name().to_string()))];
-        meta_members(&collection.meta, &mut group);
+        meta_members(&collection.meta, &mut group, sink).map_err(ExportError::Write)?;
         let mut per_mode: Vec<(String, Vec<(String, Json)>)> = Vec::new();
         if let Some(axis) = &collection.axis {
+            sink.before(ExportWork::Text(&axis.name)).map_err(ExportError::Write)?;
+            for mode in &axis.modes {
+                sink.before(ExportWork::Step(1)).map_err(ExportError::Write)?;
+                sink.before(ExportWork::Text(mode)).map_err(ExportError::Write)?;
+            }
             per_mode = axis
                 .modes
                 .iter()
@@ -89,7 +189,8 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
                 .collect();
         }
         for entry in &collection.entries {
-            let segments: Vec<&str> = entry.name.split('.').collect();
+            sink.before(ExportWork::Step(1)).map_err(ExportError::Write)?;
+            sink.before(ExportWork::Text(&entry.name)).map_err(ExportError::Write)?;
             let first = match &entry.modes {
                 Some(lines) => lines.first().map_or(&entry.value, |line| &line.value),
                 None => &entry.value,
@@ -105,20 +206,29 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
                     .as_ref()
                     .filter(|_| entry.modes.is_some())
                     .and_then(|axis| axis.modes.first().map(|mode| (axis.name.as_str(), mode.as_str()))),
+                sink,
             ) {
                 Ok((value, desen)) => {
                     token.push(("$value".to_string(), value));
-                    meta_members(&entry.meta, &mut token);
+                    meta_members(&entry.meta, &mut token, sink).map_err(ExportError::Write)?;
                     if let Some(source) = desen {
                         add_desen(&mut token, source);
                     }
                 }
-                Err(message) => {
+                Err(MapFailure::Work(error)) => return Err(ExportError::Write(error)),
+                Err(MapFailure::Value(message)) => {
                     errors.push(unrepresentable(&file, name, &entry.name, &message));
                     continue;
                 }
             }
-            insert(&mut group, &segments, Json::Object(token));
+            match insert(&mut group, &entry.name, Json::Object(token), sink) {
+                Ok(()) => {}
+                Err(MapFailure::Work(error)) => return Err(ExportError::Write(error)),
+                Err(MapFailure::Value(message)) => {
+                    errors.push(unrepresentable(&file, name, &entry.name, &message));
+                    continue;
+                }
+            }
             if let Some(lines) = &entry.modes {
                 for (mode, members) in &mut per_mode {
                     let Some(line) = lines.iter().find(|line| &line.mode == mode) else { continue };
@@ -128,24 +238,45 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
                         (kind, ty),
                         &line.value,
                         collection.axis.as_ref().map(|axis| (axis.name.as_str(), mode.as_str())),
+                        sink,
                     ) {
                         Ok((value, desen)) => {
                             let mut token = vec![("$value".to_string(), value)];
                             if let Some(source) = desen {
                                 add_desen(&mut token, source);
                             }
-                            insert(members, &segments, Json::Object(token));
+                            match insert(members, &entry.name, Json::Object(token), sink) {
+                                Ok(()) => {}
+                                Err(MapFailure::Work(error)) => return Err(ExportError::Write(error)),
+                                Err(MapFailure::Value(message)) => {
+                                    errors.push(unrepresentable(&file, name, &entry.name, &message));
+                                }
+                            }
                         }
-                        Err(message) => errors.push(unrepresentable(&file, name, &entry.name, &message)),
+                        Err(MapFailure::Work(error)) => return Err(ExportError::Write(error)),
+                        Err(MapFailure::Value(message)) => {
+                            errors.push(unrepresentable(&file, name, &entry.name, &message))
+                        }
                     }
                 }
             }
         }
         for g in &collection.groups {
-            let segments: Vec<&str> = g.path.split('.').collect();
+            sink.before(ExportWork::Step(1)).map_err(ExportError::Write)?;
+            sink.before(ExportWork::Text(&g.path)).map_err(ExportError::Write)?;
             let mut meta = Vec::new();
-            meta_members(&g.meta, &mut meta);
-            group_meta(&mut group, &segments, meta);
+            meta_members(&g.meta, &mut meta, sink).map_err(ExportError::Write)?;
+            match group_meta(&mut group, &g.path, meta, sink) {
+                Ok(()) => {}
+                Err(MapFailure::Work(error)) => return Err(ExportError::Write(error)),
+                Err(MapFailure::Value(message)) => {
+                    errors.push(
+                        Diagnostic::new(NO_DTCG_FORM, message)
+                            .in_file(file.clone())
+                            .with_identity(format!("{file}#{name}/group:{}", g.path)),
+                    );
+                }
+            }
         }
         if let Some(axis) = &collection.axis {
             let slot = axes.entry(axis.name.clone()).or_insert_with(|| (axis.modes.clone(), BTreeMap::new()));
@@ -160,33 +291,74 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
                 slot.1.entry(mode).or_default().push((name.clone(), Json::Object(members)));
             }
         }
+        match json_members_depth(&group, 2, sink) {
+            Ok(()) => {}
+            Err(MapFailure::Work(error)) => return Err(ExportError::Write(error)),
+            Err(MapFailure::Value(message)) => {
+                errors.push(
+                    Diagnostic::new(NO_DTCG_FORM, message)
+                        .in_file(file)
+                        .with_identity(format!("variables/{name}.dsn#{name}")),
+                );
+                continue;
+            }
+        }
         root.push((name.clone(), Json::Object(group)));
         names.push(name.clone());
     }
     if !errors.is_empty() {
-        return Err(errors);
+        return Err(ExportError::Diagnostics(errors));
     }
     let format = Json::Object(root);
-    let resolver = (!axes.is_empty()).then(|| resolver_json(package, &format, &axes).to_pretty_text());
-    Ok(Exported { tokens: format.to_pretty_text(), resolver, collections: names, diagnostics: warnings })
+    let resolver = if axes.is_empty() {
+        None
+    } else {
+        let resolver = match resolver_json(package, &format, &axes, sink) {
+            Ok(resolver) => resolver,
+            Err(MapFailure::Work(error)) => return Err(ExportError::Write(error)),
+            Err(MapFailure::Value(message)) => {
+                return Err(ExportError::Diagnostics(vec![Diagnostic::new(NO_DTCG_FORM, message)]));
+            }
+        };
+        Some(sink.write(&resolver).map_err(ExportError::Write)?)
+    };
+    let tokens = sink.write(&format).map_err(ExportError::Write)?;
+    Ok(Exported { tokens, resolver, collections: names, diagnostics: warnings })
 }
 
-fn mapped_value(
+fn mapped_value<E>(
     package: &Package,
     only: Option<&[String]>,
     (kind, ty): (Kind, TokenType),
     value: &Value,
     mode: Option<(&str, &str)>,
-) -> Result<(Json, Option<String>), String> {
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<(Json, Option<String>), MapFailure<E>> {
+    // Pay the actual mapping operation and source traversal before allocation.
+    sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+    sink.before(ExportWork::Value(value)).map_err(MapFailure::Work)?;
+    #[cfg(test)]
+    EXPORT_VALUES.with(|n| n.set(n.get() + 1));
     if !matches!(kind, Kind::Shadow | Kind::Shadows) {
-        return value_json(kind, ty, value);
+        return value_json(kind, ty, value).map_err(MapFailure::Value);
     }
-    let normal = super::shadow::export_value(package, only, value, mode)?;
-    let (json, source) = value_json(kind, ty, &normal)?;
+    let mut refused = None;
+    let normal = super::shadow::export_value_controlled(package, only, value, mode, &mut |work| {
+        sink.before(work).map_err(|error| {
+            refused = Some(error);
+            "The export caller stopped native shadow work.".to_string()
+        })
+    });
+    if let Some(error) = refused {
+        return Err(MapFailure::Work(error));
+    }
+    let normal = normal.map_err(MapFailure::Value)?;
+    sink.before(ExportWork::Value(&normal)).map_err(MapFailure::Work)?;
+    let (json, source) = value_json(kind, ty, &normal).map_err(MapFailure::Value)?;
     let source = if source.is_some() {
         Some(
             crate::syntax::format_value("value", value, true)
-                .ok_or("a shadow reference has no source form.")?,
+                .ok_or_else(|| MapFailure::Value("a shadow reference has no source form.".into()))?,
         )
     } else {
         None
@@ -203,84 +375,253 @@ fn unrepresentable(file: &str, collection: &str, entry: &str, message: &str) -> 
 
 /// `{version, name, sets: {base}, modifiers: {axis: {contexts, default}},
 /// resolutionOrder}`, axes in name order and modes in axis order.
-fn resolver_json(package: &Package, format: &Json, axes: &Axes) -> Json {
+fn resolver_json<E>(
+    package: &Package,
+    format: &Json,
+    axes: &Axes,
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<Json, MapFailure<E>> {
+    sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+    sink.before(ExportWork::Text(&package.manifest.owner)).map_err(MapFailure::Work)?;
+    sink.before(ExportWork::Text(&package.manifest.name)).map_err(MapFailure::Work)?;
     let name = format!("{}/{}", package.manifest.owner, package.manifest.name);
+    #[cfg(test)]
+    EXPORT_COPY_STARTS.with(|n| n.set(n.get() + 1));
+    sink.before(ExportWork::Json(format)).map_err(MapFailure::Work)?;
+    // Resolver /sets/base/sources adds four containers around Format.
+    json_depth(format, 4, sink)?;
+    #[cfg(test)]
+    EXPORT_COPIES.with(|n| n.set(n.get() + 1));
     let set = Json::Object(vec![("sources".to_string(), Json::Array(vec![format.clone()]))]);
     let mut modifiers = Vec::new();
     let mut order = vec![reference("#/sets/base")];
     for (axis, (modes, contexts)) in axes {
-        let contexts = modes
-            .iter()
-            .map(|mode| {
-                let tree = Json::Object(contexts.get(mode).cloned().unwrap_or_default());
-                (mode.clone(), Json::Array(vec![tree]))
-            })
-            .collect();
-        let mut modifier = vec![("contexts".to_string(), Json::Object(contexts))];
+        sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+        sink.before(ExportWork::Text(axis)).map_err(MapFailure::Work)?;
+        let mut mapped = Vec::new();
+        for mode in modes {
+            sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+            sink.before(ExportWork::Text(mode)).map_err(MapFailure::Work)?;
+            let members = if let Some(members) = contexts.get(mode) {
+                #[cfg(test)]
+                EXPORT_COPY_STARTS.with(|n| n.set(n.get() + 1));
+                sink.before(ExportWork::Members(members)).map_err(MapFailure::Work)?;
+                // /modifiers/axis/contexts/mode adds five containers around
+                // the virtual Format root; its collection values have six parents.
+                json_members_depth(members, 6, sink)?;
+                #[cfg(test)]
+                EXPORT_COPIES.with(|n| n.set(n.get() + 1));
+                members.clone()
+            } else {
+                Vec::new()
+            };
+            mapped.push((mode.clone(), Json::Array(vec![Json::Object(members)])));
+        }
+        let mut modifier = vec![("contexts".to_string(), Json::Object(mapped))];
         if let Some(first) = modes.first() {
             modifier.push(("default".to_string(), Json::String(first.clone())));
         }
         modifiers.push((axis.clone(), Json::Object(modifier)));
         order.push(reference(&format!("#/modifiers/{axis}")));
     }
-    Json::Object(vec![
+    Ok(Json::Object(vec![
         ("version".to_string(), Json::String(super::resolver::VERSION.to_string())),
         ("name".to_string(), Json::String(name)),
         ("sets".to_string(), Json::Object(vec![("base".to_string(), set)])),
         ("modifiers".to_string(), Json::Object(modifiers)),
         ("resolutionOrder".to_string(), Json::Array(order)),
-    ])
+    ]))
 }
 
 fn reference(pointer: &str) -> Json {
     Json::Object(vec![("$ref".to_string(), Json::String(pointer.to_string()))])
 }
 
-/// Puts `token` at `segments` below `members`, making the groups on the way
-/// in first-appearance order.
-fn insert(members: &mut Vec<(String, Json)>, segments: &[&str], token: Json) {
-    let Some((last, groups)) = segments.split_last() else { return };
-    let mut at = members;
-    for segment in groups {
-        let index = match at.iter().position(|(n, v)| n == segment && matches!(v, Json::Object(_))) {
-            Some(index) => index,
-            None => {
-                at.push((segment.to_string(), Json::Object(Vec::new())));
-                at.len() - 1
+/// The generated JSON obeys the same VALUE_NESTING as its native reader.
+/// `parents` counts enclosing arrays/objects, exactly as base::json::Parser.
+fn json_depth<E>(
+    value: &Json,
+    parents: usize,
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<(), MapFailure<E>> {
+    let mut pending = vec![(value, parents)];
+    while let Some((value, parents)) = pending.pop() {
+        sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+        match value {
+            Json::Array(items) => {
+                if parents >= crate::base::json::MAX_DEPTH {
+                    return Err(nested_json());
+                }
+                sink.before(ExportWork::Step(items.len() as u64)).map_err(MapFailure::Work)?;
+                pending.extend(items.iter().map(|value| (value, parents + 1)));
             }
-        };
-        let Some((_, Json::Object(inner))) = at.get_mut(index) else { return };
-        at = inner;
+            Json::Object(members) => {
+                if parents >= crate::base::json::MAX_DEPTH {
+                    return Err(nested_json());
+                }
+                sink.before(ExportWork::Step(members.len() as u64)).map_err(MapFailure::Work)?;
+                pending.extend(members.iter().map(|(_, value)| (value, parents + 1)));
+            }
+            _ => {}
+        }
     }
-    at.push((last.to_string(), token));
+    Ok(())
 }
 
-/// Writes a group's metadata members before its children, making the
-/// group when no entry made it.
-fn group_meta(members: &mut Vec<(String, Json)>, segments: &[&str], meta: Vec<(String, Json)>) {
-    if meta.is_empty() {
-        return;
+fn nested_json<E>() -> MapFailure<E> {
+    MapFailure::Value("The generated JSON exceeds the common nesting limit.".into())
+}
+
+fn json_members_depth<E>(
+    members: &[(String, Json)],
+    depth: usize,
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<(), MapFailure<E>> {
+    if depth > crate::base::json::MAX_DEPTH {
+        return Err(nested_json());
     }
+    for (_, value) in members {
+        sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+        json_depth(value, depth, sink)?;
+    }
+    Ok(())
+}
+
+/// A Format root and collection already enclose the dotted path. Count its
+/// real segments before allocating a path vector or any synthetic group.
+fn path_depth<E>(path: &str, sink: &mut dyn ExportSink<Error = E>) -> Result<usize, MapFailure<E>> {
+    let mut depth = 2;
+    for _ in path.split('.') {
+        sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+        depth += 1;
+        if depth > crate::base::json::MAX_DEPTH {
+            return Err(nested_json());
+        }
+    }
+    Ok(depth)
+}
+
+fn group_index<E>(
+    members: &[(String, Json)],
+    segment: &str,
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<Option<usize>, E> {
+    for (index, (name, value)) in members.iter().enumerate() {
+        #[cfg(test)]
+        EXPORT_PATH_WALKS.with(|n| n.set(n.get() + 1));
+        sink.before(ExportWork::Step(1))?;
+        sink.before(ExportWork::Text(name))?;
+        sink.before(ExportWork::Text(segment))?;
+        if name == segment && matches!(value, Json::Object(_)) {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+/// Puts `token` at `path`, keeping groups in first-appearance order.
+fn insert<E>(
+    members: &mut Vec<(String, Json)>,
+    path: &str,
+    token: Json,
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<(), MapFailure<E>> {
+    #[cfg(test)]
+    let _path_scope = ExportPathScope::enter();
+    let depth = path_depth(path, sink)?;
+    json_depth(&token, depth - 1, sink)?;
+    let (groups, last) = path.rsplit_once('.').map_or((None, path), |(groups, last)| (Some(groups), last));
     let mut at = members;
-    for segment in segments {
-        let index = match at.iter().position(|(n, v)| n == segment && matches!(v, Json::Object(_))) {
+    if let Some(groups) = groups {
+        for segment in groups.split('.') {
+            sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+            let index = match group_index(at, segment, sink).map_err(MapFailure::Work)? {
+                Some(index) => index,
+                None => {
+                    sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+                    sink.before(ExportWork::Text(segment)).map_err(MapFailure::Work)?;
+                    #[cfg(test)]
+                    EXPORT_PATH_MUTATIONS.with(|n| n.set(n.get() + 1));
+                    at.push((segment.to_string(), Json::Object(Vec::new())));
+                    at.len() - 1
+                }
+            };
+            let Some((_, Json::Object(inner))) = at.get_mut(index) else { return Ok(()) };
+            at = inner;
+        }
+    }
+    sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+    sink.before(ExportWork::Text(last)).map_err(MapFailure::Work)?;
+    #[cfg(test)]
+    EXPORT_PATH_MUTATIONS.with(|n| n.set(n.get() + 1));
+    at.push((last.to_string(), token));
+    Ok(())
+}
+
+/// Writes a group's metadata before its children, making missing groups.
+fn group_meta<E>(
+    members: &mut Vec<(String, Json)>,
+    path: &str,
+    meta: Vec<(String, Json)>,
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<(), MapFailure<E>> {
+    #[cfg(test)]
+    let _path_scope = ExportPathScope::enter();
+    if meta.is_empty() {
+        return Ok(());
+    }
+    let depth = path_depth(path, sink)?;
+    json_members_depth(&meta, depth, sink)?;
+    let mut at = members;
+    for segment in path.split('.') {
+        sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+        let index = match group_index(at, segment, sink).map_err(MapFailure::Work)? {
             Some(index) => index,
             None => {
+                sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+                sink.before(ExportWork::Text(segment)).map_err(MapFailure::Work)?;
+                #[cfg(test)]
+                EXPORT_PATH_MUTATIONS.with(|n| n.set(n.get() + 1));
                 at.push((segment.to_string(), Json::Object(Vec::new())));
                 at.len() - 1
             }
         };
-        let Some((_, Json::Object(inner))) = at.get_mut(index) else { return };
+        let Some((_, Json::Object(inner))) = at.get_mut(index) else { return Ok(()) };
         at = inner;
     }
-    let first_child = at.iter().position(|(n, _)| !n.starts_with('$')).unwrap_or(at.len());
-    for (offset, member) in meta.into_iter().enumerate() {
-        at.insert(first_child + offset, member);
+    let mut first_child = at.len();
+    for (index, (name, _)) in at.iter().enumerate() {
+        sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+        if !name.starts_with('$') {
+            first_child = index;
+            break;
+        }
     }
+    for (offset, member) in meta.into_iter().enumerate() {
+        let index = first_child + offset;
+        // A Vec insertion moves its actual trailing members, before mutation.
+        sink.before(ExportWork::Step((at.len() - index) as u64)).map_err(MapFailure::Work)?;
+        sink.before(ExportWork::Step(1)).map_err(MapFailure::Work)?;
+        #[cfg(test)]
+        EXPORT_PATH_MUTATIONS.with(|n| n.set(n.get() + 1));
+        at.insert(index, member);
+    }
+    Ok(())
 }
 
 /// `$description`, `$deprecated`, `$extensions`, in that order.
-fn meta_members(meta: &TokenMeta, out: &mut Vec<(String, Json)>) {
+fn meta_members<E>(
+    meta: &TokenMeta,
+    out: &mut Vec<(String, Json)>,
+    sink: &mut dyn ExportSink<Error = E>,
+) -> Result<(), E> {
+    for member in meta.description.iter().chain(meta.deprecated.iter()) {
+        sink.before(ExportWork::Value(&member.value))?;
+    }
+    for (key, member) in &meta.extensions {
+        sink.before(ExportWork::Text(key))?;
+        sink.before(ExportWork::Value(&member.value))?;
+    }
     if let Some(Value::Text(text)) = meta.description.as_ref().map(|m| &m.value) {
         out.push(("$description".to_string(), Json::String(text.to_string())));
     }
@@ -297,6 +638,7 @@ fn meta_members(meta: &TokenMeta, out: &mut Vec<(String, Json)>) {
             .collect();
         out.push(("$extensions".to_string(), Json::Object(members)));
     }
+    Ok(())
 }
 
 fn add_desen(token: &mut Vec<(String, Json)>, source: String) {

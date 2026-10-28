@@ -1018,6 +1018,7 @@ impl Checker<'_> {
                 let index = info.decls.iter().position(|d| d.kind == DeclKind::Local && *d.name == *name)?;
                 Some(Site { tree: site.tree, thing }).zip(Some(index))
             });
+            self.record_example_state(site, key, local);
             match local {
                 Some((at, index)) => {
                     let ty = self.decl_type(at, index);

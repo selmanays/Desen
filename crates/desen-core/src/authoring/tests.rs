@@ -8046,3 +8046,370 @@ fn authoring_generated_persistence_keys_fit_native_limits_and_preserve_explicit_
         reference_fixture_clean(&mut reopened);
     }
 }
+
+fn a2_shared_session_files() -> Vec<(&'static str, Json)> {
+    vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(PAGE)),
+        (
+            "variables/color.dsn",
+            text(
+                "variables color: color\n  mode scheme: light | dark\n  primary\n    light: #FFFFFF\n    dark: #000000\n",
+            ),
+        ),
+        (
+            "variables/space.dsn",
+            text(
+                "variables space: number\n  mode scheme: light | dark\n  primary\n    light: 4\n    dark: 8\n",
+            ),
+        ),
+    ]
+}
+fn a2_shared_session() -> Session {
+    let mut session = Session::new();
+    let opened = call(&mut session, "open", vec![("files", object(a2_shared_session_files()))]);
+    result(&opened);
+    session
+}
+fn a2_session_axis() -> Json {
+    rename("variables/color.dsn#color/axis", "theme")
+}
+fn a2_session_mode() -> Json {
+    rename("variables/color.dsn#color/axis/mode:dark", "night")
+}
+fn a2_session_rename_capability() {
+    let mut session = a2_shared_session();
+    let changed = edit(&mut session, "apply", vec![a2_session_axis()]);
+    assert_eq!(
+        changed.get("ok"),
+        Some(&Json::Bool(true)),
+        "BASE rename capability boundary: {}",
+        changed.to_text()
+    );
+    // A declaration-only adapter can pass the first assertion; this second
+    // native Session source assertion is the deeper shared-owner boundary.
+    assert!(source(result(&changed), "variables/space.dsn").contains("mode theme:"));
+}
+
+#[test]
+fn authoring_shared_axis_rename_refuses_second_collection_outside_narrow_work_scope() {
+    a2_session_rename_capability();
+    let mut session = Session::new();
+    let scope = work_scope("selection", Some(&["variables/color.dsn#color"]), Some(&[]));
+    let opened = open_scoped(&mut session, scope, a2_shared_session_files());
+    result(&opened);
+    let revision = session.revision().unwrap();
+    let before = session.document().unwrap().clone();
+    for method in ["preview", "apply"] {
+        let refused = edit(&mut session, method, vec![a2_session_axis()]);
+        let findings = out_of_scope(&refused);
+        assert!(
+            findings.iter().any(|(_, identity)| identity.starts_with("variables/space.dsn#space")),
+            "{}",
+            refused.to_text()
+        );
+        assert_eq!(session.revision().as_deref(), Some(revision.as_str()));
+        assert_eq!(session.document(), Some(&before));
+    }
+}
+
+#[test]
+fn authoring_shared_mode_rename_refusal_preserves_revision_document_and_context() {
+    a2_session_rename_capability();
+    let mut session = a2_shared_session();
+    let selected = edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home/title"))])],
+    );
+    result(&selected);
+    let before = result(&call(&mut session, "inspect", Vec::new())).clone();
+    let revision = session.revision().unwrap();
+    let collision = rename("variables/color.dsn#color/axis/mode:dark", "light");
+    for method in ["preview", "apply"] {
+        let refused = edit(&mut session, method, vec![collision.clone()]);
+        assert_eq!(code(&refused), "command-refused");
+        assert_eq!(session.revision().as_deref(), Some(revision.as_str()));
+        let after = result(&call(&mut session, "inspect", Vec::new())).clone();
+        for field in ["files", "page", "selection"] {
+            assert_eq!(after.get(field), before.get(field), "{field}");
+        }
+    }
+}
+
+#[test]
+fn authoring_shared_mode_rename_preserves_selected_mode_row_identity_through_preview_apply() {
+    // Exercise the real envelope on existing BASE-supported Thing behavior.
+    // This prefix passes before the new rename-capability assertion on BASE.
+    let mut prefix = a2_shared_session();
+    let selected = edit(
+        &mut prefix,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home/title"))])],
+    );
+    result(&selected);
+    let prefix_revision = prefix.revision().unwrap();
+    let prefix_preview = edit(
+        &mut prefix,
+        "preview",
+        vec![set("pages/home.dsn#home/title@content.text.value", text("Envelope prefix"))],
+    );
+    let prefix_preview = result(&prefix_preview);
+    assert!(prefix_preview.get("proposal").is_some());
+    let prefix_snapshot = prefix_preview.get("snapshot").expect("preview returns {proposal,snapshot}");
+    assert_eq!(prefix_snapshot.get("selection"), Some(&text("pages/home.dsn#home/title")));
+    assert!(source(prefix_snapshot, "pages/home.dsn").contains("Envelope prefix"));
+    assert_eq!(prefix.revision().as_deref(), Some(prefix_revision.as_str()));
+    a2_session_rename_capability();
+    let mut session = a2_shared_session();
+    let revision = session.revision().unwrap();
+    let old = "variables/color.dsn#color/entry:primary/mode:dark";
+    let new = "variables/color.dsn#color/entry:primary/mode:night";
+    let preview = call(
+        &mut session,
+        "preview",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("commands", Json::Array(vec![a2_session_mode()])),
+            ("selection", text(old)),
+        ],
+    );
+    let preview = result(&preview);
+    let snapshot = preview.get("snapshot").expect("real Session preview envelope contains snapshot");
+    assert!(snapshot.get("files").is_some() && snapshot.get("lines").is_some());
+    // Existing editor/run::selected only accepts ThingRef, so packet11 alone
+    // still fails HERE even when mode rename and IdentityMap are correct.
+    // This is a required generic selection-owner gap, not runtime evidence.
+    assert_eq!(snapshot.get("selection"), Some(&text(new)));
+    assert_eq!(session.revision().as_deref(), Some(revision.as_str()));
+    let proposal = preview.get("proposal").unwrap().clone();
+    let accepted =
+        call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", proposal)]);
+    let accepted = result(&accepted);
+    assert_eq!(accepted.get("selection"), Some(&text(new)));
+    assert!(accepted.get("lines").unwrap().get(new).is_some());
+    assert!(accepted.get("lines").unwrap().get(old).is_none());
+}
+
+#[test]
+fn authoring_native_source_selection_follows_generic_type_ancestor_and_journal_context() {
+    let mut session = Session::new();
+    let opened = open(&mut session, vec![("types.dsn", text("type Draft\n  id: text\n  title: text\n"))]);
+    result(&opened);
+    let selected = edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("types.dsn#type:Draft/field:id"))])],
+    );
+    assert_eq!(
+        selected.get("ok"),
+        Some(&Json::Bool(true)),
+        "BASE generic source selection is missing: {}",
+        selected.to_text()
+    );
+    assert_eq!(result(&selected).get("selection"), Some(&text("types.dsn#type:Draft/field:id")));
+    let renamed = edit(&mut session, "apply", vec![rename("types.dsn#type:Draft", "Receipt")]);
+    assert_eq!(result(&renamed).get("selection"), Some(&text("types.dsn#type:Receipt/field:id")));
+    let before = source(result(&renamed), "types.dsn");
+    assert!(before.contains("type Receipt"));
+    let removed = edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("remove")), ("target", text("types.dsn#type:Receipt/field:id"))])],
+    );
+    assert_eq!(result(&removed).get("selection"), Some(&Json::Null));
+    assert!(source(result(&removed), "types.dsn").contains("title: text"));
+    let change = call(&mut session, "change-set", Vec::new());
+    result(&change);
+}
+
+#[test]
+fn authoring_native_source_selection_refuses_absent_structural_rows_without_state_change() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let selected = edit(
+        &mut session,
+        "apply",
+        vec![object(vec![
+            ("op", text("select")),
+            ("target", text("pages/home.dsn#home/title@content.text.value")),
+        ])],
+    );
+    assert_eq!(
+        selected.get("ok"),
+        Some(&Json::Bool(true)),
+        "BASE generic row selection is missing: {}",
+        selected.to_text()
+    );
+    let revision = session.revision().unwrap();
+    let before = result(&call(&mut session, "inspect", Vec::new())).clone();
+    for target in [
+        "pages/home.dsn#page:home@placements",
+        "pages/home.dsn#home/title@appearance.fill.color",
+        "types.dsn#type:Missing",
+    ] {
+        let refused =
+            edit(&mut session, "apply", vec![object(vec![("op", text("select")), ("target", text(target))])]);
+        assert_eq!(code(&refused), "command-refused");
+        assert_eq!(session.revision().as_deref(), Some(revision.as_str()));
+        let after = result(&call(&mut session, "inspect", Vec::new())).clone();
+        for field in ["files", "page", "selection"] {
+            assert_eq!(after.get(field), before.get(field));
+        }
+    }
+}
+
+#[test]
+fn authoring_native_source_selection_tracks_row_rename_in_an_atomic_transaction() {
+    let mut session = Session::new();
+    result(&open(&mut session, vec![("types.dsn", text("type Draft\n  id: text\n"))]));
+    let changed = edit(
+        &mut session,
+        "apply",
+        vec![
+            object(vec![("op", text("select")), ("target", text("types.dsn#type:Draft/field:id"))]),
+            rename("types.dsn#type:Draft", "Receipt"),
+            object(vec![("op", text("select")), ("target", text("types.dsn#type:Receipt/field:id"))]),
+        ],
+    );
+    assert_eq!(
+        changed.get("ok"),
+        Some(&Json::Bool(true)),
+        "BASE cannot select an authored row: {}",
+        changed.to_text()
+    );
+    assert_eq!(result(&changed).get("selection"), Some(&text("types.dsn#type:Receipt/field:id")));
+    // The post-edit per-file identity index must belong to the new document.
+    let refused = edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("types.dsn#type:Draft/field:id"))])],
+    );
+    assert_eq!(code(&refused), "command-refused");
+    assert_eq!(
+        result(&call(&mut session, "inspect", Vec::new())).get("selection"),
+        Some(&text("types.dsn#type:Receipt/field:id"))
+    );
+}
+
+#[test]
+fn authoring_source_template_row_options_use_the_selected_file_owner() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![(
+            "templates/card.dsn",
+            text(
+                "thing card\n  content.text.value: \"Card\"\n  structure.template: true\n\n  thing label\n    content.text.value: \"Label\"\n",
+            ),
+        )],
+    ));
+    // Native existing Thing context prefix, independent of the new row support.
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("templates/card.dsn#card"))])],
+    ));
+    let before = offered(&mut session, vec![("name", text("add-placement"))]);
+    assert!(before.iter().any(|s| s.contains("templates/card.dsn#card")));
+    let changed = edit(
+        &mut session,
+        "apply",
+        vec![object(vec![
+            ("op", text("select")),
+            ("target", text("templates/card.dsn#card@content.text.value")),
+        ])],
+    );
+    assert_eq!(
+        changed.get("ok"),
+        Some(&Json::Bool(true)),
+        "BASE source selection boundary: {}",
+        changed.to_text()
+    );
+    assert_eq!(result(&changed).get("page"), Some(&text("pages/home.dsn")));
+    let choices = offered(&mut session, vec![("name", text("add-placement"))]);
+    assert!(choices.iter().any(|s| s.contains("templates/card.dsn#card")));
+    assert!(
+        choices.iter().all(|s| !s.contains("pages/home.dsn")),
+        "source owner leaked home options: {choices:?}"
+    );
+    let targets = offered(&mut session, vec![("name", text("move-target"))]);
+    assert!(targets.contains("templates/card.dsn#card/label"));
+    assert!(targets.iter().all(|s| s.starts_with("templates/card.dsn#")));
+    let all = offered(&mut session, vec![("name", text("select-target"))]);
+    assert!(all.contains("templates/card.dsn#card/label@content.text.value"));
+    assert!(
+        !all.contains("templates/card.dsn#card@content.text.value"),
+        "unchanged selection is not an option"
+    );
+    assert!(!all.contains("templates/card.dsn#card@appearance.fill.color"));
+}
+#[test]
+fn authoring_source_index_keeps_noted_empty_placements_and_its_real_line() {
+    let page = "page home\n  // Designer placement note.\n  placements: {}\n\nthing home\n  structure.screen: true\n";
+    let mut session = Session::new();
+    let opened = call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(page))]))],
+    );
+    let snapshot = result(&opened);
+    assert!(source(snapshot, "pages/home.dsn").contains("placements: {}"));
+    let identity = "pages/home.dsn#page:home@placements";
+    assert!(snapshot.get("lines").unwrap().get(identity).is_some(), "existing printer line prefix");
+    let changed =
+        edit(&mut session, "apply", vec![object(vec![("op", text("select")), ("target", text(identity))])]);
+    assert_eq!(
+        changed.get("ok"),
+        Some(&Json::Bool(true)),
+        "BASE authored node selection boundary: {}",
+        changed.to_text()
+    );
+    assert_eq!(result(&changed).get("selection"), Some(&text(identity)));
+    assert_eq!(
+        result(&changed).get("lines").unwrap().get(identity),
+        snapshot.get("lines").unwrap().get(identity)
+    );
+    assert!(!offered(&mut session, vec![("name", text("select-target"))]).contains(identity));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home"))])],
+    ));
+    assert!(offered(&mut session, vec![("name", text("select-target"))]).contains(identity));
+}
+#[test]
+fn authoring_source_discovery_indexes_only_written_repeat_aliases() {
+    let page = format!(
+        "{PAGE}\n  thing row\n    content.text.value: $row\n    structure.each: [\"a\", \"b\"] as $row, $i\n\n  thing implicit\n    content.text.value: $item\n    structure.each: [\"x\"]\n"
+    );
+    let mut session = Session::new();
+    let opened = call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+    );
+    result(&opened);
+    // Existing Thing select is a native semantic prefix, not a mock envelope.
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home/row"))])],
+    ));
+    let targets = offered(&mut session, vec![("name", text("select-target"))]);
+    for name in ["$row", "$i"] {
+        let id = format!("pages/home.dsn#home/row@structure.each:{name}");
+        assert!(targets.contains(&id), "BASE authored-alias discovery boundary: {targets:?}");
+        let selected =
+            edit(&mut session, "apply", vec![object(vec![("op", text("select")), ("target", text(&id))])]);
+        assert_eq!(result(&selected).get("selection"), Some(&text(&id)));
+        assert!(result(&selected).get("lines").unwrap().get(&id).is_some());
+    }
+    for name in ["$item", "$index"] {
+        let id = format!("pages/home.dsn#home/implicit@structure.each:{name}");
+        assert!(!targets.contains(&id));
+        let refused =
+            edit(&mut session, "apply", vec![object(vec![("op", text("select")), ("target", text(&id))])]);
+        assert_eq!(code(&refused), "command-refused");
+    }
+}

@@ -100,34 +100,58 @@ fn open(editor: &Editor, want: Want) -> Vec<Choice> {
     })
 }
 
-/// The open page's things in document order, then `none` (08 §8.5). Canvas
-/// nodes come with `expand`; until then every thing is a document thing.
+/// Open-workspace Things retain authored order. Other authored source nodes
+/// follow in file/identity order, then none, from the same native index (08 §8.5).
 fn select(editor: &Editor, want: Want) -> Vec<Choice> {
-    let mut targets: Vec<Option<ThingRef>> = match editor.page() {
+    let targets: Vec<Option<ThingRef>> = match editor.page() {
         Some(page) => tree::things_of(editor.document(), page).into_iter().map(Some).collect(),
         None => Vec::new(),
     };
-    targets.push(None);
-    keep(targets, want, |target| {
+    let mut choices = keep(targets, want, |target| {
         let label = target.as_ref().map_or_else(|| "none".to_string(), ThingRef::identity);
         editor
             .offered(&Command::Select(target.clone()))
             .then(|| choice(label, Pick::Selection(target.clone())))
-    })
+    });
+    if want == Want::Any && !choices.is_empty() {
+        return choices;
+    }
+    if editor.canonical_bytes().is_some() {
+        for path in crate::syntax::lines::local_file_paths(editor.document()).unwrap_or_default() {
+            let Some(identities) = editor.source_nodes.in_file(editor.document(), &path) else { continue };
+            for identity in identities.iter() {
+                // Thing choices above retain their existing authored order.
+                if tree::thing_at(editor.document(), identity).is_some() {
+                    continue;
+                }
+                if editor.offered(&Command::SelectNode(identity.clone())) {
+                    choices.push(choice(identity, Pick::SourceSelection(identity.clone())));
+                    if want == Want::Any {
+                        return choices;
+                    }
+                }
+            }
+        }
+    }
+    if editor.offered(&Command::Select(None)) {
+        choices.push(choice("none", Pick::Selection(None)));
+    }
+    choices
 }
 
-/// `area` of the open page, then for each thing of the edited file in
+/// `area` of the edited workspace, then for each thing of that file in
 /// document order `inside`, and for a non-root one `before` and `after`
 /// (08 §8.5 `add.placement`). A move leaves out its own subtree.
 fn placement_candidates(editor: &Editor, moving: Option<&ThingRef>) -> Vec<Placement> {
     let mut out = Vec::new();
-    if let Some(page) = editor.page() {
-        out.push(Placement::Area(page.clone()));
+    let workspace = if moving.is_some() { editor.page().cloned() } else { editor.edited_page() };
+    if let Some(page) = workspace {
+        out.push(Placement::Area(page));
     }
     let pages = if moving.is_some() {
         tree::pages(editor.document())
     } else {
-        editor.edited_page().cloned().into_iter().collect()
+        editor.edited_page().into_iter().collect()
     };
     for page in &pages {
         if moving.is_some() && Some(page) != editor.page() {
@@ -323,7 +347,7 @@ fn remove_target(editor: &Editor, want: Want) -> Vec<Choice> {
 fn editable_things(editor: &Editor) -> Vec<ThingRef> {
     editor
         .edited_page()
-        .map(|page| tree::things_of(editor.document(), page).into_iter().collect())
+        .map(|page| tree::things_of(editor.document(), &page).into_iter().collect())
         .unwrap_or_default()
 }
 

@@ -22,7 +22,7 @@ use crate::diag::{Diagnostic, Edit, EditOp, Fix, sort_and_dedup};
 use crate::value::{FileRef, Value};
 
 /// The largest asset file (02 §2.6).
-const MAX_ASSET_BYTES: usize = 16 << 20;
+pub(crate) const MAX_ASSET_BYTES: usize = 16 << 20;
 
 /// A package folder as read (05 §15.9).
 #[derive(Debug, Clone, PartialEq)]

@@ -46,7 +46,7 @@ use std::rc::Rc;
 use crate::base::json::Json;
 use crate::compile::Program;
 use crate::diag::{Diagnostic, sort_and_dedup};
-use crate::editor::{self, Command, Editor, IdentityMap, Page, Ran, ThingRef};
+use crate::editor::{self, Command, Editor, IdentityMap, Page, Ran};
 use crate::eval::package_map::{Written, package_value, with_package_from, written_value};
 use crate::syntax::document::Content;
 use crate::syntax::folder::Folder;
@@ -626,7 +626,7 @@ impl Session {
             value: with_package_from(original, Some(&written.package), next.document()),
             context: current.context.clone(),
             page: next.page().map(Page::file),
-            selection: next.selection().map(ThingRef::identity),
+            selection: next.selection_identity(),
             hidden: current.hidden.clone(),
             transaction: Some(CommandTransaction {
                 commands: Value::list(vec![record]),
@@ -990,8 +990,8 @@ impl Document {
         if let Some(page) = self.page.as_deref().and_then(Page::from_file) {
             editor = editor.apply(&Command::Open(page)).map_err(Error::rejection)?;
         }
-        if let Some(selection) = self.selection.as_deref().and_then(ThingRef::from_identity) {
-            editor = editor.apply(&Command::Select(Some(selection))).map_err(Error::rejection)?;
+        if let Some(selection) = self.selection.as_deref() {
+            editor = editor.apply(&Command::SelectNode(selection.to_string())).map_err(Error::rejection)?;
         }
         Ok(editor)
     }

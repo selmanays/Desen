@@ -13,7 +13,7 @@ pub fn command_value(command: &Command) -> Value {
     let mut fields = Record::new();
     let op = match command {
         Command::Open(_) => "open",
-        Command::Select(_) => "select",
+        Command::Select(_) | Command::SelectNode(_) => "select",
         Command::Add(_) | Command::AddPlaced(_, _) | Command::AddNamed(_, _, _) => "add",
         Command::Set(_, _) | Command::SetDeclaration(_, _) => "set",
         Command::Remove(_) | Command::RemoveDeclaration(_) => "remove",
@@ -28,6 +28,9 @@ pub fn command_value(command: &Command) -> Value {
     match command {
         Command::Open(page) => {
             fields.insert(Rc::from("target"), Value::text(&page.file()));
+        }
+        Command::SelectNode(identity) => {
+            fields.insert(Rc::from("target"), Value::text(identity));
         }
         Command::Select(thing) => {
             fields.insert(

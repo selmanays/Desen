@@ -102,7 +102,7 @@ impl<'a> ValueWork<'a> {
         (self.step)(cost)
     }
 
-    fn text(&mut self, text: &str) -> EvalResult<()> {
+    pub(crate) fn text(&mut self, text: &str) -> EvalResult<()> {
         // At most four UTF-8 bytes encode one code point. Charge this proven
         // lower bound before scanning text, then the remaining exact work.
         let prepaid = (text.len() as u64).div_ceil(64);
@@ -206,6 +206,11 @@ impl<'w, 'a> ByteWork<'w, 'a> {
         Self { work, bytes: 0 }
     }
     pub(crate) fn write(&mut self, chunk: &str) -> EvalResult<()> {
+        self.write_bytes(chunk.as_bytes())
+    }
+    /// Charge the actual bytes that a pure reader consumes, including invalid
+    /// UTF-8. They share the same canonical-source rounding accumulator.
+    pub(crate) fn write_bytes(&mut self, chunk: &[u8]) -> EvalResult<()> {
         let bytes = value_work_sum(self.bytes, chunk.len() as u64)?;
         self.work.charge(bytes.div_ceil(16) - self.bytes.div_ceil(16))?;
         self.bytes = bytes;

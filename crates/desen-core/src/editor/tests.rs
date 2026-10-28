@@ -120,7 +120,7 @@ fn opens_the_entry_screen_or_the_first_page() {
     assert_eq!(e.page(), Some(&Page::new("zeta")));
     let e = Editor::new(&package(&[("package.dsn", manifest)]));
     assert_eq!(e.page(), None);
-    assert_eq!(labels(&e, &Query::Command), ["create"]);
+    assert_eq!(labels(&e, &Query::Command), ["select", "create"]);
 }
 
 #[test]
@@ -145,13 +145,35 @@ fn select_offers_the_open_page_in_document_order_then_none() {
     let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
     assert_eq!(
         labels(&e, &Query::SelectTarget),
-        ["pages/home.dsn#home", "pages/home.dsn#home/a", "pages/home.dsn#home/a/b", "pages/home.dsn#home/c"]
+        [
+            "pages/home.dsn#home",
+            "pages/home.dsn#home/a",
+            "pages/home.dsn#home/a/b",
+            "pages/home.dsn#home/c",
+            "package.dsn#manifest",
+            "package.dsn#manifest/option:engine",
+            "package.dsn#manifest/option:entry",
+            "package.dsn#manifest/option:version",
+            "pages/home.dsn#home@structure.screen",
+            "pages/home.dsn#page:home",
+        ]
     );
     let e = select(&e, &at("home/a/b"));
     assert_eq!(e.edited(), Some(&at("home/a/b")));
     assert_eq!(
         labels(&e, &Query::SelectTarget),
-        ["pages/home.dsn#home", "pages/home.dsn#home/a", "pages/home.dsn#home/c", "none"]
+        [
+            "pages/home.dsn#home",
+            "pages/home.dsn#home/a",
+            "pages/home.dsn#home/c",
+            "package.dsn#manifest",
+            "package.dsn#manifest/option:engine",
+            "package.dsn#manifest/option:entry",
+            "package.dsn#manifest/option:version",
+            "pages/home.dsn#home@structure.screen",
+            "pages/home.dsn#page:home",
+            "none",
+        ]
     );
     assert!(e.apply(&Command::Select(Some(at("home/x")))).is_err());
 }
@@ -1132,6 +1154,7 @@ fn random_command(e: &Editor, rng: &mut Rng, trace: &mut Trace) -> Option<Comman
         },
         CommandKind::Select => match ask(e, &Query::SelectTarget, rng, trace)? {
             Pick::Selection(target) => Command::Select(target),
+            Pick::SourceSelection(identity) => Command::SelectNode(identity),
             _ => return None,
         },
         CommandKind::Add => match ask(e, &Query::AddPlacement, rng, trace)? {
@@ -2692,4 +2715,279 @@ fn state_declaration_rename_follows_bindings_and_history_operands() {
             .is_err(),
         "a rename cannot silently bind a previously unresolved reference"
     );
+}
+
+// Replaces integration02's two unexecuted axis tests; these fixtures declare
+// their real Screen entry and use the native Editor throughout.
+fn a2_mode_editor(body: &str) -> Editor {
+    editor(&[
+        ("pages/home.dsn", &format!("thing home\n{body}")),
+        (
+            "variables/color.dsn",
+            "variables color: color\n  // Axis note.\n  mode scheme: light | dark\n  description \"Color metadata\"\n  scope strict appearance.fill.color\n  group brand\n    description \"Group metadata\"\n  brand.primary\n    // Light line.\n    light: #FFFFFF\n    // Dark line.\n    dark: #000000\n  alias: var(color.brand.primary)\n",
+        ),
+        (
+            "variables/space.dsn",
+            "variables space: number\n  mode scheme: light | dark\n  primary\n    light: 0.5\n    dark: 1\n",
+        ),
+    ])
+}
+
+fn a2_axis() -> Command {
+    Command::RenameDeclaration("variables/color.dsn#color/axis".into(), "theme".into())
+}
+fn a2_mode() -> Command {
+    Command::RenameDeclaration("variables/color.dsn#color/axis/mode:dark".into(), "night".into())
+}
+fn a2_has_shared_rename() {
+    let e = a2_mode_editor("  state.mode: { scheme: dark }\n");
+    assert!(e.apply(&a2_axis()).is_ok(), "BASE capability boundary: native shared axis rename is absent");
+    assert!(e.apply(&a2_mode()).is_ok(), "BASE capability boundary: native shared mode rename is absent");
+}
+
+#[test]
+fn shared_axis_rename_updates_declarations_and_real_mode_consumers_atomically() {
+    let e = select(
+        &a2_mode_editor(
+            "  state.mode: { scheme: dark }\n  existence.opacity: self.state.mode.scheme == dark ? 1 : 0.5\n  appearance.fill.color: var(color.alias)\n",
+        ),
+        &home(),
+    );
+    let result = e.apply(&a2_axis());
+    assert!(result.is_ok(), "BASE must reach this behavioral assertion: {:?}", result.as_ref().err());
+    let renamed = result.unwrap();
+    for name in ["color", "space"] {
+        assert_eq!(renamed.document().variables[name].axis.as_ref().unwrap().name, "theme");
+        assert_eq!(renamed.document().variables[name].entries, e.document().variables[name].entries);
+    }
+    let source = home_text(&renamed);
+    assert!(source.contains("theme: dark") && source.contains("self.state.mode.theme == dark"), "{source}");
+    assert_eq!(renamed.page(), e.page());
+    assert_eq!(renamed.selection(), e.selection());
+    assert!(home_text(&e).contains("scheme: dark"));
+}
+
+#[test]
+fn shared_mode_rename_preserves_axis_order_values_notes_and_native_selection() {
+    let e = select(
+        &a2_mode_editor(
+            "  state.mode: { scheme: dark }\n  existence.opacity: self.state.mode.scheme == dark ? 1 : 0.5\n",
+        ),
+        &home(),
+    );
+    let result = e.apply(&a2_mode());
+    assert!(result.is_ok(), "BASE must reach this behavioral assertion: {:?}", result.as_ref().err());
+    let renamed = result.unwrap();
+    for name in ["color", "space"] {
+        let (before, after) = (&e.document().variables[name], &renamed.document().variables[name]);
+        assert_eq!(after.axis.as_ref().unwrap().modes, ["light", "night"]);
+        assert_eq!(after.axis.as_ref().unwrap().note, before.axis.as_ref().unwrap().note);
+        assert_eq!(after.scope, before.scope);
+        assert_eq!(after.meta, before.meta);
+        assert_eq!(after.groups, before.groups);
+        assert_eq!(after.entries.len(), before.entries.len());
+        for (before, after) in before.entries.iter().zip(&after.entries) {
+            assert_eq!(after.name, before.name);
+            assert_eq!(after.value, before.value);
+            assert_eq!(after.meta, before.meta);
+            assert_eq!(after.note, before.note);
+            match (&before.modes, &after.modes) {
+                (Some(a), Some(b)) => {
+                    assert_eq!(b.len(), a.len());
+                    for (a, b) in a.iter().zip(b) {
+                        assert_eq!(a.value, b.value);
+                        assert_eq!(a.note, b.note);
+                    }
+                }
+                (None, None) => {}
+                _ => panic!("entry form changed"),
+            }
+        }
+    }
+    let source = home_text(&renamed);
+    assert!(source.contains("scheme: night") && source.contains("== night"), "{source}");
+    assert_eq!(renamed.selection(), e.selection());
+    assert_eq!(renamed.page(), e.page());
+}
+
+#[test]
+fn shared_mode_rename_tracks_native_bound_state_types_defaults_writes_and_sibling_bindings() {
+    a2_has_shared_rename();
+    let e = a2_mode_editor(
+        "  state.local: { $caption: light | dark = dark }\n  content.text.value: format-json($caption)\n\n  thing provider\n    state.local: { $choice: light | dark = dark }\n    state.mode: { scheme: $choice }\n    interaction.pointer.press: set $choice = dark\n\n  thing unrelated\n    state.local: { $choice: light | dark = dark }\n    content.text.value: format-json($choice)\n",
+    );
+    let renamed = apply(&e, a2_mode());
+    let source = home_text(&renamed);
+    assert!(source.contains("$choice: light | night = night"), "{source}");
+    assert!(source.contains("set $choice = night"), "{source}");
+    assert!(
+        source.contains("$caption: light | dark = dark") && source.contains("$choice: light | dark = dark"),
+        "{source}"
+    );
+    assert!(renamed.errors().is_empty(), "{:?}", renamed.errors());
+}
+
+#[test]
+fn shared_axis_rename_tracks_closed_map_provenance_datapaths_and_conditional_producers() {
+    a2_has_shared_rename();
+    let e = a2_mode_editor(
+        "  state.local: { $flag = true, $base: map<symbol> = { scheme: light } }\n  state.mode: $flag ? put($base, [\"scheme\"], dark) : merge(to-map(entries($base), $entry -> $entry.key, $entry -> $entry.value), [], { scheme: light })\n  existence.opacity: get(self.state.mode, [\"scheme\"]) == dark ? 1 : 0.5\n",
+    );
+    let renamed = apply(&e, a2_axis());
+    let source = home_text(&renamed);
+    assert!(source.contains("theme: light") && source.contains("[\"theme\"]"), "{source}");
+    assert!(!source.contains("\"scheme\"") && !source.contains("scheme:"), "{source}");
+    assert!(renamed.errors().is_empty(), "{:?}", renamed.errors());
+}
+
+#[test]
+fn shared_mode_rename_rewrites_typed_match_patterns_without_changing_unrelated_literals() {
+    a2_has_shared_rename();
+    let e = a2_mode_editor(
+        "  state.mode: { scheme: dark }\n  content.text.value: match self.state.mode.scheme { dark: \"dark\", _: \"other\" }\n",
+    );
+    let renamed = apply(&e, a2_mode());
+    let source = home_text(&renamed);
+    assert!(source.contains("night: \"dark\"") && !source.contains("dark: \"dark\""), "{source}");
+}
+
+#[test]
+fn shared_mode_rename_refuses_external_dynamic_values_and_shared_ordinary_map_escapes_atomically() {
+    a2_has_shared_rename();
+    for body in [
+        "  state.local: { $choice: light | dark = dark }\n  state.persistence: { $choice key \"choice\" }\n  state.mode: { scheme: $choice }\n",
+        "  state.mode: { scheme: self.responsive.preference.color-scheme }\n",
+        "  state.local: { $values: map<symbol> = { scheme: dark } }\n  state.mode: $values\n  content.text.value: format-json($values)\n",
+        "  state.local: { $key = \"scheme\" }\n  state.mode: { scheme: dark }\n  content.text.value: format-json(get(self.state.mode, [$key]))\n",
+    ] {
+        let e = select(&a2_mode_editor(body), &home());
+        let before = e.document().clone();
+        let refused = e.apply(&a2_mode()).unwrap_err();
+        assert!(refused.message.contains("prove"), "{refused:?}");
+        assert_eq!(e.document(), &before);
+        assert_eq!(e.selection(), Some(&home()));
+    }
+}
+
+#[test]
+fn shared_mode_rename_refuses_axis_mode_and_map_key_collisions_without_merging() {
+    a2_has_shared_rename();
+    let e = a2_mode_editor("  state.mode: { scheme: dark, theme: light }\n");
+    assert!(e.apply(&a2_axis()).is_err());
+    assert!(
+        e.apply(&Command::RenameDeclaration(
+            "variables/color.dsn#color/axis/mode:dark".into(),
+            "light".into()
+        ))
+        .is_err()
+    );
+    let after = apply(&a2_mode_editor("  state.mode: { scheme: dark }\n"), a2_mode());
+    assert!(
+        after
+            .apply(&Command::RenameDeclaration("variables/color.dsn#color/axis".into(), "not a name".into()))
+            .is_err()
+    );
+}
+
+#[test]
+fn shared_axis_rename_rejects_readonly_vendor_participation_and_unseen_dependencies() {
+    a2_has_shared_rename();
+    let manifest = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@0.1.0\"\n";
+    for vendor in [true, false] {
+        let mut files = vec![
+            ("package.dsn".to_string(), Content::Text(Rc::from(manifest))),
+            (
+                "pages/home.dsn".to_string(),
+                Content::Text(Rc::from(
+                    "page home\n\nthing home\n  structure.screen: true\n  state.mode: { scheme: dark }\n",
+                )),
+            ),
+            (
+                "variables/color.dsn".to_string(),
+                Content::Text(Rc::from(
+                    "variables color: color\n  mode scheme: light | dark\n  primary\n    light: #FFFFFF\n    dark: #000000\n",
+                )),
+            ),
+        ];
+        if vendor {
+            files.push((
+                "packages/ui/package.dsn".into(),
+                Content::Text(Rc::from(
+                    "desen 1\n\npackage acme/ui\n  version: \"0.1.0\"\n  engine: \"1.0\"\n",
+                )),
+            ));
+            files.push(("packages/ui/variables/shade.dsn".into(),Content::Text(Rc::from("variables shade: color\n  mode scheme: light | dark\n  primary\n    light: #FFFFFF\n    dark: #000000\n"))));
+        }
+        let folder = crate::syntax::read_folder(files, &[]);
+        let e = Editor::with_context(&folder.package, crate::check::Context::from_folder(&folder));
+        let before = e.document().clone();
+        for command in [a2_axis(), a2_mode()] {
+            let refusal = e.apply(&command).unwrap_err();
+            assert!(
+                if vendor {
+                    refusal.message.contains("read-only")
+                } else {
+                    refusal.message.contains("complete")
+                },
+                "{refusal:?}"
+            );
+            assert_eq!(e.document(), &before);
+        }
+    }
+}
+
+#[test]
+fn shared_mode_rename_uses_checker_owned_example_state_provenance_and_record_types() {
+    a2_has_shared_rename();
+    let e = a2_mode_editor(
+        "  state.local: { $selected: light | dark = dark, $map: map<light | dark> = { scheme: dark }, $record: { scheme: light | dark } = { scheme: dark } }\n  state.mode: $map\n  structure.example: [{ name: preview, states: { \"home@state.local:$map\": { scheme: dark } } }]\n",
+    );
+    let example = |editor: &Editor| {
+        tree::thing(editor.document(), &home()).unwrap().property("structure.example").unwrap().value.clone()
+    };
+    let declaration = |editor: &Editor, name: &str| {
+        let root = tree::thing(editor.document(), &home()).unwrap();
+        let Some(crate::syntax::node::Node::Declarations { entries }) =
+            root.property("state.local").unwrap().value.as_node()
+        else {
+            panic!("local state declarations")
+        };
+        entries.iter().find(|entry| &*entry.name == name).unwrap().clone()
+    };
+    let expected_example = |source: &str| {
+        crate::syntax::normal::normalize_value(
+            &crate::syntax::parse_value("structure.example", source).unwrap(),
+        )
+    };
+    let record_before = declaration(&e, "record");
+    let example_before = example(&e);
+    let renamed = apply(&e, a2_axis());
+    assert_eq!(
+        example(&renamed),
+        expected_example(r#"[{ name: preview, states: { "home@state.local:$map": { theme: dark } } }]"#,),
+        "axis rename must rewrite the checker-bound example override, not only its default",
+    );
+    assert_eq!(declaration(&renamed, "record"), record_before);
+    assert_eq!(example(&e), example_before);
+    let source = home_text(&renamed);
+    assert!(
+        source.contains("$map: map<light | dark> = { theme: dark }") && source.contains("theme: dark"),
+        "{source}"
+    );
+    let renamed = apply(&e, a2_mode());
+    assert_eq!(
+        example(&renamed),
+        expected_example(r#"[{ name: preview, states: { "home@state.local:$map": { scheme: night } } }]"#,),
+        "mode rename must rewrite the checker-bound example override, not only its default",
+    );
+    assert_eq!(declaration(&renamed, "record"), record_before);
+    assert_eq!(example(&e), example_before);
+    let source = home_text(&renamed);
+    assert!(
+        source.contains("$map: map<light | night> = { scheme: night }") && source.contains("scheme: night"),
+        "{source}"
+    );
+    assert!(source.contains("$selected: light | dark = dark"), "{source}");
+    assert!(source.contains("$record: { scheme: light | dark } = { scheme: dark }"), "{source}");
+    assert!(renamed.errors().is_empty(), "{:?}", renamed.errors());
 }

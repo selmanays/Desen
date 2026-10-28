@@ -1150,3 +1150,720 @@ fn native_builder_new_literal_source_is_budgeted_before_its_native_candidate_che
         "new literal reached its native candidate checker before its source fee: checks={actual_checks}/{full_checks}, prints={actual_prints}/{full_prints}, events={events:?}"
     );
 }
+
+fn a2_expected_error(result: EvalResult<Value>) -> EvalError {
+    match result {
+        Err(error) => error,
+        Ok(_) => panic!("The native call unexpectedly accepted the input."),
+    }
+}
+
+fn a2_token_files(source: &str) -> Value {
+    record(&[("tokens.json", text(source))])
+}
+const A2_FORMAT: &str =
+    r#"{"space":{"$type":"number","small":{"$value":4},"alias":{"$value":"{space.small}"}}}"#;
+fn a2_import(document: &Value, files: Value) -> EvalResult<Value> {
+    eval(
+        &[("document", document.clone()), ("files", files)],
+        "token-import($document, $files, \"tokens.json\")",
+    )
+}
+fn a2_token_capability() {
+    let result = a2_import(&document(), a2_token_files(A2_FORMAT));
+    assert!(result.is_ok(), "BASE capability boundary: token-import is absent: {result:?}");
+}
+fn a2_codec_meter(document: &Value, files: Value, budget: u64) -> (EvalResult<Value>, u64) {
+    let mut env = FakeEnv::new();
+    env.budget = budget;
+    env.vars.insert("document".into(), document.clone());
+    env.vars.insert("files".into(), files);
+    let result = run_in(&mut env, "token-import($document, $files, \"tokens.json\")");
+    (result, env.steps)
+}
+
+#[test]
+fn native_token_codec_and_capabilities_are_registered_from_real_typed_schema_inputs() {
+    for name in ["token-import", "token-export"] {
+        let path = format!("logic.functions.document.{name}");
+        let entry = crate::schema::entry(&path);
+        assert!(entry.is_some(), "BASE must fail at missing native typed catalogue row: {path}");
+        let ty = entry.unwrap().ty.unwrap();
+        assert!(ty.contains("desen::Package") && ty.contains("desen::Diagnostic"), "{ty}");
+    }
+    let builder = crate::schema::entry("logic.functions.document.value-builder").unwrap();
+    assert!(builder.ty.unwrap().contains("capabilities: any"));
+    let review = a2_import(&document(), a2_token_files(A2_FORMAT)).unwrap();
+    assert_eq!(field(&review, "diagnostics"), list(vec![]));
+}
+
+#[test]
+fn native_token_codec_returns_ordinary_commands_preserves_alias_and_never_edits_input() {
+    let original = document();
+    let before = original.clone();
+    let result = a2_import(&original, a2_token_files(A2_FORMAT));
+    assert!(result.is_ok(), "BASE native codec capability boundary: {result:?}");
+    let review = result.unwrap();
+    assert_eq!(original, before);
+    assert_eq!(field(&review, "diagnostics"), list(vec![]));
+    let accepted = eval(
+        &[("document", original.clone()), ("commands", field(&review, "commands"))],
+        "run-commands($document, $commands)",
+    )
+    .unwrap();
+    assert_eq!(field(&accepted, "refusal"), Value::None);
+    let after = field(&accepted, "document");
+    let source = file(&after, "variables/space.dsn");
+    assert!(source.contains("small: 4") && source.contains("alias: var(space.small)"), "{source}");
+    let exported = eval(&[("document", after)], "token-export($document, [\"space\"])").unwrap();
+    assert_eq!(field(&exported, "diagnostics"), list(vec![]));
+    assert!(matches!(field(&exported,"tokens"),Value::Text(t) if t.contains("{space.small}")));
+    assert_eq!(field(&exported, "resolver"), Value::None);
+    assert_eq!(original, before);
+}
+
+#[test]
+fn native_token_codec_uses_only_supplied_granted_utf8_and_returns_located_refusals() {
+    a2_token_capability();
+    let original = document();
+    let valid = crate::value::FileRef::new("ignored.json", "application/json", A2_FORMAT.as_bytes().to_vec());
+    let review = a2_import(&original, record(&[("tokens.json", Value::File(valid))])).unwrap();
+    assert_eq!(field(&review, "diagnostics"), list(vec![]));
+    let invalid = crate::value::FileRef::new("tokens.json", "application/json", vec![0xff, 0xfe]);
+    let review = a2_import(&original, record(&[("tokens.json", Value::File(invalid))])).unwrap();
+    assert_eq!(field(&review, "commands"), list(vec![]));
+    let Value::List(found) = field(&review, "diagnostics") else { panic!("diagnostics") };
+    assert!(
+        found.iter().any(|d| field(d, "code") == text("D4601") && field(d, "file") == text("tokens.json"))
+    );
+    let missing = a2_import(&original, record(&[])).unwrap();
+    assert_eq!(field(&missing, "commands"), list(vec![]));
+    assert!(!matches!(field(&missing,"diagnostics"),Value::List(v) if v.is_empty()));
+    let bad = a2_import(&original, record(&[("tokens.json", Value::Number(3.0))]));
+    assert_eq!(a2_expected_error(bad).code, "R7006");
+    let both = eval(
+        &[("document", original), ("files", a2_token_files(A2_FORMAT))],
+        "token-import($document, $files, \"tokens.json\", \"tokens.json\")",
+    );
+    assert_eq!(a2_expected_error(both).code, "R7005");
+}
+
+#[test]
+fn native_token_codec_charges_actual_nested_document_source_and_budget_on_warm_calls() {
+    a2_token_capability();
+    let small = document();
+    let (large, _) = accepted(
+        &small,
+        "{ op: set, target: \"pages/home.dsn#home/frame/label@content.text.value\", value: \"long\" }",
+        None,
+    );
+    let mut written = crate::eval::package_map::written_value(&large).unwrap();
+    let tree = &mut written.package.pages.get_mut("home").unwrap().trees[0];
+    let label = tree.things.iter_mut().find(|t| t.name == "label").unwrap();
+    label.properties.iter_mut().find(|(key, _)| key == "content.text.value").unwrap().1.value =
+        text(&"x".repeat(65_536));
+    let files = crate::syntax::format_package(&written.package);
+    let files =
+        Value::record(files.into_iter().map(|(path, source)| (Rc::from(path), text(&source))).collect());
+    let parsed = eval(&[("files", files)], "parse-package($files)").unwrap();
+    let large = field(&parsed, "document");
+    let (a, small_work) = a2_codec_meter(&small, a2_token_files(A2_FORMAT), u64::MAX);
+    assert!(a.is_ok(), "{a:?}");
+    let (b, large_work) = a2_codec_meter(&large, a2_token_files(A2_FORMAT), u64::MAX);
+    assert!(b.is_ok(), "{b:?}");
+    // Uncorrected integration02 counts Written.files, which excludes authored
+    // canonical source. Its two work counts are equal at this assertion.
+    assert!(
+        large_work >= small_work + 4096,
+        "nested/canonical source disappeared: {small_work} -> {large_work}"
+    );
+    let (_, warm_work) = a2_codec_meter(&large, a2_token_files(A2_FORMAT), u64::MAX);
+    assert_eq!(warm_work, large_work);
+    let (limited, _) = a2_codec_meter(&large, a2_token_files(A2_FORMAT), small_work);
+    assert_eq!(a2_expected_error(limited).code, "R7201");
+    assert_eq!(small, document());
+}
+
+#[test]
+fn native_token_codec_enforces_real_nested_transport_limits_before_codec_projection() {
+    a2_token_capability();
+    let original = document();
+    let huge = text(&"x".repeat(super::super::limits::TEXT_CODE_POINTS + 1));
+    let mut input = match original.clone() {
+        Value::Record(record) => (*record).clone(),
+        _ => panic!("document"),
+    };
+    input.insert("unrelated-transport".into(), record(&[("nested", huge)]));
+    // This field is ignored by package projection in the uncorrected adapter;
+    // complete native input validation must still preserve R7007.
+    let result = a2_import(&Value::record(input), a2_token_files(A2_FORMAT));
+    assert_eq!(a2_expected_error(result).code, "R7007");
+    let oversized = Value::list(vec![text("space"); super::super::limits::COLLECTION_ENTRIES + 1]);
+    let result = eval(&[("document", original), ("names", oversized)], "token-export($document, $names)");
+    assert_eq!(a2_expected_error(result).code, "R7007");
+}
+
+#[test]
+fn native_token_export_checks_escaped_output_text_and_keeps_empty_selection_explicit() {
+    a2_token_capability();
+    let original = document();
+    let review = a2_import(&original, a2_token_files(A2_FORMAT)).unwrap();
+    let accepted = eval(
+        &[("document", original), ("commands", field(&review, "commands"))],
+        "run-commands($document, $commands)",
+    )
+    .unwrap();
+    let mut source = crate::eval::package_map::written_value(&field(&accepted, "document")).unwrap();
+    source.package.variables.get_mut("space").unwrap().meta.description =
+        Some(crate::syntax::document::Member::new(text(
+            &"\"".repeat(super::super::limits::TEXT_CODE_POINTS / 2 + 1),
+        )));
+    // Build a document with the real package writer; source text may itself
+    // exceed the limit, so either native source or output enforcement refuses.
+    let accepted_document = field(&accepted, "document");
+    let Value::Record(original) = accepted_document else { panic!("document") };
+    let huge = crate::eval::package_map::with_package(&original, &source.package);
+    let result = eval(&[("document", huge)], "token-export($document, [\"space\"])");
+    assert_eq!(a2_expected_error(result).code, "R7007");
+    let empty = eval(&[("document", field(&accepted, "document"))], "token-export($document, [])").unwrap();
+    assert_eq!(field(&empty, "collections"), list(vec![]));
+    assert_eq!(field(&empty, "diagnostics"), list(vec![]));
+}
+
+#[test]
+fn native_builder_capability_catalogue_is_readonly_and_is_the_actual_operation_owner() {
+    let document = document();
+    let result =
+        eval(&[("document", document.clone())], "value-builder($document, none, { op: capabilities })");
+    assert!(result.is_ok(), "BASE/packet10 boundary: native capability operation is absent: {result:?}");
+    let view = result.unwrap();
+    let caps = field(&view, "capabilities");
+    assert_eq!(field(&caps, "function"), text("value-builder"));
+    assert_eq!(field(&caps, "state_owner"), text("immutable-document"));
+    let Value::List(operations) = field(&caps, "operations") else { panic!("operations") };
+    let required = [
+        "capabilities",
+        "start",
+        "answer",
+        "references",
+        "use-reference",
+        "reference-operation",
+        "reference-back",
+        "reference-cancel",
+        "finish",
+        "close",
+    ];
+    assert_eq!(operations.len(), required.len());
+    for operation in required {
+        assert!(operations.iter().any(|v| v == &text(operation)), "{operation}");
+    }
+    assert_eq!(field(&view, "command"), Value::None);
+    assert_eq!(field(&view, "state"), Value::None);
+    assert_eq!(document, super::command::document());
+}
+
+#[test]
+fn native_builder_capability_discovery_preserves_active_state_and_checks_ignored_transport() {
+    let document = document();
+    let caps =
+        eval(&[("document", document.clone())], "value-builder($document, none, { op: capabilities })");
+    assert!(caps.is_ok(), "BASE/packet10 capability boundary: {caps:?}");
+    let start=eval(&[("document",document.clone())],"value-builder($document, none, { op: start, target: \"pages/home.dsn#home/frame/label@content.text.value\" })").unwrap();
+    assert_eq!(field(&start, "capabilities"), Value::None);
+    let state = field(&start, "state");
+    let request = record(&[("op", text("capabilities"))]);
+    let caps = eval(
+        &[("document", document.clone()), ("state", state.clone()), ("request", request)],
+        "value-builder($document, $state, $request)",
+    )
+    .unwrap();
+    let returned_state = field(&caps, "state");
+    assert_eq!(returned_state, state, "capabilities must round-trip the supplied journal");
+    let (Value::Record(before), Value::Record(after)) = (&state, &returned_state) else {
+        panic!("active state")
+    };
+    assert!(Rc::ptr_eq(before, after), "read-only discovery must retain the exact immutable state owner");
+    let choices = field(&field(&start, "question"), "choices");
+    let Value::List(choices) = choices else { panic!("choices") };
+    let input = choices.iter().find(|choice| field(choice, "label") == text("<text>")).unwrap();
+    let answer = record(&[
+        ("op", text("answer")),
+        ("question-id", field(&start, "question-id")),
+        ("choice", field(input, "id")),
+        ("text", text("Still active")),
+    ]);
+    let answered = eval(
+        &[("document", document.clone()), ("state", returned_state), ("request", answer)],
+        "value-builder($document, $state, $request)",
+    )
+    .unwrap();
+    assert_eq!(field(&answered, "refusal"), Value::None);
+    let invalid = record(&[
+        ("op", text("capabilities")),
+        ("text", text(&"x".repeat(super::super::limits::TEXT_CODE_POINTS + 1))),
+    ]);
+    let refused = eval(
+        &[("document", document), ("state", state), ("request", invalid)],
+        "value-builder($document, $state, $request)",
+    );
+    // integration02's uncorrected capabilities ignored this nested text.
+    assert_eq!(a2_expected_error(refused).code, "R7007");
+    let name = Rc::from("x".repeat(super::super::limits::TEXT_CODE_POINTS + 1));
+    let document = super::command::document();
+    let request = record(&[
+        ("op", text("capabilities")),
+        ("text", Value::expr(crate::syntax::node::Node::TNamed { package: None, name })),
+    ]);
+    let result =
+        eval(&[("document", document), ("request", request)], "value-builder($document, none, $request)");
+    assert_eq!(a2_expected_error(result).code, "R7007");
+}
+
+thread_local! {
+    static A2_WORK_EVENTS: std::cell::RefCell<Vec<(u64,usize,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+fn a2_observe_work(cost: u64) {
+    let checks = crate::check::CHECKS.with(std::cell::Cell::get);
+    let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+    A2_WORK_EVENTS.with(|events| events.borrow_mut().push((cost, checks, prints)));
+}
+fn a2_work_call(
+    document: &Value,
+    payload: Value,
+    source: &str,
+    budget: u64,
+    observe: bool,
+) -> (EvalResult<Value>, u64) {
+    let mut env = FakeEnv::new();
+    env.budget = budget;
+    if observe {
+        env.step_observer = Some(a2_observe_work);
+    }
+    env.vars.insert("document".into(), document.clone());
+    env.vars.insert("payload".into(), payload);
+    let result = run_in(&mut env, source);
+    (result, env.steps)
+}
+fn a2_work_capability() {
+    a2_token_capability();
+    let caps = eval(&[("document", document())], "value-builder($document, none, { op: capabilities })");
+    assert!(caps.is_ok(), "BASE/packet18-without-capability boundary: {caps:?}");
+}
+fn a2_work_dag(depth: usize) -> Value {
+    let mut value = Value::None;
+    for _ in 0..depth {
+        value = Value::list(vec![value.clone(), value]);
+    }
+    value
+}
+fn a2_work_expanded(value: &Value) -> Value {
+    match value {
+        Value::List(items) => Value::list(items.iter().map(a2_work_expanded).collect()),
+        _ => value.clone(),
+    }
+}
+
+#[test]
+fn native_codec_and_capabilities_stop_bounded_dags_during_live_value_work() {
+    a2_work_capability();
+    let document = document();
+    for operation in ["import", "export", "capabilities"] {
+        let source = match operation {
+            "import" => "token-import($document, $payload, \"tokens.json\")",
+            "export" => "token-export($document, $payload)",
+            _ => "value-builder($document, none, $payload)",
+        };
+        let budget = if operation == "capabilities" {
+            64
+        } else {
+            // A scalar payload is rejected just after document transport work,
+            // before canonical printing/codec work. Derive the real prelude fee.
+            let (bad, prelude) = a2_work_call(&document, Value::Number(0.0), source, u64::MAX, false);
+            assert_eq!(a2_expected_error(bad).code, "R7006");
+            prelude + 64
+        };
+        for depth in [10, 12] {
+            for warm in [false, true] {
+                crate::editor::clear_cache();
+                crate::check::clear_cache();
+                if warm {
+                    a2_import(&document, a2_token_files(A2_FORMAT)).unwrap();
+                }
+                let checks = crate::check::CHECKS.with(std::cell::Cell::get);
+                let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+                A2_WORK_EVENTS.with(|events| events.borrow_mut().clear());
+                let dag = a2_work_dag(depth);
+                let payload = match operation {
+                    "import" => record(&[("ignored.json", dag)]),
+                    "export" => Value::list(vec![dag]),
+                    _ => record(&[("op", text("capabilities")), ("path", dag)]),
+                };
+                let (result, _) = a2_work_call(&document, payload, source, budget, true);
+                assert_eq!(a2_expected_error(result).code, "R7201", "{operation}/depth{depth}/warm{warm}");
+                let events = A2_WORK_EVENTS.with(|events| events.borrow().clone());
+                assert!(
+                    events.iter().all(|(cost, _, _)| *cost <= 64),
+                    "late bulk charge in {operation}/depth{depth}: {events:?}"
+                );
+                assert!(
+                    events.iter().all(|(_, c, p)| *c == checks && *p == prints),
+                    "native phase ran before low-budget traversal stopped: {events:?}"
+                );
+                assert_eq!(crate::check::CHECKS.with(std::cell::Cell::get), checks);
+                assert_eq!(crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get), prints);
+            }
+        }
+    }
+    // Strong-owner memoization changes physical walking, never logical fees.
+    let source = "token-import($document, $payload, \"tokens.json\")";
+    let dag = a2_work_dag(10);
+    let (shared, shared_work) =
+        a2_work_call(&document, record(&[("ignored.json", dag.clone())]), source, u64::MAX, false);
+    let (expanded, expanded_work) =
+        a2_work_call(&document, record(&[("ignored.json", a2_work_expanded(&dag))]), source, u64::MAX, false);
+    assert_eq!(a2_expected_error(shared).code, "R7006");
+    assert_eq!(a2_expected_error(expanded).code, "R7006");
+    assert_eq!(shared_work, expanded_work, "a summary must still charge every logical occurrence");
+}
+
+#[test]
+fn native_codec_and_capabilities_preserve_canonical_native_metadata_text_limits() {
+    a2_work_capability();
+    use crate::syntax::node::{DeclEntry, Node};
+    let long: Rc<str> = "x".repeat(super::super::limits::TEXT_CODE_POINTS + 1).into();
+    let nodes = vec![
+        Node::Var { name: long.clone() },
+        Node::Record { entries: vec![(long.clone(), Value::None)] },
+        Node::Lambda { params: vec![long.clone()], body: Value::None },
+        Node::Declarations {
+            entries: vec![DeclEntry {
+                name: "n".into(),
+                ty: None,
+                value: None,
+                key: None,
+                range: Some(long.clone()),
+            }],
+        },
+        Node::Declarations {
+            entries: vec![DeclEntry {
+                name: "n".into(),
+                ty: None,
+                value: None,
+                key: Some(long),
+                range: None,
+            }],
+        },
+    ];
+    for node in nodes {
+        let payload = Value::expr(node);
+        let original = document();
+        let Value::Record(fields) = original else { panic!("document") };
+        let mut fields = (*fields).clone();
+        fields.insert("ignored-transport".into(), payload.clone());
+        let document = Value::record(fields);
+        for source in ["token-import($document, {}, \"tokens.json\")", "token-export($document)"] {
+            let (result, _) = a2_work_call(&document, Value::None, source, u64::MAX, false);
+            assert_eq!(a2_expected_error(result).code, "R7007", "{source}");
+        }
+        let request = record(&[("op", text("capabilities")), ("path", payload)]);
+        let (result, _) = a2_work_call(
+            &super::command::document(),
+            request,
+            "value-builder($document, none, $payload)",
+            u64::MAX,
+            false,
+        );
+        assert_eq!(a2_expected_error(result).code, "R7007");
+    }
+}
+
+#[test]
+fn native_codec_and_capabilities_check_actual_valueless_entry_collections() {
+    a2_work_capability();
+    use crate::syntax::node::{DeclEntry, Node};
+    let entry = DeclEntry { name: "n".into(), ty: None, value: None, key: None, range: None };
+    let payload = Value::expr(Node::Declarations {
+        entries: vec![entry; super::super::limits::COLLECTION_ENTRIES + 1],
+    });
+    let original = document();
+    let Value::Record(fields) = original else { panic!("document") };
+    let mut fields = (*fields).clone();
+    fields.insert("ignored-transport".into(), payload.clone());
+    for source in ["token-import($document, {}, \"tokens.json\")", "token-export($document)"] {
+        let (result, _) = a2_work_call(&Value::record(fields.clone()), Value::None, source, u64::MAX, false);
+        assert_eq!(a2_expected_error(result).code, "R7007");
+    }
+    let request = record(&[("op", text("capabilities")), ("path", payload)]);
+    let (result, _) =
+        a2_work_call(&document(), request, "value-builder($document, none, $payload)", u64::MAX, false);
+    assert_eq!(a2_expected_error(result).code, "R7007");
+}
+
+#[test]
+fn native_codec_capability_canonical_source_budget_stops_inside_first_real_file() {
+    a2_work_capability();
+    let document = document();
+    for operation in ["import", "export", "capabilities"] {
+        let source = match operation {
+            "import" => "token-import($document, $payload, \"tokens.json\")",
+            "export" => "token-export($document)",
+            _ => "value-builder($document, none, $payload)",
+        };
+        let payload = if operation == "import" {
+            a2_token_files(A2_FORMAT)
+        } else {
+            record(&[("op", text("capabilities"))])
+        };
+        crate::editor::clear_cache();
+        crate::check::clear_cache();
+        let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+        A2_WORK_EVENTS.with(|events| events.borrow_mut().clear());
+        let (full, _) = a2_work_call(&document, payload.clone(), source, u64::MAX, true);
+        assert!(full.is_ok(), "BASE codec/capability prefix: {full:?}");
+        let events = A2_WORK_EVENTS.with(|events| events.borrow().clone());
+        let first = events.iter().position(|(_, _, p)| *p > prints).expect("canonical source observer");
+        // All transport and phase gates are affordable; no canonical output
+        // byte is affordable. The real source producer must stop mid-file.
+        let budget = events[..first].iter().map(|(cost, _, _)| *cost).sum();
+        crate::editor::clear_cache();
+        crate::check::clear_cache();
+        let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+        let checks = crate::check::CHECKS.with(std::cell::Cell::get);
+        A2_WORK_EVENTS.with(|events| events.borrow_mut().clear());
+        let (limited, _) = a2_work_call(&document, payload, source, budget, true);
+        assert_eq!(a2_expected_error(limited).code, "R7201", "{operation}");
+        let events = A2_WORK_EVENTS.with(|events| events.borrow().clone());
+        let actual = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+        assert!(
+            actual <= prints + 1,
+            "packet13 formatted the entire package before its byte fee: {operation}: {events:?}"
+        );
+        assert_eq!(crate::check::CHECKS.with(std::cell::Cell::get), checks);
+        assert!(events.iter().all(|(_, c, _)| *c == checks));
+    }
+}
+
+#[test]
+fn native_codec_internal_canonical_file_does_not_gain_runtime_text_limit() {
+    a2_work_capability();
+    let original = document();
+    let mut written = crate::eval::package_map::written_value(&original).unwrap();
+    let line = "x".repeat(super::super::limits::TEXT_CODE_POINTS / 2 + 16);
+    assert!(line.chars().count() < super::super::limits::TEXT_CODE_POINTS);
+    written.package.pages.get_mut("home").unwrap().file =
+        Some(crate::syntax::document::FileNote { head: vec![line.clone(), line], tail: Vec::new() });
+    let Value::Record(fields) = original else { panic!("document") };
+    let document = crate::eval::package_map::with_package(&fields, &written.package);
+    let output = eval(&[("document", document)], "token-export($document)");
+    // Two individually valid note texts can make a canonical file longer
+    // than a runtime text. ByteWork owns internal files; SourceWork owns
+    // generated runtime source strings. The old packet13 used check_text(file).
+    assert!(output.is_ok(), "internal file acquired a runtime R7007: {output:?}");
+    assert_eq!(field(&output.unwrap(), "diagnostics"), list(vec![]));
+}
+
+#[test]
+fn native_codec_streamed_canonical_and_raw_utf8_bytes_keep_deterministic_fees() {
+    a2_work_capability();
+    let document = document();
+    let input = r#"{"space":{"$type":"number","$description":"Türkçe","small":{"$value":4}}}"#;
+    let text_files = a2_token_files(input);
+    let file_files = record(&[(
+        "tokens.json",
+        Value::File(crate::value::FileRef::new("tokens.json", "application/json", input.as_bytes().to_vec())),
+    )]);
+    let source = "token-import($document, $payload, \"tokens.json\")";
+    let (a, text_cost) = a2_work_call(&document, text_files.clone(), source, u64::MAX, false);
+    let (b, file_cost) = a2_work_call(&document, file_files, source, u64::MAX, false);
+    assert!(a.is_ok() && b.is_ok());
+    assert_eq!(a.unwrap(), b.unwrap());
+    // Text transport also pays its existing ValueWork code-point fee. File
+    // payload transport is opaque; both pay the same actual UTF-8 byte fee.
+    let text_transport = (input.chars().count() as u64).div_ceil(16);
+    assert_eq!(text_cost, file_cost + text_transport);
+    let (_, warm) = a2_work_call(&document, text_files, source, u64::MAX, false);
+    assert_eq!(warm, text_cost);
+}
+
+thread_local! {
+    static A2_JSON_EVENTS: std::cell::RefCell<Vec<(u64,usize,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+fn a2_json_observe(cost: u64) {
+    let starts = crate::base::json::JSON_SOURCE_STARTS.with(std::cell::Cell::get);
+    let complete = crate::base::json::JSON_SOURCE_COMPLETIONS.with(std::cell::Cell::get);
+    A2_JSON_EVENTS.with(|events| events.borrow_mut().push((cost, starts, complete)));
+}
+fn a2_json_export(document: &Value, budget: u64) -> (EvalResult<Value>, u64) {
+    let mut env = FakeEnv::new();
+    env.budget = budget;
+    env.step_observer = Some(a2_json_observe);
+    env.vars.insert("document".into(), document.clone());
+    let result = run_in(&mut env, "token-export($document)");
+    (result, env.steps)
+}
+fn a2_json_document() -> Value {
+    let files = record(&[
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(HOME)),
+        (
+            "variables/space.dsn",
+            text(
+                "variables space: number\n  mode scheme: light | dark\n  description \"Türkçe metadata\"\n  small\n    light: 4\n    dark: 8\n  alias: var(space.small)\n",
+            ),
+        ),
+    ]);
+    field(&eval(&[("files", files)], "parse-package($files)").unwrap(), "document")
+}
+
+#[test]
+fn native_token_export_runtime_json_budget_stops_before_first_source_completion() {
+    a2_work_capability();
+    let document = a2_json_document();
+    let starts = crate::base::json::JSON_SOURCE_STARTS.with(std::cell::Cell::get);
+    A2_JSON_EVENTS.with(|events| events.borrow_mut().clear());
+    let (full, _) = a2_json_export(&document, u64::MAX);
+    assert!(full.is_ok(), "BASE native export prefix: {full:?}");
+    let events = A2_JSON_EVENTS.with(|events| events.borrow().clone());
+    let first = events.iter().position(|(_, s, _)| *s > starts).expect("JSON producer phase");
+    let budget = events[..first].iter().map(|(fee, _, _)| *fee).sum();
+    let starts = crate::base::json::JSON_SOURCE_STARTS.with(std::cell::Cell::get);
+    let completions = crate::base::json::JSON_SOURCE_COMPLETIONS.with(std::cell::Cell::get);
+    A2_JSON_EVENTS.with(|events| events.borrow_mut().clear());
+    let (limited, _) = a2_json_export(&document, budget);
+    assert_eq!(a2_expected_error(limited).code, "R7201");
+    assert_eq!(crate::base::json::JSON_SOURCE_STARTS.with(std::cell::Cell::get), starts + 1);
+    assert_eq!(
+        crate::base::json::JSON_SOURCE_COMPLETIONS.with(std::cell::Cell::get),
+        completions,
+        "packet15's post-hoc JSON text fee let a complete source allocate before refusal"
+    );
+}
+
+#[test]
+fn native_token_export_streamed_format_resolver_and_escape_bytes_match_legacy_producer() {
+    a2_work_capability();
+    let document = a2_json_document();
+    let native = crate::eval::package_map::written_value(&document).unwrap();
+    let legacy = crate::tokens::legacy_export::export(&native.package, None).unwrap();
+    let (result, _) = a2_json_export(&document, u64::MAX);
+    let result = result.unwrap();
+    assert_eq!(field(&result, "tokens"), text(&legacy.tokens));
+    assert_eq!(field(&result, "resolver"), legacy.resolver.as_deref().map_or(Value::None, text));
+    assert_eq!(field(&result, "diagnostics"), list(vec![]));
+    // Existing compact and pretty APIs now delegate to the same sink grammar;
+    // this exact corpus protects escapes, ordering, Unicode and final newline.
+    let json = crate::base::json::Json::Object(vec![
+        ("line".into(), crate::base::json::Json::String("Türkçe\n\"\\".into())),
+        ("number".into(), crate::base::json::Json::Number(1.25)),
+    ]);
+    assert_eq!(json.to_pretty_text(), "{\n  \"line\": \"Türkçe\\n\\\"\\\\\",\n  \"number\": 1.25\n}\n");
+}
+
+type A2MapEvent = (u64, usize, usize, usize, usize);
+
+thread_local! {
+    static A2_MAP_EVENTS: std::cell::RefCell<Vec<A2MapEvent>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+fn a2_map_observe(cost: u64) {
+    use crate::tokens::export::{EXPORT_COPIES, EXPORT_COPY_STARTS, EXPORT_MAP_STARTS, EXPORT_VALUES};
+    A2_MAP_EVENTS.with(|events| {
+        events.borrow_mut().push((
+            cost,
+            EXPORT_MAP_STARTS.with(std::cell::Cell::get),
+            EXPORT_VALUES.with(std::cell::Cell::get),
+            EXPORT_COPY_STARTS.with(std::cell::Cell::get),
+            EXPORT_COPIES.with(std::cell::Cell::get),
+        ))
+    });
+}
+fn a2_map_export(document: &Value, budget: u64) -> EvalResult<Value> {
+    let mut env = FakeEnv::new();
+    env.budget = budget;
+    env.step_observer = Some(a2_map_observe);
+    env.vars.insert("document".into(), document.clone());
+    run_in(&mut env, "token-export($document)")
+}
+#[test]
+fn native_token_file_bytes_keep_file_limit_without_a_runtime_text_limit() {
+    const A2_NATIVE_FILE_BYTES: usize = 16 << 20;
+    a2_work_capability();
+    let mut padded = vec![b' '; super::super::limits::TEXT_CODE_POINTS + 1];
+    padded.extend_from_slice(A2_FORMAT.as_bytes());
+    assert!(padded.len() < A2_NATIVE_FILE_BYTES);
+    let input = record(&[(
+        "tokens.json",
+        Value::File(crate::value::FileRef::new("tokens.json", "application/json", padded.clone())),
+    )]);
+    let result = a2_import(&document(), input).unwrap();
+    assert_eq!(field(&result, "diagnostics"), list(vec![]));
+    assert!(!matches!(field(&result, "commands"), Value::List(items) if items.is_empty()));
+    // The same bytes transported as a runtime text keep the old Value limit.
+    let error =
+        a2_expected_error(a2_import(&document(), a2_token_files(std::str::from_utf8(&padded).unwrap())));
+    assert_eq!(error.code, "R7007");
+    drop(padded);
+    let description = "x".repeat(super::super::limits::TEXT_CODE_POINTS + 1);
+    let encoded =
+        format!(r#"{{"space":{{"$type":"number","$description":"{description}","small":{{"$value":4}}}}}}"#);
+    assert!(encoded.len() < A2_NATIVE_FILE_BYTES);
+    let oversized_value = record(&[(
+        "tokens.json",
+        Value::File(crate::value::FileRef::new("tokens.json", "application/json", encoded.into_bytes())),
+    )]);
+    assert_eq!(
+        a2_expected_error(a2_import(&document(), oversized_value)).code,
+        "R7007",
+        "a formed runtime metadata text still keeps the Value limit"
+    );
+    drop(description);
+    let oversized = vec![b' '; A2_NATIVE_FILE_BYTES + 1];
+    let result = a2_import(
+        &document(),
+        record(&[(
+            "tokens.json",
+            Value::File(crate::value::FileRef::new("tokens.json", "application/json", oversized)),
+        )]),
+    )
+    .unwrap();
+    assert_eq!(field(&result, "commands"), list(vec![]));
+    let Value::List(diagnostics) = field(&result, "diagnostics") else { panic!("diagnostics") };
+    assert!(diagnostics.iter().any(|d| field(d, "code") == text("D6008")));
+}
+#[test]
+fn native_token_export_mapping_stops_before_value_materialization_after_all_input_fees() {
+    a2_work_capability();
+    let document = a2_json_document();
+    let before = crate::tokens::export::EXPORT_MAP_STARTS.with(std::cell::Cell::get);
+    A2_MAP_EVENTS.with(|events| events.borrow_mut().clear());
+    assert!(a2_map_export(&document, u64::MAX).is_ok());
+    let events = A2_MAP_EVENTS.with(|events| events.borrow().clone());
+    let first = events.iter().position(|(_, map, _, _, _)| *map > before).expect("actual mapping stage");
+    let budget = events[..first].iter().map(|e| e.0).sum();
+    let values = crate::tokens::export::EXPORT_VALUES.with(std::cell::Cell::get);
+    let result = a2_map_export(&document, budget);
+    assert_eq!(a2_expected_error(result).code, "R7201");
+    assert_eq!(
+        crate::tokens::export::EXPORT_VALUES.with(std::cell::Cell::get),
+        values,
+        "uncorrected16 built every mapped Json before consulting its first output sink"
+    );
+}
+#[test]
+fn native_token_export_resolver_copy_debt_is_paid_before_full_tree_clone() {
+    a2_work_capability();
+    let document = a2_json_document();
+    let before = crate::tokens::export::EXPORT_COPY_STARTS.with(std::cell::Cell::get);
+    A2_MAP_EVENTS.with(|events| events.borrow_mut().clear());
+    assert!(a2_map_export(&document, u64::MAX).is_ok());
+    let events = A2_MAP_EVENTS.with(|events| events.borrow().clone());
+    let first =
+        events.iter().position(|(_, _, _, copies, _)| *copies > before).expect("actual resolver copy");
+    let budget = events[..first].iter().map(|e| e.0).sum();
+    let copies = crate::tokens::export::EXPORT_COPIES.with(std::cell::Cell::get);
+    assert_eq!(a2_expected_error(a2_map_export(&document, budget)).code, "R7201");
+    assert_eq!(
+        crate::tokens::export::EXPORT_COPIES.with(std::cell::Cell::get),
+        copies,
+        "the real borrowed tree must be charged before a complete Resolver clone"
+    );
+}

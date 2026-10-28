@@ -23,6 +23,37 @@ pub struct Unprintable;
 
 type Out = Result<(), Unprintable>;
 
+/// The same existing authored placements predicate for printer and identity index.
+pub(crate) fn has_placements(page: &DesignPage) -> bool {
+    !page.placements.is_empty() || page.placements_note.is_some()
+}
+
+/// The native printer's topology and lexical identity guards. The structural
+/// index reuses these without generating text or choosing another depth limit.
+pub(crate) struct TreeVisit {
+    seen: Vec<bool>,
+}
+impl TreeVisit {
+    pub(crate) fn new(tree: &ThingTree) -> Self {
+        Self { seen: vec![false; tree.things.len()] }
+    }
+    pub(crate) fn enter<'t>(
+        &mut self,
+        tree: &'t ThingTree,
+        id: ThingId,
+        depth: usize,
+    ) -> Result<&'t super::document::Thing, Unprintable> {
+        check(depth <= MAX_NESTING)?;
+        let seen = self.seen.get_mut(id.0 as usize).ok_or(Unprintable)?;
+        check(!*seen)?;
+        *seen = true;
+        let thing = tree.get(id).ok_or(Unprintable)?;
+        check(is_name(&thing.name))?;
+        check(depth == 0 || thing.file.is_none())?;
+        Ok(thing)
+    }
+}
+
 // Precedence levels of printed expressions, lowest first.
 const P_COND: u8 = 0;
 const P_OR: u8 = 1;
@@ -283,6 +314,8 @@ pub enum SpanKind {
     Placements,
     /// One page position (`CanvasPlacement`).
     CanvasPlacement,
+    /// An explicitly authored `structure.each` alias (`Rc<str>`).
+    RepeatAlias,
     /// A declaration entry (`DeclEntry`).
     Entry,
     /// An `events.custom` entry (`EventDecl`).
@@ -1384,10 +1417,14 @@ impl<'a> Printer<'a> {
                 match (item, index) {
                     (Some(item), index) => {
                         self.push(" as ")?;
+                        let start = self.out.len();
                         self.variable(item)?;
+                        self.mark(SpanKind::RepeatAlias, item, start);
                         if let Some(index) = index {
                             self.push(", ")?;
+                            let start = self.out.len();
                             self.variable(index)?;
+                            self.mark(SpanKind::RepeatAlias, index, start);
                         }
                     }
                     (None, None) => {}
@@ -1617,14 +1654,8 @@ impl<'a> Printer<'a> {
         Some(self.out)
     }
 
-    fn thing(&mut self, tree: &ThingTree, id: ThingId, indent: usize, visited: &mut Vec<bool>) -> Out {
-        check(indent / 2 <= MAX_NESTING)?;
-        let seen = visited.get_mut(id.0 as usize).ok_or(Unprintable)?;
-        check(!*seen)?;
-        *seen = true;
-        let thing = tree.get(id).ok_or(Unprintable)?;
-        check(is_name(&thing.name))?;
-        check(indent == 0 || thing.file.is_none())?;
+    fn thing(&mut self, tree: &ThingTree, id: ThingId, indent: usize, visited: &mut TreeVisit) -> Out {
+        let thing = visited.enter(tree, id, indent / 2)?;
         let (before, after) = Self::note_parts(&thing.note);
         let begin = self.open(indent, before)?;
         self.push("thing ")?;
@@ -1959,7 +1990,7 @@ impl<'a> Printer<'a> {
         self.push("page ")?;
         self.push(&page.name)?;
         self.after(&after)?;
-        if !page.placements.is_empty() || page.placements_note.is_some() {
+        if has_placements(page) {
             let mut entries = crate::value::Record::new();
             for (name, point) in &page.placements {
                 check(is_name(name) && point.x.is_finite() && point.y.is_finite())?;
@@ -2011,7 +2042,7 @@ impl<'a> Printer<'a> {
         for tree in &page.trees {
             check(tree.root().is_some_and(|root| root.file.is_none()))?;
             self.blank_line()?;
-            let mut visited = vec![false; tree.things.len()];
+            let mut visited = TreeVisit::new(tree);
             self.thing(tree, tree.root, 0, &mut visited)?;
         }
         self.file_tail(&page.file)
@@ -2351,7 +2382,7 @@ fn print_file(file: &File, mut printer: Printer<'_>) -> Option<(String, Option<V
             match root {
                 Ok(root) => {
                     let file_note = root.file.clone();
-                    let mut visited = vec![false; tree.things.len()];
+                    let mut visited = TreeVisit::new(tree);
                     printer
                         .file_head(&file_note)
                         .and_then(|_| printer.thing(tree, tree.root, 0, &mut visited))

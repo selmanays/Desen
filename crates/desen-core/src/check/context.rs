@@ -47,6 +47,18 @@ impl Context {
         }
     }
 
+    /// Whether every source that can contribute a shared mode axis is known.
+    pub(crate) fn mode_sources_complete(&self, manifest: &crate::syntax::document::Manifest) -> bool {
+        if self.variables_unparsed {
+            return false;
+        }
+        let uses = manifest.uses.as_ref().map_or(&[][..], |uses| uses.entries.as_slice());
+        match &self.vendored {
+            Some(found) => !found.unseen && uses.iter().all(|u| found.aliases.contains(&u.alias)),
+            None => uses.is_empty(),
+        }
+    }
+
     pub(crate) fn axes(&self) -> &[(String, Vec<String>)] {
         self.vendored.as_ref().map_or(&[], |v| &v.axes)
     }

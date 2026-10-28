@@ -201,12 +201,14 @@ struct Walk {
 
 /// A JSON pointer must reach a written array in every reachable context.
 /// Unfixed modes may not silently choose the first of several alias targets.
-pub(super) fn export_value(
+pub(super) fn export_value_controlled(
     package: &Package,
     only: Option<&[String]>,
     value: &Value,
     mode: Option<(&str, &str)>,
+    before: &mut dyn FnMut(super::export::ExportWork<'_>) -> Result<(), String>,
 ) -> Result<Value, String> {
+    use super::export::ExportWork;
     let budget = ConstantBudget::default();
     let mut entries = BTreeMap::new();
     rewrite(value, &mut |c, e, index| {
@@ -221,6 +223,7 @@ pub(super) fn export_value(
                 budget
                     .step((walk.collection.len() + walk.entry.len() + mode_cost + 1) as u64)
                     .map_err(|e| e.message)?;
+                before(ExportWork::Step((walk.collection.len() + walk.entry.len() + mode_cost + 1) as u64))?;
                 let key = (walk.collection.clone(), walk.entry.clone());
                 if walk.active.contains(&key) {
                     return Err("A shadow element reference cycles.".into());
@@ -238,6 +241,7 @@ pub(super) fn export_value(
                     .variables
                     .get(&walk.collection)
                     .ok_or("A shadow element collection is missing.")?;
+                before(ExportWork::Value(&group.ty))?;
                 let ty = crate::types::lower::lower(&group.ty, crate::types::lower::NameContext::Package)
                     .map_err(|_| "A shadow element collection has no type.")?
                     .to_string();
@@ -249,6 +253,7 @@ pub(super) fn export_value(
                 {
                     let cost = group.entries.iter().map(|entry| entry.name.len() + 1).sum::<usize>();
                     budget.step(cost as u64).map_err(|e| e.message)?;
+                    before(ExportWork::Step(cost as u64))?;
                     slot.insert(
                         group
                             .entries
@@ -278,6 +283,7 @@ pub(super) fn export_value(
                                         + line.mode.len()
                                         + 1;
                                 budget.step(copy_cost as u64).map_err(|e| e.message)?;
+                                before(ExportWork::Step(copy_cost as u64))?;
                                 let mut branch = walk.clone();
                                 branch.modes.insert(axis.name.clone(), line.mode.clone());
                                 pending.push(branch);
@@ -286,6 +292,7 @@ pub(super) fn export_value(
                         }
                     }
                 };
+                before(ExportWork::Value(item))?;
                 walk.active.insert(key.clone());
                 if let Some(Node::Variable { collection, entry }) = item.as_node() {
                     walk.collection = collection.to_string();
@@ -313,4 +320,14 @@ pub(super) fn export_value(
         let (c, e) = terminal.ok_or("A shadow element has no reachable array.")?;
         Ok(part(&c, &e, index))
     })
+}
+
+#[cfg(test)]
+pub(super) fn export_value(
+    package: &Package,
+    only: Option<&[String]>,
+    value: &Value,
+    mode: Option<(&str, &str)>,
+) -> Result<Value, String> {
+    export_value_controlled(package, only, value, mode, &mut |_| Ok(()))
 }

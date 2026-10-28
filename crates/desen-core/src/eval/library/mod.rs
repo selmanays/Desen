@@ -30,6 +30,7 @@ mod math;
 mod shortcut;
 mod text;
 mod time;
+mod tokens;
 
 pub use document::diagnostic_value;
 pub(crate) fn construction_witness(function: &str) -> Option<ConstructionWitness> {
@@ -263,6 +264,8 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
     let form = ev.env.statics(node).and_then(|s| s.call.as_ref()).map(|call| call.form);
     let a = Args { name, args, call: node, form };
     let result = match name {
+        // The codec charges its complete transport/source/result work itself.
+        "token-import" | "token-export" => return tokens::call(ev, &a),
         "abs" | "floor" | "ceil" | "round" | "min" | "max" | "clamp" | "mod" | "sqrt" | "pow" | "sin"
         | "cos" | "atan2" => math::call(&a),
         "point" | "rect" | "intersects" | "inside" | "intersection" | "union" => geometry::call(&a),

@@ -129,6 +129,12 @@ fn starts_there(identity: &str, line: &str) -> bool {
         [name, rest @ ..] if file.starts_with("variables/") => match rest {
             [] | ["type"] => t.starts_with(&format!("variables {name}: ")),
             ["axis"] => t.starts_with("mode "),
+            ["axis", mode] if mode.starts_with("mode:") => {
+                let mode = unescape(&mode[5..]);
+                t.strip_prefix("mode ").and_then(|line| line.split_once(':')).is_some_and(|(_, choices)| {
+                    choices.split("//").next().unwrap_or("").split('|').any(|item| item.trim() == mode)
+                })
+            }
             [entry] => t.starts_with(entry.strip_prefix("entry:").unwrap_or("?")),
             [_, mode] => t.starts_with(&format!("{}: ", mode.strip_prefix("mode:").unwrap_or("?"))),
             _ => false,
