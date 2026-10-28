@@ -37,7 +37,7 @@ impl Checker<'_> {
         tree: bool,
         witness: Option<&crate::eval::ConstructionWitness>,
         cx: &Cx,
-        root_witness: Option<&Value>,
+        root_witness: Option<(&super::super::query::Binding, &[super::super::query::Binding])>,
     ) -> Option<ConstructionPlan> {
         let probe = self.probe.take();
         let out = std::mem::take(&mut self.out);
@@ -56,7 +56,7 @@ impl Checker<'_> {
         tree: bool,
         witness: Option<&crate::eval::ConstructionWitness>,
         cx: &Cx,
-        root_witness: Option<&Value>,
+        root_witness: Option<(&super::super::query::Binding, &[super::super::query::Binding])>,
     ) -> Option<ConstructionPlan> {
         let mut arg_types = Vec::new();
         for arg in arguments {
@@ -124,22 +124,20 @@ impl Checker<'_> {
             }
             let mut private = known.clone();
             let mut root = None;
-            if let Some(value) = root_witness {
+            if let Some((binding, _)) = root_witness {
+                let value = &binding.value;
                 let first = arguments.iter().position(|arg| !arg.answered);
                 let mut eligible = true;
                 for (i, arg) in arguments.iter().enumerate().filter(|(_, arg)| !arg.answered) {
                     match &form.param(i)?.ty {
                         SigType::Plain(_)
-                            if root.is_none()
-                                && first == Some(i)
-                                && matches!(
-                                    arg.value.as_ref().and_then(Value::as_node),
-                                    Some(Node::Hole)
-                                )
+                            if matches!(arg.value.as_ref().and_then(Value::as_node), Some(Node::Hole))
                                 && arg.holes == [Vec::<usize>::new()]
                                 && arg.hints == [None] =>
                         {
-                            root = Some(i)
+                            if root.is_none() && first == Some(i) {
+                                root = Some(i);
+                            }
                         }
                         SigType::Func { .. } => {}
                         _ => {
@@ -155,6 +153,18 @@ impl Checker<'_> {
                     || !self.match_argument(form.param(i)?, value, Some(&ty), &mut private, &mut false, cx)
                     || !self.bounds_fit(form, &private)
                 {
+                    continue;
+                }
+                for (j, _) in arguments.iter().enumerate().filter(|(_, arg)| !arg.answered) {
+                    if j != i
+                        && let SigType::Plain(ty) = &form.param(j)?.ty
+                    {
+                        let mut variables = Vec::new();
+                        collect_vars(ty, &mut variables);
+                        valid &= variables.iter().all(|var| private.map.contains_key(*var));
+                    }
+                }
+                if !valid {
                     continue;
                 }
             }
@@ -251,16 +261,43 @@ impl Checker<'_> {
                         }
                     } else {
                         let want = parameter_type(param, &completed);
+                        if let Some((pivot, bindings)) = root_witness {
+                            let candidates =
+                                if root == Some(i) { std::slice::from_ref(pivot) } else { bindings };
+                            let mut selected = None;
+                            for binding in candidates {
+                                let mut vars = completed.clone();
+                                let before = checker.out.len();
+                                let fits = checker.assignable(&binding.ty, &want)
+                                    && checker.match_argument(
+                                        param,
+                                        &binding.value,
+                                        Some(&binding.ty),
+                                        &mut vars,
+                                        &mut false,
+                                        cx,
+                                    )
+                                    && checker.bounds_fit(form, &vars);
+                                checker.out.truncate(before);
+                                if fits {
+                                    selected = Some((binding.value.clone(), vars));
+                                    break;
+                                }
+                            }
+                            let Some((seed, vars)) = selected else {
+                                valid = false;
+                                break;
+                            };
+                            completed = vars;
+                            public_holes[i] = vec![parameter_type(param, &known)];
+                            holes[i].push((want, Some(seed)));
+                            continue;
+                        }
                         let seeds: Vec<_> = arg
                             .seeds
                             .iter()
                             .map(|seed| {
                                 let mut candidates = Vec::new();
-                                if root == Some(i)
-                                    && let Some(value) = root_witness
-                                {
-                                    candidates.push(value.clone());
-                                }
                                 candidates.push(seed.clone());
                                 if let Some(value) = initial_witness.as_ref().and_then(|tuple| tuple.get(i)) {
                                     candidates.push(value.clone());
@@ -280,11 +317,7 @@ impl Checker<'_> {
                             valid = false;
                             break;
                         }
-                        public_holes[i] = if root == Some(i) {
-                            vec![parameter_type(param, &known)]
-                        } else {
-                            partial.holes.iter().map(|(ty, _)| ty.clone()).collect()
-                        };
+                        public_holes[i] = partial.holes.iter().map(|(ty, _)| ty.clone()).collect();
                         holes[i] = partial.holes;
                     }
                 }

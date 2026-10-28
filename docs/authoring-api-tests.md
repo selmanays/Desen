@@ -219,3 +219,21 @@ Fmt/Clippy, güncel rehberle agent ve ayrı bakım sonuçları aynı dilimde ayr
 | `authoring_tree_root_choices_reject_optional_values_without_changing_the_draft` | API’de `$maybe` root’un seçenek olarak sunulması | `$good` cevabı, identity lambda, değişmeyen belge/revision ve gerçek preview |
 
 [Ham makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/tree-root-presence/) aynı son iki test dosyası baytlarıyla tabanda 4 fail/exit101, yeni kaynakta 15 pass/0 fail/exit0 taşır. Tabandaki anonim testin kalan altı function dalı ve sonraki pozitif kontroller ulaşılmış RED değildir. Aynı korunmuş programla core 1709 pass/0 fail/4 mevcut ignored. Fmt/Clippy, güncel agent ve ayrı maintenance bu dilimde kaydedilir; tam framework/CLI-child/App kapıları, SDK teslimi, çoklu root tanıkları ve A1–A9 kapanışı değildir.
+
+
+## 28 Ekim — A1 bağımlı birden fazla root
+
+Normal tamamlanma tuple’ları önce denenir. Gerçek redden sonra aynı native scope’un binding havuzu bir kez alınır. İlk açık saf Plain root bir private pivot’tur; sonraki Plain root’lardaki değişkenler bu pivot’tan çözülmüş değilse bu dar yol sunulmaz. Her candidate, join öncesi beklenene atanabilirlik ve normal `match_argument` ile doğrulanır; tuple caller’ın normal native kontrolünden geçer. Synthetic seed’in exact-domain eşdeğerliği değişmez. Scope referansının width subtype’ı o synthetic seed değildir. Public soru tipi formal + gerçek cevapların known değeridir.
+
+Native tree matcher’da R’nin children alanından belirlenen N sabit kalır; sonraki node argument’ıyla ortak optional-field record’a genişlemez. [05 §15.8](language/05-expressions-types-functions.md#158-data) aynı N’yi ister. Wrong/Root node D2601, optional Node D2301; RichNode≤Node referansı geçerlidir.
+
+| Son test | Gerçek taban sınırı | GREEN devamı |
+| --- | --- | --- |
+| `authoring_tree_insert_constructs_multiple_root_arguments_without_private_types` | Geçerli anonim root/node ile tree-insert katalogda yok | Root public any, gerçek iki cevap, değişmeyen belge/revision, preview |
+| `authoring_tree_insert_preserves_named_nodes_after_the_actual_root_answer` | Named Root/Node fixture’ında çağrı katalogda yok | Root cevabından sonra Node sorusu, yanlış node’un elenmesi, preview |
+| `authoring_tree_insert_accepts_visible_width_subtypes_through_the_native_matcher` | Native RichNode çağrısı temiz olsa da kurucu çağrısı katalogda yok | Public Node tipi korunur; gerçek RichNode cevabı ve preview |
+| `tree_insert_keeps_the_node_type_bound_by_its_root` | Wrong node için D2601 yok, çağrı hatasız kabul ediliyor | Root node da D2601, optional Node D2301; RichNode pozitif kontrol |
+
+[Makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/multiple-root-witnesses/) son iki test modülü baytlarıyla `red-3` 4 fail/exit101 ve `green-2` 19 pass/0 fail/exit0 taşır. Native testin sonraki Root/optional/RichNode dalları ve API devamları tabanda ulaşılmış RED değildir. `red-1` ilk iki test, `red-2` üçüncü alt-tip testi eklenmiş ara tabandır. İlk GREEN 17/18 ile reddedildi: RichNode private tanığı Node’u `{value,children,label?}` tipine genişletiyordu. Assertion gevşetilmedi; native N bağı sabit tutuldu ve private adayda join öncesi atanabilirlik korundu. Ham kayıtlar değiştirilmedi. Aynı korunmuş son programla core 1713/0/4 mevcut ignored; fmt/Clippy, güncel agent ve ayrı bakım dilimde ayrıca kayıtlıdır.
+
+Bu bağımsız serbest tip değişkenleri için backtracking, nested root ya da bütün generic/domain/callback kombinasyonlarının tamamlanabilirliği, A1–A9, SDK/App teslimi veya son framework/CLI-child/App kapısı kabulü değildir. DAG genişletmesi, Cartesian aday çarpımı ve bütçe/depth değişikliği yoktur.

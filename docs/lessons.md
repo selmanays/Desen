@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-28 — Root’tan bağlı tipi tanıkla genişletme
+
+Görünür root tanığını normal matcher’dan geçirmenin yeterli olduğunu varsaydım; ilk GREEN 17/18 ile reddedildi. Tree R’den gelen Node, sonraki RichNode tanığıyla optional alanlı başka bir tipe join ediliyordu. Son native guard da aynı genişlemiş tipi kullandığı için boşluğu tek başına yakalayamaz. N root’tan çözülünce sabit kalmalı; scope referansı join öncesi beklenene atanmalı, width subtype korunmalı ve synthetic seed’in exact-domain eşdeğerliği gevşetilmemeli. [Aynı son regresyonlar](authoring-api-tests.md#28-ekim--a1-bağımlı-birden-fazla-root) doğru Node sorusunu ve native Wrong/Root reddini birlikte korur.
+
 ## 2026-10-28 — Örnek alanı generic map değildir
 
 Sabit örnek kurucusunun ilk kontrolünde yalnız kök kapsamını açmakla saf çağrıların kurulacağını varsaydım; ilk GREEN 5/6 ile reddedildi. `structure.example` record alanları root parameter’larının tipiyle denetlenir ([03 §6](language/03-things.md#6-structureexample)); generic `map<any>` tanığı bu bilgiyi vermez. Alan tablosunu native checker ile paylaş; saf çağrıyı gerçek alanında uçtan uca doğrula. Kapsam sorgusu özgün Value adresini izler: örnek yürüyüşünde list/record değerlerini kopyalamak iç hole capture’ını kaybettirir. Bu yürüyüşü özgün değer referanslarıyla yap; diğer owned helper çağrılarının clone semantiğini değiştirme. Katalog testinin tabanda nerede durduğunu sonraki davranış dallarının kanıtı diye genişletme.

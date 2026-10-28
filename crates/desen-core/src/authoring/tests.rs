@@ -6028,3 +6028,84 @@ fn authoring_tree_root_choices_reject_optional_values_without_changing_the_draft
             .contains("format-json(tree-map($good, $x1 -> $x1))")
     );
 }
+
+#[test]
+fn authoring_tree_insert_constructs_multiple_root_arguments_without_private_types() {
+    let mut session = open_reference_operands(
+        "$root: { children: list<{ value: number, children: list<any> }> } = { children: [] }, $node: { value: number, children: list<any> } = { value: 7, children: [] }",
+        "",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let outer = begin_call_operation(&mut session, &builder, &nav, "format-json");
+    let nav = builder_references(&mut session, &outer, Json::Array(Vec::new()));
+    let operand = begin_call_operation(&mut session, &outer, &nav, "tree-insert");
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("any")));
+    let operand = builder_answer(&mut session, &operand, "$root", None);
+    let operand = builder_answer(&mut session, &operand, "$node", None);
+    let complete = finish_json_callback(&mut session, &operand);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-json(tree-insert($root, $node))")
+    );
+}
+
+#[test]
+fn authoring_tree_insert_preserves_named_nodes_after_the_actual_root_answer() {
+    let mut session = open_reference_operands(
+        "$root: Root = { children: [] }, $node: Node = { value: 7, children: [] }, $wrong: { title: text } = { title: \"Wrong\" }",
+        "type Node\n  value: number\n  children: list<any>\n\ntype Root\n  children: list<Node>\n",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let outer = begin_call_operation(&mut session, &builder, &nav, "format-json");
+    let nav = builder_references(&mut session, &outer, Json::Array(Vec::new()));
+    let operand = begin_call_operation(&mut session, &outer, &nav, "tree-insert");
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("any")));
+    let operand = builder_answer(&mut session, &operand, "$root", None);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("Node")));
+    assert!(!builder_choice_labels(&operand).iter().any(|label| label == "$wrong"));
+    let operand = builder_answer(&mut session, &operand, "$node", None);
+    let complete = finish_json_callback(&mut session, &operand);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-json(tree-insert($root, $node))")
+    );
+}
+
+#[test]
+fn authoring_tree_insert_accepts_visible_width_subtypes_through_the_native_matcher() {
+    let mut session = open_reference_operands(
+        "$root: Root = { children: [] }, $rich: RichNode = { value: 7, children: [], label: \"Extra\" }, $native: Root = tree-insert($root, $rich)",
+        "type Node\n  value: number\n  children: list<any>\n\ntype RichNode\n  value: number\n  children: list<any>\n  label: text\n\ntype Root\n  children: list<Node>\n",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let outer = begin_call_operation(&mut session, &builder, &nav, "format-json");
+    let nav = builder_references(&mut session, &outer, Json::Array(Vec::new()));
+    let operand = begin_call_operation(&mut session, &outer, &nav, "tree-insert");
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("any")));
+    let operand = builder_answer(&mut session, &operand, "$root", None);
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("Node")));
+    let operand = builder_answer(&mut session, &operand, "$rich", None);
+    let complete = finish_json_callback(&mut session, &operand);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-json(tree-insert($root, $rich))")
+    );
+}

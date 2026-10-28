@@ -300,14 +300,15 @@ pub(crate) fn construction<R>(
         }
         // A plan may exist yet have no whole tuple the caller can use.
         // Discover native root witnesses only after that real rejection.
-        for binding in visible_bindings(checker, &captured.cx) {
+        let bindings = visible_bindings(checker, &captured.cx);
+        for binding in &bindings {
             if let Some(plan) = checker.construction(
                 &call.forms,
                 arguments,
                 call.tree,
                 call.witness.as_ref(),
                 &captured.cx,
-                Some(&binding.value),
+                Some((binding, &bindings)),
             ) && let Some(result) = accept(plan)
             {
                 return Some(result);

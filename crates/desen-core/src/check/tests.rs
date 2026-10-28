@@ -681,6 +681,41 @@ fn tree_call_dynamic_aliases_use_the_same_runtime_cast_as_any() {
 }
 
 #[test]
+fn tree_insert_keeps_the_node_type_bound_by_its_root() {
+    let types = "type Node\n  value: number\n  children: list<any>\n\ntype RichNode\n  value: number\n  children: list<any>\n  label: text\n\ntype Root\n  children: list<Node>\n";
+    let states = "  state.local: { $root: Root = { children: [] }, $rich: RichNode = { value: 7, children: [], label: \"Extra\" }, $wrong: { title: text } = { title: \"Wrong\" }, $maybe: Node? }\n";
+    for node in ["$wrong", "$root"] {
+        expect(
+            "D2601",
+            &[
+                ("types.dsn", types),
+                (
+                    "screens/home.dsn",
+                    &home(&format!("{states}  state.derived: {{ $result = tree-insert($root, {node}) }}\n")),
+                ),
+            ],
+        );
+    }
+    expect(
+        "D2301",
+        &[
+            ("types.dsn", types),
+            (
+                "screens/home.dsn",
+                &home(&format!("{states}  state.derived: {{ $result = tree-insert($root, $maybe) }}\n")),
+            ),
+        ],
+    );
+    clean(&[
+        ("types.dsn", types),
+        (
+            "screens/home.dsn",
+            &home(&format!("{states}  state.derived: {{ $result: Root = tree-insert($root, $rich) }}\n")),
+        ),
+    ]);
+}
+
+#[test]
 fn sort_requires_an_orderable_callback_result_without_restricting_equality_keys() {
     expect_home(
         "D2601",

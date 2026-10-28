@@ -489,6 +489,7 @@ impl<'a> Checker<'a> {
                     vars.map.insert("N".to_string(), node);
                     Some(view.present)
                 }
+                ("N", true) if bound.is_some() => bound,
                 ("N", false) | ("M", _) => {
                     let Some(view) = arg.receiver_in(self.types) else { return false };
                     let arg = view.base;
