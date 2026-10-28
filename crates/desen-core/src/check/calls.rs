@@ -481,9 +481,13 @@ impl<'a> Checker<'a> {
             let arg = if matches!(arg, Type::Never) { return true } else { arg };
             let next = match (var.as_str(), vars.tree) {
                 ("R", true) => {
-                    let Some(node) = self.tree_node(&arg.non_optional()) else { return false };
+                    let Some(view) = arg.receiver_in(self.types) else { return false };
+                    if view.base == Type::Any || (view.base == Type::Never && !view.nullable) {
+                        return true;
+                    }
+                    let Some(node) = self.tree_node(&view.base) else { return false };
                     vars.map.insert("N".to_string(), node);
-                    Some(arg.clone())
+                    Some(view.present)
                 }
                 ("N", false) | ("M", _) => {
                     let Some(view) = arg.receiver_in(self.types) else { return false };

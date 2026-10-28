@@ -610,6 +610,77 @@ fn sort_requires_orderable_elements_without_a_key_callback() {
 }
 
 #[test]
+fn tree_call_roots_require_present_values() {
+    for expression in [
+        "tree-find(ROOT, $node -> true)",
+        "tree-path(ROOT, $node -> true)",
+        "tree-flatten(ROOT)",
+        "tree-entries(ROOT)",
+        "tree-map(ROOT, $node -> $node)",
+        "tree-filter(ROOT, $node -> true)",
+        "tree-insert(ROOT, { value: 1, children: [] })",
+    ] {
+        let states = "  state.local: { $good: { children: list<{ value: number, children: list<any> }> } = { children: [] }, $maybe: { children: list<{ value: number, children: list<any> }> }? }\n";
+        let body =
+            |root| format!("{states}  state.derived: {{ $result = {} }}\n", expression.replace("ROOT", root));
+        expect_home("D2301", &body("$maybe"));
+        clean_home(&body("$good"));
+        clean_home(&body("$maybe ?? $good"));
+        expect_home(
+            "D2601",
+            &format!(
+                "  state.local: {{ $bad: {{ children: list<number> }} = {{ children: [] }} }}\n  state.derived: {{ $result = {} }}\n",
+                expression.replace("ROOT", "$bad")
+            ),
+        );
+    }
+}
+
+#[test]
+fn tree_call_roots_resolve_optional_aliases_before_binding() {
+    let types = "type Node\n  value: number\n  children: list<Node>?\n\ntype Root\n  children: list<Node>\n\ntype MaybeRoot = Root?\ntype Wrapped = MaybeRoot\n";
+    let states = "  state.local: { $good: Root = { children: [] }, $maybe: Wrapped }\n";
+    expect(
+        "D2301",
+        &[
+            ("types.dsn", types),
+            (
+                "screens/home.dsn",
+                &home(&format!(
+                    "{states}  state.derived: {{ $result = tree-map($maybe, $node -> $node) }}\n"
+                )),
+            ),
+        ],
+    );
+    for root in ["$good", "$maybe ?? $good"] {
+        clean(&[
+            ("types.dsn", types),
+            (
+                "screens/home.dsn",
+                &home(&format!(
+                    "{states}  state.derived: {{ $result: Root = tree-map({root}, $node -> $node) }}\n"
+                )),
+            ),
+        ]);
+    }
+}
+
+#[test]
+fn tree_call_dynamic_aliases_use_the_same_runtime_cast_as_any() {
+    for ty in ["Dynamic", "any"] {
+        clean(&[
+            ("types.dsn", "type Dynamic = any\n"),
+            (
+                "screens/home.dsn",
+                &home(&format!(
+                    "  state.local: {{ $root: {ty} = {{ children: [] }} }}\n  state.derived: {{ $nodes = tree-flatten($root) }}\n"
+                )),
+            ),
+        ]);
+    }
+}
+
+#[test]
 fn sort_requires_an_orderable_callback_result_without_restricting_equality_keys() {
     expect_home(
         "D2601",

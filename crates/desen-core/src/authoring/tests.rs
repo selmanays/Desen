@@ -6002,3 +6002,29 @@ fn authoring_literal_static_rows_use_native_contexts_without_expression_choices(
     assert!(session.document().unwrap().same(&original));
     assert_eq!(session.revision().unwrap(), revision);
 }
+
+#[test]
+fn authoring_tree_root_choices_reject_optional_values_without_changing_the_draft() {
+    let mut session = open_reference_operands(
+        "$good: { children: list<{ value: number, children: list<any> }> } = { children: [] }, $maybe: { children: list<{ value: number, children: list<any> }> }?",
+        "",
+    );
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "tree-map");
+    let labels = builder_choice_labels(&operand);
+    assert!(!labels.iter().any(|label| label == "$maybe"), "optional root offered: {labels:?}");
+    assert!(labels.iter().any(|label| label == "$good"), "present root missing: {labels:?}");
+    let operand = builder_answer(&mut session, &operand, "$good", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    let body = builder_answer(&mut session, &body, "$x1", None);
+    let complete = finish_json_callback(&mut session, &body);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-json(tree-map($good, $x1 -> $x1))")
+    );
+}

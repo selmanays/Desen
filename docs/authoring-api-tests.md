@@ -205,3 +205,17 @@ Tamamlanma planı bulunması, içindeki private tuple’ın geçerli olduğu anl
 Sonraki devam dalları tabanda ulaşılmış davranış RED’i değildir. [Ham makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/native-root-contexts/) `red-2` 2 fail/exit101, aynı son test baytlarıyla `green-3` 9 pass/exit0 (2 yeni + 7 kontrol) ve aynı korunmuş programla bütün core 1705 pass/0 fail/4 mevcut ignored taşır. İlk lint 8 argument uyarısında reddedildi; çağrı hedefi/argument paketi birlikte taşındı, lint gevşetilmedi. İlk GREEN 8/9 ile reddedildi: genel Text/boş metin örnekleri geçerli route’u temsil etmiyordu. Mevcut authored text’ten türetilen farklı private tanık native judge’dan geçerse input sunulur; bu değer asla cevap olarak kendiliğinden yazılmaz. İkinci GREEN 8/9 kaldı: son screen kontrolü kanonik property sırası yerine başlığa bitişik satır varsaymıştı. Source formatter’ın sıralama kuralı okundu; aynı screen=true assertion’ı yalnız sketch alt ağacını denetleyecek şekilde düzeltildi ve son baytlarla taban yeniden koşuldu. Bütün text gramerlerinin veya yeni route başlangıcının tamamlanabilirliği kabul edilmiş değildir.
 
 Fmt/Clippy, güncel rehberle agent ve ayrı bakım sonuçları aynı dilimde ayrıca kaydedilir. Çoklu root, bütün generic/optional/tree/literal bağlamları, tam A1, SDK/App teslimi ve son framework/CLI-child/App kapıları açık kalır.
+
+
+## 28 Ekim — A1 tree kökünün presence denetimi
+
+[05 §14.2 madde 5](language/05-expressions-types-functions.md#142-argumentlar-ve-overloadlar) required T’ye T? verilmesini D2301 ile reddeder. Tree R’de alias’ın shape’i ile present tipi ayrı çözülür; `Root?` alias’ı R’ye optional olarak bağlanıp kendi kendine kabul edilmez. Any alias’ı bare Any ile aynı runtime cast kuralını izler. Builder’ın ayrı tree filtresi yoktur.
+
+| Son test | Gerçek taban RED sınırı | GREEN devam kontrolleri |
+| --- | --- | --- |
+| `tree_call_roots_require_present_values` | İlk tree-find çağrısında optional root’un hatasız kabulü | Yedi tree function’da D2301; present ve coalesce pozitif; bozuk children shape D2601 |
+| `tree_call_roots_resolve_optional_aliases_before_binding` | Optional Root alias zincirinde D2301 yerine D2601 | Present/narrowed Root ile identity callback ve Root sonuç tipi |
+| `tree_call_dynamic_aliases_use_the_same_runtime_cast_as_any` | Dynamic=any root’un D2601 ile reddi | Dynamic ve bare any aynı native cast kabulü |
+| `authoring_tree_root_choices_reject_optional_values_without_changing_the_draft` | API’de `$maybe` root’un seçenek olarak sunulması | `$good` cevabı, identity lambda, değişmeyen belge/revision ve gerçek preview |
+
+[Ham makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/tree-root-presence/) aynı son iki test dosyası baytlarıyla tabanda 4 fail/exit101, yeni kaynakta 15 pass/0 fail/exit0 taşır. Tabandaki anonim testin kalan altı function dalı ve sonraki pozitif kontroller ulaşılmış RED değildir. Aynı korunmuş programla core 1709 pass/0 fail/4 mevcut ignored. Fmt/Clippy, güncel agent ve ayrı maintenance bu dilimde kaydedilir; tam framework/CLI-child/App kapıları, SDK teslimi, çoklu root tanıkları ve A1–A9 kapanışı değildir.
