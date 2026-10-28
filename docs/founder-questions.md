@@ -14,6 +14,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-28 — Çalışmayı kesmeden süre ve tamamlananlar
+
+**Soru.** Kurucu çalışmayı durdurmadan kalan süreyi ve tamamlanan işleri kısa özetlemeyi istedi.
+
+**Kesit.** `084bd810` kaynağında tipli kurucuya record/map, referans/indeks, çağrı/lambda, operatör, metin şablonu ve temel match akışları eklendi; son core 1734/0/4 mevcut ignored, agent 23/0, lint ve bakım geçti. A1 bütünü ve yeni SDK/App teslimi değildir; [güncel kalanlar](architecture-api-plan.md) belirleyicidir. Native pattern kapsam/usefulness açıkları üzerinde çalışılıyor.
+
+**Süre.** Owner A1 ve App entegrasyonu için 12–24 saat çalışma, GPU/platform dahil bütün kapsam için 1–2 hafta düşük güvenli tahmin verdi. Bu ölçülmüş kalan iş, teslim tarihi, insanın kabul ettiği yeni deadline veya garanti değildir. Önceki 6–7 saat tahmini fazla iyimserdi; kapsam ve kalite azaltılmadı. **Durum: uygulanıyor; çalışma kesilmez.**
+
 ## 2026-10-27 — Genel mimarinin ve App sunumunun kalanları
 
 **Soru.** Kurucu genel mimaride kalanları ve altyapının desteklediği hâlde Desen App'in arayüzünde sunmadığı yetenekleri sordu.

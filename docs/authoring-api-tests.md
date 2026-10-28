@@ -294,3 +294,26 @@ Bu bağımsız serbest tip değişkenleri için backtracking, nested root ya da 
 [BASE6](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/match-construction/red-1/run.json) 6 gerçek missing-choice assertion failure/exit101; son test modülü baytları [GREEN6](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/match-construction/green-3/run.json) ile aynıdır. Sonraki narrowing/coverage/tuple/record dalları BASE’te ulaşılmış RED diye sunulmaz. Aynı retained programla core 1734/0/4 mevcut ignored ve owned before/after eş; lint, agent ve maintenance ayrıca kaydedilir. Normal son framework/CLI-child, SDK/App ve canlı kabul değildir.
 
 İlk GREEN attempt Rust borrow/Pick exhaustiveness compile error’ıyla 0 testte reddedildi; davranış RED’i değildir. İlk gerçek GREEN6 geçti; sonraki kaynak yalnız query’nin editor InputKind bağımlılığını kaldırdı: checker semantic type metadata verir, literal input’u mevcut builder seçer. İlk tam core koşusunda ENOSPC nedeniyle log ve after receipt tamamlanmadı; PASS değildir, ham kayıt korunur. Ayrı son koşu son kaynakla yapılır. Native tuple usefulness/component narrowing ve infinite-domain bütün tipi kapsayan pattern kabulü ayrıca incelenir; bu dilimin testleri bunları kanıtlamaz. A1 bütünü ve A2–A9 açıktır.
+
+
+## 28 Ekim — A1 native pattern matrix
+
+[05 §10](language/05-expressions-types-functions.md#10-match) için scalar/tuple tek sembolik satır çıkarma analizi kullanır. Bir sütunun sonlu atomları gerçek boolean/symbol/none değerleridir; açık tip bölgeleri literal/type-test kısıtlarıyla tutulur. Yazılmış bir satırın farkı explicit worklist ile gezilir, aynı durum memoize edilir. Tuple evreninin Cartesian çarpımı, unchecked usize çarpımı veya 256 eşiği yoktur; 65 boolean + tek all-wild tuple doğrudan kapsanır. Normal pattern uyumu ve kol narrowing’i mevcut checker’dadır.
+
+| Son regresyon | Gerçek BASE assertion sınırı | GREEN devamı |
+| --- | --- | --- |
+| `match_whole_type_tests_cover_open_domains` | text’i kapsayan text test’i D2302 alır | number/list/map; raw structural input-set için ek optional alanı bozuk kayıt diğer type-test koluna ulaşabilir |
+| `match_whole_type_arm_subsumes_later_infinite_literal` | sonraki literal için D2306 yok | whole-type kolu gerçek kapsama sağlar |
+| `match_repeated_infinite_literals_are_unreachable` | tekrar literal D2306 yok | disjoint literal’ler kalır; number subject/1deg pattern’i erişilebilirdir |
+| `match_tuple_usefulness_follows_written_order` | subsumed tuple D2306 yok | duplicate/wildcard sonrası tuple; disjoint tuple kabulü |
+| `match_wide_tuple_coverage_uses_symbolic_rows` | 9 boolean all-wild D2302 alır | 65 boolean’da çarpım/overflow yok |
+| `match_boolean_type_patterns_keep_union_constructor_identity` | boolean|text type-test kolları D2302 alır | pseudo-symbol boolean atomları yerine gerçek runtime değerleri |
+| `authoring_match_whole_type_pattern_finishes_without_default` | Finish sunulmaz | authored type-test tek koluyla preview |
+| `authoring_tuple_pattern_choices_reject_already_covered_rectangle` | kapsanmış true seçimi sunulur | false yolu tamamlanır ve preview geçer |
+| `named_assignability_discards_failed_union_assumptions` | yanlış number→text alan ataması kabul edilir | aktif recursive varsayımlar korunur; failed union/sibling varsayımı sızmaz |
+
+[Son BASE9](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/native-pattern-matrix/red-2/run.json) 9 gerçek assertion failure/exit101; son test modülü baytları [GREEN9](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/native-pattern-matrix/green-3/run.json) ile aynıdır. GREEN’de ilerleyen diğer dallar BASE’te ulaşılmış RED diye sunulmaz. Aynı retained programla core 1743/0/4 mevcut ignored; owned before/after eş. Fmt/Clippy, güncel agent ve ayrı bakım ayrıca kaydedilir; son normal framework/CLI-child, SDK/App veya canlı kabul değildir.
+
+İlk attempt re-export görünürlüğü nedeniyle compile error/0 testte reddedildi. İlk GREEN8 gerçekti ama inceleme üç soundness eksiği buldu: başarısız type karşılaştırma varsayımının sızması; gradual structural atamayı raw type-test input kümesi saymak; tek yönlü cast başarısızlığını literal eşliğinin yokluğu saymak. Aday kaynak/test ve loglar korunmuştur; ilk GREEN8 bütün kabul değildir. Dokuzuncu regresyon ve kontrol dalları eklendi, ürün gerçek HEAD’e dönülerek son BASE9 yeniden alındı. Kapsam kanıtı mevcut Compare’ı fallible-any/missing-optional olmadan kullanır; normal assignment korunur. Literal temsilcileri runtime equality sahibi üretir ve domain fits ile sınanır.
+
+Partial structural test birleşimlerinde kanıtlanamayan bölge mümkün tutulur; yalnız aynı kind’da olma veya tek örnekle exhaustive/unreachable kararı verilmez. Bare source/handle/stream testlerinin mevcut runtime desteği bu dilimle uydurulmadı. Genel tür/domain tanıkları, declaration/type/bind/adaptör/runtime readout A1 işleri ve A2–A9 açıktır.

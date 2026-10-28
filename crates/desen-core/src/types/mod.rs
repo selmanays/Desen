@@ -514,17 +514,24 @@ struct Compare<'a> {
     env: &'a dyn TypeEnv,
     assumed: Vec<(Type, Type)>,
     exact: bool,
+    gradual: bool,
 }
 
 /// `S ≤ T` (05 §3.7).
 pub fn assignable(s: &Type, t: &Type, env: &dyn TypeEnv) -> bool {
-    Compare { env, assumed: Vec::new(), exact: false }.le(s, t)
+    Compare { env, assumed: Vec::new(), exact: false, gradual: true }.le(s, t)
+}
+
+/// Assignability that requires no fallible `any` cast, recursively through
+/// the same named/aggregate comparison used by normal assignability.
+pub(crate) fn guaranteed_assignable(s: &Type, t: &Type, env: &dyn TypeEnv) -> bool {
+    Compare { env, assumed: Vec::new(), exact: false, gradual: false }.le(s, t)
 }
 
 /// `S ≡ T` (05 §3.8 item 1): mutual assignability without number→length
 /// conversion and without width subtyping.
 pub fn equivalent(s: &Type, t: &Type, env: &dyn TypeEnv) -> bool {
-    let mut compare = Compare { env, assumed: Vec::new(), exact: true };
+    let mut compare = Compare { env, assumed: Vec::new(), exact: true, gradual: false };
     compare.le(s, t) && compare.le(t, s)
 }
 
@@ -544,7 +551,7 @@ impl Compare<'_> {
             (Type::Never, _) => return true,
             (_, Type::Any) => return true,
             // any ≤ T through a runtime cast (05 §3.7 item 8).
-            (Type::Any, _) => return !self.exact,
+            (Type::Any, _) => return !self.exact && self.gradual,
             _ => {}
         }
         if matches!(s, Type::Named(_)) || matches!(t, Type::Named(_)) {
@@ -552,13 +559,13 @@ impl Compare<'_> {
             if self.assumed.contains(&pair) {
                 return true;
             }
+            let depth = self.assumed.len();
             self.assumed.push(pair);
             let s2 = self.resolve(s).unwrap_or_else(|| s.clone());
             let t2 = self.resolve(t).unwrap_or_else(|| t.clone());
-            if (&s2, &t2) == (s, t) {
-                return false;
-            }
-            return self.le(&s2, &t2);
+            let result = (&s2, &t2) != (s, t) && self.le(&s2, &t2);
+            self.assumed.truncate(depth);
+            return result;
         }
         match (s, t) {
             (Type::None, Type::Optional(_)) => true,
@@ -602,7 +609,10 @@ impl Compare<'_> {
                 let (sf, tf) = (sf.clone(), tf.clone());
                 tf.iter().all(|field| match sf.iter().find(|f| f.name == field.name) {
                     Some(source) => self.le(&source.ty, &field.ty),
-                    None => !self.exact && field.ty.is_optional_in(self.env),
+                    // A fallible assignment may fill a missing optional field.
+                    // Coverage must also allow an original input carrying an
+                    // unknown extra field of that name, so it proves nothing.
+                    None => !self.exact && self.gradual && field.ty.is_optional_in(self.env),
                 })
             }
             _ => false,

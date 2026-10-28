@@ -290,6 +290,33 @@ fn handle_record(result: &Type) -> Type {
     ])
 }
 
+/// A proof that every value already in `subject` passes this runtime type
+/// test. A gradual any-to-T assignment is not such a proof. Keep the bare
+/// generic cases with `type_test` so coverage cannot assume unsupported
+/// runtime source/handle tests succeed.
+pub(crate) fn type_test_covers(subject: &Type, pattern: &Value, types: &dyn TypeEnv) -> bool {
+    if let Some(Node::TBuiltin { name, args }) = pattern.as_node()
+        && args.is_empty()
+    {
+        match &**name {
+            "list" => {
+                return subject
+                    .receiver_in(types)
+                    .is_some_and(|v| !v.nullable && matches!(v.base, Type::List(_)));
+            }
+            "map" => {
+                return subject
+                    .receiver_in(types)
+                    .is_some_and(|v| !v.nullable && matches!(v.base, Type::Map(_) | Type::Record(_)));
+            }
+            "handle" | "source" | "stream" => return false,
+            _ => {}
+        }
+    }
+    lower(pattern, NameContext::Package)
+        .is_ok_and(|target| crate::types::guaranteed_assignable(subject, &target, types))
+}
+
 /// A type test pattern (05 §10 item 2): the value matches when the `any`
 /// cast to the tested type succeeds. The generic built-ins written bare in
 /// a pattern (`list`, `map`, `handle`, `source`, `stream`) match every

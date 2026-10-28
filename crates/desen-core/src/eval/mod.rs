@@ -36,6 +36,7 @@ mod text;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use cast::type_test_covers;
 pub use cast::{convert, fits, source_record, type_test, zero};
 pub use env::{Env, EvalError, EvalResult, Locals, VarRead};
 /// What the binding adapter's typed JSON shares with the library (04 §10).

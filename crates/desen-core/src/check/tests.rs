@@ -3602,3 +3602,104 @@ fn named_symbol_receiver_keeps_open_symbol_comparisons_and_patterns() {
         ),
     ]);
 }
+
+#[test]
+fn match_whole_type_tests_cover_open_domains() {
+    for (state, subject, pattern) in [
+        ("$word: text = \"one\"", "$word", "text"),
+        ("$count: number = 1", "$count", "number"),
+        ("$items: list<number> = [1]", "$items", "list"),
+        ("$items: map<number> = { one: 1 }", "$items", "map"),
+    ] {
+        clean_home(&format!(
+            "  state.local: {{ {state} }}\n  content.text.value: match {subject} {{ {pattern}: \"all\" }}\n"
+        ));
+    }
+    // A type test observes the original input, including an extra field
+    // which a narrower cast would project away.
+    let page = home(
+        "  state.local: { $value: any = { x: 1, y: \"bad\" } }\n  content.text.value: match $value { Wide: \"wide\", Small: \"small\", _: \"other\" }\n",
+    );
+    let diagnostics = run(&[
+        ("screens/home.dsn", &page),
+        ("types.dsn", "type Small\n  x: number\n\ntype Wide\n  x: number\n  y: number?\n"),
+    ]);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+}
+
+#[test]
+fn match_whole_type_arm_subsumes_later_infinite_literal() {
+    expect_home(
+        "D2306",
+        "  state.local: { $word: text = \"one\" }\n  content.text.value: match $word { text: \"all\", \"one\": \"repeat\" }\n",
+    );
+}
+
+#[test]
+fn match_repeated_infinite_literals_are_unreachable() {
+    expect_home(
+        "D2306",
+        "  state.local: { $word: text = \"one\" }\n  content.text.value: match $word { \"one\": \"first\", \"one\": \"repeat\", _: \"other\" }\n",
+    );
+    clean_home(
+        "  state.local: { $word: text = \"one\" }\n  content.text.value: match $word { \"one\": \"first\", \"two\": \"second\", _: \"other\" }\n",
+    );
+    clean_home(
+        "  state.local: { $n: number = 1 }\n  content.text.value: match $n { 1deg: \"one\", _: \"other\" }\n",
+    );
+}
+
+#[test]
+fn match_tuple_usefulness_follows_written_order() {
+    for arms in [
+        "(true, _): \"first\", (true, false): \"repeat\", _: \"other\"",
+        "(true, false): \"first\", (true, false): \"repeat\", _: \"other\"",
+        "_: \"first\", (false, true): \"repeat\"",
+    ] {
+        expect_home(
+            "D2306",
+            &format!(
+                "  state.local: {{ $a = true, $b = false }}\n  content.text.value: match ($a, $b) {{ {arms} }}\n"
+            ),
+        );
+    }
+    clean_home(
+        "  state.local: { $a = true, $b = false }\n  content.text.value: match ($a, $b) { (true, _): \"first\", (false, _): \"second\" }\n",
+    );
+}
+
+#[test]
+fn match_wide_tuple_coverage_uses_symbolic_rows() {
+    for width in [9, 65] {
+        let subject = vec!["$flag"; width].join(", ");
+        let pattern = vec!["_"; width].join(", ");
+        clean_home(&format!(
+            "  state.local: {{ $flag = false }}\n  content.text.value: match ({subject}) {{ ({pattern}): \"all\" }}\n"
+        ));
+    }
+}
+
+#[test]
+fn match_boolean_type_patterns_keep_union_constructor_identity() {
+    clean_home(
+        "  state.local: { $value: boolean | text = true }\n  content.text.value: match $value { boolean: \"flag\", text: \"word\" }\n",
+    );
+}
+
+#[test]
+fn named_assignability_discards_failed_union_assumptions() {
+    use crate::types::{Type, TypeName, assignable, equivalent};
+    let named = |name: &str| Type::Named(TypeName::local(name));
+    let mut env = super::PackageTypes::new();
+    env.insert_local("TextAlias", None, Type::Text);
+    env.insert_local("NumberAlias", None, Type::Number);
+    env.insert_local("Choice", None, Type::Union(vec![named("TextAlias"), named("NumberAlias")].into()));
+    env.insert_local("Input", None, Type::record([("a".into(), Type::Number), ("b".into(), Type::Number)]));
+    env.insert_local(
+        "Target",
+        None,
+        Type::record([("a".into(), named("Choice")), ("b".into(), named("TextAlias"))]),
+    );
+    assert!(!assignable(&named("Input"), &named("Target"), &env));
+    assert!(!equivalent(&named("Input"), &named("Target"), &env));
+}

@@ -6664,3 +6664,42 @@ fn authoring_match_generic_callback_joins_real_record_arms_and_prior_fields() {
         r#"map($values, $x1 -> match $x1 { true: { label: "Enabled" }, false: { label: "Disabled" } })"#
     ));
 }
+
+#[test]
+fn authoring_match_whole_type_pattern_finishes_without_default() {
+    let mut session = open_reference_operands("$word: text = \"one\"", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "match subject", None);
+    let builder = builder_answer(&mut session, &builder, "$word", None);
+    let builder = match_arm(&mut session, &builder, "text", "All");
+    assert!(builder_choice_labels(&builder).iter().any(|label| label == "finish"));
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains(r#"match $word { text: "All" }"#)
+    );
+}
+
+#[test]
+fn authoring_tuple_pattern_choices_reject_already_covered_rectangle() {
+    let mut session = open_reference_operands("$a = true, $b = false", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "match tuple", None);
+    let builder = builder_answer(&mut session, &builder, "$a", None);
+    let builder = builder_answer(&mut session, &builder, "$b", None);
+    let builder = builder_answer(&mut session, &builder, "build arms", None);
+    let pattern = builder_answer(&mut session, &builder, "add arm", None);
+    let pattern = builder_answer(&mut session, &pattern, "tuple", None);
+    let pattern = builder_answer(&mut session, &pattern, "true", None);
+    let body = builder_answer(&mut session, &pattern, "_", None);
+    let builder = builder_answer(&mut session, &body, "<text>", Some("First"));
+    let pattern = builder_answer(&mut session, &builder, "add arm", None);
+    let pattern = builder_answer(&mut session, &pattern, "tuple", None);
+    let labels = builder_choice_labels(&pattern);
+    assert!(!labels.iter().any(|label| label == "true"), "{labels:?}");
+    let pattern = builder_answer(&mut session, &pattern, "false", None);
+    let body = builder_answer(&mut session, &pattern, "_", None);
+    let builder = builder_answer(&mut session, &body, "<text>", Some("Second"));
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    finish_call_preview(&mut session, &builder);
+}

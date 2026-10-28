@@ -339,6 +339,26 @@ pub fn equal(a: &Value, b: &Value) -> bool {
     equal_counting(a, b, &mut count)
 }
 
+/// Scalar representations which a literal pattern can match by native
+/// equality. In particular, number/angle equality is symmetric even though
+/// an angle-to-number cast is not a conversion. Keep this beside `equal`.
+pub(crate) fn equality_representatives(value: &Value) -> Vec<Value> {
+    let mut out = vec![value.clone()];
+    let numeric = match value {
+        Value::Number(x) | Value::Angle(x) => Some(*x),
+        Value::Length { px, pct } if *pct == 0.0 => Some(*px),
+        _ => None,
+    };
+    if let Some(x) = numeric {
+        for candidate in [Value::Number(x), Value::Angle(x), Value::Length { px: x, pct: 0.0 }] {
+            if equal(value, &candidate) && !out.iter().any(|v| v == &candidate) {
+                out.push(candidate);
+            }
+        }
+    }
+    out
+}
+
 /// An ordered key of a value for grouping by deep equality: `equal(a, b)`
 /// implies equal keys, so only values that share a key can be equal.
 /// Records are keyed by their entries in key order; a number and the angle

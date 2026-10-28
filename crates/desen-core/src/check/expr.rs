@@ -1629,14 +1629,11 @@ impl Checker<'_> {
             MatchSubject::Subject(s) => {
                 let (ty, unresolved) = self.operand(s, cx);
                 let path = self.narrowable(s, cx);
-                let space = self.pattern_space(&ty);
-                let mut covered: Vec<Type> = Vec::new();
-                let mut wild = false;
+                let analysis = self.pattern_analysis(std::slice::from_ref(&ty), arms);
                 let mut none_seen = false;
                 let mut out = Vec::new();
-                for arm in arms {
+                for (index, arm) in arms.iter().enumerate() {
                     let alts = alternatives(&arm.pattern);
-                    let mut arm_covers = Vec::new();
                     let mut arm_wild = false;
                     let mut narrow_to: Option<Type> = None;
                     let mut matches_none = false;
@@ -1647,23 +1644,14 @@ impl Checker<'_> {
                                 if list.contains(&Type::None) {
                                     matches_none = true;
                                 }
-                                arm_covers.extend(list);
                             }
                             Pat::Test(t) => {
                                 narrow_to = Some(t.clone());
-                                arm_covers.extend(space.iter().filter(|m| self.assignable(m, &t)).cloned());
                             }
                             Pat::Value => {}
                         }
                     }
-                    let left = space.is_empty() || !space.iter().all(|m| covered.contains(m));
-                    let reachable = !wild
-                        && left
-                        && (arm_wild
-                            || space.is_empty()
-                            || arm_covers.iter().any(|c| !covered.contains(c))
-                            || arm_covers.is_empty());
-                    if !reachable {
+                    if !analysis.useful[index] {
                         self.report("D2306", "No value reaches this arm.", At::Value(&arm.pattern));
                     }
                     // Facts for the arm (05 §8.5 item 3).
@@ -1679,13 +1667,10 @@ impl Checker<'_> {
                         none_seen = true;
                     }
                     out.push(cx.with_facts(&facts));
-                    covered.extend(arm_covers);
-                    wild |= arm_wild;
                 }
-                let exhaustive = wild || (!space.is_empty() && space.iter().all(|m| covered.contains(m)));
-                if !exhaustive && !unresolved {
+                if !analysis.exhaustive && !unresolved {
                     if action {
-                        if !space.is_empty() {
+                        if analysis.finite {
                             self.report(
                                 "D2305",
                                 format!("This `match` on `{ty}` covers not every value and has no `_`."),
@@ -1707,11 +1692,14 @@ impl Checker<'_> {
             MatchSubject::Tuple(items) => {
                 let (types, unresolved): (Vec<Type>, Vec<bool>) =
                     items.iter().map(|i| self.operand(i, cx)).unzip();
-                let mut wild = false;
-                for arm in arms {
+                let analysis = self.pattern_analysis(&types, arms);
+                for (index, arm) in arms.iter().enumerate() {
+                    if !analysis.useful[index] {
+                        self.report("D2306", "No value reaches this arm.", At::Value(&arm.pattern));
+                    }
                     for alt in alternatives(&arm.pattern) {
                         match alt.as_node() {
-                            Some(Node::Wild) => wild = true,
+                            Some(Node::Wild) => {}
                             Some(Node::Tuple { items: pats }) => {
                                 if pats.len() != types.len() {
                                     self.report(
@@ -1741,7 +1729,7 @@ impl Checker<'_> {
                         }
                     }
                 }
-                if !wild && !unresolved.contains(&true) && !self.tuple_exhaustive(&types, arms) {
+                if !analysis.exhaustive && !unresolved.contains(&true) {
                     if action {
                         self.report(
                             "D2305",
@@ -1759,98 +1747,6 @@ impl Checker<'_> {
                 arms.iter().map(|_| cx.clone()).collect()
             }
         }
-    }
-
-    fn tuple_exhaustive(&mut self, types: &[Type], arms: &[MatchArm]) -> bool {
-        let spaces: Vec<Vec<Type>> = types.iter().map(|t| self.pattern_space(t)).collect();
-        if spaces.iter().any(Vec::is_empty) {
-            return false;
-        }
-        let total: usize = spaces.iter().map(Vec::len).product();
-        if total > 256 {
-            return false;
-        }
-        let mut rows: Vec<Vec<Vec<Type>>> = Vec::new();
-        self.quiet += 1;
-        for arm in arms {
-            for alt in alternatives(&arm.pattern) {
-                if let Some(Node::Tuple { items }) = alt.as_node() {
-                    let mut row = Vec::new();
-                    for (p, (t, space)) in items.iter().zip(types.iter().zip(spaces.iter())) {
-                        let mut cover = Vec::new();
-                        for sub in alternatives(p) {
-                            match self.pattern(sub, t) {
-                                Pat::Wild => cover.extend(space.iter().cloned()),
-                                Pat::Covers(list) => cover.extend(list),
-                                Pat::Test(test) => {
-                                    cover.extend(space.iter().filter(|m| self.assignable(m, &test)).cloned())
-                                }
-                                Pat::Value => {}
-                            }
-                        }
-                        row.push(cover);
-                    }
-                    rows.push(row);
-                }
-            }
-        }
-        self.quiet -= 1;
-        // Every combination of the finite spaces must meet a row.
-        let mut index = vec![0usize; spaces.len()];
-        loop {
-            let combo: Vec<&Type> = index.iter().zip(spaces.iter()).filter_map(|(i, s)| s.get(*i)).collect();
-            if !rows.iter().any(|row| row.iter().zip(combo.iter()).all(|(cover, t)| cover.contains(t))) {
-                return false;
-            }
-            let mut k = 0;
-            loop {
-                let Some(slot) = index.get_mut(k) else { return true };
-                *slot += 1;
-                if *slot < spaces.get(k).map_or(0, Vec::len) {
-                    break;
-                }
-                *slot = 0;
-                k += 1;
-            }
-        }
-    }
-
-    /// The members a finite subject splits into, or `[]` for an infinite one
-    /// (05 §10 item 5).
-    pub fn pattern_space(&self, ty: &Type) -> Vec<Type> {
-        let mut out = Vec::new();
-        let Some(view) = ty.receiver_in(self.types) else { return Vec::new() };
-        if view.nullable && view.base != Type::Any {
-            out.push(Type::None);
-        }
-        let members = self.members(ty);
-        for member in &members {
-            let Some(member_view) = member.receiver_in(self.types) else { return Vec::new() };
-            match member_view.base {
-                Type::Symbols(list) => out.extend(list.iter().map(|s| Type::symbols([&**s]))),
-                Type::Boolean => {
-                    out.push(Type::symbols(["true"]));
-                    out.push(Type::symbols(["false"]));
-                }
-                Type::Any => return Vec::new(),
-                Type::Symbol | Type::Text | Type::Number | Type::Length | Type::Angle => {
-                    if members.len() > 1 {
-                        out.push(member.clone());
-                    } else {
-                        return Vec::new();
-                    }
-                }
-                _ => {
-                    // Kind-disjoint members are covered by type tests.
-                    if members.len() > 1 || view.nullable {
-                        out.push(member.clone());
-                    } else {
-                        return Vec::new();
-                    }
-                }
-            }
-        }
-        out
     }
 
     pub(super) fn pattern_allowed(&mut self, pattern: &Value, subject: &Type) -> bool {

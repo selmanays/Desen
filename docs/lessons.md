@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-28 — Atanabilirlik kapsama kanıtı değildir
+
+İlk pattern analizinde gradual atamayı bütün raw type-test input’larının içerilmesi sandım. Extra alanı projekte eden bir cast, optional alanı bozuk olan özgün input üzerinde başka bir testin sonucunu garanti etmez; any→T de fallible’dır. Ayrıca bir yönde cast olmaması simetrik literal eşliğinin yokluğu değildir. İnceleme bu iki yeni kararı ve eski Compare’ın failed union varsayım sızıntısını yakaladı. Native equality/type-test sahibiyle kanıtı paylaş, varsayımları aktif recursion stack’inde tut; kanıtlanmayan structural bölgeyi mümkün bırak. [Son BASE9/GREEN9 ve korunan ara aday](authoring-api-tests.md#28-ekim--a1-native-pattern-matrix) bu ayrımı açıkça kaydeder; ilk GREEN8 tam kabul sayılmaz.
+
 ## 2026-10-28 — İç taslak dış grameri göremez
 
 Interpolation gramerini yalnız Text Draft’ın çocuklarında kontrol ettim; reference-call başladığında aktif Draft Arguments olur, dış şablon frame.browser.builder’da kalır. İnceleme son Use’ta reddedilecek literal argument’ın ara adımda sunulabildiğini yakaladı. Ortak Frame kabulünde tam projected satırı native formatter’dan geçir; constructor tanıkları ve gerçek cevaplar aynı guard’ı kullansın. [Dördüncü regresyon](authoring-api-tests.md#28-ekim--a1-metin-şablonları) görünür text referansını koruyup yasak literal input’u baştan eler. İlk GREEN33 ve inceleme makbuzu değiştirilmedi; geçersiz belge yazımı olmuş gibi raporlanmaz.
