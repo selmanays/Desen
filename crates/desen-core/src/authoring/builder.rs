@@ -286,7 +286,8 @@ impl State {
                 ("browser", object(browser_fields(browser, Json::Array(Vec::new())))),
             ]),
             Some(Navigation::Operand(operand)) => {
-                let source = syntax::format_value("value", &operand.draft(), true).ok_or_else(|| {
+                let draft = operand.display_draft().map_err(Error::rejection)?;
+                let source = syntax::format_value("value", &draft, true).ok_or_else(|| {
                     Error::new("unprintable-value", "The operand draft has no source form.")
                 })?;
                 object(vec![("kind", text("operand")), ("draft", object(vec![("$desen", text(&source))]))])

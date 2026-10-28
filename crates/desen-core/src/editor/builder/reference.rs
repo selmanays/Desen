@@ -416,6 +416,9 @@ impl Frame {
                 if !valid {
                     break;
                 }
+                if let Draft::Hole { callbacks, .. } = argument {
+                    *callbacks = plan.callbacks[i].clone();
+                }
             }
             if !valid {
                 continue;
@@ -511,6 +514,16 @@ impl ReferenceOperand {
 
     pub fn draft(&self) -> Value {
         self.builder.draft()
+    }
+
+    pub(crate) fn display_draft(&self) -> Result<Value, Rejection> {
+        let value = self.draft();
+        let frame = self.builder.frame.as_ref().ok_or_else(|| Rejection::new("The operand has no frame."))?;
+        if matches!(frame.operation.operation, CheckedOperation::Call { .. }) {
+            frame.expression(value)
+        } else {
+            Ok(value)
+        }
     }
 
     pub fn choose(&self, choice: &super::BuilderChoice) -> Result<Self, Rejection> {

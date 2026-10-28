@@ -11,6 +11,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
 
+## 2026-10-28 — Callback metadata’sı scalar tip değildir
+
+Callback girişini `any` olarak scalar seçeneklerle birleştirince `sort` enum seçeneklerini sildim; lambda taşıyan argument paketini bağımsız list gibi formatlayınca da sözdizimi bağlamını kaybettim. İlk GREEN 8/12 ile reddedildi. Callback alternatiflerini ayrı metadata’da tut; taslağı kendi Call/Apply Frame’iyle göster, public gövde ipucunu private tamamlanma tanığından ayrı çıkar. [Aynı dört regresyon ve kabul sınırı](authoring-api-tests.md#28-ekim--a1-lambda-ve-callback-gövdeleri) korundu; ham başarısız koşu değiştirilmedi.
+
 ## 2026-10-27 — Örtük alias adı yerel state değildir
 
 İndeks testlerinde `$index`'i normal state adı sandım; bu ad yalnız `structure.each` alias'ıdır (D1005). İlk altı testin üçü bu geçersiz fixture'da, üçü gerçek eksik katalog assertion'ında durdu. Ham makbuzu koruyup ayrı sınıfladım; `$position` ile tabanı yeniden koştum. Fixture adını seçmeden önce görünür ad ve reserved alias kuralını oku; bütün failure'ları tek başlıktan aynı davranış RED'i diye sınıflama.

@@ -6,8 +6,9 @@
 //! Bind arguments select writable cells through the same checker.
 //! Reference operands prove a checker-valid navigation step; only Use
 //! installs the prefix through the outer line's global judge.
-//! Concrete call argument packs share these questions. Generic/lambda
-//! calls and match remain outside this builder's supported surface.
+//! Call argument packs and callback bodies share these questions and the
+//! native checker. Other expression forms and the full language adapter
+//! remain incomplete.
 
 mod context;
 mod draft;
@@ -44,6 +45,7 @@ pub enum BuilderPick {
     Unary(UnaryOp),
     Binary(BinaryOp, Type),
     Conditional,
+    Lambda(usize),
     SetState(String),
     ToggleState(String),
     IncrementState(String),
@@ -349,7 +351,13 @@ impl ValueBuilder {
             out.push(choice);
         };
         match node {
-            Draft::Hole { expected, constant, root, test, .. } => {
+            Draft::Hole { expected, constant, root, test, callbacks, .. } => {
+                for (index, callback) in callbacks.iter().enumerate() {
+                    let names = callback.params.iter().map(|name| format!("${name}")).collect::<Vec<_>>();
+                    let names =
+                        if names.len() == 1 { names[0].clone() } else { format!("({})", names.join(", ")) };
+                    add(format!("lambda {names}"), BuilderPick::Lambda(index));
+                }
                 if self.context.lvalue {
                     for binding in &self.context.bindings {
                         add(binding.label.clone(), BuilderPick::Value(binding.value.clone()));
@@ -714,11 +722,23 @@ impl ValueBuilder {
 
     fn replacement(&self, node: &Draft, pick: &BuilderPick) -> Result<Draft, Rejection> {
         let unsupported = || Rejection::new("This answer cannot complete the current part.");
-        if let Draft::Hole { expected, seed, constant, test, .. } = node {
+        if let Draft::Hole { expected, seed, constant, test, callbacks, .. } = node {
             let hole =
                 |ty: Type| self.seed(&ty, *constant).map(|seed| Draft::hole(ty, seed, *constant, false));
             return Ok(match pick {
                 BuilderPick::Value(value) => Draft::Value(value.clone()),
+                BuilderPick::Lambda(index) => {
+                    let callback = callbacks.get(*index).ok_or_else(unsupported)?;
+                    Draft::Lambda {
+                        params: callback.params.clone(),
+                        body: Box::new(Draft::hole(
+                            callback.result.clone().unwrap_or(Type::Any),
+                            callback.seed.clone(),
+                            *constant,
+                            false,
+                        )),
+                    }
+                }
                 BuilderPick::Unary(op) => {
                     let operand = hole(expected.non_optional())?;
                     Draft::Unary(*op, Box::new(if *test { operand.test() } else { operand }))

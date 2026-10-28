@@ -5658,3 +5658,180 @@ fn authoring_optional_call_positions_remain_explicit_before_later_arguments() {
             .contains("format-number($amount, none, percent)")
     );
 }
+
+fn begin_callback_call(session: &mut Session, builder: &Json, navigation: &Json, target: &str) -> Json {
+    let Some(Json::Array(operations)) = navigation.get("operations") else { panic!("no operations") };
+    let operation = operations
+        .iter()
+        .find(|op| {
+            matches!(op.get("label"), Some(Json::String(label))
+                if label.starts_with(&format!("call {target}(")) && label.contains(" -> "))
+        })
+        .unwrap_or_else(|| panic!("callback call {target} is not offered"));
+    let revision = session.revision().unwrap();
+    result(&call(
+        session,
+        "builder-reference-operation",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", navigation.get("path").unwrap().clone()),
+            ("operation", operation.get("id").unwrap().clone()),
+        ],
+    ))
+    .clone()
+}
+
+fn begin_json_callback(session: &mut Session, builder: &Json, target: &str) -> Json {
+    let nav = builder_references(session, builder, Json::Array(Vec::new()));
+    let outer = begin_call_operation(session, builder, &nav, "format-json");
+    let nav = builder_references(session, &outer, Json::Array(Vec::new()));
+    begin_callback_call(session, &outer, &nav, target)
+}
+
+fn finish_json_callback(session: &mut Session, callback: &Json) -> Json {
+    let outer = result(&use_reference(session, callback, Json::Array(Vec::new()))).clone();
+    result(&use_reference(session, &outer, Json::Array(Vec::new()))).clone()
+}
+
+fn builder_choice_labels(builder: &Json) -> Vec<String> {
+    let Some(Json::Array(choices)) = builder.get("question").unwrap().get("choices") else {
+        panic!("no question choices")
+    };
+    choices
+        .iter()
+        .map(|choice| match choice.get("label") {
+            Some(Json::String(label)) => label.clone(),
+            _ => panic!("no choice label"),
+        })
+        .collect()
+}
+
+#[test]
+fn authoring_lambda_map_infers_its_result_from_the_answered_body() {
+    let mut session = open_reference_operands("$values: list<number> = [1, 2]", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "map");
+    let operand = builder_answer(&mut session, &operand, "$values", None);
+    assert!(!builder_choice_labels(&operand).iter().any(|label| label == "none"));
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("any")));
+    let body = builder_answer(&mut session, &body, "<text>", Some("Mapped"));
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("list<text>")));
+    let complete = finish_json_callback(&mut session, &body);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-json(map($values, $x1 -> \"Mapped\"))")
+    );
+}
+
+#[test]
+fn authoring_lambda_parameters_use_only_the_visible_lexical_names() {
+    let mut session = Session::new();
+    let page = PAGE.replace(
+        "  structure.screen: true",
+        "  state.local: { $values: list<number> = [1, 2], $x1 = 0, $i2 = 0 }\n  structure.screen: true",
+    ) + "\n  thing unrelated\n    state.local: { $x3 = 0 }\n";
+    result(&call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "filter");
+    let operand = builder_answer(&mut session, &operand, "$values", None);
+    let body = builder_answer(&mut session, &operand, "lambda ($x3, $i3)", None);
+    assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("boolean")));
+    assert!(!builder_choice_labels(&body).iter().any(|label| label == "<text>"));
+    let body = builder_answer(&mut session, &body, "== (number)", None);
+    let body = builder_answer(&mut session, &body, "$i3", None);
+    let body = builder_answer(&mut session, &body, "<number>", Some("1"));
+    let complete = finish_json_callback(&mut session, &body);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("filter($values, ($x3, $i3) -> $i3 == 1)")
+    );
+}
+
+#[test]
+fn authoring_lambda_sort_keeps_scalar_alternatives_and_prefilled_callbacks() {
+    let mut session = open_reference_operands("$numbers: list<number> = [2, 1]", "");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "sort");
+    let operand = builder_answer(&mut session, &operand, "$numbers", None);
+    let labels = builder_choice_labels(&operand);
+    assert!(labels.iter().any(|label| label == "descending"));
+    assert!(labels.iter().any(|label| label == "lambda $x1"), "callback alternative missing");
+    let scalar = builder_answer(&mut session, &operand, "descending", None);
+    let complete = finish_json_callback(&mut session, &scalar);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("sort($numbers, descending)")
+    );
+
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "sort");
+    let operand = builder_answer(&mut session, &operand, "$numbers", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("any")));
+    let body = builder_answer(&mut session, &body, "$x1", None);
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert!(has_argument_extension(&nav));
+    let order = add_call_argument(&mut session, &body, &nav);
+    let order = builder_answer(&mut session, &order, "descending", None);
+    let back = reference_back(&mut session, &order);
+    let nav = builder_references(&mut session, &back, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("sort($numbers, $x1 -> $x1)")));
+    let order = add_call_argument(&mut session, &back, &nav);
+    let order = builder_answer(&mut session, &order, "descending", None);
+    let complete = finish_json_callback(&mut session, &order);
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("sort($numbers, $x1 -> $x1, descending)")
+    );
+}
+
+#[test]
+fn authoring_lambda_numeric_body_rejects_text_and_keeps_failed_answer_tokens() {
+    let mut session = open_reference_operands("$rows: list<{ n: number }> = [{ n: 1 }]", "");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@geometry.position.x");
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let operand = begin_callback_call(&mut session, &builder, &nav, "sum");
+    let operand = builder_answer(&mut session, &operand, "$rows", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("any")));
+    assert!(!builder_choice_labels(&body).iter().any(|label| label == "<text>"));
+    let revision = session.revision().unwrap();
+    let rejected = call(
+        &mut session,
+        "builder-answer",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", body.get("builder").unwrap().clone()),
+            ("choice", text("not-offered")),
+        ],
+    );
+    assert_eq!(code(&rejected), "invalid-input");
+    let nav = walk_reference(&mut session, &body, &["$x1"]);
+    let path = reference_path(&nav, "$x1.n");
+    let ready = result(&use_reference(&mut session, &body, path)).clone();
+    let complete = result(&use_reference(&mut session, &ready, Json::Array(Vec::new()))).clone();
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("geometry.position.x: sum($rows, $x1 -> $x1.n)")
+    );
+}

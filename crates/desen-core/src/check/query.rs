@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-pub(crate) use super::calls::{ConstructionArgument, ConstructionPlan};
+pub(crate) use super::calls::{CallbackPrototype, ConstructionArgument, ConstructionPlan};
 use super::expr::Read;
 use super::sig::{Overload, PayloadField};
 use super::{Checker, Context, Cx, EventTy, Local, LocalKind, Model, Site, Slot};
@@ -368,6 +368,16 @@ impl<'a> Checker<'a> {
         seeds: &[Vec<Value>],
         cx: &Cx,
     ) -> Option<PartialArgument> {
+        self.partial_walk(value, paths, seeds, |checker| checker.expr(value, Some(expected), cx))
+    }
+
+    pub(super) fn partial_walk(
+        &mut self,
+        value: &Value,
+        paths: &[Vec<usize>],
+        seeds: &[Vec<Value>],
+        walk: impl FnOnce(&mut Self) -> Type,
+    ) -> Option<PartialArgument> {
         let mut targets = Vec::new();
         for path in paths {
             let mut hole = value;
@@ -386,7 +396,7 @@ impl<'a> Checker<'a> {
         self.construction_holes = Some(targets.iter().map(|(at, _)| *at).collect());
         self.probe = Some(Box::new(Probe::Holes(targets)));
         let before = self.out.len();
-        let ty = self.expr(value, Some(expected), cx);
+        let ty = walk(self);
         self.construction_holes = None;
         let Probe::Holes(targets) = *self.probe.take()? else { return None };
         if self.out[before..].iter().any(|d| d.is_error()) {

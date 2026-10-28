@@ -17,7 +17,7 @@ use crate::types::{Field, Type};
 use crate::value::Value;
 
 mod construction;
-pub(crate) use construction::{ConstructionArgument, ConstructionPlan};
+pub(crate) use construction::{CallbackPrototype, ConstructionArgument, ConstructionPlan};
 
 /// Type variable bindings of one call.
 #[derive(Debug, Default, Clone)]
@@ -350,39 +350,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 SigType::Func { param: p, result, .. } => {
-                    let Some(Node::Lambda { params, body }) = arg.as_node() else { continue };
-                    let first = subst(p, &vars);
-                    let mut result_vars = Vec::new();
-                    collect_vars(result, &mut result_vars);
-                    let want = result_vars
-                        .iter()
-                        .all(|var| vars.map.contains_key(*var))
-                        .then(|| subst(result, &vars));
-                    let got = self.lambda(
-                        arg,
-                        params,
-                        body,
-                        &[first, Type::Number],
-                        want.as_ref(),
-                        args_unresolved,
-                        cx,
-                    );
-                    if want.is_none() {
-                        let mut inferred = vars.clone();
-                        if !self.bind(result, &got, &mut inferred, 0) {
-                            self.report(
-                                "D2601",
-                                format!("This lambda's result `{got}` does not satisfy `{result}`."),
-                                At::Value(body),
-                            );
-                        } else {
-                            // Only variables free at the callback site are inferred
-                            // from its body; earlier arguments keep their bindings.
-                            inferred.map.extend(vars.map.iter().map(|(name, ty)| (name.clone(), ty.clone())));
-                            self.fit(&got, &subst(result, &inferred), body);
-                            vars = inferred;
-                        }
-                    }
+                    self.check_callback(arg, p, result, &mut vars, args_unresolved, cx);
                 }
                 SigType::Lit(name) => {
                     self.observe_scope(arg, Some(&Type::symbols([&**name])), cx, None);
@@ -397,6 +365,40 @@ impl<'a> Checker<'a> {
             );
         }
         subst(&overload.result, &vars)
+    }
+
+    /// Types a callback through the same binding and body fit as a complete call.
+    fn check_callback(
+        &mut self,
+        at: &Value,
+        parameter: &Type,
+        result: &Type,
+        vars: &mut Vars,
+        unresolved: bool,
+        cx: &Cx,
+    ) -> Type {
+        let Some(Node::Lambda { params, body }) = at.as_node() else { return Type::Any };
+        let first = subst(parameter, vars);
+        let mut result_vars = Vec::new();
+        collect_vars(result, &mut result_vars);
+        let want = result_vars.iter().all(|var| vars.map.contains_key(*var)).then(|| subst(result, vars));
+        let got = self.lambda(at, params, body, &[first, Type::Number], want.as_ref(), unresolved, cx);
+        if want.is_none() {
+            let mut inferred = vars.clone();
+            if !self.bind(result, &got, &mut inferred, 0) {
+                self.report(
+                    "D2601",
+                    format!("This lambda's result `{got}` does not satisfy `{result}`."),
+                    At::Value(body),
+                );
+            } else {
+                // Only variables free at the callback site are inferred from its body.
+                inferred.map.extend(vars.map.iter().map(|(name, ty)| (name.clone(), ty.clone())));
+                self.fit(&got, &subst(result, &inferred), body);
+                *vars = inferred;
+            }
+        }
+        got
     }
 
     fn bounds_fit(&self, overload: &Overload, vars: &Vars) -> bool {
@@ -436,6 +438,7 @@ impl<'a> Checker<'a> {
         unresolved: bool,
         cx: &Cx,
     ) -> Type {
+        self.observe_scope(at, None, cx, None);
         if params.is_empty() || params.len() > 2 {
             self.report("D2604", "A lambda takes one or two parameters.", At::Value(at));
         }

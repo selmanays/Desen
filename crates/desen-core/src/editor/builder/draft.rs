@@ -14,9 +14,14 @@ pub(super) enum Draft {
         constant: bool,
         root: bool,
         test: bool,
+        callbacks: Vec<crate::check::query::CallbackPrototype>,
     },
     Value(Value),
     Arguments(Vec<Draft>),
+    Lambda {
+        params: Vec<Rc<str>>,
+        body: Box<Draft>,
+    },
     Unary(UnaryOp, Box<Draft>),
     Binary(BinaryOp, Box<Draft>, Box<Draft>),
     Conditional {
@@ -90,7 +95,7 @@ impl Draft {
     }
 
     pub fn hole(expected: Type, seed: Value, constant: bool, root: bool) -> Self {
-        Self::Hole { expected, seed, constant, root, test: false }
+        Self::Hole { expected, seed, constant, root, test: false, callbacks: Vec::new() }
     }
 
     pub fn test(mut self) -> Self {
@@ -112,6 +117,9 @@ impl Draft {
             Self::Value(value) => value.clone(),
             Self::Arguments(arguments) => {
                 Value::list(arguments.iter().map(|arg| arg.value(complete)).collect())
+            }
+            Self::Lambda { params, body } => {
+                expr(Node::Lambda { params: params.clone(), body: body.value(complete) })
             }
             Self::Unary(op, operand) => expr(Node::Unary { operator: *op, operand: operand.value(complete) }),
             Self::Binary(op, left, right) => {
@@ -227,11 +235,12 @@ impl Draft {
     pub fn complete_slot(&mut self, slot: &CompletionSlot, expected: Type, seed: Value) -> Option<()> {
         match slot {
             CompletionSlot::Editable(path) => {
-                let Self::Hole { expected: ty, seed: old, .. } = self.at_mut(path)? else {
+                let Self::Hole { expected: ty, seed: old, callbacks, .. } = self.at_mut(path)? else {
                     return None;
                 };
                 *ty = expected;
                 *old = seed;
+                callbacks.clear();
             }
             CompletionSlot::ObjectWitness(path) => {
                 let Self::Object(object) = self.at_mut(path)? else {
@@ -288,7 +297,9 @@ impl Draft {
 
     fn children(&self) -> Vec<&Self> {
         match self {
-            Self::Unary(_, operand) | Self::Set(_, operand) => vec![operand],
+            Self::Unary(_, operand) | Self::Set(_, operand) | Self::Lambda { body: operand, .. } => {
+                vec![operand]
+            }
             Self::Binary(_, left, right) => vec![left, right],
             Self::Conditional { test, then, otherwise, .. } => vec![test, then, otherwise],
             Self::List { items, .. } => items.iter().collect(),
@@ -333,7 +344,11 @@ impl Draft {
     pub fn at_mut(&mut self, path: &[usize]) -> Option<&mut Self> {
         let Some((index, rest)) = path.split_first() else { return Some(self) };
         let child = match self {
-            Self::Unary(_, operand) | Self::Set(_, operand) if *index == 0 => Some(&mut **operand),
+            Self::Unary(_, operand) | Self::Set(_, operand) | Self::Lambda { body: operand, .. }
+                if *index == 0 =>
+            {
+                Some(&mut **operand)
+            }
             Self::Binary(_, left, _) if *index == 0 => Some(&mut **left),
             Self::Binary(_, _, right) if *index == 1 => Some(&mut **right),
             Self::Conditional { test, .. } if *index == 0 => Some(&mut **test),
