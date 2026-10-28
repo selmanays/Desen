@@ -706,3 +706,90 @@ fn add_binding(
     bindings.push(Binding { value, ty: ty.clone(), writable });
     Some(ty)
 }
+
+pub(crate) struct PatternOptions {
+    pub values: Vec<Value>,
+    pub literals: Vec<Type>,
+    pub named_literal: bool,
+}
+
+/// Pattern prototypes are judged by the normal checker and native grammar.
+/// Tuple components are requested separately; no Cartesian menu is built.
+pub(crate) fn pattern_options(types: &super::PackageTypes, subject: &Type) -> PatternOptions {
+    let text = super::locate::TextMap::empty();
+    let mut checker = Checker::new(None, types, &text);
+    let mut values = Vec::new();
+    if subject.is_optional_in(types) {
+        values.push(Value::None);
+    }
+    if checker.overlaps(subject, &Type::Boolean) {
+        values.extend([Value::Boolean(true), Value::Boolean(false)]);
+    }
+    if let Some(symbols) = checker.symbol_members(subject) {
+        values.extend(symbols.into_iter().map(Value::Symbol));
+    }
+    for name in [
+        "boolean", "number", "length", "duration", "angle", "color", "time", "text", "symbol", "path",
+        "thing", "file", "image", "vector", "font", "expr", "list", "map", "source", "handle", "any",
+    ] {
+        values.push(expr(Node::TypeTest {
+            ty: expr(Node::TBuiltin { name: Rc::from(name), args: Vec::new() }),
+        }));
+    }
+    for (package, name) in types
+        .local_names()
+        .map(|name| (None, name))
+        .chain(types.engine().names().map(|name| (Some(Rc::from("desen")), name)))
+    {
+        values.push(expr(Node::TypeTest { ty: expr(Node::TNamed { package, name: Rc::from(name) }) }));
+    }
+    values.retain(|value| {
+        crate::syntax::format_pattern(value).is_some() && checker.pattern_allowed(value, subject)
+    });
+    let mut literals = Vec::new();
+    for ty in [Type::Text, Type::Number, Type::Length, Type::Duration, Type::Angle, Type::Color] {
+        if checker.overlaps(subject, &ty) {
+            literals.push(ty);
+        }
+    }
+    let named_literal = [Type::Symbol, Type::Path, Type::Image, Type::Vector, Type::Font]
+        .iter()
+        .any(|ty| checker.overlaps(subject, ty));
+    PatternOptions { values, literals, named_literal }
+}
+
+pub(crate) struct MatchState {
+    pub types: Vec<Type>,
+    pub valid: bool,
+    pub exhaustive: bool,
+}
+
+pub(crate) fn match_state(
+    package: &Package,
+    context: &Context,
+    owner: &str,
+    key: &str,
+    path: &[usize],
+    value: &Value,
+    action: bool,
+) -> Option<MatchState> {
+    with_scope(package, context, owner, key, path, |checker, captured| {
+        let Node::Match { subject, arms } = value.as_node()? else { return None };
+        let types = match subject {
+            crate::syntax::node::MatchSubject::Subject(value) => {
+                vec![checker.expr(value, None, &captured.cx)]
+            }
+            crate::syntax::node::MatchSubject::Tuple(values) => {
+                values.iter().map(|v| checker.expr(v, None, &captured.cx)).collect()
+            }
+            crate::syntax::node::MatchSubject::Guard => Vec::new(),
+        };
+        let before = checker.out.len();
+        checker.match_arms(value, subject, arms, &captured.cx, action);
+        let diagnostics = &checker.out[before..];
+        let exhaustive = !diagnostics.iter().any(|d| matches!(d.code, "D2302" | "D2305"));
+        let valid = !diagnostics.iter().any(|d| d.code == "D2306" || (d.is_error() && d.code != "D2302"));
+        Some(MatchState { types, valid, exhaustive })
+    })
+    .flatten()
+}

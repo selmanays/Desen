@@ -12,7 +12,9 @@
 
 mod context;
 mod draft;
+mod matching;
 mod object;
+pub use matching::MatchForm;
 mod reference;
 mod text;
 pub use reference::{ReferenceBrowser, ReferenceEntry, ReferenceOperand, ReferenceOperation};
@@ -27,6 +29,7 @@ use crate::types::{Type, assignable};
 use crate::value::Value;
 use context::Context;
 use draft::{Cursor, Draft};
+use matching::{MatchDraft, Shape};
 use object::{Object, ObjectKind};
 use text::TextTemplate;
 
@@ -48,6 +51,16 @@ pub enum BuilderPick {
     Binary(BinaryOp, Type, Type),
     Conditional,
     Lambda(usize),
+    Match(MatchForm),
+    AddMatchSubject,
+    MatchArms,
+    AddMatchArm,
+    DefaultMatchArm,
+    Pattern(Value),
+    PatternTuple,
+    PatternAlternatives,
+    AddPattern,
+    UsePattern,
     TextTemplate,
     AddText,
     AddTextExpression,
@@ -191,6 +204,18 @@ impl ValueBuilder {
                     if matches!(node, Draft::Text(template) if template.pending_literal) {
                         return self.enter_pick(&cursor, Pick::Value(Value::text(""))).is_ok();
                     }
+                    if let Draft::Match(_) = node {
+                        let input = self.input(kind);
+                        if kind == InputKind::Name {
+                            return self.enter_pick(&cursor, Pick::Name("member".to_string())).is_ok()
+                                || self
+                                    .enter_pick(&cursor, Pick::Name("geometry.size.width".to_string()))
+                                    .is_ok();
+                        }
+                        return facet::samples(&input)
+                            .into_iter()
+                            .any(|value| self.enter_pick(&cursor, Pick::Value(value)).is_ok());
+                    }
                     if let Draft::Object(object) = node {
                         let key = object.fresh_name();
                         let pick = if kind == InputKind::Name {
@@ -288,6 +313,10 @@ impl ValueBuilder {
 
     fn enter_pick(&self, cursor: &Cursor, pick: Pick) -> Result<Self, Rejection> {
         match (self.draft.at(&cursor.path), pick) {
+            (Some(Draft::Match(matched)), pick) => {
+                let next = self.checked_match(matched.enter(pick)?, &cursor.path)?;
+                self.replaced(cursor, Draft::Match(next))
+            }
             (Some(Draft::Text(template)), Pick::Value(Value::Text(text))) if template.pending_literal => {
                 self.replaced(cursor, Draft::Text(template.with_literal(&text)?))
             }
@@ -417,6 +446,13 @@ impl ValueBuilder {
                 }
                 if !constant {
                     add("text template".to_string(), BuilderPick::TextTemplate);
+                    for (form, label) in [
+                        (MatchForm::Subject, "match subject"),
+                        (MatchForm::Tuple, "match tuple"),
+                        (MatchForm::Guard, "match guards"),
+                    ] {
+                        add(label.to_string(), BuilderPick::Match(form));
+                    }
                     let operand = self.context.expand(&expected.non_optional(), 0);
                     for (op, ty) in crate::check::operators::unary_prototypes() {
                         if ty == operand || operand == Type::Any {
@@ -504,6 +540,11 @@ impl ValueBuilder {
                 for object in self.object_types(expected, 0) {
                     let label = if object == Type::Any { "record" } else { "map" };
                     add(label.to_string(), BuilderPick::Object(object));
+                }
+            }
+            Draft::Match(matched) if matched.open => {
+                for choice in matched.choices(self) {
+                    add(choice.label, choice.pick);
                 }
             }
             Draft::Text(template) if template.open => {
@@ -658,6 +699,11 @@ impl ValueBuilder {
                     }
                 }
                 Some(Draft::Conditional { then, .. }) if *index == 2 => add(then.value(false), child, rest),
+                Some(Draft::Match(matched)) => {
+                    for prior in matched.earlier_bodies(*index) {
+                        add(prior, child, rest);
+                    }
+                }
                 Some(Draft::Object(object)) if object.kind == ObjectKind::Map => {
                     for (_, value) in object.entries.iter().take(*index) {
                         add(value.value(false), child, rest);
@@ -783,6 +829,9 @@ impl ValueBuilder {
             return Ok(match pick {
                 BuilderPick::Value(value) => Draft::Value(value.clone()),
                 BuilderPick::TextTemplate => Draft::Text(TextTemplate::new(*constant)),
+                BuilderPick::Match(form) => {
+                    Draft::Match(MatchDraft::new(*form, expected.clone(), seed.clone(), *constant))
+                }
                 BuilderPick::Lambda(index) => {
                     let callback = callbacks.get(*index).ok_or_else(unsupported)?;
                     Draft::Lambda {
@@ -913,6 +962,17 @@ impl ValueBuilder {
             });
         }
         match (node, pick) {
+            (Draft::Match(matched), pick) => {
+                let cursor = self.draft.cursor().ok_or_else(unsupported)?;
+                let state = self.match_state(matched, &cursor.path)?;
+                let shape = match matched.form {
+                    MatchForm::Tuple => Some(Shape::Tuple(state.types)),
+                    MatchForm::Subject => state.types.into_iter().next().map(Shape::One),
+                    MatchForm::Guard => None,
+                };
+                let next = self.checked_match(matched.choose(pick, shape)?, &cursor.path)?;
+                Ok(Draft::Match(next))
+            }
             (Draft::Text(template), BuilderPick::AddText) if !template.pending_literal => {
                 let mut next = template.clone();
                 next.pending_literal = true;
@@ -1018,5 +1078,36 @@ impl ValueBuilder {
     fn binding(&self, name: &str) -> Result<&BuilderBinding, Rejection> {
         self.context.bindings.iter().find(|binding| matches!(binding.value.as_node(), Some(Node::Var { name: found }) if &**found == name))
             .ok_or_else(|| Rejection::new("The state is not visible here."))
+    }
+}
+
+impl ValueBuilder {
+    fn match_state(
+        &self,
+        matched: &MatchDraft,
+        cursor: &[usize],
+    ) -> Result<crate::check::query::MatchState, Rejection> {
+        let (value, path) = self.project(cursor, Some(matched.value(true)))?;
+        let outcome = self.editor.run(&Command::Set(self.line.clone(), value))?;
+        let document = outcome.document.as_ref().unwrap_or(self.editor.document());
+        let authored = expr(Node::Match { subject: matched.subject(true), arms: matched.arms(true) });
+        crate::check::query::match_state(
+            document,
+            &self.editor.context,
+            &self.line.thing.identity(),
+            &self.line.key,
+            &path,
+            &authored,
+            false,
+        )
+        .ok_or_else(|| Rejection::new("This match has no unambiguous native context."))
+    }
+    fn checked_match(&self, mut matched: MatchDraft, cursor: &[usize]) -> Result<MatchDraft, Rejection> {
+        let state = self.match_state(&matched, cursor)?;
+        if !state.valid {
+            return Err(Rejection::new("This pattern is incompatible or unreachable."));
+        }
+        matched.fallback_needed = !state.exhaustive;
+        Ok(matched)
     }
 }

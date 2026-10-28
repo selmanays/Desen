@@ -2044,6 +2044,14 @@ pub(crate) fn format_interpolation_part(value: &Value) -> Option<String> {
     Some(printer.out)
 }
 
+/// The native pattern grammar, shared by typed pattern construction.
+pub(crate) fn format_pattern(value: &Value) -> Option<String> {
+    let value = printable_value(value)?;
+    let mut printer = Printer::new();
+    printer.pattern(&value).ok()?;
+    Some(printer.out)
+}
+
 /// `format-value(key, value, single_line)` (08 §4.5 item 8).
 pub fn format_value(key: &str, value: &Value, single_line: bool) -> Option<String> {
     let value = printable_value(value)?;

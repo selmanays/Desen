@@ -4,6 +4,7 @@ use crate::syntax::node::{BinaryOp, DeclEntry, NameOrHole, Node, UnaryOp, expr};
 use crate::types::{Field, Type};
 use crate::value::{Record, Value};
 
+use super::matching::MatchDraft;
 use super::object::Object;
 use super::text::TextTemplate;
 
@@ -20,6 +21,7 @@ pub(super) enum Draft {
     },
     Value(Value),
     Text(TextTemplate),
+    Match(MatchDraft),
     Arguments(Vec<Draft>),
     Lambda {
         params: Vec<Rc<str>>,
@@ -61,6 +63,7 @@ pub(super) enum Draft {
 pub(super) enum CompletionSlot {
     Editable(Vec<usize>),
     ObjectWitness(Vec<usize>),
+    MatchWitness(Vec<usize>, bool),
     RecordWitnessField(Vec<usize>, Rc<str>),
 }
 
@@ -80,6 +83,7 @@ impl Draft {
             Self::Value(value) => value.nesting(),
             Self::Set(target, value) => 1 + target.nesting().max(value.nesting()),
             Self::Object(object) => object.nesting(),
+            Self::Match(matched) => matched.value(true).nesting(),
             Self::Record { entries, witness, open, .. } => {
                 let explicit = 1 + entries.iter().map(|(_, value)| value.nesting()).max().unwrap_or(0);
                 if *open { explicit.max(witness.nesting()) } else { explicit }
@@ -126,6 +130,7 @@ impl Draft {
             }
             Self::Value(value) => value.clone(),
             Self::Text(template) => template.value(complete),
+            Self::Match(matched) => matched.value(complete),
             Self::Arguments(arguments) => {
                 Value::list(arguments.iter().map(|arg| arg.value(complete)).collect())
             }
@@ -208,6 +213,13 @@ impl Draft {
         ) -> Option<()> {
             let ast = root.context_path(path)?;
             match draft {
+                Draft::Match(matched) => {
+                    for (pending, index, seed) in matched.generated_slots() {
+                        let mut at = ast.clone();
+                        at.push(index);
+                        out.push((CompletionSlot::MatchWitness(path.clone(), pending), at, seed));
+                    }
+                }
                 Draft::Hole { seed, .. } => {
                     out.push((CompletionSlot::Editable(path.clone()), ast.clone(), seed.clone()))
                 }
@@ -240,7 +252,19 @@ impl Draft {
         }
         let mut slots = Vec::new();
         collect(self, self, &mut Vec::new(), &mut slots)?;
-        Some(PartialDraft { value: self.value(false), slots })
+        let mut projection = self.clone();
+        fn reveal(draft: &mut Draft) {
+            if let Draft::Match(matched) = draft {
+                matched.partial = true;
+            }
+            for index in 0..draft.children().len() {
+                if let Some(child) = draft.at_mut(&[index]) {
+                    reveal(child);
+                }
+            }
+        }
+        reveal(&mut projection);
+        Some(PartialDraft { value: projection.value(false), slots })
     }
 
     pub fn complete_slot(&mut self, slot: &CompletionSlot, expected: Type, seed: Value) -> Option<()> {
@@ -254,6 +278,14 @@ impl Draft {
                 }
                 *old = seed;
                 callbacks.clear();
+            }
+            CompletionSlot::MatchWitness(path, pending) => {
+                let Self::Match(matched) = self.at_mut(path)? else { return None };
+                if *pending {
+                    matched.pending_seed = seed;
+                } else {
+                    matched.fallback = seed;
+                }
             }
             CompletionSlot::ObjectWitness(path) => {
                 let Self::Object(object) = self.at_mut(path)? else {
@@ -290,6 +322,10 @@ impl Draft {
                 Self::Hole { constant, .. } => Some(*constant),
                 _ => None,
             },
+            CompletionSlot::MatchWitness(path, _) => match self.at(path)? {
+                Self::Match(matched) => Some(matched.constant),
+                _ => None,
+            },
             CompletionSlot::ObjectWitness(path) => match self.at(path)? {
                 Self::Object(object) => Some(object.constant),
                 _ => None,
@@ -324,7 +360,8 @@ impl Draft {
                 | Self::Record { open: true, .. }
                 | Self::Declarations { open: true, .. }
         ) || matches!(self, Self::Object(object) if object.open)
-            || matches!(self, Self::Text(template) if template.open))
+            || matches!(self, Self::Text(template) if template.open)
+            || matches!(self, Self::Match(matched) if matched.open))
         .then(|| Cursor { path: Vec::new() })
     }
 
@@ -337,6 +374,7 @@ impl Draft {
             Self::Conditional { test, then, otherwise, .. } => vec![test, then, otherwise],
             Self::List { items, .. } => items.iter().collect(),
             Self::Text(template) => template.children(),
+            Self::Match(matched) => matched.children(),
             Self::Arguments(arguments) => arguments.iter().collect(),
             Self::Object(object) => object.entries.iter().map(|(_, value)| value).collect(),
             Self::Invoke(_, arguments) => arguments.iter().map(|(_, value)| value).collect(),
@@ -360,6 +398,7 @@ impl Draft {
             let at = match draft {
                 Self::Set(..) => index + 1,
                 Self::Text(template) => template.context_index(*index)?,
+                Self::Match(matched) => matched.context_index(*index)?,
                 Self::Declarations { entries, .. } => {
                     entries
                         .iter()
@@ -391,6 +430,7 @@ impl Draft {
             Self::Conditional { otherwise, .. } if *index == 2 => Some(&mut **otherwise),
             Self::List { items, .. } => items.get_mut(*index),
             Self::Text(template) => template.child_mut(*index),
+            Self::Match(matched) => matched.child_mut(*index),
             Self::Arguments(arguments) => arguments.get_mut(*index),
             Self::Object(object) => object.entries.get_mut(*index).map(|(_, value)| value),
             Self::Invoke(_, arguments) => arguments.get_mut(*index).map(|(_, value)| value),

@@ -175,7 +175,7 @@ impl ValueBuilder {
         .ok_or_else(|| Rejection::new("No call prototype accepts the actual answers."))
     }
 
-    fn project(
+    pub(super) fn project(
         &self,
         cursor: &[usize],
         replacement: Option<Value>,

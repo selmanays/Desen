@@ -6511,3 +6511,156 @@ fn authoring_text_template_call_arguments_keep_the_whole_interpolation_grammar()
             .contains(r#"content.text.value: "Lower {lower($word)}""#)
     );
 }
+
+fn match_arm(session: &mut Session, builder: &Json, pattern: &str, body: &str) -> Json {
+    let pattern_question = builder_answer(session, builder, "add arm", None);
+    let body_question = builder_answer(session, &pattern_question, pattern, None);
+    builder_answer(session, &body_question, "<text>", Some(body))
+}
+
+#[test]
+fn authoring_match_subject_builds_finite_arms_without_authored_fallback() {
+    let mut session = open_reference_operands("$size: sm | md | lg = sm", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "match subject", None);
+    let builder = builder_answer(&mut session, &builder, "$size", None);
+    assert!(!builder_choice_labels(&builder).iter().any(|s| s == "finish"));
+    let builder = match_arm(&mut session, &builder, "sm", "Small");
+    let patterns = builder_answer(&mut session, &builder, "add arm", None);
+    assert!(!builder_choice_labels(&patterns).iter().any(|s| s == "sm"));
+    let body = builder_answer(&mut session, &patterns, "md", None);
+    let builder = builder_answer(&mut session, &body, "<text>", Some("Medium"));
+    let builder = match_arm(&mut session, &builder, "lg", "Large");
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains(r#"match $size { sm: "Small", md: "Medium", lg: "Large" }"#)
+    );
+}
+
+#[test]
+fn authoring_match_type_patterns_narrow_optional_record_bodies() {
+    let mut session =
+        open_reference_operands("$user: User? = { name: \"Ada\" }", "type User\n  name: text\n");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "match subject", None);
+    let builder = builder_answer(&mut session, &builder, "$user", None);
+    let builder = match_arm(&mut session, &builder, "none", "Guest");
+    let patterns = builder_answer(&mut session, &builder, "add arm", None);
+    assert!(!builder_choice_labels(&patterns).iter().any(|s| s == "number"));
+    let body = builder_answer(&mut session, &patterns, "User", None);
+    let nav = walk_reference(&mut session, &body, &["$user", "$user.name"]);
+    let path = nav.get("path").unwrap().clone();
+    let builder = result(&use_reference(&mut session, &body, path)).clone();
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains(r#"match $user { none: "Guest", User: $user.name }"#)
+    );
+}
+
+#[test]
+fn authoring_guard_match_uses_presence_scope_and_requires_a_real_default() {
+    let mut session = open_reference_operands("$name: text? = \"Ada\"", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "match guards", None);
+    let test = builder_answer(&mut session, &builder, "add arm", None);
+    let body = builder_answer(&mut session, &test, "$name", None);
+    let builder = builder_answer(&mut session, &body, "$name", None);
+    assert!(!builder_choice_labels(&builder).iter().any(|s| s == "finish"));
+    let body = builder_answer(&mut session, &builder, "default arm", None);
+    let builder = builder_answer(&mut session, &body, "<text>", Some("Guest"));
+    let labels = builder_choice_labels(&builder);
+    assert!(!labels.iter().any(|s| s == "add arm" || s == "default arm"));
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains(r#"match { $name: $name, _: "Guest" }"#)
+    );
+}
+
+#[test]
+fn authoring_match_tuple_builds_component_patterns_without_a_cartesian_menu() {
+    let mut session = open_reference_operands("$a = false, $b = true", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "match tuple", None);
+    let builder = builder_answer(&mut session, &builder, "$a", None);
+    let builder = builder_answer(&mut session, &builder, "$b", None);
+    let mut builder = builder_answer(&mut session, &builder, "build arms", None);
+    for (a, b, value) in [
+        ("true", "true", "Both"),
+        ("true", "false", "A"),
+        ("false", "true", "B"),
+        ("false", "false", "Neither"),
+    ] {
+        let pattern = builder_answer(&mut session, &builder, "add arm", None);
+        let pattern = builder_answer(&mut session, &pattern, "tuple", None);
+        let pattern = builder_answer(&mut session, &pattern, a, None);
+        let body = builder_answer(&mut session, &pattern, b, None);
+        builder = builder_answer(&mut session, &body, "<text>", Some(value));
+    }
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+        .contains(r#"match ($a, $b) { (true, true): "Both", (true, false): "A", (false, true): "B", (false, false): "Neither" }"#));
+}
+
+#[test]
+fn authoring_match_pattern_alternatives_share_native_coverage() {
+    let mut session = open_reference_operands("$size: sm | md | lg = sm", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &builder, "match subject", None);
+    let builder = builder_answer(&mut session, &builder, "$size", None);
+    let pattern = builder_answer(&mut session, &builder, "add arm", None);
+    let pattern = builder_answer(&mut session, &pattern, "alternatives", None);
+    let pattern = builder_answer(&mut session, &pattern, "sm", None);
+    let pattern = builder_answer(&mut session, &pattern, "md", None);
+    let body = builder_answer(&mut session, &pattern, "use pattern", None);
+    let builder = builder_answer(&mut session, &body, "<text>", Some("Compact"));
+    let builder = match_arm(&mut session, &builder, "lg", "Large");
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains(r#"match $size { sm | md: "Compact", lg: "Large" }"#)
+    );
+}
+
+#[test]
+fn authoring_match_generic_callback_joins_real_record_arms_and_prior_fields() {
+    let mut session = open_reference_operands("$values: list<boolean> = [true, false]", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "map");
+    let operand = builder_answer(&mut session, &operand, "$values", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    let body = builder_answer(&mut session, &body, "match subject", None);
+    let body = builder_answer(&mut session, &body, "$x1", None);
+    let pattern = builder_answer(&mut session, &body, "add arm", None);
+    let arm = builder_answer(&mut session, &pattern, "true", None);
+    let arm = builder_answer(&mut session, &arm, "record", None);
+    let arm = builder_answer(&mut session, &arm, "<name>", Some("label"));
+    let arm = builder_answer(&mut session, &arm, "<text>", Some("Enabled"));
+    let body = builder_answer(&mut session, &arm, "finish", None);
+    let pattern = builder_answer(&mut session, &body, "add arm", None);
+    let arm = builder_answer(&mut session, &pattern, "false", None);
+    let arm = builder_answer(&mut session, &arm, "record", None);
+    assert!(builder_choice_labels(&arm).iter().any(|s| s == "label"));
+    let arm = builder_answer(&mut session, &arm, "label", None);
+    let arm = builder_answer(&mut session, &arm, "<text>", Some("Disabled"));
+    let body = builder_answer(&mut session, &arm, "finish", None);
+    let body = builder_answer(&mut session, &body, "finish", None);
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("list<{ label: text }>")));
+    let complete = finish_json_callback(&mut session, &body);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains(
+        r#"map($values, $x1 -> match $x1 { true: { label: "Enabled" }, false: { label: "Disabled" } })"#
+    ));
+}

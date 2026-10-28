@@ -276,3 +276,21 @@ Bu bağımsız serbest tip değişkenleri için backtracking, nested root ya da 
 [Son BASE4](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/text-templates/red-2/run.json) aynı test modülü baytlarıyla 4 gerçek missing-choice assertion failure/exit101; [GREEN34](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/text-templates/green-2/run.json) önceki otuz kontrolle 34 pass/0 fail/exit0 verdi. Sonraki gramer/type/escape dalları tabanda ulaşılmış RED değildir. Aynı retained programla core 1728/0/4 mevcut ignored; owned kaynak önce/sonra eş. Fmt/Clippy, güncel agent ve ayrı bakım dilimde ayrıca kaydedilir; normal son framework/CLI-child veya SDK/App kabulü değildir.
 
 İlk üçlü GREEN33 geçmişti. Salt okunur inceleme, nested call’ın yalnız iç Draft’ında yapılan gramer kontrolünün dış interpolation’ı göremediğini buldu: literal argument geçici olarak kabul edilip son Use’ta reddedilebiliyordu. Geçersiz source kabulü yoktu. Dördüncü test ve son BASE yeniden alındı; ortak Frame yolu şimdi tam projected satırı native formatter’dan geçirir, constructor tanıkları da aynı guard’ı kullanır. İkinci parser/gramer/checker, özel component adı/rolü veya gevşetilmiş bütçe yoktur. Bütün diğer function/domain/literal tanıkları ve match, declaration/type/bind/adapter/readout A1 kapsamı açık kalır.
+
+
+## 28 Ekim — A1 match kurma
+
+[05 §10](language/05-expressions-types-functions.md#10-match) ve [08 §8.6](language/08-document-editor.md) kuralları aynı native checker/yazıcıdan okunur. Match formu, subject/tuple bileşenleri, pattern ve gövdeler aynı offered-choice API’sindedir. Pattern’ler expression hole değildir; public eksikleri görünür kalırken partial solver yalnız pattern tanığını görür. Pending/fallback gövdesi kendi Cx’inde generated completion slot’tur; kullanıcı cevabına, preview’a veya son kaynakta `_` koluna dönüşmez. Native kapsam gerçek kollarla tamamlandığında özel fallback yoktur. Public U private none’a bağlanmaz.
+
+| Son regresyon | Gerçek BASE sınırı | GREEN devamı |
+| --- | --- | --- |
+| `authoring_match_subject_builds_finite_arms_without_authored_fallback` | match subject seçeneği yok | sm/md/lg, tekrar sm sunulmaz, gerçek son `_` olmadan Finish, revision/belge değişmez |
+| `authoring_match_type_patterns_narrow_optional_record_bodies` | match subject yok | none/User, uyumsuz number sunulmaz; User kolunda gerçek `$user.name` |
+| `authoring_guard_match_uses_presence_scope_and_requires_a_real_default` | match guards yok | presence daraltması, gerçek default zorunluluğu; default sonrasında yeni kol yok |
+| `authoring_match_tuple_builds_component_patterns_without_a_cartesian_menu` | match tuple yok | iki boolean subject/four tuple, bileşen soruları, kapsayıcı authored sonuç |
+| `authoring_match_pattern_alternatives_share_native_coverage` | match subject yok | sm|md ve lg, normal native kapsam |
+| `authoring_match_generic_callback_joins_real_record_arms_and_prior_fields` | Any lambda gövdesinde match yok | iki record kolu, önceki alan adı, list<{label:text}> gerçek sonuç ve iki Use |
+
+[BASE6](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/match-construction/red-1/run.json) 6 gerçek missing-choice assertion failure/exit101; son test modülü baytları [GREEN6](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/match-construction/green-3/run.json) ile aynıdır. Sonraki narrowing/coverage/tuple/record dalları BASE’te ulaşılmış RED diye sunulmaz. Aynı retained programla core 1734/0/4 mevcut ignored ve owned before/after eş; lint, agent ve maintenance ayrıca kaydedilir. Normal son framework/CLI-child, SDK/App ve canlı kabul değildir.
+
+İlk GREEN attempt Rust borrow/Pick exhaustiveness compile error’ıyla 0 testte reddedildi; davranış RED’i değildir. İlk gerçek GREEN6 geçti; sonraki kaynak yalnız query’nin editor InputKind bağımlılığını kaldırdı: checker semantic type metadata verir, literal input’u mevcut builder seçer. İlk tam core koşusunda ENOSPC nedeniyle log ve after receipt tamamlanmadı; PASS değildir, ham kayıt korunur. Ayrı son koşu son kaynakla yapılır. Native tuple usefulness/component narrowing ve infinite-domain bütün tipi kapsayan pattern kabulü ayrıca incelenir; bu dilimin testleri bunları kanıtlamaz. A1 bütünü ve A2–A9 açıktır.

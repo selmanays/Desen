@@ -1853,6 +1853,14 @@ impl Checker<'_> {
         out
     }
 
+    pub(super) fn pattern_allowed(&mut self, pattern: &Value, subject: &Type) -> bool {
+        let before = self.out.len();
+        self.pattern(pattern, subject);
+        let valid = !self.out[before..].iter().any(|d| d.is_error());
+        self.out.truncate(before);
+        valid
+    }
+
     /// Checks one pattern against the subject type (05 §10 item 3).
     fn pattern(&mut self, pattern: &Value, subject: &Type) -> Pat {
         match pattern {
