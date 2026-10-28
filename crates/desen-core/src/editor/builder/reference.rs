@@ -50,6 +50,7 @@ pub struct ReferenceOperation {
 impl ReferenceOperation {
     pub fn kind(&self) -> &'static str {
         match self.operation {
+            CheckedOperation::ThingId => "thing-id",
             CheckedOperation::Index { .. } => "index",
             CheckedOperation::Select { .. } => "select",
             CheckedOperation::Call { .. } => "call",
@@ -69,6 +70,7 @@ impl ReferenceOperation {
 
     pub fn expected(&self) -> Type {
         match &self.operation {
+            CheckedOperation::ThingId => Type::optional(Type::Text),
             CheckedOperation::Index { expected } => expected.clone(),
             // Selectors synthesize their operand, then compare by overlap.
             CheckedOperation::Select { .. } => Type::Any,
@@ -98,6 +100,11 @@ pub struct ReferenceOperand {
 }
 
 impl ValueBuilder {
+    fn binds_host_cell(&self) -> bool {
+        self.context.lvalue
+            || self.frame.as_ref().is_some_and(|frame| frame.browser.builder.binds_host_cell())
+    }
+
     pub fn references(&self) -> Result<ReferenceBrowser, Rejection> {
         let scope = self.query_scope(None)?;
         let mut entries = scope
@@ -214,7 +221,8 @@ impl ReferenceBrowser {
             .operations
             .iter()
             .filter(|operation| {
-                !matches!(operation.operation, CheckedOperation::Call { .. }) || self.begin(operation).is_ok()
+                !matches!(operation.operation, CheckedOperation::Call { .. } | CheckedOperation::ThingId)
+                    || self.begin(operation).is_ok()
             })
             .cloned()
             .collect();
@@ -446,7 +454,8 @@ impl Frame {
             out.extend_from_slice(rest);
             Ok(out)
         } else {
-            let mut out = vec![1];
+            let mut out =
+                vec![if matches!(self.operation.operation, CheckedOperation::ThingId) { 0 } else { 1 }];
             out.extend(path);
             Ok(out)
         }
@@ -466,6 +475,12 @@ impl Frame {
             }
             return Ok(value);
         }
+        if matches!(self.operation.operation, CheckedOperation::ThingId) {
+            if operand.nesting().saturating_add(1) > crate::syntax::lexer::MAX_NESTING {
+                return Err(Rejection::new("The lookup exceeds the language's source nesting limit."));
+            }
+            return Ok(crate::syntax::node::expr(Node::ThingId { id: operand }));
+        }
         let receiver = self
             .browser
             .current
@@ -484,6 +499,7 @@ impl Frame {
             CheckedOperation::Call { .. } => {
                 return Err(Rejection::new("A call needs its typed argument pack."));
             }
+            CheckedOperation::ThingId => return Err(Rejection::new("A thing lookup has no receiver.")),
         }))
     }
 
@@ -504,6 +520,12 @@ impl Frame {
         }
         let scope = outer.query_scope(Some(&prefix))?;
         scope.current.ok_or_else(|| Rejection::new("This operand does not form a valid reference."))?;
+        // A bind operand belongs to the entire instance argument set. Its
+        // completed path must obey the normal declared type and alias rules
+        // before it can become an answer, including in nested operands.
+        if outer.binds_host_cell() {
+            outer.editor.judge(&outer.command(projected)?)?;
+        }
         Ok(())
     }
 
@@ -574,6 +596,7 @@ fn operations(operations: Vec<CheckedOperation>) -> Vec<ReferenceOperation> {
         .into_iter()
         .map(|operation| {
             let label = match &operation {
+                CheckedOperation::ThingId => "thing by id".to_string(),
                 CheckedOperation::Index { .. } => "index".to_string(),
                 CheckedOperation::Select { field, tree, .. } => {
                     format!("select {}{field}", if *tree { "tree " } else { "" })

@@ -130,11 +130,7 @@ impl Checker<'_> {
                 let mut eligible = true;
                 for (i, arg) in arguments.iter().enumerate().filter(|(_, arg)| !arg.answered) {
                     match &form.param(i)?.ty {
-                        SigType::Plain(_)
-                            if matches!(arg.value.as_ref().and_then(Value::as_node), Some(Node::Hole))
-                                && arg.holes == [Vec::<usize>::new()]
-                                && arg.hints == [None] =>
-                        {
+                        SigType::Plain(_) if arg.value.is_some() && !arg.holes.is_empty() => {
                             if root.is_none() && first == Some(i) {
                                 root = Some(i);
                             }
@@ -155,18 +151,8 @@ impl Checker<'_> {
                 {
                     continue;
                 }
-                for (j, _) in arguments.iter().enumerate().filter(|(_, arg)| !arg.answered) {
-                    if j != i
-                        && let SigType::Plain(ty) = &form.param(j)?.ty
-                    {
-                        let mut variables = Vec::new();
-                        collect_vars(ty, &mut variables);
-                        valid &= variables.iter().all(|var| private.map.contains_key(*var));
-                    }
-                }
-                if !valid {
-                    continue;
-                }
+                // Other roots may introduce independent variables. Each is bound
+                // from its own normal argument match below, never from the pivot.
             }
             for hypothesis in hypotheses(form, &private) {
                 let mut checker = self.construction_checker();
@@ -212,7 +198,8 @@ impl Checker<'_> {
                             let mut seeds =
                                 arg.seeds.iter().map(|seed| vec![seed.clone()]).collect::<Vec<_>>();
                             let Node::Lambda { params, .. } = value.as_node()? else { return None };
-                            let candidates = callback_body_candidates(&subst(result, &completed), params);
+                            let candidates =
+                                self.callback_body_witnesses(&subst(result, &completed), params, cx);
                             for values in &mut seeds {
                                 values.extend(candidates.iter().cloned());
                             }
@@ -264,6 +251,47 @@ impl Checker<'_> {
                         if let Some((pivot, bindings)) = root_witness {
                             let candidates =
                                 if root == Some(i) { std::slice::from_ref(pivot) } else { bindings };
+                            if !matches!(value.as_node(), Some(Node::Hole))
+                                || arg.holes != [Vec::<usize>::new()]
+                            {
+                                let seeds = arg
+                                    .seeds
+                                    .iter()
+                                    .map(|seed| {
+                                        let mut out = vec![seed.clone()];
+                                        out.extend(candidates.iter().map(|binding| binding.value.clone()));
+                                        out
+                                    })
+                                    .collect::<Vec<_>>();
+                                let Some(partial) = checker
+                                    .partial_argument(value, &want, &arg.holes, &seeds, &arg.hints, cx)
+                                else {
+                                    valid = false;
+                                    break;
+                                };
+                                if let SigType::Plain(parameter) = &param.ty
+                                    && !checker.bind(parameter, &partial.ty, &mut completed, 0)
+                                {
+                                    valid = false;
+                                    break;
+                                }
+                                let mut public_checker = self.construction_checker();
+                                let public_want = parameter_type(param, &known);
+                                let Some(public) = public_checker.partial_argument(
+                                    value,
+                                    &public_want,
+                                    &arg.holes,
+                                    &seeds,
+                                    &arg.hints,
+                                    cx,
+                                ) else {
+                                    valid = false;
+                                    break;
+                                };
+                                public_holes[i] = public.holes.into_iter().map(|(ty, _)| ty).collect();
+                                holes[i] = partial.holes;
+                                continue;
+                            }
                             let mut selected = None;
                             for binding in candidates {
                                 let mut vars = completed.clone();
@@ -376,8 +404,24 @@ impl Checker<'_> {
         Some(ConstructionPlan { protected, holes, callbacks, completions })
     }
 
+    fn callback_body_witnesses(&mut self, result: &Type, params: &[Rc<str>], cx: &Cx) -> Vec<Value> {
+        let mut out = callback_body_candidates(result, params);
+        if let Some(zero) = crate::types::zero_value(result, self.types) {
+            let zero = crate::eval::zero(&zero);
+            if !out.contains(&zero) {
+                out.push(zero);
+            }
+        }
+        for binding in super::super::query::visible_bindings(self, cx) {
+            if !out.contains(&binding.value) {
+                out.push(binding.value);
+            }
+        }
+        out
+    }
+
     fn callback_prototypes(
-        &self,
+        &mut self,
         form: &Overload,
         signature: &SigType,
         known: &Vars,
@@ -399,7 +443,7 @@ impl Checker<'_> {
             if arity == 2 {
                 params.push(Rc::from(format!("i{n}")));
             }
-            for body in callback_body_candidates(&subst(result, private), &params) {
+            for body in self.callback_body_witnesses(&subst(result, private), &params, cx) {
                 let mut checker = self.construction_checker();
                 let mut vars = private.clone();
                 let lambda =

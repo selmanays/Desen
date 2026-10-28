@@ -6977,3 +6977,612 @@ fn authoring_type_builder_reseeds_only_unanswered_type_siblings() {
     let file = source(preview.get("snapshot").unwrap(), "types.dsn");
     assert!(file.contains("type Payload = text | number"), "answered text must stay: {file}");
 }
+
+#[test]
+fn authoring_declaration_builder_adds_named_optional_local_without_a_default() {
+    let mut session = open_reference_operands("$count = 3", "");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.local");
+    assert!(builder_choice_labels(&builder).contains(&"add entry".to_string()));
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("selection"));
+    let builder = builder_answer(&mut session, &builder, "optional type", None);
+    let builder = builder_answer(&mut session, &builder, "list type", None);
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("$selection: list<text>?"), "{file}");
+    assert!(!file.contains("$selection: list<text>? ="), "{file}");
+    assert!(file.contains("$count = 3"), "{file}");
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    let mut reopened = Session::new();
+    result(&call(&mut reopened, "open", vec![("files", applied.get("files").unwrap().clone())]));
+    reference_fixture_clean(&mut reopened);
+}
+
+#[test]
+fn authoring_declaration_builder_constructs_local_type_and_default_in_one_draft() {
+    let mut session = open_reference_operands("$count = 3", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.local");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("counts"));
+    let builder = builder_answer(&mut session, &builder, "list type", None);
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    assert!(!builder_choice_labels(&builder).contains(&"finish entry".to_string()));
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    let builder = builder_answer(&mut session, &builder, "list", None);
+    let builder = builder_answer(&mut session, &builder, "$count", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("$counts: list<number> = [$count]"), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_adds_parameter_with_constant_default() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![(
+            "templates/field.dsn",
+            text(
+                "thing field\n  structure.template: true\n  structure.parameters: { $caption: text = \"Keep\" }\n",
+            ),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "templates/field.dsn#field@structure.parameters");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    assert!(builder_choice_labels(&builder).contains(&"param1".to_string()));
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("columns"));
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    assert!(!builder_choice_labels(&builder).contains(&"$caption".to_string()));
+    let builder = builder_answer(&mut session, &builder, "<number>", Some("7"));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "templates/field.dsn");
+    assert!(file.contains("$columns: number = 7"), "{file}");
+    assert!(file.contains("$caption: text = \"Keep\""), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_adds_optional_parameter_without_authored_witness() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![("templates/field.dsn", text("thing field\n  structure.template: true\n"))],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "templates/field.dsn#field@structure.parameters");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "param1", None);
+    let builder = builder_answer(&mut session, &builder, "optional type", None);
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    assert!(!builder_choice_labels(&builder).contains(&"add default".to_string()));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "templates/field.dsn");
+    assert!(file.contains("$param1: text?"), "{file}");
+    assert!(!file.contains("$param1: text? ="), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_adds_reactive_derived_from_current_scope() {
+    let mut session = open_reference_operands("$count = 3", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.derived");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("total"));
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    assert!(!builder_choice_labels(&builder).contains(&"finish entry".to_string()));
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    let builder = builder_answer(&mut session, &builder, "$count", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("state.derived: { $total: number = $count }"), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_rejects_duplicate_names_and_keeps_draft_token() {
+    let mut session = open_reference_operands("$count = 3", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.local");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let Json::Array(choices) = builder.get("question").unwrap().get("choices").unwrap() else {
+        panic!("missing declaration name question");
+    };
+    let choice = choices.iter().find(|choice| choice.get("label") == Some(&text("<name>"))).unwrap();
+    let revision = session.revision().unwrap();
+    let refused = call(
+        &mut session,
+        "builder-answer",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("choice", choice.get("id").unwrap().clone()),
+            ("text", text("count")),
+        ],
+    );
+    assert_eq!(code(&refused), "command-refused");
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("selected"));
+    let builder = builder_answer(&mut session, &builder, "optional type", None);
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    assert!(source(&applied, "pages/home.dsn").contains("$count = 3"));
+    let stale = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", builder.get("builder").unwrap().clone())],
+    );
+    assert_eq!(code(&stale), "stale-revision");
+}
+
+#[test]
+fn authoring_declaration_builder_preserves_inferred_local_scalar_type() {
+    let mut session = open_reference_operands("$count = 3", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.local");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("offset"));
+    let builder = builder_answer(&mut session, &builder, "infer type", None);
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    let builder = builder_answer(&mut session, &builder, "<number>", Some("42"));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("$offset = 42"), "{file}");
+    assert!(!file.contains("$offset:"), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_preserves_inferred_derived_type() {
+    let mut session = open_reference_operands("$count = 3", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.derived");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("total"));
+    let builder = builder_answer(&mut session, &builder, "infer type", None);
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    let builder = builder_answer(&mut session, &builder, "$count", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("state.derived: { $total = $count }"), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_constructs_parameter_range_and_default() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![("templates/field.dsn", text("thing field\n  structure.template: true\n"))],
+    ));
+    let builder = builder_start(&mut session, "templates/field.dsn#field@structure.parameters");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("columns"));
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    let builder = builder_answer(&mut session, &builder, "add range", None);
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("2..8"));
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    let builder = builder_answer(&mut session, &builder, "<number>", Some("7"));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "templates/field.dsn");
+    assert!(file.contains("$columns: number range \"2..8\" = 7"), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_history_selects_only_local_cells() {
+    let mut session = open_reference_operands("$count = 3, $query = \"Keep\"", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.history");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let labels = builder_choice_labels(&builder);
+    assert!(labels.contains(&"count".to_string()) && labels.contains(&"query".to_string()));
+    assert!(!labels.contains(&"<name>".to_string()));
+    let builder = builder_answer(&mut session, &builder, "count", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    assert!(!builder_choice_labels(&builder).contains(&"count".to_string()));
+    let builder = builder_answer(&mut session, &builder, "query", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("state.history: { $count, $query }"), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_persistence_uses_local_name_and_explicit_key() {
+    let mut session = open_reference_operands("$count = 3", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.persistence");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "count", None);
+    let builder = builder_answer(&mut session, &builder, "edit key", None);
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("preferences.count"));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("state.persistence: { $count key \"preferences.count\" }"), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_constructs_untyped_and_record_payload_events() {
+    let mut session = open_reference_operands("$count = 3", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home@events.custom");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("refresh"));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("choose"));
+    let builder = builder_answer(&mut session, &builder, "add payload", None);
+    assert!(!builder_choice_labels(&builder).contains(&"number".to_string()));
+    let builder = builder_answer(&mut session, &builder, "record type", None);
+    let builder = builder_answer(&mut session, &builder, "add field", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("id"));
+    let builder = builder_answer(&mut session, &builder, "text", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("events.custom: [refresh, choose: { id: text }]"), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_constructs_named_data_call_and_optional_argument() {
+    let mut session = Session::new();
+    let page = PAGE.replace(
+        "  structure.screen: true",
+        "  state.local: { $query = \"Keep\" }\n  structure.screen: true",
+    );
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                (
+                    "contract.dsn",
+                    text("data rows(query: text, limit: number?): list<text>\n\naction archive(): none\n"),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home@data.binding");
+    let builder = builder_answer(&mut session, &builder, "add entry", None);
+    let builder = builder_answer(&mut session, &builder, "<name>", Some("rows"));
+    assert!(!builder_choice_labels(&builder).contains(&"archive".to_string()));
+    let builder = builder_answer(&mut session, &builder, "rows", None);
+    let builder = builder_answer(&mut session, &builder, "$query", None);
+    let builder = builder_answer(&mut session, &builder, "add argument limit", None);
+    let builder = builder_answer(&mut session, &builder, "<number>", Some("20"));
+    let builder = builder_answer(&mut session, &builder, "finish call", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("data.binding: { $rows = rows(query: $query, limit: 20) }"), "{file}");
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    let mut reopened = Session::new();
+    result(&call(&mut reopened, "open", vec![("files", applied.get("files").unwrap().clone())]));
+    reference_fixture_clean(&mut reopened);
+}
+
+fn open_bind_operand_fixture(states: &str, left: &str) -> Session {
+    let mut session = Session::new();
+    let mut page = PAGE.replace(
+        "  structure.screen: true",
+        &format!(
+            "  state.local: {{ {states}, $free = \"Free\", $spare = \"Spare\" }}\n  structure.screen: true",
+        ),
+    );
+    page.push_str(&format!(
+        "\n  thing field\n    structure.instance: pair\n    left: {left}\n    right: $free\n"
+    ));
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                (
+                    "templates/pair.dsn",
+                    text(
+                        "thing pair\n  structure.template: true\n  structure.parameters: { $left: bind any, $right: bind any }\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    session
+}
+
+#[test]
+fn authoring_bind_operand_rejects_aliasing_index_before_returning_to_browser() {
+    let mut session = open_bind_operand_fixture("$items: list<text> = [\"A\", \"B\"]", "$items[0]");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/field@right");
+    let navigation = walk_reference(&mut session, &builder, &["$items"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "index", None, false);
+    let labels = builder_choice_labels(&operand);
+    assert!(!labels.contains(&"0".to_string()), "an aliasing bind index was offered: {labels:?}");
+    let Json::Array(choices) = operand.get("question").unwrap().get("choices").unwrap() else {
+        panic!("no index question")
+    };
+    let input = choices.iter().find(|choice| choice.get("label") == Some(&text("<number>"))).unwrap();
+    let revision = session.revision().unwrap();
+    let refused = call(
+        &mut session,
+        "builder-answer",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", operand.get("builder").unwrap().clone()),
+            ("choice", input.get("id").unwrap().clone()),
+            ("text", text("0")),
+        ],
+    );
+    assert_eq!(code(&refused), "command-refused");
+    let ready = builder_answer(&mut session, &operand, "<number>", Some("1"));
+    let complete = result(&use_reference(&mut session, &ready, Json::Array(Vec::new()))).clone();
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("right: $items[1]"), "{file}");
+    assert!(file.contains("left: $items[0]"), "{file}");
+}
+
+#[test]
+fn authoring_bind_operand_checks_member_and_literal_index_aliases_together() {
+    let mut session =
+        open_bind_operand_fixture("$values: map<text> = { key: \"A\", other: \"B\" }", "$values.key");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/field@right");
+    let navigation = walk_reference(&mut session, &builder, &["$values"]);
+    let operand = reference_operation(&mut session, &builder, &navigation, "index", None, false);
+    let Json::Array(choices) = operand.get("question").unwrap().get("choices").unwrap() else {
+        panic!("no map key question")
+    };
+    let input = choices.iter().find(|choice| choice.get("label") == Some(&text("<text>"))).unwrap();
+    let revision = session.revision().unwrap();
+    let response = call(
+        &mut session,
+        "builder-answer",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", operand.get("builder").unwrap().clone()),
+            ("choice", input.get("id").unwrap().clone()),
+            ("text", text("key")),
+        ],
+    );
+    assert_eq!(
+        response.get("ok"),
+        Some(&Json::Bool(false)),
+        "alias operand escaped its question: {}",
+        response.to_text()
+    );
+    assert_eq!(code(&response), "command-refused");
+    let ready = builder_answer(&mut session, &operand, "<text>", Some("other"));
+    let complete = result(&use_reference(&mut session, &ready, Json::Array(Vec::new()))).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    assert!(file.contains("right: $values[\"other\"]"), "{file}");
+}
+
+fn authoring_runtime_engine(snapshot: &Json) -> crate::engine::Engine {
+    use crate::base::archive::{Archive, Entry};
+    use desen_frame::{Launch, Load, Message, MessageBody};
+    let Json::Object(files) = snapshot.get("files").unwrap() else { panic!("no files") };
+    let entries = files
+        .iter()
+        .map(|(path, source)| {
+            let Json::String(source) = source else { panic!("this fixture has text files only") };
+            Entry { path: path.to_string(), bytes: source.as_bytes().to_vec() }
+        })
+        .collect();
+    let archive = Archive::from_entries(entries).unwrap().to_bytes();
+    let mut engine = crate::engine::Engine::new();
+    let crate::engine::Reply::Load(loaded) = engine
+        .send(Message { t: 1.0, body: MessageBody::Load(Load { archive, hash: None, bindings: None }) })
+    else {
+        panic!("no load result")
+    };
+    assert!(loaded.ok, "{:#?}", loaded.diagnostics);
+    let mut environment = crate::engine::default_environment();
+    environment.viewport.width = 320.0;
+    environment.viewport.height = 240.0;
+    engine.send(Message {
+        t: 2.0,
+        body: MessageBody::Launch(Launch {
+            seed: 7,
+            environment,
+            storage: Vec::new(),
+            deep_link: None,
+            cursors: Vec::new(),
+        }),
+    });
+    let crate::engine::Reply::Tick(out) = engine.send(Message { t: 3.0, body: MessageBody::Tick }) else {
+        panic!("no tick")
+    };
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    engine
+}
+
+#[test]
+fn authoring_runtime_readouts_discover_peer_declarations_and_react_in_engine() {
+    use desen_frame::{Input, InputKind, KeyInput, KeyPhase, Message, MessageBody, Modifiers};
+    let mut session = Session::new();
+    let mut page = PAGE.replace("  structure.screen: true", "  state.local: { $count = 3 }\n  state.derived: { $read = @title.content.text.value }\n  interaction.keyboard.key(\"n\"): increment $count\n  structure.screen: true");
+    page.push_str("\n  thing peer\n    state.derived: { $label = \"{$count}\" }\n");
+    result(&call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = walk_reference(&mut session, &builder, &["@peer"]);
+    let path = reference_path(&navigation, "@peer.$label");
+    let complete = result(&use_reference(&mut session, &builder, path)).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    assert!(source(&applied, "pages/home.dsn").contains("content.text.value: @peer.$label"));
+    let mut engine = authoring_runtime_engine(&applied);
+    assert_eq!(engine.state("screens/home.dsn#home", "read"), Some(Value::text("3")));
+    engine.send(Message {
+        t: 10.0,
+        body: MessageBody::Input(Input {
+            id: 1,
+            kind: InputKind::Key(KeyInput {
+                kind: KeyPhase::Down,
+                key: "n".into(),
+                physical: "n".into(),
+                text: None,
+                repeat: false,
+                modifiers: Modifiers::default(),
+                clipboard: None,
+            }),
+        }),
+    });
+    let crate::engine::Reply::Tick(out) = engine.send(Message { t: 11.0, body: MessageBody::Tick }) else {
+        panic!("no tick")
+    };
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(engine.state("screens/home.dsn#home", "read"), Some(Value::text("4")));
+}
+
+#[test]
+fn authoring_runtime_lookup_navigates_capabilities_without_exposing_state_of_dynamic_receiver() {
+    let mut session = open_reference_operands("$target = \"chosen\"", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let navigation = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let operand = reference_operation(&mut session, &builder, &navigation, "thing-id", None, false);
+    let ready = builder_answer(&mut session, &operand, "$target", None);
+    let navigation = builder_references(&mut session, &ready, Json::Array(Vec::new()));
+    let Some(Json::Array(entries)) = navigation.get("entries") else { panic!("no lookup capabilities") };
+    assert!(entries.iter().any(|entry| entry.get("label") == Some(&text("@{$target}.content.text.value"))));
+    assert!(
+        !entries.iter().any(
+            |entry| matches!(entry.get("label"), Some(Json::String(label)) if label.contains(".$target"))
+        )
+    );
+    let path = reference_path(&navigation, "@{$target}.content.text.value");
+    let selected = builder_references(&mut session, &ready, path.clone());
+    assert_eq!(selected.get("current").unwrap().get("writable"), Some(&Json::Null));
+    // A lookup can miss. Build its ordinary optional fallback in the enclosing
+    // text question rather than inventing a present receiver type.
+    assert_eq!(selected.get("current").unwrap().get("type"), Some(&text("text?")));
+    let revision = session.revision().unwrap();
+    let cancelled = result(&call(
+        &mut session,
+        "builder-reference-cancel",
+        vec![("expected_revision", text(&revision)), ("builder", ready.get("builder").unwrap().clone())],
+    ))
+    .clone();
+    assert!(cancelled.get("question").is_some());
+}
+
+#[test]
+fn authoring_declaration_builder_rebuilds_existing_entry_without_reordering_siblings() {
+    let mut session = open_reference_operands("$first = 1, $count = 3, $last = 5", "");
+    let original = session.document().unwrap().clone();
+    let target = "pages/home.dsn#home@state.local:$count";
+    let builder = builder_start(&mut session, target);
+    assert_eq!(builder.get("target"), Some(&text(target)));
+    let builder = builder_answer(&mut session, &builder, "list type", None);
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    let builder = builder_answer(&mut session, &builder, "list", None);
+    let builder = builder_answer(&mut session, &builder, "<number>", Some("42"));
+    let builder = builder_answer(&mut session, &builder, "finish", None);
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    assert_eq!(builder.get("question"), Some(&Json::Null));
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "pages/home.dsn");
+    let first = file.find("$first = 1").unwrap();
+    let edited = file.find("$count: list<number> = [42]").unwrap();
+    let last = file.find("$last = 5").unwrap();
+    assert!(first < edited && edited < last, "declaration order changed: {file}");
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    assert!(applied.get("lines").unwrap().get(target).is_some(), "the entry identity was lost");
+}
+
+#[test]
+fn authoring_declaration_builder_rebuilds_ranged_parameter_with_same_type_and_new_default() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![(
+            "templates/field.dsn",
+            text(
+                "thing field\n  structure.template: true\n  structure.parameters: { $steps: number range \"2..8\" = 2, $label: text = \"Keep\" }\n",
+            ),
+        )],
+    ));
+    let builder = builder_start(&mut session, "templates/field.dsn#field@structure.parameters:$steps");
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    assert!(
+        builder_choice_labels(&builder).contains(&"<number>".to_string()),
+        "the native range witness was ignored"
+    );
+    let builder = builder_answer(&mut session, &builder, "<number>", Some("5"));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let file = source(preview.get("snapshot").unwrap(), "templates/field.dsn");
+    assert!(file.contains("$steps: number range \"2..8\" = 5"), "{file}");
+    assert!(file.contains("$label: text = \"Keep\""), "{file}");
+}
+
+#[test]
+fn authoring_declaration_builder_preserves_selected_entry_write_scope() {
+    let mut session = Session::new();
+    let page = PAGE.replace(
+        "  structure.screen: true",
+        "  state.local: { $count = 3, $spare = 4 }\n  structure.screen: true",
+    );
+    let target = "pages/home.dsn#home@state.local:$count";
+    result(&open_scoped(
+        &mut session,
+        work_scope("selection", Some(&[target]), Some(&[])),
+        vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))],
+    ));
+    let builder = builder_start(&mut session, target);
+    let revision = session.revision().unwrap();
+    let denied = call(
+        &mut session,
+        "builder-start",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("target", text("pages/home.dsn#home@state.local:$spare")),
+        ],
+    );
+    assert_eq!(code(&denied), "command-refused");
+    let builder = builder_answer(&mut session, &builder, "number", None);
+    let builder = builder_answer(&mut session, &builder, "add default", None);
+    let builder = builder_answer(&mut session, &builder, "<number>", Some("9"));
+    let builder = builder_answer(&mut session, &builder, "finish entry", None);
+    let preview = finish_call_preview(&mut session, &builder);
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    let file = source(&applied, "pages/home.dsn");
+    assert!(file.contains("$count: number = 9"), "{file}");
+    assert!(file.contains("$spare = 4"), "{file}");
+}

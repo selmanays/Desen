@@ -71,6 +71,7 @@ pub(crate) struct Scope {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReferenceOperation {
+    ThingId,
     Index { expected: Type },
     Select { field: Rc<str>, compared: Type, tree: bool },
     Call { target: CallTarget, signature: String, arity: usize, prefilled: Option<Vec<Value>> },
@@ -101,6 +102,39 @@ impl CallTarget {
     pub fn argument_offset(&self) -> usize {
         usize::from(matches!(self, Self::Readout(_)))
     }
+}
+
+/// Declaration prototype helpers delegate to the same native literal/range rules.
+pub(crate) fn scalar_initializer(value: &Value) -> bool {
+    super::names::scalar_literal_type(value).is_some()
+}
+
+pub(crate) fn parameter_literal_seeds(text: &str, seeds: &[Value]) -> Vec<Value> {
+    let Some(range) = super::variables::parameter_range(text) else { return Vec::new() };
+    let mut out = seeds.to_vec();
+    for seed in seeds {
+        for (bound, _) in range.min.into_iter().chain(range.max) {
+            for number in [bound, bound.ceil(), bound.floor()] {
+                if !number.is_finite() {
+                    continue;
+                }
+                let value = match seed {
+                    Value::Number(_) => Value::number(number),
+                    Value::Length { .. } => Value::length(number, 0.0),
+                    Value::Duration(_) => Some(Value::Duration(number)),
+                    Value::Angle(_) => Some(Value::Angle(number)),
+                    _ => None,
+                };
+                if let Some(value) = value
+                    && !out.contains(&value)
+                {
+                    out.push(value);
+                }
+            }
+        }
+    }
+    out.retain(|value| super::formats::range_error(&range, text, value).is_none());
+    out
 }
 
 /// Written type atoms come from the native checker/environment catalog. The
@@ -298,6 +332,7 @@ pub(crate) fn scope(
             }
             bindings
         } else {
+            operations.push(ReferenceOperation::ThingId);
             for entry in
                 crate::schema::entries().iter().filter(|entry| entry.class == crate::schema::Class::Function)
             {
@@ -675,6 +710,7 @@ fn extend_members(
         // Thing capabilities are discovered only for an explicitly
         // opened prefix, never for every thing in the visible scope.
         if capabilities {
+            extend_declared_readouts(checker, cx, value, visited, bindings);
             for entry in crate::schema::entries() {
                 let count = entry.path.split('.').count();
                 if value.nesting().saturating_add(count) > crate::syntax::lexer::MAX_NESTING {
@@ -699,6 +735,31 @@ fn extend_members(
                 bindings,
             );
         }
+    }
+}
+
+/// Only a static @name in this source layer can read .$declaration. Resolve
+/// the receiver with the native lookup; instance template internals stay closed.
+fn extend_declared_readouts(
+    checker: &mut Checker<'_>,
+    cx: &Cx,
+    value: &Value,
+    visited: &mut BTreeSet<String>,
+    bindings: &mut Vec<Binding>,
+) {
+    let Some(Node::Thing { name, .. }) = value.as_node() else { return };
+    let (Some(site), Some(model)) = (cx.site, checker.model) else { return };
+    let Some(tree) = model.tree(site.tree) else { return };
+    let mark = checker.out.len();
+    let unresolved = checker.unresolved;
+    let target = checker.resolve_thing(value, tree, site.thing, name);
+    let valid = checker.out.len() == mark;
+    checker.out.truncate(mark);
+    checker.unresolved = unresolved;
+    let Some(info) = target.filter(|_| valid).and_then(|id| tree.info(id)) else { return };
+    let names = info.decls.iter().map(|decl| decl.name.clone()).collect::<Vec<_>>();
+    for name in names {
+        add_binding(checker, cx, expr(Node::StateOf { target: value.clone(), name }), visited, bindings);
     }
 }
 
@@ -823,4 +884,115 @@ pub(crate) fn match_state(
         Some(MatchState { types, valid, exhaustive })
     })
     .flatten()
+}
+
+// A1_PROPOSED_TESTS_BEGIN
+#[cfg(test)]
+mod construction_completion_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    fn root_hole() -> ConstructionArgument {
+        ConstructionArgument {
+            value: Some(expr(Node::Hole)),
+            answered: false,
+            holes: vec![Vec::new()],
+            seeds: vec![Value::None],
+            hints: vec![None],
+        }
+    }
+
+    #[test]
+    fn independent_root_variables_bind_from_their_own_private_witnesses() {
+        let types = super::super::PackageTypes::new();
+        let text = super::super::locate::TextMap::empty();
+        let mut checker = Checker::new(None, &types, &text);
+        let forms = super::super::sig::signatures("(left: T, right: U) → T").unwrap();
+        let pivot = Binding { value: Value::Number(3.0), ty: Type::Number, writable: None };
+        let bindings = [Binding { value: Value::Duration(200.0), ty: Type::Duration, writable: None }];
+        let arguments = [root_hole(), root_hole()];
+        let plan = checker.construction(
+            &forms,
+            &arguments,
+            false,
+            None,
+            &Cx::new(None, EventTy::Missing),
+            Some((&pivot, &bindings)),
+        );
+        assert!(plan.is_some(), "an independent U root must be completable");
+        let plan = plan.unwrap();
+        assert_eq!(
+            plan.holes,
+            vec![vec![Type::Any], vec![Type::Any]],
+            "private T/U must stay out of public questions"
+        );
+        assert!(
+            plan.completions
+                .iter()
+                .any(|completion| { completion.holes[1][0].1 == Some(Value::Duration(200.0)) })
+        );
+    }
+
+    #[test]
+    fn composite_root_uses_native_holes_without_replacing_authored_branches() {
+        let types = super::super::PackageTypes::new();
+        let text = super::super::locate::TextMap::empty();
+        let mut checker = Checker::new(None, &types, &text);
+        let forms = super::super::sig::signatures("(root: T) → T").unwrap();
+        let pivot = Binding { value: Value::Duration(200.0), ty: Type::Duration, writable: None };
+        let mut argument = root_hole();
+        argument.value = Some(expr(Node::Cond {
+            test: Value::Boolean(true),
+            then: expr(Node::Hole),
+            otherwise: expr(Node::Hole),
+        }));
+        argument.holes = vec![vec![1], vec![2]];
+        argument.seeds = vec![Value::None, Value::None];
+        argument.hints = vec![None, None];
+        let plan = checker.construction(
+            &forms,
+            &[argument],
+            false,
+            None,
+            &Cx::new(None, EventTy::Missing),
+            Some((&pivot, std::slice::from_ref(&pivot))),
+        );
+        assert!(plan.is_some(), "a nested root with two holes needs native completion");
+        let plan = plan.unwrap();
+        assert_eq!(plan.holes[0], vec![Type::Any, Type::Any]);
+        assert!(plan.completions.iter().any(|completion| {
+            completion.holes[0].len() == 2
+                && completion.holes[0].iter().all(|(_, seed)| *seed == Some(Value::Duration(200.0)))
+        }));
+    }
+
+    #[test]
+    fn required_record_callback_uses_the_native_zero_shape() {
+        let types = super::super::PackageTypes::new();
+        let text = super::super::locate::TextMap::empty();
+        let mut checker = Checker::new(None, &types, &text);
+        let forms = super::super::sig::signatures(
+            "(items: list<T>, f: T -> { value: number, children: list<any> }) → number",
+        )
+        .unwrap();
+        let items = ConstructionArgument {
+            value: Some(Value::list(vec![Value::Number(2.0)])),
+            answered: true,
+            holes: Vec::new(),
+            seeds: Vec::new(),
+            hints: Vec::new(),
+        };
+        let plan = checker.construction(
+            &forms,
+            &[items, root_hole()],
+            false,
+            None,
+            &Cx::new(None, EventTy::Missing),
+            None,
+        );
+        assert!(plan.is_some(), "a native record result cannot depend on scalar prototype coverage");
+        let plan = plan.unwrap();
+        assert!(!plan.callbacks[1].is_empty());
+        assert!(plan.callbacks[1].iter().any(|callback| matches!(callback.seed, Value::Record(_))));
+    }
 }

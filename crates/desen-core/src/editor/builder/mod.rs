@@ -10,7 +10,9 @@
 //! native checker. Other expression forms and the full language adapter
 //! remain incomplete.
 
+mod adapter;
 mod context;
+mod declaration;
 mod target;
 mod types;
 pub use target::BuilderTarget;
@@ -89,6 +91,15 @@ pub enum BuilderPick {
     ObjectKey(String),
     AddEntry,
     AddState(Type),
+    AddDeclaration,
+    EntryName(String),
+    EntryDefault,
+    InferType,
+    EntryRange,
+    EntryKey,
+    EntryPayload,
+    DataMember(String),
+    AddMemberArgument(String),
     Done,
 }
 
@@ -126,6 +137,11 @@ impl Editor {
     /// their existing entry identity and the explicit `type` part selector.
     pub fn builder_at(&self, identity: &str, part: Option<&str>) -> Result<ValueBuilder, Rejection> {
         if part.is_none()
+            && let Some(target) = BuilderTarget::entry_at(self, identity)
+        {
+            return self.declaration_builder(target);
+        }
+        if part.is_none()
             && let Some(line) = LineRef::from_identity(identity)
         {
             return self.value_builder(&line);
@@ -152,6 +168,84 @@ impl Editor {
         Ok(builder)
     }
 
+    fn declaration_builder(&self, target: BuilderTarget) -> Result<ValueBuilder, Rejection> {
+        let BuilderTarget::Entry { line, name, event } = &target else {
+            return Err(Rejection::new("Choose an existing declaration entry."));
+        };
+        let context = Context::of(self, line)?;
+        let node = tree::thing(self.document(), &line.thing)
+            .and_then(|thing| thing.property(&line.key))
+            .and_then(|member| member.value.as_node())
+            .ok_or_else(|| Rejection::new("The declaration no longer exists."))?;
+        let (entries, events) = match node {
+            Node::Declarations { entries } => (entries.clone(), None),
+            Node::EventDeclarations { entries } => (Vec::new(), Some(entries.clone())),
+            _ => return Err(Rejection::new("Choose a native declaration entry.")),
+        };
+        let mut builder = ValueBuilder {
+            editor: self.clone(),
+            target: target.clone(),
+            context,
+            draft: Draft::Declarations { entries, events, additions: Vec::new(), open: false },
+            frame: None,
+            scope_expected: true,
+        };
+        let kind =
+            declaration::Kind::of(&line.key).ok_or_else(|| Rejection::new("Unsupported declaration key."))?;
+        let mut entry = declaration::Entry::new(kind, name.clone());
+        entry.pending_name = false;
+        let Draft::Declarations { entries, events, additions, open } = &mut builder.draft else {
+            return Err(Rejection::new("Choose a native declaration entry."));
+        };
+        if *event {
+            let (index, original) = events
+                .as_ref()
+                .and_then(|events| events.iter().enumerate().find(|(_, entry)| &*entry.name == name))
+                .ok_or_else(|| Rejection::new("The event no longer exists."))?;
+            entry.position = Some(index);
+            entry.typed = original.payload.is_some();
+            if let Some(payload) = &original.payload {
+                entry.ty = Box::new(Draft::TypeHole(payload.clone()));
+            }
+        } else {
+            let (index, original) = entries
+                .iter()
+                .enumerate()
+                .find(|(_, entry)| &*entry.name == name)
+                .ok_or_else(|| Rejection::new("The declaration no longer exists."))?;
+            entry.position = Some(index);
+            entry.range = original.range.clone();
+            entry.key = original.key.clone();
+            entry.key_generated = false;
+            let seed = original
+                .ty
+                .clone()
+                .or_else(|| {
+                    builder.context.bindings.iter().find_map(|binding| {
+                        matches!(binding.value.as_node(), Some(Node::Var { name: found }) if &**found == name)
+                            .then(|| crate::syntax::parse_type(&binding.ty.to_string()).ok())
+                            .flatten()
+                    })
+                })
+                .unwrap_or_else(|| types::builtin("number"));
+            entry.ty = Box::new(Draft::TypeHole(seed));
+            if kind == declaration::Kind::Persistence {
+                entry.pending_text = Some(declaration::TextPart::Key);
+            }
+            if kind == declaration::Kind::History {
+                entry.pending_name = true;
+            }
+        }
+        *open = false;
+        additions.push(Draft::Entry(entry));
+        builder.target = target;
+        builder.prepare_declarations();
+        if builder.question().is_none_or(|question| question.choices.is_empty()) {
+            return Err(Rejection::new("This declaration entry has no proven replacement."));
+        }
+        Ok(builder)
+    }
+
     /// Starts a supported value draft without changing this editor. An
     /// unsupported site or a site with no proven completion is refused.
     pub fn value_builder(&self, line: &LineRef) -> Result<ValueBuilder, Rejection> {
@@ -173,7 +267,17 @@ impl Editor {
                     _ => None,
                 })
                 .unwrap_or_default();
-            builder.draft = Draft::Declarations { entries, additions: Vec::new(), open: true };
+            let events = (line.key == "events.custom").then(|| {
+                tree::thing(self.document(), &line.thing)
+                    .and_then(|thing| thing.property(&line.key))
+                    .and_then(|m| m.value.as_node())
+                    .and_then(|node| match node {
+                        Node::EventDeclarations { entries } => Some(entries.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default()
+            });
+            builder.draft = Draft::Declarations { entries, events, additions: Vec::new(), open: true };
             if crate::syntax::normal::has_hole(&builder.draft.value(false)) {
                 return Err(Rejection::new(
                     "Complete the existing state holes before adding states with this builder.",
@@ -246,6 +350,7 @@ impl ValueBuilder {
             Draft::Hole { expected, .. } => Some(expected.clone()),
             Draft::Object(object) if object.pending_key && object.kind == ObjectKind::Map => Some(Type::Text),
             Draft::Text(template) if template.pending_literal => Some(Type::Text),
+            Draft::Entry(entry) if entry.pending_text.is_some() => Some(Type::Text),
             _ => None,
         };
         let choices = self
@@ -253,6 +358,17 @@ impl ValueBuilder {
             .into_iter()
             .filter(|choice| {
                 if let BuilderPick::Input(kind) = choice.pick {
+                    if let Draft::Entry(entry) = node {
+                        let pick = match entry.pending_text {
+                            Some(declaration::TextPart::Range) => Pick::Value(Value::text("0..100")),
+                            Some(declaration::TextPart::Key) => Pick::Value(Value::text(&format!(
+                                "{}-2",
+                                entry.name.chars().take(62).collect::<String>()
+                            ))),
+                            None => Pick::Name(entry.name.clone()),
+                        };
+                        return self.enter_pick(&cursor, pick).is_ok();
+                    }
                     if let Draft::Type(ty) = node {
                         return self.enter_pick(&cursor, Pick::Name(ty.input_name())).is_ok();
                     }
@@ -286,6 +402,19 @@ impl ValueBuilder {
                         .any(|value| self.replaced(&cursor, Draft::Value(value)).is_ok())
                     {
                         return true;
+                    }
+                    if let Draft::Hole { seed, .. } = node {
+                        let source = match seed {
+                            Value::Text(text) if kind == InputKind::Text => Some(text.to_string()),
+                            _ => crate::syntax::format_value("value", seed, true),
+                        };
+                        if let Some(source) = source
+                            && let Ok(Pick::Value(value)) = input.read(&source)
+                            && value == *seed
+                            && self.replaced(&cursor, Draft::Value(value)).is_ok()
+                        {
+                            return true;
+                        }
                     }
                     // An authored literal can witness a format the generic
                     // samples miss. This value never becomes an answer.
@@ -368,6 +497,12 @@ impl ValueBuilder {
 
     fn enter_pick(&self, cursor: &Cursor, pick: Pick) -> Result<Self, Rejection> {
         match (self.draft.at(&cursor.path), pick) {
+            (Some(Draft::Entry(entry)), Pick::Value(Value::Text(text))) => {
+                self.replaced(cursor, Draft::Entry(entry.enter_text(&text)?))
+            }
+            (Some(Draft::Entry(entry)), Pick::Name(name)) => {
+                self.replaced(cursor, Draft::Entry(entry.enter(&name)?))
+            }
             (Some(Draft::Type(ty)), Pick::Name(name)) => self.replaced(cursor, ty.enter(&name)?),
             (Some(Draft::Match(matched)), pick) => {
                 let next = self.checked_match(matched.enter(pick)?, &cursor.path)?;
@@ -408,8 +543,15 @@ impl ValueBuilder {
         if !next.draft.text_templates_printable() {
             return Err(Rejection::new("This expression cannot be written inside a text template."));
         }
-        if next.target.is_type() {
+        next.prepare_declarations();
+        if next.draft.value(true).nesting() > crate::syntax::lexer::MAX_NESTING {
+            return Err(Rejection::new("The value exceeds the language's source nesting limit."));
+        }
+        if next.target.is_type()
+            || matches!(self.draft.at(&cursor.path), Some(Draft::TypeHole(_) | Draft::Type(_)))
+        {
             next.prepare_type(&cursor.path)?;
+            next.prepare_declarations();
         } else if let Some(frame) = frame {
             frame.validate(next.draft.value(true))?;
         } else {
@@ -471,6 +613,12 @@ impl ValueBuilder {
         };
         match node {
             Draft::TypeHole(_) => {
+                if let Some(cursor) = self.draft.cursor()
+                    && let Some((_, parent)) = cursor.path.split_last()
+                    && matches!(self.draft.at(parent), Some(Draft::Entry(entry)) if matches!(entry.kind, declaration::Kind::Local | declaration::Kind::Derived))
+                {
+                    add("infer type".to_string(), BuilderPick::InferType);
+                }
                 for value in
                     crate::check::query::written_type_atoms(self.editor.document(), &self.context.types)
                 {
@@ -515,7 +663,9 @@ impl ValueBuilder {
                     if *test && matches!(value, Value::Boolean(_)) {
                         continue;
                     }
-                    if let Some(label) = crate::syntax::format_value(self.target.format_key(), &value, true) {
+                    // A hole contains an expression fragment, even when its
+                    // owner is a declaration with a different whole-row grammar.
+                    if let Some(label) = crate::syntax::format_value("value", &value, true) {
                         add(label, BuilderPick::Value(value));
                     }
                 }
@@ -679,7 +829,46 @@ impl ValueBuilder {
                     add("finish".to_string(), BuilderPick::Done);
                 }
             }
+            Draft::Entry(entry) if entry.open => {
+                if entry.pending_name
+                    && matches!(entry.kind, declaration::Kind::History | declaration::Kind::Persistence)
+                {
+                    for name in self.local_names() {
+                        add(name.clone(), BuilderPick::EntryName(name));
+                    }
+                } else {
+                    for choice in entry.choices() {
+                        add(choice.label, choice.pick);
+                    }
+                }
+                if !entry.pending_name && entry.kind == declaration::Kind::Binding && entry.value.is_none() {
+                    for member in self.editor.document().contract.iter().flat_map(|contract| &contract.data) {
+                        add(member.name.clone(), BuilderPick::DataMember(member.name.clone()));
+                    }
+                }
+            }
+            Draft::MemberCall { name, arguments, open: true } => {
+                if let Some(member) = self
+                    .editor
+                    .document()
+                    .contract
+                    .iter()
+                    .flat_map(|contract| &contract.data)
+                    .find(|member| member.name == *name)
+                {
+                    for param in &member.params {
+                        if !arguments.iter().any(|(name, _)| **name == param.name) {
+                            add(
+                                format!("add argument {}", param.name),
+                                BuilderPick::AddMemberArgument(param.name.clone()),
+                            );
+                        }
+                    }
+                }
+                add("finish call".to_string(), BuilderPick::Done);
+            }
             Draft::Declarations { open: true, .. } => {
+                add("add entry".to_string(), BuilderPick::AddDeclaration);
                 for ty in [
                     Type::Boolean,
                     Type::Number,
@@ -969,7 +1158,10 @@ impl ValueBuilder {
     }
 
     fn judge_type(&self, draft: &Draft) -> Result<(), Rejection> {
-        let value = draft.value(true);
+        let mut candidate = self.clone();
+        candidate.draft = draft.clone();
+        candidate.prepare_declarations();
+        let value = candidate.draft.value(true);
         if self.target.format(&value).is_none() {
             return Err(Rejection::new("This type cannot be written at its source site."));
         }
@@ -1005,6 +1197,7 @@ impl ValueBuilder {
         if let Draft::TypeHole(seed) = node {
             return match pick {
                 BuilderPick::Type(value) => Ok(Draft::Value(value.clone())),
+                BuilderPick::InferType => Ok(Draft::InferredType),
                 BuilderPick::TypeConstructor(form) => {
                     let cursor = self.draft.cursor().ok_or_else(unsupported)?;
                     let mut tried = Vec::new();
@@ -1274,27 +1467,267 @@ impl ValueBuilder {
                     open: false,
                 })
             }
-            (Draft::Declarations { entries, additions, .. }, BuilderPick::AddState(ty)) => {
-                let mut additions = additions.clone();
-                let mut n = 1;
-                while self.context.used_names.contains(&format!("state{n}"))
-                    || additions.iter().any(|(name, _, _)| *name == format!("state{n}"))
-                {
-                    n += 1;
-                }
-                additions.push((
-                    format!("state{n}"),
-                    ty.clone(),
-                    Draft::hole(ty.clone(), self.seed(ty, false)?, false, false),
-                ));
-                Ok(Draft::Declarations { entries: entries.clone(), additions, open: true })
+            (Draft::Entry(entry), BuilderPick::EntryRange | BuilderPick::EntryKey) => {
+                let mut next = entry.clone();
+                next.pending_text = Some(if matches!(pick, BuilderPick::EntryRange) {
+                    declaration::TextPart::Range
+                } else {
+                    declaration::TextPart::Key
+                });
+                Ok(Draft::Entry(next))
             }
-            (Draft::Declarations { entries, additions, .. }, BuilderPick::Done) => Ok(Draft::Declarations {
-                entries: entries.clone(),
-                additions: additions.clone(),
-                open: false,
-            }),
+            (Draft::Entry(entry), BuilderPick::EntryPayload) if entry.kind == declaration::Kind::Event => {
+                let mut next = entry.clone();
+                next.typed = true;
+                next.ty = Box::new(Draft::TypeHole(expr(Node::TRecord { fields: Vec::new() })));
+                Ok(Draft::Entry(next))
+            }
+            (Draft::Entry(entry), BuilderPick::DataMember(name))
+                if entry.kind == declaration::Kind::Binding =>
+            {
+                let arguments = self.data_arguments(name, false)?;
+                let mut next = entry.clone();
+                next.value = Some(Box::new(Draft::MemberCall { name: name.clone(), arguments, open: true }));
+                Ok(Draft::Entry(next))
+            }
+            (Draft::MemberCall { name, arguments, .. }, BuilderPick::AddMemberArgument(param)) => {
+                let mut next = arguments.clone();
+                let value = self
+                    .data_arguments(name, true)?
+                    .into_iter()
+                    .find(|(name, _)| &**name == param)
+                    .ok_or_else(unsupported)?;
+                next.push(value);
+                Ok(Draft::MemberCall { name: name.clone(), arguments: next, open: true })
+            }
+            (Draft::MemberCall { name, arguments, .. }, BuilderPick::Done) => {
+                Ok(Draft::MemberCall { name: name.clone(), arguments: arguments.clone(), open: false })
+            }
+            (Draft::Entry(entry), BuilderPick::EntryName(name)) => Ok(Draft::Entry(entry.enter(name)?)),
+            (Draft::Entry(entry), BuilderPick::EntryDefault) if entry.value.is_none() => {
+                let ty = if matches!(&*entry.ty, Draft::InferredType) {
+                    Type::Any
+                } else {
+                    crate::types::lower::lower_param(
+                        &entry.ty.value(true),
+                        crate::types::lower::NameContext::Package,
+                    )
+                    .map_err(|_| unsupported())?
+                    .ty
+                };
+                let constant = entry.kind == declaration::Kind::Parameter;
+                let seed = entry.witness.clone().ok_or_else(unsupported)?;
+                let mut next = entry.clone();
+                next.value = Some(Box::new(Draft::hole(ty, seed, constant, false)));
+                Ok(Draft::Entry(next))
+            }
+            (Draft::Entry(entry), BuilderPick::Done)
+                if !entry.pending_name && entry.pending_text.is_none() =>
+            {
+                let mut next = entry.clone();
+                next.open = false;
+                Ok(Draft::Entry(next))
+            }
+            (
+                Draft::Declarations { entries, events, additions, .. },
+                pick @ (BuilderPick::AddState(_) | BuilderPick::AddDeclaration),
+            ) => {
+                let kind = declaration::Kind::of(&self.line()?.key).ok_or_else(unsupported)?;
+                let mut n = 1;
+                let name = loop {
+                    let name = format!("{}{n}", kind.prefix());
+                    if !self.context.used_names.contains(&name)
+                        && !additions
+                            .iter()
+                            .any(|draft| matches!(draft, Draft::Entry(entry) if entry.name == name))
+                    {
+                        break name;
+                    }
+                    n += 1;
+                };
+                let entry = if let BuilderPick::AddState(ty) = pick {
+                    if kind != declaration::Kind::Local {
+                        return Err(unsupported());
+                    }
+                    declaration::Entry::legacy(
+                        name,
+                        ty.clone(),
+                        Draft::hole(ty.clone(), self.seed(ty, false)?, false, false),
+                    )
+                } else {
+                    let name = if matches!(kind, declaration::Kind::History | declaration::Kind::Persistence)
+                    {
+                        self.local_names()
+                            .into_iter()
+                            .find(|name| {
+                                !entries.iter().any(|entry| &*entry.name == name)
+                                    && !additions.iter().any(
+                                        |draft| matches!(draft, Draft::Entry(entry) if entry.name == *name),
+                                    )
+                            })
+                            .ok_or_else(unsupported)?
+                    } else {
+                        name
+                    };
+                    declaration::Entry::new(kind, name)
+                };
+                let mut additions = additions.clone();
+                additions.push(Draft::Entry(entry));
+                Ok(Draft::Declarations {
+                    entries: entries.clone(),
+                    events: events.clone(),
+                    additions,
+                    open: true,
+                })
+            }
+            (Draft::Declarations { entries, events, additions, .. }, BuilderPick::Done) => {
+                Ok(Draft::Declarations {
+                    entries: entries.clone(),
+                    events: events.clone(),
+                    additions: additions.clone(),
+                    open: false,
+                })
+            }
             _ => Err(unsupported()),
+        }
+    }
+
+    fn local_names(&self) -> Vec<String> {
+        self.line()
+            .ok()
+            .and_then(|line| tree::thing(self.editor.document(), &line.thing))
+            .and_then(|thing| thing.property("state.local"))
+            .and_then(|member| member.value.as_node())
+            .and_then(|node| match node {
+                Node::Declarations { entries } => {
+                    Some(entries.iter().map(|entry| entry.name.to_string()).collect())
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    fn data_arguments(&self, name: &str, optional: bool) -> Result<Vec<(Rc<str>, Draft)>, Rejection> {
+        let member = self
+            .editor
+            .document()
+            .contract
+            .iter()
+            .flat_map(|contract| &contract.data)
+            .find(|member| member.name == name)
+            .ok_or_else(|| Rejection::new("Choose a contract data member."))?;
+        let mut arguments = Vec::new();
+        for parameter in &member.params {
+            let ty = crate::types::lower::lower(&parameter.ty, crate::types::lower::NameContext::Package)
+                .map_err(|_| Rejection::new("The contract parameter has no supported type."))?;
+            if optional || !ty.is_optional_in(&self.context.types) {
+                let seed = self.seed(&ty, false)?;
+                arguments.push((parameter.name.as_str().into(), Draft::hole(ty, seed, false, false)));
+            }
+        }
+        Ok(arguments)
+    }
+
+    fn prepare_declarations(&mut self) {
+        let Draft::Declarations { additions, .. } = &self.draft else { return };
+        let mut prepared = additions.clone();
+        let mut alternatives = Vec::new();
+        for (index, draft) in prepared.iter_mut().enumerate() {
+            let Draft::Entry(entry) = draft else { continue };
+            if !entry.open || entry.value.is_some() {
+                continue;
+            }
+            match entry.kind {
+                declaration::Kind::Binding => {
+                    entry.provisional_default = true;
+                    entry.witness =
+                        self.editor.document().contract.iter().flat_map(|contract| &contract.data).find_map(
+                            |member| {
+                                self.data_arguments(&member.name, false).ok().map(|arguments| {
+                                    Draft::MemberCall { name: member.name.clone(), arguments, open: false }
+                                        .value(true)
+                                })
+                            },
+                        );
+                }
+                declaration::Kind::Persistence => {
+                    if entry.key_generated {
+                        let key = &entry.name;
+                        let mut n = 1;
+                        let mut candidate = key.to_string();
+                        let used = |key: &str| {
+                            self.editor.document().source_trees().any(|(_, tree)| tree.things.iter().any(|thing| {
+                            matches!(thing.property("state.persistence").and_then(|member| member.value.as_node()), Some(Node::Declarations { entries }) if entries.iter().any(|entry| entry.key.as_deref() == Some(key)))
+                        }))
+                        };
+                        while used(&candidate) {
+                            n += 1;
+                            candidate = format!("{key}-{n}");
+                        }
+                        // Only the generated initial key is selected here. An explicit
+                        // text answer is checked by the native uniqueness rule.
+                        entry.key = Some(candidate.into());
+                    }
+                }
+                declaration::Kind::Event | declaration::Kind::History => {}
+                _ => {
+                    let ty = if matches!(&*entry.ty, Draft::InferredType) {
+                        Type::Any
+                    } else {
+                        let Ok(parameter) = crate::types::lower::lower_param(
+                            &entry.ty.value(true),
+                            crate::types::lower::NameContext::Package,
+                        ) else {
+                            continue;
+                        };
+                        parameter.ty
+                    };
+                    let optional = ty.is_optional_in(&self.context.types);
+                    entry.provisional_default = matches!(&*entry.ty, Draft::InferredType)
+                        || !optional
+                        || matches!(entry.kind, declaration::Kind::Derived | declaration::Kind::Local);
+                    let mut seeds = self.seeds(&ty, entry.kind == declaration::Kind::Parameter, false);
+                    if let Some(range) = &entry.range {
+                        seeds = crate::check::query::parameter_literal_seeds(range, &seeds);
+                    }
+                    let seeds = seeds
+                        .into_iter()
+                        .filter(|value| {
+                            !matches!(value, Value::None)
+                                && (!(entry.kind == declaration::Kind::Local
+                                    && matches!(&*entry.ty, Draft::InferredType))
+                                    || crate::check::query::scalar_initializer(value))
+                        })
+                        .collect::<Vec<_>>();
+                    entry.witness = seeds.first().cloned();
+                    alternatives.push((index, seeds));
+                }
+            }
+        }
+        if let Draft::Declarations { additions, .. } = &mut self.draft {
+            *additions = prepared;
+        }
+        let existing_entry = matches!(&self.draft, Draft::Declarations { additions, .. }
+            if additions.iter().any(|draft| matches!(draft, Draft::Entry(entry) if entry.position.is_some())));
+        if !existing_entry || alternatives.is_empty() {
+            return;
+        }
+        if self.command(self.draft.value(true)).is_ok_and(|command| self.editor.judge(&command).is_ok()) {
+            return;
+        }
+        for (index, seeds) in alternatives {
+            for seed in seeds {
+                let mut next = self.draft.clone();
+                if let Draft::Declarations { additions, .. } = &mut next
+                    && let Some(Draft::Entry(entry)) = additions.get_mut(index)
+                {
+                    entry.witness = Some(seed);
+                }
+                if self.command(next.value(true)).is_ok_and(|command| self.editor.judge(&command).is_ok()) {
+                    self.draft = next;
+                    return;
+                }
+            }
         }
     }
 

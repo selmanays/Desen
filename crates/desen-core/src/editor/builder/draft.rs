@@ -12,6 +12,7 @@ use super::types::TypeDraft;
 #[derive(Debug, Clone)]
 pub(super) enum Draft {
     TypeHole(Value),
+    InferredType,
     Type(TypeDraft),
     Hole {
         expected: Type,
@@ -40,6 +41,11 @@ pub(super) enum Draft {
     },
     Set(Value, Box<Draft>),
     Invoke(String, Vec<(Rc<str>, Draft)>),
+    MemberCall {
+        name: String,
+        arguments: Vec<(Rc<str>, Draft)>,
+        open: bool,
+    },
     List {
         items: Vec<Draft>,
         element: Type,
@@ -55,9 +61,11 @@ pub(super) enum Draft {
         constant: bool,
         open: bool,
     },
+    Entry(super::declaration::Entry),
     Declarations {
         entries: Vec<DeclEntry>,
-        additions: Vec<(String, Type, Draft)>,
+        events: Option<Vec<crate::syntax::node::EventDecl>>,
+        additions: Vec<Draft>,
         open: bool,
     },
 }
@@ -91,12 +99,26 @@ impl Draft {
                 let explicit = 1 + entries.iter().map(|(_, value)| value.nesting()).max().unwrap_or(0);
                 if *open { explicit.max(witness.nesting()) } else { explicit }
             }
-            Self::Declarations { entries, additions, .. } => {
+            Self::Entry(entry) if entry.kind == super::declaration::Kind::Event => {
+                entry.event(true).payload.as_ref().map(Value::nesting).unwrap_or(0)
+            }
+            Self::Entry(entry) => {
+                let value = entry.value(true);
+                value.ty.iter().chain(value.value.iter()).map(Value::nesting).max().unwrap_or(0)
+            }
+            Self::Declarations { entries, events, additions, .. } => {
                 1 + entries
                     .iter()
                     .flat_map(|entry| entry.ty.iter().chain(entry.value.iter()))
                     .map(Value::nesting)
-                    .chain(additions.iter().map(|(_, _, value)| value.nesting().max(1)))
+                    .chain(
+                        events
+                            .iter()
+                            .flatten()
+                            .filter_map(|event| event.payload.as_ref())
+                            .map(Value::nesting),
+                    )
+                    .chain(additions.iter().map(|value| value.nesting().max(1)))
                     .max()
                     .unwrap_or(0)
             }
@@ -140,6 +162,7 @@ impl Draft {
                 }
             }
             Self::Value(value) => value.clone(),
+            Self::InferredType => Value::None,
             Self::Text(template) => template.value(complete),
             Self::Match(matched) => matched.value(complete),
             Self::Arguments(arguments) => {
@@ -172,6 +195,10 @@ impl Draft {
                     .map(|(name, value)| (name.clone(), value.value(complete)))
                     .collect(),
             }),
+            Self::MemberCall { name, arguments, .. } => expr(Node::MemberCall {
+                member: name.as_str().into(),
+                args: arguments.iter().map(|(name, value)| (name.clone(), value.value(complete))).collect(),
+            }),
             Self::List { items, .. } => Value::list(items.iter().map(|item| item.value(complete)).collect()),
             Self::Object(object) => object.value(complete),
             Self::Record { required, entries, witness, open, .. } => {
@@ -198,19 +225,43 @@ impl Draft {
                 }
                 Value::record(record)
             }
-            Self::Declarations { entries, additions, .. } => {
-                let mut entries = entries.clone();
-                for (name, ty, draft) in additions {
-                    let ty = expr(Node::TBuiltin { name: Rc::from(ty.to_string()), args: Vec::new() });
-                    entries.push(DeclEntry {
-                        name: Rc::from(name.as_str()),
-                        ty: Some(ty),
-                        range: None,
-                        value: Some(draft.value(complete)),
-                        key: None,
-                    });
+            Self::Entry(entry) => expr(Node::Declarations { entries: vec![entry.value(complete)] }),
+            Self::Declarations { entries, events, additions, .. } => {
+                if let Some(events) = events {
+                    let mut entries = events.clone();
+                    for draft in additions {
+                        if let Self::Entry(entry) = draft {
+                            if let Some(index) = entry.position {
+                                if let Some(original) = entries.get_mut(index) {
+                                    *original = entry.event(complete);
+                                }
+                            } else {
+                                entries.push(entry.event(complete));
+                            }
+                        }
+                    }
+                    if entries.is_empty() {
+                        return Value::list(Vec::new());
+                    }
+                    return expr(Node::EventDeclarations { entries });
                 }
-                expr(Node::Declarations { entries })
+                let mut entries = entries.clone();
+                for addition in additions {
+                    if let Self::Entry(entry) = addition {
+                        if let Some(index) = entry.position {
+                            if let Some(original) = entries.get_mut(index) {
+                                *original = entry.value(complete);
+                            }
+                        } else {
+                            entries.push(entry.value(complete));
+                        }
+                    }
+                }
+                if entries.is_empty() {
+                    Value::record(Record::new())
+                } else {
+                    expr(Node::Declarations { entries })
+                }
             }
         }
     }
@@ -371,7 +422,9 @@ impl Draft {
                 | Self::List { open: true, .. }
                 | Self::Record { open: true, .. }
                 | Self::Declarations { open: true, .. }
-        ) || matches!(self, Self::Type(ty) if ty.open)
+        ) || matches!(self, Self::MemberCall { open: true, .. })
+            || matches!(self, Self::Entry(entry) if entry.open)
+            || matches!(self, Self::Type(ty) if ty.open)
             || matches!(self, Self::Object(object) if object.open)
             || matches!(self, Self::Text(template) if template.open)
             || matches!(self, Self::Match(matched) if matched.open))
@@ -390,10 +443,13 @@ impl Draft {
             Self::Match(matched) => matched.children(),
             Self::Arguments(arguments) => arguments.iter().collect(),
             Self::Type(ty) => ty.parts.iter().collect(),
+            Self::Entry(entry) => entry.children(),
             Self::Object(object) => object.entries.iter().map(|(_, value)| value).collect(),
-            Self::Invoke(_, arguments) => arguments.iter().map(|(_, value)| value).collect(),
+            Self::Invoke(_, arguments) | Self::MemberCall { arguments, .. } => {
+                arguments.iter().map(|(_, value)| value).collect()
+            }
             Self::Record { entries, .. } => entries.iter().map(|(_, value)| value).collect(),
-            Self::Declarations { additions, .. } => additions.iter().map(|(_, _, value)| value).collect(),
+            Self::Declarations { additions, .. } => additions.iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -442,13 +498,50 @@ impl Draft {
                 Self::Set(..) => index + 1,
                 Self::Text(template) => template.context_index(*index)?,
                 Self::Match(matched) => matched.context_index(*index)?,
-                Self::Declarations { entries, .. } => {
-                    entries
+                Self::Declarations { entries, events, additions, .. } => {
+                    if let Some(Self::Entry(entry)) = additions.get(*index)
+                        && let Some(position) = entry.position
+                    {
+                        let at = events.as_ref().map_or_else(
+                            || {
+                                entries
+                                    .iter()
+                                    .take(position)
+                                    .map(|entry| {
+                                        usize::from(entry.ty.is_some()) + usize::from(entry.value.is_some())
+                                    })
+                                    .sum()
+                            },
+                            |events| {
+                                events.iter().take(position).filter(|entry| entry.payload.is_some()).count()
+                            },
+                        );
+                        out.push(at);
+                        draft = *draft.children().get(*index)?;
+                        continue;
+                    }
+
+                    events.as_ref().map_or_else(
+                        || {
+                            entries
+                                .iter()
+                                .map(|e| usize::from(e.ty.is_some()) + usize::from(e.value.is_some()))
+                                .sum::<usize>()
+                        },
+                        |events| events.iter().filter(|event| event.payload.is_some()).count(),
+                    ) + additions
                         .iter()
-                        .map(|e| usize::from(e.ty.is_some()) + usize::from(e.value.is_some()))
+                        .take(*index)
+                        .map(|draft| match draft {
+                            Self::Entry(entry) => entry.nodes(),
+                            _ => 0,
+                        })
                         .sum::<usize>()
-                        + index * 2
-                        + 1
+                }
+                Self::Entry(_) => {
+                    *out.last_mut()? += *index;
+                    draft = *draft.children().get(*index)?;
+                    continue;
                 }
                 _ => *index,
             };
@@ -476,10 +569,13 @@ impl Draft {
             Self::Match(matched) => matched.child_mut(*index),
             Self::Arguments(arguments) => arguments.get_mut(*index),
             Self::Type(ty) => ty.parts.get_mut(*index),
+            Self::Entry(entry) => entry.child_mut(*index),
             Self::Object(object) => object.entries.get_mut(*index).map(|(_, value)| value),
-            Self::Invoke(_, arguments) => arguments.get_mut(*index).map(|(_, value)| value),
+            Self::Invoke(_, arguments) | Self::MemberCall { arguments, .. } => {
+                arguments.get_mut(*index).map(|(_, value)| value)
+            }
             Self::Record { entries, .. } => entries.get_mut(*index).map(|(_, value)| value),
-            Self::Declarations { additions, .. } => additions.get_mut(*index).map(|(_, _, value)| value),
+            Self::Declarations { additions, .. } => additions.get_mut(*index),
             _ => None,
         }?;
         child.at_mut(rest)

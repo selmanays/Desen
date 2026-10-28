@@ -75,9 +75,9 @@ impl Context {
             let form = crate::check::classify(&line.key).map_err(|e| Rejection::new(e.message))?;
             match form {
                 KeyForm::Plain(entry) if entry.class == Class::Declaration => {
-                    if entry.path != "state.local" {
+                    if super::declaration::Kind::of(entry.path).is_none() {
                         return Err(Rejection::new(
-                            "The value builder currently builds state.local declarations only.",
+                            "This declaration grammar has no value-builder adapter yet.",
                         ));
                     }
                     (Type::Any, false, true, false)
@@ -174,6 +174,9 @@ fn collect_names(value: &Value, names: &mut BTreeSet<String>) {
         Value::Record(record) => record.iter().for_each(|(_, value)| collect_names(value, names)),
         Value::Expr(node) => {
             match &**node {
+                Node::EventDeclarations { entries } => {
+                    names.extend(entries.iter().map(|entry| entry.name.to_string()))
+                }
                 Node::Let { name, .. } => {
                     names.insert(name.to_string());
                 }
