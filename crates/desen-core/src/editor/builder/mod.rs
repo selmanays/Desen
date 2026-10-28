@@ -42,8 +42,8 @@ pub struct BuilderBinding {
 pub enum BuilderPick {
     Value(Value),
     Input(InputKind),
-    Unary(UnaryOp),
-    Binary(BinaryOp, Type),
+    Unary(UnaryOp, Type),
+    Binary(BinaryOp, Type, Type),
     Conditional,
     Lambda(usize),
     SetState(String),
@@ -399,35 +399,41 @@ impl ValueBuilder {
                 }
                 if !constant {
                     let operand = self.context.expand(&expected.non_optional(), 0);
-                    if operand == Type::Boolean {
-                        add("not".to_string(), BuilderPick::Unary(UnaryOp::Not));
-                        for op in [BinaryOp::And, BinaryOp::Or] {
-                            add(op.text().to_string(), BuilderPick::Binary(op, Type::Boolean));
-                        }
-                        let mut types = vec![Type::Boolean, Type::Number, Type::Text];
-                        for binding in &self.context.bindings {
-                            if !types.contains(&binding.ty) {
-                                types.push(binding.ty.clone());
-                            }
-                        }
-                        for ty in types {
-                            for op in [BinaryOp::Eq, BinaryOp::Ne] {
-                                add(format!("{} ({ty})", op.text()), BuilderPick::Binary(op, ty.clone()));
-                            }
+                    for (op, ty) in crate::check::operators::unary_prototypes() {
+                        if ty == operand || operand == Type::Any {
+                            let label = if op == UnaryOp::Not {
+                                "not".to_string()
+                            } else if operand == Type::Any {
+                                format!("negate ({ty})")
+                            } else {
+                                "negate".to_string()
+                            };
+                            add(label, BuilderPick::Unary(op, ty));
                         }
                     }
-                    if matches!(operand, Type::Number | Type::Length | Type::Duration | Type::Angle) {
-                        add("negate".to_string(), BuilderPick::Unary(UnaryOp::Minus));
-                        for op in [BinaryOp::Add, BinaryOp::Sub] {
-                            add(op.text().to_string(), BuilderPick::Binary(op, operand.clone()));
-                        }
-                    }
-                    if operand == Type::Any {
-                        for ty in [Type::Number, Type::Length, Type::Duration, Type::Angle] {
-                            for op in [BinaryOp::Add, BinaryOp::Sub] {
-                                add(format!("{} ({ty})", op.text()), BuilderPick::Binary(op, ty.clone()));
-                            }
-                        }
+                    let prototypes = crate::check::operators::binary_prototypes(
+                        &self.context.types,
+                        expected,
+                        self.context.bindings.iter().map(|binding| binding.ty.clone()),
+                    );
+                    for prototype in prototypes {
+                        let op = prototype.op;
+                        let (left, right) = (prototype.left, prototype.right);
+                        let label = if matches!(op, BinaryOp::And | BinaryOp::Or)
+                            || (left == operand
+                                && right == operand
+                                && matches!(op, BinaryOp::Add | BinaryOp::Sub)
+                                && matches!(
+                                    operand,
+                                    Type::Number | Type::Length | Type::Duration | Type::Angle
+                                )) {
+                            op.text().to_string()
+                        } else if left == right {
+                            format!("{} ({left})", op.text())
+                        } else {
+                            format!("{} ({left}, {right})", op.text())
+                        };
+                        add(label, BuilderPick::Binary(op, left, right));
                     }
                     if *expected != Type::Action {
                         add("conditional".to_string(), BuilderPick::Conditional);
@@ -760,12 +766,25 @@ impl ValueBuilder {
                         )),
                     }
                 }
-                BuilderPick::Unary(op) => {
-                    let operand = hole(expected.non_optional())?;
+                BuilderPick::Unary(op, ty) => {
+                    let operand = hole(ty.clone())?.fixed();
                     Draft::Unary(*op, Box::new(if *test { operand.test() } else { operand }))
                 }
-                BuilderPick::Binary(op, ty) => {
-                    let (left, right) = (hole(ty.clone())?.fixed(), hole(ty.clone())?.fixed());
+                BuilderPick::Binary(op, left_ty, right_ty) => {
+                    let operand = |ty: &Type| {
+                        // Direct references retain their declared type where
+                        // an empty literal or none is a narrower witness.
+                        let seed = self
+                            .context
+                            .bindings
+                            .iter()
+                            .find(|binding| binding.ty == *ty)
+                            .map(|binding| binding.value.clone())
+                            .map(Ok)
+                            .unwrap_or_else(|| self.seed(ty, *constant))?;
+                        Ok::<_, Rejection>(Draft::hole(ty.clone(), seed, *constant, false).fixed())
+                    };
+                    let (left, right) = (operand(left_ty)?, operand(right_ty)?);
                     let tests = *test && matches!(op, BinaryOp::And | BinaryOp::Or);
                     Draft::Binary(
                         *op,

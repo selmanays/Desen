@@ -43,6 +43,7 @@ mod lvalues;
 mod members;
 mod model;
 mod names;
+pub(crate) mod operators;
 mod package;
 pub(crate) mod query;
 mod sig;

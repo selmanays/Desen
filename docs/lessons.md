@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-28 — APFS tahsisini gerçek boş alan sanma
+
+Soğuk kanıttaki üç dosyanın native sıkıştırma pilotu decoded byte/mode/owner/mtime/ACL/xattr sözleşmesini korudu; Finder creation time farkı ayrıca kayıtlıydı. st_blocks 176 MB azalsa da gerçek boş alan 112 MB azaldı; toplu işlem yapılmadı. Paylaşılan APFS blokları kaynak kopyası değiştirilince hemen boşalmaz. Sonraki native private-size ölçümü 1.941 adayda sıfır bildirdi; allocated toplamından fiziksel reclaim çıkarılmaz. Önce native özel blok/gerçek df ve küçük pilot sonucu ölçülür; başarısız pilot genişletilmez. [Operatör ve değişmez makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/disk-recovery-20261028/) tutulur; unique kanıt, sıcak target veya kullanıcı verisi silinmedi. ENOSPC’den sonra dar core tanısı opt1/assertion’ları koruyan ayrı debug0 profilinde sürdü; bu son normal kapının yerine geçmez.
+
 ## 2026-10-28 — Root’tan bağlı tipi tanıkla genişletme
 
 Görünür root tanığını normal matcher’dan geçirmenin yeterli olduğunu varsaydım; ilk GREEN 17/18 ile reddedildi. Tree R’den gelen Node, sonraki RichNode tanığıyla optional alanlı başka bir tipe join ediliyordu. Son native guard da aynı genişlemiş tipi kullandığı için boşluğu tek başına yakalayamaz. N root’tan çözülünce sabit kalmalı; scope referansı join öncesi beklenene atanmalı, width subtype korunmalı ve synthetic seed’in exact-domain eşdeğerliği gevşetilmemeli. [Aynı son regresyonlar](authoring-api-tests.md#28-ekim--a1-bağımlı-birden-fazla-root) doğru Node sorusunu ve native Wrong/Root reddini birlikte korur.

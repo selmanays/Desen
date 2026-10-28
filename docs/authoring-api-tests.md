@@ -237,3 +237,26 @@ Native tree matcher’da R’nin children alanından belirlenen N sabit kalır; 
 [Makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/multiple-root-witnesses/) son iki test modülü baytlarıyla `red-3` 4 fail/exit101 ve `green-2` 19 pass/0 fail/exit0 taşır. Native testin sonraki Root/optional/RichNode dalları ve API devamları tabanda ulaşılmış RED değildir. `red-1` ilk iki test, `red-2` üçüncü alt-tip testi eklenmiş ara tabandır. İlk GREEN 17/18 ile reddedildi: RichNode private tanığı Node’u `{value,children,label?}` tipine genişletiyordu. Assertion gevşetilmedi; native N bağı sabit tutuldu ve private adayda join öncesi atanabilirlik korundu. Ham kayıtlar değiştirilmedi. Aynı korunmuş son programla core 1713/0/4 mevcut ignored; fmt/Clippy, güncel agent ve ayrı bakım dilimde ayrıca kayıtlıdır.
 
 Bu bağımsız serbest tip değişkenleri için backtracking, nested root ya da bütün generic/domain/callback kombinasyonlarının tamamlanabilirliği, A1–A9, SDK/App teslimi veya son framework/CLI-child/App kapısı kabulü değildir. DAG genişletmesi, Cartesian aday çarpımı ve bütçe/depth değişikliği yoktur.
+
+
+## 28 Ekim — A1 operatör kurma
+
+[05 §7](language/05-expressions-types-functions.md#7-operatörler) değiştirilmedi. Normal checker’ın arithmetic result, ordering ve unary domain kuralları `check/operators.rs` sahibinde paylaşılır; kurucu ayrı bir aritmetik matrisi taşımaz. Prototype sol/sağ tipi ayırır, sonuç türünü native checker hesaplar. Doğrudan görünür tip başına sabit sayıda form üretilir; alan DAG’ı veya görünür tiplerin tam çift çarpımı açılmaz. Seçilen operand tipi fixed hint’tir; yanıt verilmemiş hole private seed’i kaynak/varsayılan değer olarak yazılmaz. Tam aday yargısı, source/revision ve Apply sınırı korunur.
+
+| Yeni regresyon grubu | Gerçek BASE sınırı | GREEN kapsamı |
+| --- | --- | --- |
+| Any lambda unary negate | `negate (number)` seçeneği yok | number/length/duration/angle/Flex tipleri ve gerçek callback sonucu |
+| Any lambda not | `not` yok | Boolean operand ve list<boolean> sonucu |
+| Any lambda equality | `== (number)` yok | ==/!= ve gerçek cevaplardan Boolean |
+| Any lambda logic | `and` yok | and/or Boolean operandlar |
+| Bilinen Flex | `negate` yok | Genel instance argument’ında gerçek -$unit preview |
+| Asimetrik numeric/Flex | `* (duration, number)` yok | İki ölçekleme sırası, duration bölme, Flex +/−, number/length genişlemesi |
+| Time | `+ (time, duration)` yok | İki toplama sırası, time−duration ve time−time sonuç tipleri |
+| List | `+ (list<any>)` yok | Gerçek elemanlardan list<number> sonucu |
+| Ordering | `< (text)` yok | <, <=, >, >= |
+| Membership | `in (number?, list<number?>)` yok | Nullable list elemanı, text? map key’i; in/not in |
+| Coalesce | `?? (number?, number)` yok | Optional ve Any sol operanddan Number sonucu |
+
+[Son BASE11](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/any-operators/red-5/run.json) ve [GREEN30](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/any-operators/green-3/run.json) aynı son test modülü baytlarını taşır. Bütün BASE hataları eksik seçenek assertion’ıdır; tabloda sonraki loop/type/preview dalları tabanda ulaşılmış davranış RED’i değildir. GREEN ayrıca önceki on dokuz callback/root/constant/presence kontrolünü korur. Aynı retained programla core 1724 pass/0 fail/4 mevcut ignored ve bütün owned kaynak önce/sonra eş. Fmt/Clippy, güncel agent ve ayrı bakım makbuzları bu dilimde ayrıca tutulur.
+
+İlk normal profil denemesi ENOSPC/0 test ile reddedildi; değişmez ham kaydı ürün RED’i değildir. Tanı profili ayrı scoped target’ta, opt1/assertion’lar değişmeden, debug sembolü olmadan ve tek iş/paralel test ile aynı BASE/GREEN ortamında çalıştı. Ara BASE kayıtları saklandı; genişletilmiş numeric testindeki sonradan ulaşılacak Flex fixture’ı açık tipe, hatalı px literal’i bare length yazımına çevrilip son BASE yeniden alındı. İlk GREEN 27/30 ile reddedildi: iki fixture parse hatası ve üyelikte sonraki private boş-list RHS düğümünün native kapsam gözlemi eksikti. Literal üyelikte yalnız o whole-RHS capture eklenir; symbol/item/overlap semantiği değişmez. İkinci GREEN 29/30’da map üyeliği private boş record tanığında kaldı; genel operand tanığı gerçek declared referansını önceleyince düzeltildi. Assertion veya bütçe gevşetilmedi. Bu son normal framework/CLI-child kapısı, SDK/App teslimi, tüm literal/text/domain kombinasyonları ya da A1–A9 kapanışı değildir.

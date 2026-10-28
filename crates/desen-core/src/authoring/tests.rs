@@ -6109,3 +6109,290 @@ fn authoring_tree_insert_accepts_visible_width_subtypes_through_the_native_match
             .contains("format-json(tree-insert($root, $rich))")
     );
 }
+
+#[test]
+fn authoring_any_lambda_negation_uses_the_explicit_operand_type() {
+    for (ty, value) in
+        [("number", "1"), ("length", "1"), ("duration", "1ms"), ("angle", "1deg"), ("desen::Flex", "1fr")]
+    {
+        let mut session = open_reference_operands(&format!("$values: list<{ty}> = [{value}]"), "");
+        let original = session.document().unwrap().clone();
+        let revision = session.revision().unwrap();
+        let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+        let operand = begin_json_callback(&mut session, &builder, "map");
+        let operand = builder_answer(&mut session, &operand, "$values", None);
+        let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+        assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("any")));
+        let body = builder_answer(&mut session, &body, &format!("negate ({ty})"), None);
+        assert_eq!(body.get("question").unwrap().get("expected"), Some(&text(ty)));
+        let body = builder_answer(&mut session, &body, "$x1", None);
+        let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+        assert_eq!(nav.get("current").unwrap().get("type"), Some(&text(&format!("list<{ty}>"))));
+        let complete = finish_json_callback(&mut session, &body);
+        assert!(session.document().unwrap().same(&original));
+        assert_eq!(session.revision().unwrap(), revision);
+        let preview = finish_call_preview(&mut session, &complete);
+        assert!(
+            source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+                .contains("format-json(map($values, $x1 -> -$x1))")
+        );
+    }
+}
+
+#[test]
+fn authoring_any_lambda_not_has_a_boolean_operand() {
+    let mut session = open_reference_operands("$flags: list<boolean> = [true, false]", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "map");
+    let operand = builder_answer(&mut session, &operand, "$flags", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    let body = builder_answer(&mut session, &body, "not", None);
+    assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("boolean")));
+    let body = builder_answer(&mut session, &body, "$x1", None);
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("list<boolean>")));
+    let complete = finish_json_callback(&mut session, &body);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-json(map($flags, $x1 -> not $x1))")
+    );
+}
+
+#[test]
+fn authoring_any_lambda_equality_infers_boolean_after_real_answers() {
+    for op in ["==", "!="] {
+        let mut session = open_reference_operands("$values: list<number> = [1, 2], $offset = 3", "");
+        let original = session.document().unwrap().clone();
+        let revision = session.revision().unwrap();
+        let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+        let operand = begin_json_callback(&mut session, &builder, "map");
+        let operand = builder_answer(&mut session, &operand, "$values", None);
+        let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+        let body = builder_answer(&mut session, &body, &format!("{op} (number)"), None);
+        let body = builder_answer(&mut session, &body, "$x1", None);
+        let body = builder_answer(&mut session, &body, "$offset", None);
+        let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+        assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("list<boolean>")));
+        let complete = finish_json_callback(&mut session, &body);
+        assert!(session.document().unwrap().same(&original));
+        assert_eq!(session.revision().unwrap(), revision);
+        let preview = finish_call_preview(&mut session, &complete);
+        assert!(
+            source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+                .contains(&format!("format-json(map($values, $x1 -> $x1 {op} $offset))"))
+        );
+    }
+}
+
+#[test]
+fn authoring_any_lambda_boolean_binary_operands_keep_boolean_types() {
+    for op in ["and", "or"] {
+        let mut session =
+            open_reference_operands("$flags: list<boolean> = [true, false], $enabled = false", "");
+        let original = session.document().unwrap().clone();
+        let revision = session.revision().unwrap();
+        let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+        let operand = begin_json_callback(&mut session, &builder, "map");
+        let operand = builder_answer(&mut session, &operand, "$flags", None);
+        let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+        let body = builder_answer(&mut session, &body, op, None);
+        assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("boolean")));
+        let body = builder_answer(&mut session, &body, "$x1", None);
+        let body = builder_answer(&mut session, &body, "$enabled", None);
+        let complete = finish_json_callback(&mut session, &body);
+        assert!(session.document().unwrap().same(&original));
+        assert_eq!(session.revision().unwrap(), revision);
+        let preview = finish_call_preview(&mut session, &complete);
+        assert!(
+            source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+                .contains(&format!("format-json(map($flags, $x1 -> $x1 {op} $enabled))"))
+        );
+    }
+}
+
+#[test]
+fn authoring_known_flex_arguments_offer_native_unary_negation() {
+    let mut session = Session::new();
+    let page = PAGE.replace(
+        "  structure.screen: true",
+        "  state.local: { $unit: desen::Flex = 1fr }\n  structure.screen: true",
+    ) + "\n  thing widget\n    structure.instance: card\n    weight: 2fr\n";
+    result(&call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                (
+                    "templates/card.dsn",
+                    text(
+                        "thing card\n  structure.template: true\n  structure.parameters: { $weight: desen::Flex = 1fr }\n",
+                    ),
+                ),
+            ]),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/widget@weight");
+    let builder = builder_answer(&mut session, &builder, "negate", None);
+    let builder = builder_answer(&mut session, &builder, "$unit", None);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &builder);
+    assert!(source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("weight: -$unit"));
+}
+
+fn binary_callback_preview(states: &str, label: &str, left: &str, right: &str, ty: &str, expression: &str) {
+    let mut session = open_reference_operands(states, "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "map");
+    let operand = builder_answer(&mut session, &operand, "$values", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    let body = builder_answer(&mut session, &body, label, None);
+    let body = builder_answer(&mut session, &body, left, None);
+    let body = builder_answer(&mut session, &body, right, None);
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text(&format!("list<{ty}>"))));
+    let complete = finish_json_callback(&mut session, &body);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains(&format!("format-json(map($values, $x1 -> {expression}))"))
+    );
+}
+
+#[test]
+fn authoring_binary_numeric_and_flex_operands_use_native_asymmetric_types() {
+    for (label, left, right, ty, expression) in [
+        ("* (duration, number)", "$x1", "$factor", "duration", "$x1 * $factor"),
+        ("* (number, duration)", "$factor", "$x1", "duration", "$factor * $x1"),
+        ("/ (duration, number)", "$x1", "$factor", "duration", "$x1 / $factor"),
+        ("/ (duration)", "$x1", "$other", "number", "$x1 / $other"),
+    ] {
+        binary_callback_preview(
+            "$values: list<duration> = [10ms], $factor = 2, $other = 5ms",
+            label,
+            left,
+            right,
+            ty,
+            expression,
+        );
+    }
+    for (label, left, right, expression) in [
+        ("* (desen::Flex, number)", "$x1", "$factor", "$x1 * $factor"),
+        ("* (number, desen::Flex)", "$factor", "$x1", "$factor * $x1"),
+        ("+ (desen::Flex)", "$x1", "$other", "$x1 + $other"),
+        ("- (desen::Flex)", "$x1", "$other", "$x1 - $other"),
+    ] {
+        binary_callback_preview(
+            "$values: list<desen::Flex> = [1fr], $factor = 2, $other: desen::Flex = 2fr",
+            label,
+            left,
+            right,
+            "desen::Flex",
+            expression,
+        );
+    }
+    binary_callback_preview(
+        "$values: list<length> = [10], $factor = 2",
+        "/ (number, length)",
+        "$factor",
+        "$x1",
+        "number",
+        "$factor / $x1",
+    );
+}
+
+#[test]
+fn authoring_binary_time_operands_preserve_the_native_result_type() {
+    for (label, left, right, ty, expression) in [
+        ("+ (time, duration)", "$x1", "$delay", "time", "$x1 + $delay"),
+        ("+ (duration, time)", "$delay", "$x1", "time", "$delay + $x1"),
+        ("- (time, duration)", "$x1", "$delay", "time", "$x1 - $delay"),
+        ("- (time)", "$x1", "$other", "duration", "$x1 - $other"),
+    ] {
+        binary_callback_preview(
+            "$values: list<time> = [time(\"2026-01-01T00:00:00Z\")], $delay = 10ms, $other: time = time(\"2025-12-31T00:00:00Z\")",
+            label,
+            left,
+            right,
+            ty,
+            expression,
+        );
+    }
+}
+
+#[test]
+fn authoring_binary_list_addition_infers_from_real_elements() {
+    binary_callback_preview(
+        "$values: list<list<number>> = [[1], [2]], $tail: list<number> = [3]",
+        "+ (list<any>)",
+        "$x1",
+        "$tail",
+        "list<number>",
+        "$x1 + $tail",
+    );
+}
+
+#[test]
+fn authoring_binary_ordering_uses_typed_operands_in_any_callbacks() {
+    for op in ["<", "<=", ">", ">="] {
+        binary_callback_preview(
+            "$values: list<text> = [\"a\", \"z\"], $limit = \"m\"",
+            &format!("{op} (text)"),
+            "$x1",
+            "$limit",
+            "boolean",
+            &format!("$x1 {op} $limit"),
+        );
+    }
+}
+
+#[test]
+fn authoring_binary_membership_supports_nullable_elements_and_map_keys() {
+    for op in ["in", "not in"] {
+        binary_callback_preview(
+            "$values: list<number?> = [1], $allowed: list<number?> = [1, none]",
+            &format!("{op} (number?, list<number?>)"),
+            "$x1",
+            "$allowed",
+            "boolean",
+            &format!("$x1 {op} $allowed"),
+        );
+        binary_callback_preview(
+            "$values: list<text?> = [\"a\"], $lookup: map<number> = { a: 1 }",
+            &format!("{op} (text?, map<number>)"),
+            "$x1",
+            "$lookup",
+            "boolean",
+            &format!("$x1 {op} $lookup"),
+        );
+    }
+}
+
+#[test]
+fn authoring_binary_coalesce_uses_the_present_or_cast_result_type() {
+    for ty in ["number?", "any"] {
+        binary_callback_preview(
+            &format!("$values: list<{ty}> = [1], $fallback = 2"),
+            &format!("?? ({ty}, number)"),
+            "$x1",
+            "$fallback",
+            "number",
+            "$x1 ?? $fallback",
+        );
+    }
+}

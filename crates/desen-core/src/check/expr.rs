@@ -1002,7 +1002,7 @@ impl Checker<'_> {
                 let ty = self.not_optional_operand(&ty, operand);
                 match ty {
                     Type::Any => Type::Any,
-                    t if is_numeric(&t) || t == Type::Flex => t,
+                    t if super::operators::negatable(&t) => t,
                     t => {
                         self.report("D2501", format!("`-` does not apply to `{t}`."), At::Value(at));
                         Type::Any
@@ -1215,14 +1215,7 @@ impl Checker<'_> {
                     }
                     return (Type::Boolean, false);
                 }
-                let ordered = |t: &Type| is_numeric(t) || matches!(t, Type::Time | Type::Text);
-                let same = a == b
-                    || matches!(
-                        (&a, &b),
-                        (Type::Number, Type::Length | Type::Angle)
-                            | (Type::Length | Type::Angle, Type::Number)
-                    );
-                if !(ordered(&a) && ordered(&b) && same) {
+                if !super::operators::ordered_pair(&a, &b) {
                     self.report(
                         "D2501",
                         format!("`{}` does not compare `{a}` with `{b}`.", op.text()),
@@ -1276,40 +1269,7 @@ impl Checker<'_> {
         if b == Type::Any {
             return self.any_operand(op, &a);
         }
-        let widened = |x: &Type, y: &Type| -> Option<Type> {
-            match (x, y) {
-                _ if x == y => Some(x.clone()),
-                (Type::Number, t) | (t, Type::Number) if matches!(t, Type::Length | Type::Angle) => {
-                    Some(t.clone())
-                }
-                _ => None,
-            }
-        };
-        let result = match op {
-            BinaryOp::Add | BinaryOp::Sub => match (&a, &b) {
-                (Type::Time, Type::Duration) => Some(Type::Time),
-                (Type::Duration, Type::Time) if op == BinaryOp::Add => Some(Type::Time),
-                (Type::Time, Type::Time) if op == BinaryOp::Sub => Some(Type::Duration),
-                (Type::Flex, Type::Flex) => Some(Type::Flex),
-                (x, y) if is_numeric(x) && is_numeric(y) => widened(x, y),
-                _ if op == BinaryOp::Add => match (self.list_element(&a), self.list_element(&b)) {
-                    (Some(x), Some(y)) => self.join(&x, &y).map(Type::list),
-                    _ => None,
-                },
-                _ => None,
-            },
-            BinaryOp::Mul => match (&a, &b) {
-                (Type::Number, t) | (t, Type::Number) if is_numeric(t) || *t == Type::Flex => Some(t.clone()),
-                _ => None,
-            },
-            _ => match (&a, &b) {
-                (t, Type::Number) if is_numeric(t) => Some(t.clone()),
-                (x, y) if is_numeric(x) && x == y => Some(Type::Number),
-                // Number widening on the left (05 §7): `24 / size`.
-                (Type::Number, Type::Length | Type::Angle) => Some(Type::Number),
-                _ => None,
-            },
-        };
+        let result = self.arithmetic_result(op, &a, &b);
         match result {
             Some(t) => t,
             None => {
@@ -1415,6 +1375,7 @@ impl Checker<'_> {
         let a = self.expr(left, None, cx);
         // A list literal on the right is checked against the left's type.
         if let Some(items) = list_items(right) {
+            self.observe_scope(right, None, cx, None);
             for item in items {
                 if let Value::Symbol(name) = item
                     && a != Type::Any
