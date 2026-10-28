@@ -335,9 +335,9 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 | `rect` | bounds, radii, RGBA8 fill, dört kenar `solid`, `dashed`, `dotted` border | shadow'lar, gradient |
 | `text` | glyph run'ları, RGBA8 paint | `stroke` |
 | `path` | IME preedit'inin alt çizgisi (§3.3); glyph outline'larıyla aynı rasterizer | stroke'lu ve dash'li path'ler |
-| `image` | — | hepsi |
+| `image` | CPU renderer: decode edilmiş premultiplied RGBA8 resource; crop, smooth/pixelated örnekleme, transform, clip, group opacity ve damage | engine asset çözme, decode ve media hattı |
 
-- Resource'lar: `glyph` (outline command'ları). `color-layers` (emoji), `image` ve `media` Bu sürümün dışındadır.
+- CPU renderer `glyph` (outline ve renk katmanları) ile decode edilmiş `image` resource'larını ilk eklemeden son kullanım sonrası kaldırmaya kadar tutar. Eksik/bozuk image resource `Skipped::IMAGE` verir; media resource desteği açık kalır. Yedi görüntü regresyonu ve bütün renderer paketi doğrulandı ([testler](tests.md)). Bu Frame → CPU piksel desteği, engine'in image decode/asset hattının veya GPU'nun tamamlandığı anlamına gelmez.
 - Kesik ve noktalı border deseni [schema/02](language/schema/02-appearance-content.md) PA4’teki kalınlık oranlarını izler; her köşede yeniden başlar. Bu ortak renderer desteğidir; App işaretlerinin rengi ve kullanımı App tasarımındadır.
 - Kurallar: f32 çevirimi, row-major matris, premultiplied sRGB compositing, boya sırası, damage, resource yaşam döngüsü (§3.2), pixel snapping (§3.4). Hit-testing renderer'da değildir.
 

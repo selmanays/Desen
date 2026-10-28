@@ -68,7 +68,7 @@ Bakım kapısı Python 3.11+ ister; uygulama SDK'sını kurmak, Node veya Rust d
 | Çalışma anı | State, reaktivite, transaction, watcher, mount, keyed each, canvas yalıtımı ve dosya/handle ömrü | `runtime/`, `reactive/`, `value/`, `binding/` |
 | Geometri ve metin | Yerleşim, space dönüşümü, font/Unicode/grapheme ve şekillenmiş metin | `layout/`, `paragraph/`, `text/`, `unicode/` |
 | Motor girdi/çıktısı | Hit-test, focus, input, clipboard, touch/seçim, resize/rotate, kare ve semantics | `crates/desen-core/src/engine/tests/`, `interaction/` |
-| Renderer | Draw part'lar, damage, compositing ve referans piksel sonuçları | `crates/desen-render-cpu/` |
+| Renderer | Draw part'lar, damage, compositing ve referans piksel sonuçları; `tests/images.rs` premultiplied görüntü, crop/örnekleme, transform/clip, opacity, resource ömrü ve bozuk resource reddini sınar | `crates/desen-render-cpu/` |
 | Shell | Mesaj/wire, tick, platform input/IME/ağ/depo, yükleme ve güncelleme politikası | `crates/desen-shell*/`; web JavaScript testleri `crates/desen-shell-web/web/tests/` |
 | Kalıcı store | Revision, atomic kayıt, kurtarma ve genel dosya sınırı | `crates/desen-store/` |
 | CLI ve registry | Güvenli pull/register/run, archive bütünlüğü, immutable yayın ve build uyumu | `crates/desen-cli/`, `services/registry/` |

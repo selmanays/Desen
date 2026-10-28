@@ -14,8 +14,8 @@ use crate::raster::{Mask, Rasterizer, unit_to_u8};
 use crate::region::{RegionScratch, damage_region};
 use crate::{MAX_SIDE, RenderError, RenderReport, Skipped};
 use desen_frame::{
-    Blend, BorderStyle, Clip, Command, FillRule, Frame, Layer, LayerColor, Paint, PartKind, PathPart,
-    RectPart, Resource, Shadow, Size, TextPart,
+    Blend, BorderStyle, Clip, Command, FillRule, Frame, ImagePart, ImageResource, Layer, LayerColor, Paint,
+    PartKind, PathPart, RectPart, Resource, Sampling, Shadow, Size, TextPart,
 };
 use std::collections::BTreeMap;
 
@@ -186,6 +186,7 @@ fn part_bounds(kind: &PartKind, m: &Mat3, glyphs: &BTreeMap<u64, Glyph>) -> Opti
 #[derive(Debug, Default)]
 pub struct Renderer {
     glyphs: BTreeMap<u64, Glyph>,
+    images: BTreeMap<u64, ImageResource>,
     cache: GlyphCache,
     last_size: Option<Size>,
     frame_rect: PixelRect,
@@ -249,6 +250,7 @@ impl Renderer {
         }
         let result = self.paint_frame(frame, pixels);
         for id in &frame.resources.remove {
+            self.images.remove(id);
             self.glyphs.remove(id);
             self.cache.remove_glyph(*id);
         }
@@ -259,9 +261,22 @@ impl Renderer {
     }
 
     fn add_resource(&mut self, resource: &Resource) {
-        if let Resource::Glyph(g) = resource {
-            self.cache.remove_glyph(g.id);
-            self.glyphs.insert(g.id, Glyph::new(g.clone()));
+        match resource {
+            Resource::Glyph(g) => {
+                self.cache.remove_glyph(g.id);
+                self.glyphs.insert(g.id, Glyph::new(g.clone()));
+            }
+            Resource::Image(image) => {
+                let expected =
+                    (image.width as usize).checked_mul(image.height as usize).and_then(|n| n.checked_mul(4));
+                if image.width > 0 && image.height > 0 && expected == Some(image.pixels.len()) {
+                    self.images.insert(image.id, image.clone());
+                } else {
+                    self.images.remove(&image.id);
+                    self.skipped.insert(Skipped::IMAGE);
+                }
+            }
+            Resource::Media(_) => {}
         }
     }
 
@@ -500,9 +515,61 @@ impl Renderer {
             PartKind::Rect(r) => self.paint_rect(r, m, dst, clip),
             PartKind::Text(t) => self.paint_text(t, m, dst, clip),
             PartKind::Path(p) => self.paint_path(p, m, dst, clip),
-            PartKind::Image(_) => self.skipped.insert(Skipped::IMAGE),
+            PartKind::Image(image) => self.paint_image(image, m, dst, clip),
             PartKind::Layer(_) => {}
         }
+    }
+
+    fn paint_image(&mut self, part: &ImagePart, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
+        let (Some(source), Some(dest)) = (finite_rect(&part.source), finite_rect(&part.dest)) else {
+            self.skipped.insert(Skipped::NON_FINITE);
+            return;
+        };
+        if source[2] <= source[0] || source[3] <= source[1] || dest[2] <= dest[0] || dest[3] <= dest[1] {
+            return;
+        }
+        let Some(image) = self.images.get(&part.image) else {
+            self.skipped.insert(Skipped::IMAGE);
+            return;
+        };
+        let Some(inverse) = m.inverse() else { return };
+        if outside(m, Some(dest), clip) {
+            return;
+        }
+        // The same coverage machinery as paths clips projective horizons
+        // and preserves damage-independent edge antialiasing.
+        let mut mask = self.masks.pop().unwrap_or_default();
+        self.flattener.begin(m, self.frame_rect);
+        path::rounded_rect(&mut self.flattener, dest, &[[0.0; 2]; 4], false);
+        self.raster.fill(&self.flattener.edges, self.flattener.extent(), FillRule::NonZero, clip, &mut mask);
+        let area = mask.rect.intersect(&clip).intersect(&dst.rect);
+        for y in area.y0..area.y1 {
+            for x in area.x0..area.x1 {
+                let coverage = mask.at(x, y);
+                if coverage == 0 {
+                    continue;
+                }
+                let [lx, ly, w] = inverse.map_h(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                if w == 0.0 || !w.is_finite() {
+                    continue;
+                }
+                let (lx, ly) = (lx / w, ly / w);
+                if !lx.is_finite() || !ly.is_finite() || m.map_h(lx, ly)[2] <= 0.0 {
+                    continue;
+                }
+                // At a partially covered edge the pixel centre may lie
+                // just outside the quad; sample its nearest image edge.
+                let u = ((lx - dest[0]) / (dest[2] - dest[0])).clamp(0.0, 1.0);
+                let v = ((ly - dest[1]) / (dest[3] - dest[1])).clamp(0.0, 1.0);
+                let sx = source[0] + u * (source[2] - source[0]);
+                let sy = source[1] + v * (source[3] - source[1]);
+                let color = sample_image(image, source, sx, sy, part.sampling);
+                if let Some(pixel) = dst.pixel_mut(x, y) {
+                    over(pixel, color, coverage);
+                }
+            }
+        }
+        self.masks.push(mask);
     }
 
     /// A layer clip in its own space. Pixel-aligned rectangles clip exactly;
@@ -1203,4 +1270,39 @@ fn first_paint_covers(mut layer: &Layer, damage: PixelRect) -> bool {
             _ => return false,
         }
     }
+}
+
+/// Interpolate premultiplied channels directly, including alpha. Crop
+/// edges clamp to their own texels so an adjacent atlas entry cannot bleed.
+fn sample_image(image: &ImageResource, source: [f64; 4], x: f64, y: f64, sampling: Sampling) -> Px {
+    let extent = |lo: f64, hi: f64, side: u32| {
+        let last = i64::from(side) - 1;
+        let first = (lo.floor() as i64).clamp(0, last);
+        let end = ((hi.ceil() as i64).saturating_sub(1)).clamp(first, last);
+        (first, end)
+    };
+    let (x0, x1) = extent(source[0], source[2], image.width);
+    let (y0, y1) = extent(source[1], source[3], image.height);
+    let texel = |x: i64, y: i64| -> Px {
+        let x = x.clamp(x0, x1) as usize;
+        let y = y.clamp(y0, y1) as usize;
+        let i = (y * image.width as usize + x) * 4;
+        image.pixels[i..i + 4].try_into().unwrap_or([0; 4])
+    };
+    if sampling == Sampling::Pixelated {
+        return texel(x.floor() as i64, y.floor() as i64);
+    }
+    let (x, y) = (x - 0.5, y - 0.5);
+    let (ix, iy) = (x.floor() as i64, y.floor() as i64);
+    let (fx, fy) = (x - x.floor(), y - y.floor());
+    let pixels = [
+        texel(ix, iy),
+        texel(ix.saturating_add(1), iy),
+        texel(ix, iy.saturating_add(1)),
+        texel(ix.saturating_add(1), iy.saturating_add(1)),
+    ];
+    let weights = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+    std::array::from_fn(|channel| {
+        pixels.iter().zip(weights).map(|(p, w)| f64::from(p[channel]) * w).sum::<f64>().round() as u8
+    })
 }

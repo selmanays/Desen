@@ -2,7 +2,7 @@
 //!
 //! It depends only on `desen-frame`, so it can never see the language.
 //!
-//! A [`Renderer`] keeps glyph resources and cached glyph coverage across
+//! A [`Renderer`] keeps image and glyph resources and cached glyph coverage across
 //! frames and paints each frame into a caller-owned premultiplied RGBA8
 //! buffer that holds the previous frame, repainting only the damage.
 //! Output is a pure function of the frame sequence: the same frames give the
@@ -36,7 +36,7 @@ pub struct Skipped(u32);
 
 impl Skipped {
     pub const NONE: Skipped = Skipped(0);
-    /// Image parts (image and media resources are not kept).
+    /// Image parts with missing, malformed or unavailable image/media resources.
     pub const IMAGE: Skipped = Skipped(1 << 0);
     /// Blurred shadows under a projective transform or with a device σ
     /// above 64 px.
