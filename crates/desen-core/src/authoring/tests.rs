@@ -5835,3 +5835,111 @@ fn authoring_lambda_numeric_body_rejects_text_and_keeps_failed_answer_tokens() {
             .contains("geometry.position.x: sum($rows, $x1 -> $x1.n)")
     );
 }
+
+#[test]
+fn authoring_state_initializers_keep_earlier_cells_and_callback_parameters_visible() {
+    let mut session = open_reference_operands("$values: list<number> = [1, 2], $offset = 3", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home@state.local");
+    let initial = builder_answer(&mut session, &builder, "add number state", None);
+    let labels = builder_choice_labels(&initial);
+    assert!(labels.iter().any(|label| label == "$offset"), "earlier cell missing: {labels:?}");
+    assert!(!labels.iter().any(|label| label == "$state1"), "a cell cannot read its own initializer");
+    let nav = builder_references(&mut session, &initial, Json::Array(Vec::new()));
+    let operand = begin_callback_call(&mut session, &initial, &nav, "sum");
+    let operand = builder_answer(&mut session, &operand, "$values", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    let labels = builder_choice_labels(&body);
+    assert!(labels.iter().any(|label| label == "$x1"), "callback parameter missing: {labels:?}");
+    assert!(labels.iter().any(|label| label == "$offset"));
+    assert!(!labels.iter().any(|label| label == "$state1"));
+    let body = builder_answer(&mut session, &body, "$x1", None);
+    let ready = result(&use_reference(&mut session, &body, Json::Array(Vec::new()))).clone();
+    let complete = builder_answer(&mut session, &ready, "finish", None);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("$state1: number = sum($values, $x1 -> $x1)")
+    );
+}
+
+#[test]
+fn authoring_constant_examples_keep_pure_calls_without_callback_witnesses() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![(
+            "templates/card.dsn",
+            text(
+                "thing card\n  structure.template: true\n  structure.parameters: { $amount: number = 0 }\n  structure.example: {}\n",
+            ),
+        )],
+    ));
+    reference_fixture_clean(&mut session);
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "templates/card.dsn#card@structure.example");
+    let builder = builder_answer(&mut session, &builder, "record", None);
+    let builder = builder_answer(&mut session, &builder, "add field amount", None);
+    let nav = builder_references(&mut session, &builder, Json::Array(Vec::new()));
+    let Some(Json::Array(operations)) = nav.get("operations") else { panic!("no operations") };
+    let labels: Vec<_> = operations
+        .iter()
+        .filter_map(|op| match op.get("label") {
+            Some(Json::String(label)) => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        labels.iter().any(|label| label.starts_with("call round(")),
+        "pure constant call missing: {labels:?}"
+    );
+    for name in ["map", "group-by", "uid", "now"] {
+        assert!(
+            !labels.iter().any(|label| label.starts_with(&format!("call {name}("))),
+            "nonconstant call offered: {name}"
+        );
+    }
+    let operand = begin_call_operation(&mut session, &builder, &nav, "round");
+    let operand = builder_answer(&mut session, &operand, "<number>", Some("2.5"));
+    let nav = builder_references(&mut session, &operand, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("round(2.5)")));
+    let field = result(&use_reference(&mut session, &operand, Json::Array(Vec::new()))).clone();
+    let complete = builder_answer(&mut session, &field, "finish", None);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "templates/card.dsn")
+            .contains("structure.example: { amount: round(2.5) }")
+    );
+}
+
+#[test]
+fn authoring_generic_callback_bodies_offer_explicit_numeric_operands() {
+    let mut session = open_reference_operands("$values: list<number> = [1, 2], $offset = 3", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let operand = begin_json_callback(&mut session, &builder, "map");
+    let operand = builder_answer(&mut session, &operand, "$values", None);
+    let body = builder_answer(&mut session, &operand, "lambda $x1", None);
+    assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("any")));
+    let body = builder_answer(&mut session, &body, "+ (number)", None);
+    assert_eq!(body.get("question").unwrap().get("expected"), Some(&text("number")));
+    let body = builder_answer(&mut session, &body, "$x1", None);
+    let body = builder_answer(&mut session, &body, "$offset", None);
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert_eq!(nav.get("current").unwrap().get("type"), Some(&text("list<number>")));
+    let complete = finish_json_callback(&mut session, &body);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("format-json(map($values, $x1 -> $x1 + $offset))")
+    );
+}

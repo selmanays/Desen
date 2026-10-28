@@ -366,9 +366,10 @@ impl<'a> Checker<'a> {
         expected: &Type,
         paths: &[Vec<usize>],
         seeds: &[Vec<Value>],
+        hints: &[Option<Type>],
         cx: &Cx,
     ) -> Option<PartialArgument> {
-        self.partial_walk(value, paths, seeds, |checker| checker.expr(value, Some(expected), cx))
+        self.partial_walk(value, paths, seeds, hints, |checker| checker.expr(value, Some(expected), cx))
     }
 
     pub(super) fn partial_walk(
@@ -376,6 +377,7 @@ impl<'a> Checker<'a> {
         value: &Value,
         paths: &[Vec<usize>],
         seeds: &[Vec<Value>],
+        hints: &[Option<Type>],
         walk: impl FnOnce(&mut Self) -> Type,
     ) -> Option<PartialArgument> {
         let mut targets = Vec::new();
@@ -393,7 +395,11 @@ impl<'a> Checker<'a> {
             }
             targets.push((address, Captured::default()));
         }
-        self.construction_holes = Some(targets.iter().map(|(at, _)| *at).collect());
+        if hints.len() != targets.len() {
+            return None;
+        }
+        self.construction_holes =
+            Some(targets.iter().zip(hints).map(|((at, _), hint)| (*at, hint.clone())).collect());
         self.probe = Some(Box::new(Probe::Holes(targets)));
         let before = self.out.len();
         let ty = walk(self);

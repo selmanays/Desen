@@ -11,6 +11,11 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
 
+
+## 2026-10-28 — Örnek alanı generic map değildir
+
+Sabit örnek kurucusunun ilk kontrolünde yalnız kök kapsamını açmakla saf çağrıların kurulacağını varsaydım; ilk GREEN 5/6 ile reddedildi. `structure.example` record alanları root parameter’larının tipiyle denetlenir ([03 §6](language/03-things.md#6-structureexample)); generic `map<any>` tanığı bu bilgiyi vermez. Alan tablosunu native checker ile paylaş; saf çağrıyı gerçek alanında uçtan uca doğrula. Kapsam sorgusu özgün Value adresini izler: örnek yürüyüşünde list/record değerlerini kopyalamak iç hole capture’ını kaybettirir. Bu yürüyüşü özgün değer referanslarıyla yap; diğer owned helper çağrılarının clone semantiğini değiştirme. Katalog testinin tabanda nerede durduğunu sonraki davranış dallarının kanıtı diye genişletme.
+
 ## 2026-10-28 — Callback metadata’sı scalar tip değildir
 
 Callback girişini `any` olarak scalar seçeneklerle birleştirince `sort` enum seçeneklerini sildim; lambda taşıyan argument paketini bağımsız list gibi formatlayınca da sözdizimi bağlamını kaybettim. İlk GREEN 8/12 ile reddedildi. Callback alternatiflerini ayrı metadata’da tut; taslağı kendi Call/Apply Frame’iyle göster, public gövde ipucunu private tamamlanma tanığından ayrı çıkar. [Aynı dört regresyon ve kabul sınırı](authoring-api-tests.md#28-ekim--a1-lambda-ve-callback-gövdeleri) korundu; ham başarısız koşu değiştirilmedi.

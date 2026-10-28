@@ -330,7 +330,8 @@ impl ValueBuilder {
         if self.scope_expected
             && !root
             && let Some(expected) = scope.expected
-            && let Some(Draft::Hole { expected: current, .. }) = self.draft.at_mut(&cursor.path)
+            && let Some(Draft::Hole { expected: current, fixed, .. }) = self.draft.at_mut(&cursor.path)
+            && (!*fixed || expected != Type::Any)
         {
             *current = expected;
         }
@@ -406,6 +407,13 @@ impl ValueBuilder {
                         add("negate".to_string(), BuilderPick::Unary(UnaryOp::Minus));
                         for op in [BinaryOp::Add, BinaryOp::Sub] {
                             add(op.text().to_string(), BuilderPick::Binary(op, operand.clone()));
+                        }
+                    }
+                    if operand == Type::Any {
+                        for ty in [Type::Number, Type::Length, Type::Duration, Type::Angle] {
+                            for op in [BinaryOp::Add, BinaryOp::Sub] {
+                                add(format!("{} ({ty})", op.text()), BuilderPick::Binary(op, ty.clone()));
+                            }
                         }
                     }
                     if *expected != Type::Action {
@@ -744,7 +752,7 @@ impl ValueBuilder {
                     Draft::Unary(*op, Box::new(if *test { operand.test() } else { operand }))
                 }
                 BuilderPick::Binary(op, ty) => {
-                    let (left, right) = (hole(ty.clone())?, hole(ty.clone())?);
+                    let (left, right) = (hole(ty.clone())?.fixed(), hole(ty.clone())?.fixed());
                     let tests = *test && matches!(op, BinaryOp::And | BinaryOp::Or);
                     Draft::Binary(
                         *op,
@@ -915,7 +923,7 @@ impl ValueBuilder {
                 additions.push((
                     format!("state{n}"),
                     ty.clone(),
-                    Draft::hole(ty.clone(), self.seed(ty, true)?, true, false),
+                    Draft::hole(ty.clone(), self.seed(ty, false)?, false, false),
                 ));
                 Ok(Draft::Declarations { entries: entries.clone(), additions, open: true })
             }

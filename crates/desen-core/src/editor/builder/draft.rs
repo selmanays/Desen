@@ -14,6 +14,7 @@ pub(super) enum Draft {
         constant: bool,
         root: bool,
         test: bool,
+        fixed: bool,
         callbacks: Vec<crate::check::query::CallbackPrototype>,
     },
     Value(Value),
@@ -95,7 +96,14 @@ impl Draft {
     }
 
     pub fn hole(expected: Type, seed: Value, constant: bool, root: bool) -> Self {
-        Self::Hole { expected, seed, constant, root, test: false, callbacks: Vec::new() }
+        Self::Hole { expected, seed, constant, root, test: false, fixed: false, callbacks: Vec::new() }
+    }
+
+    pub fn fixed(mut self) -> Self {
+        if let Self::Hole { fixed, .. } = &mut self {
+            *fixed = true;
+        }
+        self
     }
 
     pub fn test(mut self) -> Self {
@@ -235,10 +243,12 @@ impl Draft {
     pub fn complete_slot(&mut self, slot: &CompletionSlot, expected: Type, seed: Value) -> Option<()> {
         match slot {
             CompletionSlot::Editable(path) => {
-                let Self::Hole { expected: ty, seed: old, callbacks, .. } = self.at_mut(path)? else {
+                let Self::Hole { expected: ty, seed: old, fixed, callbacks, .. } = self.at_mut(path)? else {
                     return None;
                 };
-                *ty = expected;
+                if !*fixed || expected != Type::Any {
+                    *ty = expected;
+                }
                 *old = seed;
                 callbacks.clear();
             }
@@ -259,6 +269,16 @@ impl Draft {
             }
         }
         Some(())
+    }
+
+    pub fn slot_hint(&self, slot: &CompletionSlot) -> Option<Type> {
+        match slot {
+            CompletionSlot::Editable(path) => match self.at(path)? {
+                Self::Hole { expected, fixed: true, .. } => Some(expected.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     pub fn slot_constant(&self, slot: &CompletionSlot) -> Option<bool> {

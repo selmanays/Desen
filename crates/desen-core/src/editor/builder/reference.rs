@@ -388,6 +388,7 @@ impl Frame {
                 answered: argument.cursor().is_none(),
                 holes: partial.slots.iter().map(|(_, path, _)| path.clone()).collect(),
                 seeds: partial.slots.iter().map(|(_, _, seed)| seed.clone()).collect(),
+                hints: partial.slots.iter().map(|(slot, _, _)| argument.slot_hint(slot)).collect(),
             })
             .collect::<Vec<_>>();
         let plan = self.browser.builder.query_construction(target, &states)?;
@@ -488,6 +489,11 @@ impl Frame {
         let prefix = self.expression(operand)?;
         let outer = &self.browser.builder;
         let cursor = outer.draft.cursor().ok_or_else(|| Rejection::new("The outer draft is complete."))?;
+        if matches!(outer.draft.at(&cursor.path), Some(Draft::Hole { constant: true, .. }))
+            && !crate::check::is_constant(&prefix, true)
+        {
+            return Err(Rejection::new("This position requires a constant value."));
+        }
         // Bound the combined hypothetical line before any formatter or
         // checker handles the new prefix.
         outer.project(&cursor.path, Some(prefix.clone()))?;

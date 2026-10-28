@@ -66,8 +66,8 @@ pub(crate) use context::{document_context, remember_folder};
 pub use env::{PackageTypes, engine_types};
 pub(crate) use formats::Range;
 pub(crate) use keys::{KeyForm, classify};
-pub(crate) use members::payload_of;
 pub(crate) use members::plain_type;
+pub(crate) use members::{is_constant, payload_of};
 pub(crate) use members::{list_items, record_entries};
 pub(crate) use model::{Model, unprinted_file_docs};
 pub use package::required_engine;
@@ -548,7 +548,7 @@ pub(crate) struct Checker<'a> {
     pub probe: Option<Box<query::Probe>>,
     /// Exact holes of one immutable editor shadow expression. Normal checks
     /// have no tolerance; overload trials retain it but suppress captures.
-    pub construction_holes: Option<std::collections::BTreeSet<usize>>,
+    pub construction_holes: Option<BTreeMap<usize, Option<Type>>>,
     /// The facts the evaluator takes from the walk's types
     /// (`eval::statics`), for the runtime and the checker's own constant
     /// calls.

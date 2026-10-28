@@ -176,3 +176,18 @@ Kurulu SDK’dan gelen CLI 0.2.0 ile ajan tarafından yazılan stdio istemcisi 2
 ## Koşu sınırı
 
 Framework kökünden `sh scripts/check.sh`, belge/harita bakımı için ayrı `sh scripts/check-maintenance.sh` çalıştırılır. Uygulama kendi workspace'i ve pinli SDK'sıyla sınanır; framework kapısına bağlanmaz. Gerçek MCP istemcisi kabulü stdio testlerinden ayrıdır. Provider oturumu, hesap kotası ve canlı model sonucu bu core testlerinin kanıtı değildir.
+
+
+## 28 Ekim — A1 başlangıç ve sabit örnek kapsamı
+
+`state.local` başlangıç değeri sabit bir konum değildir ([04 §2.1](language/04-state-data-contract.md#21-statelocal)). Kurucu önceki cell ve callback parametrelerini native Cx ile okur; yeni cell’in kendi başlangıcını okuması D3113 olarak kalır. Sabit örnek record’unun alan tipleri, normal checker ile paylaşılan parameter tablosudur; `list<desen::Example>` alternatifi silinmedi. Ara çağrı tamamlaması [05 §5.9](language/05-expressions-types-functions.md#59-sabitler) sabitlik denetimini kullanır.
+
+| Son test | Gerçek taban RED sınırı | Yeni kaynakta korunan devam dalları |
+| --- | --- | --- |
+| `authoring_state_initializers_keep_earlier_cells_and_callback_parameters_visible` | Önceki `$offset` yerine yalnız `<number>` sunulması | Önceki list/cell, callback parametresi, kendi cell’ini dışlama, saf taslak, gerçek preview |
+| `authoring_generic_callback_bodies_offer_explicit_numeric_operands` | Geçerli map callback gövdesinde `+ (number)` seçeneği yokluğu | Kullanıcının açık Number operand seçimi, görünür parametre/state, gerçek U çıkarımı ve preview |
+| `authoring_constant_examples_keep_pure_calls_without_callback_witnesses` | `structure.example` kökünün native scope capture üretmemesi; builder başlangıcı reddi | Parameter record alanı, saf `round(2.5)`, map/group-by callback ve uid/now yokluğu, değişmeyen belge/revision, gerçek preview |
+
+Sabit örnek testinin sonraki katalog dalları tabanda ulaşılmış davranış RED’i değildir. Son test baytları `red-4` ile `green-6` arasında eşittir. İlk `red-1` sonradan ulaşılamayan Any arithmetic dalı sadeleştirilmeden önceki sürümdür; `red-2` önceki sabit örnek fixture’ını taşır. İlk `green-1` 5 pass/1 fail ile reddedildi: kök sorgusu açılmış olsa da generic map varsayımı gerçek örnek alanlarını bilmiyordu. `green-2` adlandırılmış engine tipi kurulumundaki E0308 ile 0 testte reddedildi; davranış RED’i değildir. `green-3` 5/6 ile örnek alanı adres kaybında durdu. `green-4` özgün list/record değerlerini ödünç alarak 6/6 geçti; sonra aynı kohorta genel aritmetik regresyonu eklendi. `green-5` 6/7 ile reddedildi: iki açık sayısal operand native sorguda tipsiz Any kalıp D2507 üretti. `green-6` yalnız kullanıcının explicit operand tipi hint’ini native draft sorgusuna taşır; private tamamlanma tanığı hint üretmez. Ham kayıtlar değiştirilmedi.
+
+[Dar makbuzlar](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/initializer-scopes/), son üç test ve önceki dört callback kontrolünde 7 pass/0 fail/exit 0; aynı korunmuş programla bütün core 1703 pass/0 fail/4 mevcut ignored gösterir. Fmt/Clippy, güncel guide ile agent ve ayrı maintenance sonuçları bu dilimde ayrıca kaydedilir. Bu framework/App tam kapısı, SDK teslimi, named-list örnek kurucusunun bütünü veya A1–A9 tamamlanması değildir.

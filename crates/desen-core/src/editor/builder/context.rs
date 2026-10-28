@@ -67,7 +67,7 @@ impl Context {
                             "The value builder currently builds state.local declarations only.",
                         ));
                     }
-                    (Type::Any, true, true, false)
+                    (Type::Any, false, true, false)
                 }
                 KeyForm::Plain(entry) => {
                     let ty = checker

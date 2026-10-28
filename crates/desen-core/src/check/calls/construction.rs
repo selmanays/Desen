@@ -8,6 +8,7 @@ pub(crate) struct ConstructionArgument {
     pub answered: bool,
     pub holes: Vec<Vec<usize>>,
     pub seeds: Vec<Value>,
+    pub hints: Vec<Option<Type>>,
 }
 
 pub(crate) struct ConstructionCompletion {
@@ -169,15 +170,19 @@ impl Checker<'_> {
                             }
                             let mut public_checker = self.construction_checker();
                             let mut public_vars = known.clone();
-                            let Some(public) = public_checker.partial_walk(value, &arg.holes, &seeds, |c| {
-                                c.check_callback(value, param, result, &mut public_vars, false, cx)
-                            }) else {
+                            let Some(public) =
+                                public_checker.partial_walk(value, &arg.holes, &seeds, &arg.hints, |c| {
+                                    c.check_callback(value, param, result, &mut public_vars, false, cx)
+                                })
+                            else {
                                 valid = false;
                                 break;
                             };
-                            let Some(private) = checker.partial_walk(value, &arg.holes, &seeds, |c| {
-                                c.check_callback(value, param, result, &mut completed, false, cx)
-                            }) else {
+                            let Some(private) =
+                                checker.partial_walk(value, &arg.holes, &seeds, &arg.hints, |c| {
+                                    c.check_callback(value, param, result, &mut completed, false, cx)
+                                })
+                            else {
                                 valid = false;
                                 break;
                             };
@@ -189,9 +194,14 @@ impl Checker<'_> {
                                 .iter()
                                 .map(|seed| vec![seed.clone(), Value::None])
                                 .collect::<Vec<_>>();
-                            let Some(partial) =
-                                checker.partial_argument(value, &Type::None, &arg.holes, &seeds, cx)
-                            else {
+                            let Some(partial) = checker.partial_argument(
+                                value,
+                                &Type::None,
+                                &arg.holes,
+                                &seeds,
+                                &arg.hints,
+                                cx,
+                            ) else {
                                 valid = false;
                                 break;
                             };
@@ -214,7 +224,8 @@ impl Checker<'_> {
                                 candidates
                             })
                             .collect();
-                        let Some(partial) = checker.partial_argument(value, &want, &arg.holes, &seeds, cx)
+                        let Some(partial) =
+                            checker.partial_argument(value, &want, &arg.holes, &seeds, &arg.hints, cx)
                         else {
                             valid = false;
                             break;

@@ -77,7 +77,12 @@ impl Checker<'_> {
     /// Checks `value` against `expected`, or synthesizes its type. Reports
     /// a value that does not fit (D2406, D2301) and returns its type.
     pub fn expr(&mut self, value: &Value, expected: Option<&Type>, cx: &Cx) -> Type {
-        self.observe_scope(value, expected, cx, None);
+        let hint = self
+            .construction_holes
+            .as_ref()
+            .and_then(|holes| holes.get(&(value as *const Value as usize)))
+            .and_then(Clone::clone);
+        self.observe_scope(value, hint.as_ref().or(expected), cx, None);
         self.depth += 1;
         let ty = if self.depth > MAX_DEPTH {
             Type::Any
@@ -223,14 +228,22 @@ impl Checker<'_> {
                 (Type::Any, true)
             }
             Node::Hole => {
-                if !self
+                let hole = self
                     .construction_holes
                     .as_ref()
-                    .is_some_and(|holes| holes.contains(&(value as *const Value as usize)))
-                {
+                    .and_then(|holes| holes.get(&(value as *const Value as usize)))
+                    .cloned();
+                if hole.is_none() {
                     self.report("D6203", "Fill the hole `?`.", At::Value(value));
                 }
-                (expected.cloned().unwrap_or(Type::Any), true)
+                if let Some(hint) = hole.flatten() {
+                    if let Some(expected) = expected {
+                        self.fit(&hint, expected, value);
+                    }
+                    (hint, true)
+                } else {
+                    (expected.cloned().unwrap_or(Type::Any), true)
+                }
             }
             Node::Wild | Node::Alt { .. } | Node::Tuple { .. } | Node::TypeTest { .. } => {
                 self.report(

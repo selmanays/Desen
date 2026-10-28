@@ -124,7 +124,16 @@ fn record_keys(value: &Value) -> Vec<Rc<str>> {
 }
 
 impl Checker<'_> {
-    pub(crate) fn property_type(&self, entry: &SchemaEntry, site: Option<Site>) -> Option<Type> {
+    pub(crate) fn property_type(&mut self, entry: &SchemaEntry, site: Option<Site>) -> Option<Type> {
+        if entry.path == "structure.example"
+            && let Some(fields) = self.example_fields(site)
+        {
+            return Type::union([
+                Type::record(fields),
+                Type::list(Type::Named(crate::types::TypeName::engine("Example"))),
+            ])
+            .ok();
+        }
         let screen_root = site
             .and_then(|site| self.model?.tree(site.tree).map(|tree| (site, tree)))
             .is_some_and(|(site, tree)| tree.kind == FileKind::Screen && site.thing == tree.root());
@@ -889,10 +898,11 @@ impl Checker<'_> {
     /// parameters and page file are left out.
     fn example(&mut self, value: &Value, site: Option<Site>) {
         let cx = Cx::new(site, EventTy::Missing);
+        self.observe_scope(value, None, &cx, None);
         let site = site.filter(|_| !self.loose);
-        let Some(items) = list_items(value) else {
-            match record_entries(value) {
-                Some(entries) => self.example_arguments(&entries, site, &cx),
+        let Some(items) = list_items_ref(value) else {
+            match record_entries_ref(value) {
+                Some(entries) => self.example_arguments(entries, site, &cx),
                 None => self.report(
                     "D2406",
                     "`structure.example` is a record of parameter values or a list of examples.",
@@ -902,15 +912,15 @@ impl Checker<'_> {
             return;
         };
         let mut names: Vec<Rc<str>> = Vec::new();
-        for item in &items {
-            let Some(fields) = record_entries(item) else {
+        for item in items {
+            let Some(fields) = record_entries_ref(item) else {
                 self.report("D2406", "An example is a `desen::Example` record.", At::Value(item));
                 continue;
             };
             if !fields.iter().any(|(k, _)| &**k == "name") {
                 self.report("D2406", "An example has a `name`.", At::Value(item));
             }
-            for (field, v) in &fields {
+            for (field, v) in fields {
                 match &**field {
                     "name" => match v {
                         Value::Symbol(name) if names.contains(name) => self.report(
@@ -922,8 +932,8 @@ impl Checker<'_> {
                         _ => self.report("D2406", "An example's `name` is a name.", At::Value(v)),
                     },
                     "arguments" if v.is_none() => {}
-                    "arguments" => match record_entries(v) {
-                        Some(entries) => self.example_arguments(&entries, site, &cx),
+                    "arguments" => match record_entries_ref(v) {
+                        Some(entries) => self.example_arguments(entries, site, &cx),
                         None => self.report(
                             "D2406",
                             "An example's `arguments` is a record of parameter values.",
@@ -931,15 +941,15 @@ impl Checker<'_> {
                         ),
                     },
                     "states" if v.is_none() => {}
-                    "states" => match record_entries(v) {
-                        Some(entries) => self.example_states(&entries, site, &cx),
+                    "states" => match record_entries_ref(v) {
+                        Some(entries) => self.example_states(entries, site, &cx),
                         None => {
                             self.report("D2406", "An example's `states` is a map of states.", At::Value(v))
                         }
                     },
                     "forced" if v.is_none() => {}
-                    "forced" => match record_entries(v) {
-                        Some(entries) => self.example_forced(&entries, site, &cx),
+                    "forced" => match record_entries_ref(v) {
+                        Some(entries) => self.example_forced(entries, site, &cx),
                         None => {
                             self.report("D2406", "An example's `forced` is a map of readouts.", At::Value(v))
                         }
@@ -957,24 +967,27 @@ impl Checker<'_> {
         }
     }
 
+    fn example_fields(&mut self, site: Option<Site>) -> Option<Vec<(Rc<str>, Type)>> {
+        let site = site?;
+        let info = self.model?.thing(site.tree, site.thing)?;
+        let mut fields = Vec::new();
+        for (index, decl) in info.decls.iter().enumerate() {
+            if decl.kind == DeclKind::Parameter {
+                fields.push((decl.name.clone(), Type::optional(self.decl_type(site, index))));
+            }
+        }
+        Some(fields)
+    }
+
     /// The fields of a record-form example or of an example's `arguments`
     /// against the root's parameters (03 §6 item 3).
     fn example_arguments(&mut self, entries: &[(Rc<str>, Value)], site: Option<Site>, cx: &Cx) {
-        let Some((site, info)) =
-            site.and_then(|site| Some((site, self.model?.thing(site.tree, site.thing)?)))
-        else {
+        let Some(fields) = self.example_fields(site) else {
             for (_, v) in entries {
                 self.expr(v, None, cx);
             }
             return;
         };
-        let mut fields: Vec<(Rc<str>, Type)> = Vec::new();
-        for (index, decl) in info.decls.iter().enumerate() {
-            if decl.kind == DeclKind::Parameter {
-                let ty = self.decl_type(site, index);
-                fields.push((decl.name.clone(), Type::optional(ty)));
-            }
-        }
         for (name, v) in entries {
             match fields.iter().find(|(n, _)| n == name) {
                 Some((_, ty)) => {
@@ -1035,7 +1048,7 @@ impl Checker<'_> {
                     At::Value(readouts),
                 );
             }
-            let Some(readouts) = record_entries(readouts) else {
+            let Some(readouts) = record_entries_ref(readouts) else {
                 self.report(
                     "D2406",
                     "A forced entry is a map of readout paths to values.",
@@ -1043,7 +1056,7 @@ impl Checker<'_> {
                 );
                 continue;
             };
-            for (path, v) in &readouts {
+            for (path, v) in readouts {
                 let ty = match schema::entry(path) {
                     None => {
                         self.report("D2102", format!("There is no path `{path}`."), At::Value(v));
@@ -1589,10 +1602,14 @@ fn key_is(key: &Value, default: &str, item: &str) -> bool {
 
 /// The items of a list literal.
 pub(crate) fn list_items(value: &Value) -> Option<Vec<Value>> {
+    list_items_ref(value).map(<[Value]>::to_vec)
+}
+
+fn list_items_ref(value: &Value) -> Option<&[Value]> {
     match value {
-        Value::List(items) => Some(items.to_vec()),
+        Value::List(items) => Some(items),
         Value::Expr(node) => match &**node {
-            Node::List { items } => Some(items.clone()),
+            Node::List { items } => Some(items),
             _ => None,
         },
         _ => None,
@@ -1601,10 +1618,14 @@ pub(crate) fn list_items(value: &Value) -> Option<Vec<Value>> {
 
 /// The fields of a record literal.
 pub(crate) fn record_entries(value: &Value) -> Option<Vec<(Rc<str>, Value)>> {
+    record_entries_ref(value).map(<[(Rc<str>, Value)]>::to_vec)
+}
+
+fn record_entries_ref(value: &Value) -> Option<&[(Rc<str>, Value)]> {
     match value {
-        Value::Record(record) => Some(record.entries().to_vec()),
+        Value::Record(record) => Some(record.entries()),
         Value::Expr(node) => match &**node {
-            Node::Record { entries } => Some(entries.clone()),
+            Node::Record { entries } => Some(entries),
             _ => None,
         },
         _ => None,
