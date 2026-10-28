@@ -73,6 +73,16 @@ Kurucu genel mimari ve App sunumundaki bütün eksiklerin vizyondan sapmadan sı
 
 **A1 kalanları.** Runtime/live readout kabulü, diğer iç ifade biçimleri, genel T/record/domain tanıklarının bütünü, callback kurucusunun optional/tree bileşimleri ve diğer literal-static kök konumları dahil bütünü ve match, diğer declaration/type biçimleri, genel dil adaptörünün bütünü ve tam bind alias yalıtımı gereklidir. A2–A9 da açıktır. Dar testler gruplanır; tam kapılar ilgili son kaynağa uygulanır. Test/derleme/insan kabulü ayrı tutulur. Kurulu SDK değişmez; farklı arşiv için ayrı somut onay kuralı sürer. App tasarımı genel API → guarded Save → Publish → normal pull ile teslim edilir, App-owned metinler İngilizcedir. Claude canlı kontrolünün insan ertelemesi korunur.
 
+## 28 Ekim 2026 — Paralel Codex oturumları
+
+Kurucu kalan işlerin ayrı oturumlarda paralel geliştirilmesini istedi. A1–A8 ayrı Codex oturumlarında kod/test paketleri olarak hazırlanır; bu ana oturum A9 entegrasyon, gerçek BASE/GREEN koşuları ve teslim sahibidir. Önceki sırayla yürütme ifadesi bağımlılık sırası olarak korunur; bağımsız kod hazırlığı paraleldir. Yeni Claude işi veya periyodik otomasyon açılmaz.
+
+Her oturum aynı sabit Git tabanını ve kendi dosya sahipliğini kullanır. Çalışan ortak kaynağı, açık vault notlarını, kurulu SDK'yı veya canlı projeyi eşzamanlı değiştirmez: yalnız kendine ayrılan kanıt dizininde aday kaynak, tests/production patch'leri, belge önerisi ve entegrasyon gereksinimi üretir. Ortak giriş dosyaları ve paylaşılan tip değişiklikleri ana entegratöre bildirilir. Uygulama arayüzü genel API → guarded Save → Publish → pull sözleşmesiyle teslim edilir.
+
+Makinede tek Cargo ve yeni derlemeden önce en az 15 GB gerçek boş alan kuralı sürer. Yan oturumlar Cargo/test/derleme, cache kopyası, temizlik, yeni checkout/worktree, SDK kurulumu veya port açmaz. Ana oturum bağımsız dar regresyonları gruplayıp önce gerçek taban assertion RED, ardından aynı testlerle GREEN ve son kapıları çalıştırır. Derlenmemiş paket PASS değildir; kapsam/test/bütçe gevşetilmez. Yeni SDK arşivinin ayrı onayı ve insanın ertelediği Claude canlı kontrolü korunur.
+
+Güncel oturum kimliği, sahiplik, bağımlılık ve paket durumu [koordinasyon kaydındadır](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/contract.json). Kaynaklar tek entegratörle commitlenir; doğrulanan commitler onaylı uzak çalışma dalına gönderilir ve yalnız yeni gerekli kanıt deltası korunur.
+
 ## Pilot sonrası genel sıra
 
 1. Data binding/source yaşam döngüsü; sonra pagination, stream ve credential sözleşmeleri. İptal, stale yanıt, hata ve retry gerçek veriyle sınanır; sırlar belgeye girmez.

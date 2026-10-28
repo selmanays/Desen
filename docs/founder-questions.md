@@ -14,6 +14,12 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-28 — Kalan işleri ayrı oturumlarda paralel geliştirme
+
+**İstek.** Kurucu A1–A9 kalanlarının ayrı oturumlarla hızlandırılmasını istedi.
+
+**Uygulama.** A1–A8 için ayrı Codex geliştirme oturumları, ana oturumda tek entegrasyon/doğrulama. Yan oturumlar sabit tabandan dosya sahipliğine göre kod/test patch paketleri üretir; ortak çalışma ağacına, vault notlarına ve canlı verilere yazmaz. Böylece kod hazırlığı paralel, bu 8 GB RAM'li makinede Cargo ve ağır doğrulama sırayladır. Yeni cache/worktree kopyası oluşturulmaz; 15 GB disk rezervi ve bütün eski kalite/onay sınırları korunur. [Plan ve sahiplik](architecture-api-plan.md#28-ekim-2026--paralel-codex-oturumları).
+
 ## 2026-10-28 — Disk rezervi yeniden 2,8 GB’a indi
 
 **İtiraz.** Kurucu yaklaşık 40 GB alan açmış olmasına rağmen Desen çalışmasının diski yeniden doldurduğunu ve çökme riski yarattığını söyledi; güvenli temizliği devam eden işin önüne aldı.
