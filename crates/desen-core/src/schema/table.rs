@@ -18465,7 +18465,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "Ortak native kurucu; aynı mantıksal günlük ücreti, iş sırasında mevcut VM denetimi ve gerçek native alan sınırları. Finish ordinary command verir; belgeyi değiştirmez.",
+        meaning: "Ortak native kurucu; aynı mantıksal günlük ücreti, canonical kaynak parçaları hedefe yazılmadan mevcut VM denetimi ve gerçek native alan sınırları. Finish ordinary command verir; belgeyi değiştirmez.",
     },
     SchemaEntry {
         path: "logic.functions.document.value-controls",

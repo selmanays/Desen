@@ -228,18 +228,6 @@ fn escaped_chunks(text: &str, emit: &mut dyn FnMut(&str) -> Out) -> Out {
     Ok(())
 }
 
-/// A text literal with the escapes of08§4.4, using the same chunk producer.
-pub(crate) fn text_literal(text: &str) -> String {
-    let mut out = String::new();
-    out.push('"');
-    let _ = escaped_chunks(text, &mut |chunk| {
-        out.push_str(chunk);
-        Ok(())
-    });
-    out.push('"');
-    out
-}
-
 fn is_dotted_names(text: &str) -> bool {
     text.split('.').all(is_name)
 }
@@ -1814,7 +1802,12 @@ impl<'a> Printer<'a> {
             self.push("mode ")?;
             self.push(&axis.name)?;
             self.push(": ")?;
-            self.push(&axis.modes.join(" | "))?;
+            for (index, mode) in axis.modes.iter().enumerate() {
+                if index != 0 {
+                    self.push(" | ")?;
+                }
+                self.push(mode)?;
+            }
             self.after(&after)?;
             self.close(SpanKind::Axis, axis, axis_begin);
         }
@@ -1828,7 +1821,12 @@ impl<'a> Printer<'a> {
             let scope_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Scope, scope);
             self.push(if scope.strict { "scope strict " } else { "scope " })?;
-            self.push(&scope.paths.join(", "))?;
+            for (index, path) in scope.paths.iter().enumerate() {
+                if index != 0 {
+                    self.push(", ")?;
+                }
+                self.push(path)?;
+            }
             self.after(&after)?;
             self.close(SpanKind::Scope, scope, scope_begin);
         }
@@ -2366,4 +2364,122 @@ fn print_file(file: &File, mut printer: Printer<'_>) -> Option<(String, Option<V
     result.ok()?;
     let spans = printer.spans.take();
     Some((printer.finish()?, spans))
+}
+
+#[cfg(test)]
+mod collection_streaming_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+    use crate::syntax::document::{Axis, Scope, TokenMeta, VarEntry};
+    use crate::syntax::node::expr;
+    use std::cell::Cell;
+
+    fn collection() -> Collection {
+        Collection {
+            name: "measure".to_string(),
+            ty: expr(Node::TBuiltin { name: Rc::from("number"), args: Vec::new() }),
+            axis: None,
+            meta: TokenMeta::default(),
+            scope: None,
+            groups: Vec::new(),
+            entries: vec![VarEntry {
+                name: "base".to_string(),
+                value: Value::Number(1.0),
+                modes: None,
+                meta: TokenMeta::default(),
+                note: None,
+            }],
+            note: None,
+            file: None,
+        }
+    }
+
+    fn assert_first_item_can_stop_before_copy(
+        collection: &Collection,
+        first: &str,
+        expected_prefix: &str,
+        expected_text: &str,
+    ) {
+        let calls = Cell::new(0usize);
+        let rejected = Cell::new(0usize);
+        let mut observe = |chunk: &str| {
+            calls.set(calls.get() + 1);
+            if chunk.starts_with(first) {
+                rejected.set(rejected.get() + 1);
+                assert_eq!(
+                    chunk.as_ptr(),
+                    first.as_ptr(),
+                    "the observer must receive the borrowed item before any joined-list copy exists"
+                );
+                assert_eq!(chunk, first, "later items must not be combined ahead of the observer");
+                false
+            } else {
+                true
+            }
+        };
+        let mut printer = Printer::observing(&mut observe);
+        assert!(printer.collection(collection).is_err());
+        assert_eq!(rejected.get(), 1, "the actual item callback must have refused the write");
+        assert_eq!(printer.out, expected_prefix, "the refused item must not enter the destination");
+        let stopped_at = calls.get();
+        assert!(printer.push("must remain unwritten").is_err());
+        assert_eq!(calls.get(), stopped_at, "cancellation must remain sticky without another callback");
+        assert_eq!(printer.out, expected_prefix);
+        drop(printer);
+
+        let mut ordinary = Printer::new();
+        ordinary.spans = Some(Vec::new());
+        ordinary.collection(collection).unwrap();
+        let ordinary_spans = ordinary.spans.clone().unwrap();
+        let ordinary_text = ordinary.finish().unwrap();
+        let mut chunks = Vec::new();
+        let mut accept = |chunk: &str| {
+            chunks.push(chunk.to_string());
+            true
+        };
+        let mut streamed = Printer::observing(&mut accept);
+        streamed.spans = Some(Vec::new());
+        streamed.collection(collection).unwrap();
+        let streamed_spans = streamed.spans.clone().unwrap();
+        let streamed_text = streamed.finish().unwrap();
+        assert_eq!(ordinary_text, expected_text);
+        assert_eq!(streamed_text, ordinary_text);
+        assert_eq!(chunks.concat(), streamed_text, "accepted canonical chunks must preserve byte order");
+        assert_eq!(streamed_spans, ordinary_spans, "byte ranges and node identities must be unchanged");
+    }
+
+    #[test]
+    fn canonical_mode_stream_can_refuse_the_borrowed_item_before_join_allocation() {
+        let mut collection = collection();
+        collection.axis = Some(Axis {
+            name: "density".to_string(),
+            modes: vec!["compact".to_string(), "comfortable".to_string(), "spacious".to_string()],
+            note: None,
+        });
+        let first = &collection.axis.as_ref().unwrap().modes[0];
+        assert_first_item_can_stop_before_copy(
+            &collection,
+            first,
+            "variables measure: number\n  mode density: ",
+            "variables measure: number\n  mode density: compact | comfortable | spacious\n  base: 1\n",
+        );
+    }
+
+    #[test]
+    fn canonical_scope_stream_can_refuse_the_borrowed_item_before_join_allocation() {
+        let mut collection = collection();
+        collection.scope = Some(Scope {
+            strict: true,
+            paths: vec!["geometry.size.width".to_string(), "geometry.size.height".to_string()],
+            note: None,
+        });
+        let first = &collection.scope.as_ref().unwrap().paths[0];
+        assert_first_item_can_stop_before_copy(
+            &collection,
+            first,
+            "variables measure: number\n  scope strict ",
+            "variables measure: number\n  scope strict geometry.size.width, geometry.size.height\n  base: 1\n",
+        );
+    }
 }
