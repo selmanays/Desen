@@ -21,7 +21,8 @@ use super::ffi::{
 use super::foundation::NSString;
 use super::objc::{ClassRef, Id, Message, autoreleasepool, sel, send};
 
-const LIMIT: usize = 16 * 1024 * 1024;
+pub(super) const KEYCHAIN_DATA_LIMIT: usize = 16 * 1024 * 1024;
+const LIMIT: usize = KEYCHAIN_DATA_LIMIT;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
@@ -469,6 +470,15 @@ unsafe fn set(dictionary: &Id<Object>, key: *const c_void, value: *const c_void)
     }
 }
 fn keychain_load(service: &str, slot: &str) -> Result<Option<CredentialValue>, Failure> {
+    keychain_load_bytes(service, slot)?
+        .map(|bytes| {
+            let value = std::str::from_utf8(&bytes).map_err(|_| Failure::Data)?;
+            Ok(CredentialValue::new(value))
+        })
+        .transpose()
+}
+/// Opaque host data for other native Keychain owners; never a core Value.
+pub(super) fn keychain_load_bytes(service: &str, slot: &str) -> Result<Option<Vec<u8>>, Failure> {
     let query = query(service, slot)?;
     // SAFETY: exported CFString/CFBoolean constants are live singleton objects.
     unsafe {
@@ -505,15 +515,18 @@ fn keychain_load(service: &str, slot: &str) -> Result<Option<CredentialValue>, F
         // initialized for the checked nonzero length throughout this borrow.
         unsafe { std::slice::from_raw_parts(pointer, length) }
     };
-    let value = std::str::from_utf8(bytes).map_err(|_| Failure::Data)?;
-    Ok(Some(CredentialValue::new(value)))
+    Ok(Some(bytes.to_vec()))
 }
 fn keychain_store(service: &str, slot: &str, value: &CredentialValue) -> Result<(), Failure> {
+    keychain_store_bytes(service, slot, value.expose().as_bytes())
+}
+pub(super) fn keychain_store_bytes(service: &str, slot: &str, bytes: &[u8]) -> Result<(), Failure> {
+    if bytes.len() > KEYCHAIN_DATA_LIMIT {
+        return Err(Failure::Data);
+    }
     let query = query(service, slot)?;
     // SAFETY: CFDataCreate copies this initialized UTF-8 byte slice.
-    let data = OwnedCF(unsafe {
-        CFDataCreate(std::ptr::null(), value.expose().as_ptr(), value.expose().len() as isize)
-    });
+    let data = OwnedCF(unsafe { CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize) });
     if data.0.is_null() {
         return Err(Failure::Data);
     }

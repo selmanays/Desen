@@ -63,14 +63,26 @@ pub struct objc_method_description {
 // The owner-built Objective-C translation unit references the real SDK
 // protocols. The returned objects have loaded-image lifetime; no retain occurs.
 unsafe extern "C" {
+    pub fn _Block_copy(block: *const c_void) -> *mut c_void;
+    pub fn _Block_release(block: *const c_void);
     pub fn desen_url_session_data_protocol() -> *const Protocol;
     pub fn desen_url_session_download_protocol() -> *const Protocol;
     pub fn desen_url_session_websocket_protocol() -> *const Protocol;
+    pub fn desen_cookie_storage_new(
+        backing: *mut Object,
+        context: *mut c_void,
+        changed: unsafe extern "C" fn(*mut c_void),
+        release: unsafe extern "C" fn(*mut c_void),
+    ) -> *mut Object;
+    pub fn desen_cookie_snapshot(storage: *mut Object) -> *mut Object;
+    pub fn desen_cookie_restore(storage: *mut Object, bytes: *const u8, length: usize) -> c_int;
 }
 
 #[link(name = "objc")]
 unsafe extern "C" {
     pub fn objc_getClass(name: *const c_char) -> *const Class;
+    #[cfg(test)]
+    pub fn objc_getMetaClass(name: *const c_char) -> *mut Class;
     pub fn objc_getProtocol(name: *const c_char) -> *const Protocol;
     pub fn sel_registerName(name: *const c_char) -> RawSel;
     pub fn sel_getName(sel: RawSel) -> *const c_char;

@@ -699,6 +699,9 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
 
 fn take_http_replies(state: &ViewState) {
     let responses = state.http.borrow_mut().take();
+    for error in state.http.borrow_mut().take_cookie_errors() {
+        report(&error.to_string());
+    }
     for error in state.http.borrow_mut().take_credential_errors() {
         report(&error.to_string());
     }

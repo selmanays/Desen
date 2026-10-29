@@ -18,6 +18,7 @@ use super::objc::{
     object_type, protocol_method_types, sel, send, send_super, strip_offsets, to_bool,
 };
 
+mod acceptance;
 mod cookies;
 mod websocket;
 
@@ -86,6 +87,9 @@ struct Replies {
     closed: bool,
     // Retained by delegate reply ownership through final callback/close.
     cookie_jar: Option<Arc<cookies::Jar>>,
+    cookie_tasks: BTreeSet<usize>,
+    cookie_gates: BTreeMap<usize, acceptance::Pending>,
+    retired_cookie_gates: Vec<acceptance::Pending>,
     /// Foundation task ids whose HTTP body is an SSE or NDJSON stream.
     streams: BTreeSet<usize>,
     sockets: BTreeSet<usize>,
@@ -192,7 +196,14 @@ impl Replies {
         self.messages.retain(|response| response.request != ticket.request);
         self.terminal(ticket.task, ResponsePart::Error { reason: NetworkFailure::Network });
     }
+    fn retire_cookie_gate(&mut self, task: usize) {
+        if let Some(gate) = self.cookie_gates.remove(&task) {
+            self.retired_cookie_gates.push(gate);
+        }
+    }
     fn terminal(&mut self, task: usize, part: ResponsePart) {
+        self.retire_cookie_gate(task);
+        self.cookie_tasks.remove(&task);
         if let Some(active) = self.active.remove(&task) {
             self.generations.remove(&task);
             self.retire_socket(task);
@@ -218,6 +229,8 @@ impl Replies {
             .filter_map(|(task, active)| (active.request == request).then_some(*task))
             .collect::<Vec<_>>();
         for task in tasks {
+            self.retire_cookie_gate(task);
+            self.cookie_tasks.remove(&task);
             self.retire_socket(task);
             self.generations.remove(&task);
             self.paused.remove(&task);
@@ -261,10 +274,22 @@ pub struct HttpClient {
     owner: Option<super::credentials::Namespace>,
     credential_errors: Vec<super::credentials::Failure>,
     deferred: BTreeMap<u64, Deferred>,
+    cookie_deferred: BTreeMap<u64, CookieDeferred>,
+    cookie_errors: Vec<Error>,
     authorized: BTreeMap<u64, Vec<super::credentials::Revision>>,
+}
+enum Start {
+    Started,
+    WaitCookies,
+}
+struct CookieDeferred {
+    request: HttpRequest,
+    body: Option<super::multipart::Plan>,
+    deadline: Instant,
 }
 struct Deferred {
     request: HttpRequest,
+    deadline: Instant,
     body: Option<super::multipart::Plan>,
     ticket: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -289,6 +314,7 @@ pub struct Closing {
     _delegate: Option<Id<DesenHttpDelegate>>,
     _tasks: BTreeMap<u64, Id<NSURLSessionTask>>,
     _streams: Vec<super::multipart::Upload>,
+    _cookie_gates: Vec<acceptance::Pending>,
 }
 
 impl Drop for Closing {
@@ -311,7 +337,11 @@ impl HttpClient {
         if self.closed() {
             return Err(Error::Closed("the HTTP client"));
         }
-        if self.session.is_some() || !self.tasks.is_empty() || !self.deferred.is_empty() {
+        if self.session.is_some()
+            || !self.tasks.is_empty()
+            || !self.deferred.is_empty()
+            || !self.cookie_deferred.is_empty()
+        {
             return Err(Error::Nil("HTTP owner cannot change after session creation"));
         }
         if self.owner.as_ref().is_some_and(|owner| owner != namespace) {
@@ -360,12 +390,18 @@ impl HttpClient {
         for (_, deferred) in std::mem::take(&mut self.deferred) {
             deferred.ticket.store(true, std::sync::atomic::Ordering::Release);
         }
+        self.cookie_deferred.clear();
+        self.cookie_errors.clear();
         self.authorized.clear();
         self.credentials.take();
         self.credential_errors.clear();
         let mut streams = Vec::new();
+        let mut cookie_gates = Vec::new();
         if let Ok(mut shared) = self.shared.lock() {
             shared.closed = true;
+            cookie_gates.extend(std::mem::take(&mut shared.cookie_gates).into_values());
+            cookie_gates.append(&mut shared.retired_cookie_gates);
+            shared.cookie_tasks.clear();
             shared.body_plans.clear();
             shared.body_generations.clear();
             let held = std::mem::take(&mut shared.body_streams);
@@ -391,6 +427,7 @@ impl HttpClient {
             _delegate: self.delegate.take(),
             _tasks: std::mem::take(&mut self.tasks),
             _streams: streams,
+            _cookie_gates: cookie_gates,
         }
     }
     /// Whether the client was closed (or its replies can no longer be read).
@@ -433,6 +470,47 @@ impl HttpClient {
         }
         let id = request.id;
         self.cancel(id);
+        let deadline = Instant::now() + Duration::from_millis(u64::from(request.timeout));
+        if request.cookies {
+            let readiness = self
+                .shared
+                .lock()
+                .map_err(|_| Error::Unavailable("native cookie owner"))?
+                .cookie_jar
+                .as_ref()
+                .ok_or(Error::Unavailable("native cookie owner"))
+                .and_then(|jar| jar.prepare());
+            match readiness {
+                Ok(false) => {
+                    self.cookie_deferred.insert(id, CookieDeferred { request, body, deadline });
+                    return Ok(());
+                }
+                Err(error) => {
+                    self.reject(id);
+                    return Err(error);
+                }
+                Ok(true) => {}
+            }
+        }
+        self.send_ready(request, body, deadline)
+    }
+    fn send_ready(
+        &mut self,
+        request: HttpRequest,
+        body: Option<super::multipart::Plan>,
+        deadline: Instant,
+    ) -> Result<(), Error> {
+        let id = request.id;
+        if Instant::now() >= deadline {
+            self.cancel(id);
+            if let Ok(mut shared) = self.shared.lock() {
+                shared.messages.push_back(Response {
+                    request: id,
+                    part: ResponsePart::Error { reason: NetworkFailure::Timeout },
+                });
+            }
+            return Ok(());
+        }
         if !request.credentials.is_empty() && request.stream != Some(HttpStream::WebSocket) {
             let ticket = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let result = self
@@ -445,14 +523,20 @@ impl HttpClient {
                 self.reject(id);
                 return Err(Error::Unavailable("native credential preparation"));
             }
-            self.deferred.insert(id, Deferred { request, body, ticket });
+            self.deferred.insert(id, Deferred { request, body, ticket, deadline });
             return Ok(());
         }
-        let result = self.start(&request, false, body.as_ref());
-        if result.is_err() {
-            self.reject(id);
+        match self.start(&request, false, body.as_ref(), deadline) {
+            Ok(Start::Started) => Ok(()),
+            Ok(Start::WaitCookies) => {
+                self.cookie_deferred.insert(id, CookieDeferred { request, body, deadline });
+                Ok(())
+            }
+            Err(error) => {
+                self.reject(id);
+                Err(error)
+            }
         }
-        result
     }
     pub fn reject(&mut self, id: u64) {
         if self.closed() {
@@ -503,6 +587,54 @@ impl HttpClient {
         self.revoke_credentials();
         Ok(())
     }
+    pub fn take_cookie_errors(&mut self) -> Vec<Error> {
+        std::mem::take(&mut self.cookie_errors)
+    }
+    fn poll_cookies(&mut self) {
+        if self.cookie_deferred.is_empty() {
+            return;
+        }
+        let readiness =
+            self.shared.lock().map_err(|_| Error::Unavailable("native cookie owner")).and_then(|shared| {
+                shared
+                    .cookie_jar
+                    .as_ref()
+                    .ok_or(Error::Unavailable("native cookie owner"))
+                    .and_then(|jar| jar.ready())
+            });
+        let now = Instant::now();
+        for (id, mut pending) in std::mem::take(&mut self.cookie_deferred) {
+            if now >= pending.deadline {
+                self.cancel(id);
+                if let Ok(mut shared) = self.shared.lock() {
+                    shared.messages.push_back(Response {
+                        request: id,
+                        part: ResponsePart::Error { reason: NetworkFailure::Timeout },
+                    });
+                }
+                continue;
+            }
+            match &readiness {
+                Ok(false) => {
+                    self.cookie_deferred.insert(id, pending);
+                }
+                Err(error) => {
+                    self.cookie_errors.push(error.clone());
+                    self.reject(id);
+                }
+                Ok(true) => {
+                    // Keep cold-load time inside the request's original
+                    // deadline rather than granting a fresh timeout.
+                    let remaining = pending.deadline.saturating_duration_since(now).as_millis();
+                    pending.request.timeout = u32::try_from(remaining).unwrap_or(u32::MAX);
+                    if let Err(error) = self.send_ready(pending.request, pending.body, pending.deadline) {
+                        self.cookie_errors.push(error);
+                        self.reject(id);
+                    }
+                }
+            }
+        }
+    }
     pub fn take_credential_errors(&mut self) -> Vec<super::credentials::Failure> {
         std::mem::take(&mut self.credential_errors)
     }
@@ -541,7 +673,7 @@ impl HttpClient {
                         Ok(headers) if valid => {
                             pending.request.headers.extend(headers);
                             pending.request.credentials.clear();
-                            if self.start(&pending.request, false, pending.body.as_ref()).is_ok() {
+                            if self.send_ready(pending.request, pending.body, pending.deadline).is_ok() {
                                 self.authorized.insert(prepared.request, prepared.revisions);
                             } else {
                                 self.reject(prepared.request);
@@ -578,7 +710,7 @@ impl HttpClient {
             timeout: 0,
             stream: None,
         };
-        if self.start(&request, true, None).is_err()
+        if !matches!(self.start(&request, true, None, Instant::now()), Ok(Start::Started))
             && let Ok(mut shared) = self.shared.lock()
         {
             shared
@@ -592,7 +724,8 @@ impl HttpClient {
         request: &HttpRequest,
         download: bool,
         body: Option<&super::multipart::Plan>,
-    ) -> Result<(), Error> {
+        deadline: Instant,
+    ) -> Result<Start, Error> {
         let socket = request.stream == Some(HttpStream::WebSocket);
         if socket {
             if download
@@ -632,11 +765,7 @@ impl HttpClient {
         unsafe {
             send::<_, ()>(configured.as_object(), sel!(c"setHTTPMethod:"), (method.as_object(),));
             send::<_, ()>(configured.as_object(), sel!(c"setTimeoutInterval:"), (f64::INFINITY,));
-            send::<_, ()>(
-                configured.as_object(),
-                sel!(c"setHTTPShouldHandleCookies:"),
-                (to_bool(request.cookies),),
-            );
+            send::<_, ()>(configured.as_object(), sel!(c"setHTTPShouldHandleCookies:"), (to_bool(false),));
             send::<_, ()>(configured.as_object(), sel!(c"setCachePolicy:"), (1usize,));
         }
         for header in request.headers.iter().filter(|_| !socket) {
@@ -649,6 +778,18 @@ impl HttpClient {
                     sel!(c"addValue:forHTTPHeaderField:"),
                     (value.as_object(), name.as_object()),
                 );
+            }
+        }
+        if request.cookies {
+            let jar = self
+                .shared
+                .lock()
+                .map_err(|_| Error::Unavailable("native cookie owner"))?
+                .cookie_jar
+                .clone()
+                .ok_or(Error::Unavailable("native cookie owner"))?;
+            if !jar.apply_request(configured.as_object())? {
+                return Ok(Start::WaitCookies);
             }
         }
         if let Some(HttpBody::Bytes(bytes)) = &request.body
@@ -716,6 +857,9 @@ impl HttpClient {
             }
         }
         if let Ok(mut shared) = self.shared.lock() {
+            if request.cookies {
+                shared.cookie_tasks.insert(task_id);
+            }
             if matches!(request.stream, Some(HttpStream::Sse | HttpStream::Ndjson)) {
                 shared.streams.insert(task_id);
             }
@@ -731,13 +875,7 @@ impl HttpClient {
             shared.generations.insert(task_id, Arc::new(()));
             shared.active.insert(
                 task_id,
-                InFlight {
-                    request: request.id,
-                    deadline: Instant::now() + Duration::from_millis(u64::from(request.timeout)),
-                    headed: false,
-                    bytes: 0,
-                    download,
-                },
+                InFlight { request: request.id, deadline, headed: false, bytes: 0, download },
             );
         }
         self.tasks.insert(request.id, task.clone());
@@ -745,7 +883,7 @@ impl HttpClient {
         unsafe {
             send::<_, ()>(task.as_object(), sel!(c"resume"), ());
         }
-        Ok(())
+        Ok(Start::Started)
     }
     fn ensure_session(&mut self) -> Result<(), Error> {
         if self.closed() {
@@ -778,6 +916,7 @@ impl HttpClient {
             if let Some(jar) = &cookie_jar {
                 send::<_, ()>(configuration, sel!(c"setHTTPCookieStorage:"), (jar.object(),));
             }
+            send::<_, ()>(configuration, sel!(c"setHTTPShouldSetCookies:"), (to_bool(false),));
             send::<_, ()>(configuration, sel!(c"setURLCache:"), (nil(),));
             send::<_, ()>(configuration, sel!(c"setURLCredentialStorage:"), (nil(),));
             send::<_, ()>(configuration, sel!(c"setTimeoutIntervalForRequest:"), (f64::INFINITY,));
@@ -802,6 +941,7 @@ impl HttpClient {
         Ok(())
     }
     pub fn cancel(&mut self, request: u64) {
+        self.cookie_deferred.remove(&request);
         if let Some(deferred) = self.deferred.remove(&request) {
             deferred.ticket.store(true, std::sync::atomic::Ordering::Release);
         }
@@ -821,20 +961,34 @@ impl HttpClient {
             }
         }
         drop(retired);
+        let gates = self
+            .shared
+            .lock()
+            .map(|mut shared| std::mem::take(&mut shared.retired_cookie_gates))
+            .unwrap_or_default();
+        drop(gates);
     }
     pub fn pending(&self) -> bool {
         if !self.deferred.is_empty()
+            || !self.cookie_deferred.is_empty()
+            || !self.cookie_errors.is_empty()
             || !self.credential_errors.is_empty()
             || self.credentials.as_ref().is_some_and(|store| store.pending())
         {
             return true;
         }
         self.shared.lock().is_ok_and(|shared| {
-            !shared.active.is_empty() || !shared.messages.is_empty() || !shared.downloads.is_empty()
+            !shared.active.is_empty()
+                || !shared.cookie_gates.is_empty()
+                || !shared.retired_cookie_gates.is_empty()
+                || !shared.messages.is_empty()
+                || !shared.downloads.is_empty()
         })
     }
     pub fn take(&mut self) -> Vec<Response> {
+        self.poll_cookies();
         self.poll_credentials();
+        acceptance::pump(self);
         let (expired, messages, resume, sockets, retired) = self
             .shared
             .lock()
@@ -1169,6 +1323,9 @@ extern "C" fn socket_open(this: Obj, _: Sel, _: Obj, task: Obj, _: Obj) {
     // SAFETY: Foundation supplies a live opened WebSocket task; response
     // and its headers are read before acquiring the Rust reply mutex.
     let response: Obj = unsafe { send(task, sel!(c"response"), ()) };
+    if acceptance::socket_open(this, task, response) {
+        return;
+    }
     let header = response_head(response, false);
     let opened = {
         let Ok(mut replies) = state.lock() else { return };
@@ -1214,18 +1371,18 @@ extern "C" fn socket_closed(this: Obj, _: Sel, _: Obj, task: Obj, code: isize, _
         && !replies.closed
         && replies.sockets.contains(&native)
     {
+        let normal = code == 1000 && replies.active.get(&native).is_some_and(|active| active.headed);
         replies.terminal(
             native,
-            if code == 1000 {
-                ResponsePart::End
-            } else {
-                ResponsePart::Error { reason: NetworkFailure::Network }
-            },
+            if normal { ResponsePart::End } else { ResponsePart::Error { reason: NetworkFailure::Network } },
         );
     }
 }
 
 extern "C" fn head(this: Obj, _: Sel, _: Obj, task: Obj, response: Obj, completion: Completion) {
+    if acceptance::head(this, task, response, completion) {
+        return;
+    }
     let mut accepted = false;
     if let Some(shared) = shared(this)
         && let Ok(mut shared) = shared.lock()
@@ -1292,6 +1449,11 @@ fn response_head(response: Obj, bounded_body: bool) -> Option<(u16, Vec<Header>)
         bytes = bytes.checked_add(header.name.len() + header.value.len())?;
         if bytes > RESPONSE_LIMIT {
             return None;
+        }
+        // Native cookie storage consumes the original NSHTTPURLResponse;
+        // cookie values, including HttpOnly ones, never enter frame/core.
+        if header.name.eq_ignore_ascii_case("set-cookie") || header.name.eq_ignore_ascii_case("set-cookie2") {
+            continue;
         }
         headers.push(header);
     }
@@ -1512,44 +1674,47 @@ extern "C" fn upload_progress(this: Obj, _: Sel, _: Obj, task: Obj, _: i64, writ
 extern "C" fn complete(this: Obj, _: Sel, _: Obj, task: Obj, error: Obj) {
     let Some(shared) = shared(this) else { return };
     let native = task_id(task);
-    let socket = shared.lock().is_ok_and(|replies| replies.sockets.contains(&native));
-    if socket {
-        // SAFETY: WebSocket task method, outside the reply mutex.
+    let (socket, headed) = shared
+        .lock()
+        .map(|replies| {
+            (
+                replies.sockets.contains(&native),
+                replies.active.get(&native).is_some_and(|active| active.headed),
+            )
+        })
+        .unwrap_or_default();
+    let part = if socket {
+        // SAFETY: actual Foundation WebSocket task getter, outside reply lock.
         let code: isize = unsafe { send(task, sel!(c"closeCode"), ()) };
-        if let Ok(mut replies) = shared.lock()
-            && !replies.closed
-        {
-            replies.terminal(
-                native,
-                if code == 1000 {
-                    ResponsePart::End
-                } else {
-                    ResponsePart::Error { reason: NetworkFailure::Network }
-                },
-            );
+        if code == 1000 && headed {
+            ResponsePart::End
+        } else {
+            ResponsePart::Error { reason: NetworkFailure::Network }
         }
-        return;
-    }
-    let Ok(mut shared) = shared.lock() else { return };
-    let id = task_id(task);
-    if shared.closed {
-        return;
-    }
-    let part = if error.is_null() {
+    } else if error.is_null() {
         ResponsePart::End
     } else {
-        // SAFETY: non-null NSError code getter returns NSInteger.
+        // SAFETY: non-null Foundation NSError code getter.
         let code: isize = unsafe { send(error, sel!(c"code"), ()) };
-        let before_head = shared.active.get(&id).is_some_and(|active| !active.headed);
         ResponsePart::Error {
-            reason: if code == -1001 && before_head {
-                NetworkFailure::Timeout
-            } else {
-                NetworkFailure::Network
-            },
+            reason: if code == -1001 && !headed { NetworkFailure::Timeout } else { NetworkFailure::Network },
         }
     };
-    shared.terminal(id, part);
+    let part = if !headed && matches!(part, ResponsePart::End) {
+        ResponsePart::Error { reason: NetworkFailure::Network }
+    } else {
+        part
+    };
+    // Failed pre-head HTTP handshakes can contain cookies too. An already
+    // accepted Head carries its own receipt; End does not parse it again.
+    if !headed && acceptance::terminal(this, task, part.clone()) {
+        return;
+    }
+    if let Ok(mut replies) = shared.lock()
+        && !replies.closed
+    {
+        replies.terminal(native, part);
+    }
 }
 fn same_origin(task: Obj, request: Obj) -> bool {
     // SAFETY: Foundation supplies live task/request objects; URL, scheme, host
@@ -1581,7 +1746,18 @@ fn same_origin(task: Obj, request: Obj) -> bool {
         source.is_some() && source == origin(right)
     }
 }
-extern "C" fn redirect(this: Obj, _: Sel, _: Obj, task: Obj, _: Obj, request: Obj, completion: Completion) {
+extern "C" fn redirect(
+    this: Obj,
+    _: Sel,
+    _: Obj,
+    task: Obj,
+    response: Obj,
+    request: Obj,
+    completion: Completion,
+) {
+    if acceptance::redirect(this, task, response, request, completion) {
+        return;
+    }
     let live = shared(this).is_some_and(|shared| {
         shared.lock().is_ok_and(|shared| {
             !shared.closed && shared.active.get(&task_id(task)).is_some_and(|active| !active.download)
@@ -2400,6 +2576,16 @@ mod tests {
         }
     }
 
+    struct CookieMemory;
+    impl cookies::Backend for CookieMemory {
+        fn load(&mut self, _: &str) -> Result<Option<Vec<u8>>, Error> {
+            Ok(None)
+        }
+        fn store(&mut self, _: &str, _: &[u8]) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
     #[test]
     fn native_cookie_jar_is_shared_by_actual_app_owner_and_isolated_from_another_app() {
         autoreleasepool(|| {
@@ -2407,6 +2593,10 @@ mod tests {
             // data or guessed package identities. No directory is created.
             let root = std::env::temp_dir().join(format!("desen-cookie-owner-{}", std::process::id()));
             let other_root = root.join("other-owner");
+            // The real owner registry and Foundation jar are exercised;
+            // this sharing test never reads or writes the user's Keychain.
+            cookies::Jar::fixture_owner(&root, Box::new(CookieMemory)).unwrap();
+            cookies::Jar::fixture_owner(&other_root, Box::new(CookieMemory)).unwrap();
             let mut first = HttpClient::default();
             first.configure_cookies(&root).unwrap();
             let mut second = HttpClient::default();
@@ -2575,5 +2765,77 @@ mod tests {
                 drop(client.close());
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod cookie_privacy_tests {
+    use super::*;
+    use crate::platform::objc::autoreleasepool;
+
+    fn assert_host_only_header(private_name: &str) {
+        autoreleasepool(|| {
+            let url = checked_url("https://api.example.test/private-cookie-response").unwrap();
+            let dictionary = ClassRef::get(c"NSMutableDictionary").unwrap();
+            let response_class = ClassRef::get(c"NSHTTPURLResponse").unwrap();
+            // SAFETY: Foundation creates a fixture-only mutable header dictionary.
+            let fields: Obj = unsafe { send(dictionary.as_object(), sel!(c"dictionary"), ()) };
+            for (name, value) in [
+                ("Content-Type", "application/json"),
+                ("X-Request-Id", "fixture-visible"),
+                (private_name, "fixture_cookie=host-only; Path=/; Secure; HttpOnly"),
+            ] {
+                let name = NSString::new(name).unwrap();
+                let value = NSString::new(value).unwrap();
+                // SAFETY: the dictionary retains both real NSString arguments.
+                unsafe {
+                    send::<_, ()>(fields, sel!(c"setObject:forKey:"), (value.as_object(), name.as_object()));
+                }
+            }
+            let version = NSString::new("HTTP/1.1").unwrap();
+            // SAFETY: the documented Foundation initializer creates a real
+            // HTTP response. It opens no network connection or URL session.
+            let raw: Obj = unsafe {
+                let allocated: Obj = send(response_class.as_object(), sel!(c"alloc"), ());
+                send(
+                    allocated,
+                    sel!(c"initWithURL:statusCode:HTTPVersion:headerFields:"),
+                    (url.as_object(), 200isize, version.as_object(), fields),
+                )
+            };
+            // SAFETY: init returns an owned +1 response or nil.
+            let response = unsafe { Id::<Object>::from_owned(raw) }.unwrap();
+            let (status, visible) = response_head(response.as_object(), true).unwrap();
+            assert_eq!(status, 200);
+            assert!(
+                visible.iter().any(|header| header.name.eq_ignore_ascii_case("content-type")
+                    && header.value == "application/json"),
+                "ordinary content metadata stays visible"
+            );
+            assert!(
+                visible.iter().any(|header| header.name.eq_ignore_ascii_case("x-request-id")
+                    && header.value == "fixture-visible"),
+                "ordinary application headers stay visible"
+            );
+            assert!(
+                !visible.iter().any(|header| header.name.eq_ignore_ascii_case(private_name)),
+                "native cookie values must remain host-only"
+            );
+            // Filtering the frame response must not delete the actual host
+            // NSHTTPURLResponse header required by Foundation cookie storage.
+            let key = NSString::new(private_name).unwrap();
+            // SAFETY: fields is the live native header dictionary above;
+            // objectForKey: borrows a value retained by that dictionary.
+            let present: Obj = unsafe { send(fields, sel!(c"objectForKey:"), (key.as_object(),)) };
+            assert!(!present.is_null(), "the original native cookie header stays available to the host");
+        });
+    }
+    #[test]
+    fn native_set_cookie_response_header_stays_host_only() {
+        assert_host_only_header("sEt-CoOkIe");
+    }
+    #[test]
+    fn native_set_cookie2_response_header_stays_host_only() {
+        assert_host_only_header("sEt-CoOkIe2");
     }
 }

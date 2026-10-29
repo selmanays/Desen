@@ -1,5 +1,5 @@
-//! This owner compiles only the SDK Objective-C protocol reference bridge.
-//! Runtime methods and behavior remain in the existing Rust platform layer.
+//! Compile the SDK protocol references and private Foundation cookie bridge.
+//! Request and lifecycle ownership remain in the Rust platform layer.
 use std::{env, error::Error, path::PathBuf, process::Command};
 
 fn checked(command: &mut Command) -> Result<(), Box<dyn Error>> {
@@ -11,9 +11,11 @@ fn checked(command: &mut Command) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const SOURCE: &str = "src/platform/http_protocols.m";
+    const SOURCES: [&str; 2] = ["src/platform/http_protocols.m", "src/platform/http_cookies.m"];
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed={SOURCE}");
+    for source in SOURCES {
+        println!("cargo:rerun-if-changed={source}");
+    }
     for name in ["DEVELOPER_DIR", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "IPHONEOS_DEPLOYMENT_TARGET"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -65,29 +67,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     let sdk_root = String::from_utf8(root.stdout)?;
     let sdk_root = sdk_root.trim();
     let out = PathBuf::from(env::var("OUT_DIR")?);
-    let object = out.join("http_protocols.o");
     let archive = out.join("libdesen_http_protocols.a");
-    let mut clang = Command::new("xcrun");
-    clang
-        .args([
-            "--sdk",
-            sdk,
-            "clang",
-            "-target",
-            &clang_target,
-            "-isysroot",
-            sdk_root,
-            "-fblocks",
-            "-fno-objc-arc",
-            "-c",
-            SOURCE,
-            "-o",
-        ])
-        .arg(&object)
-        .env_remove("SDKROOT");
-    checked(&mut clang)?;
+    let mut objects = Vec::new();
+    for source in SOURCES {
+        let object = out
+            .join(PathBuf::from(source).file_stem().ok_or("missing native source stem")?)
+            .with_extension("o");
+        let mut clang = Command::new("xcrun");
+        clang
+            .args([
+                "--sdk",
+                sdk,
+                "clang",
+                "-target",
+                &clang_target,
+                "-isysroot",
+                sdk_root,
+                "-fblocks",
+                "-fno-objc-arc",
+                "-c",
+                source,
+                "-o",
+            ])
+            .arg(&object)
+            .env_remove("SDKROOT");
+        checked(&mut clang)?;
+        objects.push(object);
+    }
     let mut ar = Command::new("xcrun");
-    ar.args(["--sdk", sdk, "ar", "crs"]).arg(&archive).arg(&object).env_remove("SDKROOT");
+    ar.args(["--sdk", sdk, "ar", "crs"]).arg(&archive).args(&objects).env_remove("SDKROOT");
     checked(&mut ar)?;
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=desen_http_protocols");
