@@ -354,6 +354,16 @@ pub struct DispatchOutcome {
     pub consumed: bool,
 }
 
+/// Native propagation phases. A scope boundary can put a child dispatch
+/// between the host's existing capture and bubble walks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DispatchPhase {
+    #[default]
+    Both,
+    Capture,
+    Bubble,
+}
+
 /// How a dispatch runs besides its event.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Route {
@@ -364,6 +374,7 @@ pub(crate) struct Route {
     /// The target's keys run even when it is disabled (06 §4.11 item 7).
     pub allow_disabled_target: bool,
     pub keyboard: Option<Keyboard>,
+    pub phase: DispatchPhase,
 }
 
 /// Dispatches an event at `target` (06 §4.4): the capture phase from the
@@ -377,7 +388,7 @@ pub(crate) fn dispatch(
     payload: &Payload,
     route: Route,
 ) -> DispatchOutcome {
-    let Route { depth, path, allow_disabled_target, keyboard } = route;
+    let Route { depth, path, allow_disabled_target, keyboard, phase } = route;
     let saved_flags = cx.w.flags;
     let saved_depth = cx.w.dispatch_depth;
     cx.w.flags = Flags::default();
@@ -397,7 +408,7 @@ pub(crate) fn dispatch(
     let active = |cx: &mut Cx<'_>, g: &mut G, r: ThingRef| -> bool {
         !skips_disabled || (allow_disabled_target && r == target) || enabled(cx, g, r)
     };
-    if bubbles {
+    if bubbles && phase != DispatchPhase::Bubble {
         for r in path.iter().rev().copied() {
             if !active(cx, g, r) {
                 continue;
@@ -413,7 +424,7 @@ pub(crate) fn dispatch(
             }
         }
     }
-    if !cx.w.flags.stop {
+    if !cx.w.flags.stop && phase != DispatchPhase::Capture {
         for r in path.iter().copied() {
             if !cx.w.is_mounted(r) || !active(cx, g, r) {
                 continue;
@@ -584,7 +595,7 @@ pub(crate) fn drain_next(cx: &mut Cx<'_>, g: &mut G) -> Option<QueuedEvent> {
             // A built-in's target that unmounted gets nothing (§9.3 item 5).
             (Event::Ontology { .. }, false) => continue,
         };
-        let route = Route { depth, path, allow_disabled_target, keyboard: None };
+        let route = Route { depth, path, allow_disabled_target, keyboard: None, phase: DispatchPhase::Both };
         let outcome = dispatch(cx, g, target, &event, &payload, route);
         if matches!(event, Event::Ontology { .. }) {
             cx.w.builtin_depth = depth;

@@ -80,6 +80,7 @@ mod canvas;
 pub(crate) mod clocks;
 mod dispatch;
 mod evaluate;
+pub mod forwarded_system;
 mod history;
 pub(crate) mod library;
 pub mod library_assets;
@@ -138,7 +139,7 @@ use crate::syntax::document::Package;
 use crate::value::{Record, ThingRef, Value};
 
 pub use clocks::ClockTimer;
-pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
+pub use dispatch::{DispatchOutcome, DispatchPhase, Event, QueuedEvent};
 pub use history::HistoryInput;
 pub use mount::THING_DEPTH;
 pub use source_snapshot::{SourceIdentity, SourcePayload, SourceSnapshot, SourceSnapshotError};
@@ -507,6 +508,58 @@ impl Runtime {
         runtime.w.requests.system_allowed = Some(false);
         runtime.set_bindings(package, None);
         Ok(runtime)
+    }
+
+    pub(crate) fn configure_source_system(&mut self, allow: bool) {
+        if let Some(policy) = self.w.requests.system_allowed.as_mut() {
+            *policy = allow;
+        }
+    }
+
+    pub(crate) fn forward_source_request(
+        &mut self,
+        owner: library_live::SourceOwner,
+        mut request: desen_frame::Request,
+    ) -> Result<Option<desen_frame::Request>, desen_frame::DataPart> {
+        use desen_frame::Request;
+        if self.w.requests.system_allowed == Some(false) {
+            return Err(forwarded_system::denied("The parent package denies embedded system requests."));
+        }
+        if let Request::FileSave { url: Some(url), .. } = &request
+            && !self.w.requests.adapter.as_ref().is_some_and(|adapter| adapter.allows_download(url))
+        {
+            return Err(forwarded_system::denied("The download is not allowed by the parent media origins."));
+        }
+        if let Some(id) = forwarded_system::system_id(&mut request) {
+            let child = *id;
+            let parent = self.w.requests.allocate_id();
+            self.w.requests.forwarded.insert(parent, owner, child);
+            *id = parent;
+            Ok(Some(request))
+        } else if matches!(request, Request::ClipboardWrite { .. } | Request::OpenUrl { .. }) {
+            Ok(Some(request))
+        } else {
+            // Contract HTTP, credentials, media and persistence are separate
+            // native capabilities, never a system-allow escape hatch.
+            Ok(None)
+        }
+    }
+    pub(crate) fn source_reply_route(
+        &mut self,
+        parent: u64,
+        terminal: bool,
+    ) -> Option<forwarded_system::ForwardRoute> {
+        self.w.requests.forwarded.reply(parent, terminal)
+    }
+    pub(crate) fn cancel_source_request(
+        &mut self,
+        owner: library_live::SourceOwner,
+        child: u64,
+    ) -> Option<desen_frame::Request> {
+        self.w.requests.forwarded.cancel(owner, child).map(|id| desen_frame::Request::RequestCancel { id })
+    }
+    pub(crate) fn retire_source_requests(&mut self, owner: library_live::SourceOwner) -> Vec<(u64, u64)> {
+        self.w.requests.forwarded.retire(owner)
     }
 
     pub(crate) fn take_source_notifications(&mut self) -> Vec<SourceNotification> {
@@ -884,6 +937,29 @@ impl Runtime {
         payload: &Payload,
     ) -> DispatchOutcome {
         self.dispatch_with(host, target, event, payload, false)
+    }
+
+    /// Run only the requested part of the same native dispatch. Each key
+    /// keeps its ordinary savepoint, target, listener order and flags.
+    pub(crate) fn dispatch_phase(
+        &mut self,
+        host: &mut dyn Host,
+        target: ThingRef,
+        event: &Event,
+        payload: &Payload,
+        phase: DispatchPhase,
+        typing: Option<bool>,
+    ) -> DispatchOutcome {
+        if !self.w.is_mounted(target) {
+            return DispatchOutcome::default();
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        let keyboard =
+            typing.and_then(|typing| dispatch::Keyboard::new(&mut cx, &mut self.g, event, payload, typing));
+        let route = dispatch::Route { keyboard, phase, ..dispatch::Route::default() };
+        let outcome = dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route);
+        self.w.builtin_depth = 0;
+        outcome
     }
 
     /// One keyboard dispatch selects both key and shortcut handlers (06 §6.3).

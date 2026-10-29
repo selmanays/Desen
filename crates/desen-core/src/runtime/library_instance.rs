@@ -13,6 +13,11 @@ use desen_frame::{Launch, Message};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+pub(crate) struct Configuration {
+    pub samples: super::SampleOptions,
+    pub system: bool,
+}
+
 pub struct Prepared {
     package: Package,
     dependencies: Vec<(String, Package)>,
@@ -162,6 +167,26 @@ impl Prepared {
         time: f64,
         depth: usize,
     ) -> Result<SourceEngine, Vec<Diagnostic>> {
+        self.spawn_with_policy(
+            entry,
+            parameters,
+            Configuration { samples, system: false },
+            launch,
+            time,
+            depth,
+        )
+    }
+
+    pub(crate) fn spawn_with_policy(
+        self: &Rc<Self>,
+        entry: Option<&str>,
+        parameters: Record,
+        configuration: Configuration,
+        launch: Launch,
+        time: f64,
+        depth: usize,
+    ) -> Result<SourceEngine, Vec<Diagnostic>> {
+        let Configuration { samples, system } = configuration;
         // Direct native callers cross the same world boundary as mounted
         // sources. Immutable File references keep their ordinary custody.
         for (field, values) in
@@ -216,6 +241,7 @@ impl Prepared {
         // compiled runtime before Launch can create requests. It retains
         // dependencies, explicit entry, cached code and a fresh ledger.
         runtime.configure_source_samples(samples);
+        runtime.configure_source_system(system);
         runtime.set_package_contents(&self.files);
         let running = crate::engine::running::Running::from_runtime(runtime);
         let mut engine = Engine::with_program(Box::new(running));
@@ -231,6 +257,9 @@ pub struct SourceEngine {
     engine: Engine,
 }
 impl SourceEngine {
+    pub(crate) fn set_system(&mut self, allow: bool) {
+        self.engine.set_source_system(allow);
+    }
     pub(crate) fn take_notifications(&mut self) -> Vec<super::SourceNotification> {
         self.engine.take_source_notifications()
     }

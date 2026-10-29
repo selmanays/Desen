@@ -633,6 +633,34 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn source_system(&mut self, allow: bool) {
+        self.runtime.configure_source_system(allow);
+    }
+    fn forward_source_request(
+        &mut self,
+        owner: runtime::library_live::SourceOwner,
+        request: desen_frame::Request,
+    ) -> Result<Option<desen_frame::Request>, desen_frame::DataPart> {
+        self.runtime.forward_source_request(owner, request)
+    }
+    fn source_reply_route(
+        &mut self,
+        parent: u64,
+        terminal: bool,
+    ) -> Option<runtime::forwarded_system::ForwardRoute> {
+        self.runtime.source_reply_route(parent, terminal)
+    }
+    fn cancel_source_request(
+        &mut self,
+        owner: runtime::library_live::SourceOwner,
+        child: u64,
+    ) -> Option<desen_frame::Request> {
+        self.runtime.cancel_source_request(owner, child)
+    }
+    fn retire_source_requests(&mut self, owner: runtime::library_live::SourceOwner) -> Vec<(u64, u64)> {
+        self.runtime.retire_source_requests(owner)
+    }
+
     fn source_modes(&mut self, modes: crate::value::Record) {
         self.runtime.set_root_modes(modes);
     }
@@ -777,6 +805,21 @@ impl Program for Running {
         let payload = self.payload(payload);
         let mut host = Readouts { geometry, names: &self.names };
         outcome(self.runtime.dispatch(&mut host, r, &Running::event(event), &payload))
+    }
+
+    fn dispatch_phase(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        phase: runtime::DispatchPhase,
+        typing: Option<bool>,
+    ) -> Outcome {
+        let Some(r) = self.ref_of(target) else { return Outcome::default() };
+        let payload = self.payload(payload);
+        let mut host = Readouts { geometry, names: &self.names };
+        outcome(self.runtime.dispatch_phase(&mut host, r, &Running::event(event), &payload, phase, typing))
     }
 
     fn dispatch_keyboard(

@@ -62,6 +62,7 @@ pub(crate) struct Requests {
     pub follow_ups: VecDeque<Delivery>,
     pub adapter: Option<Adapter>,
     pub system_allowed: Option<bool>,
+    pub forwarded: super::forwarded_system::Forwarded,
     pub sources: super::sources::Sources,
     clipboard: Option<ClipboardEntry>,
     pending_copies: Vec<ClipboardEntry>,
@@ -140,6 +141,7 @@ impl Requests {
             follow_ups,
             adapter: _,
             system_allowed: _,
+            forwarded,
             sources,
             clipboard: _,
             pending_copies,
@@ -187,6 +189,7 @@ impl Requests {
                 .map_or(0, |samples| samples.heap_bytes(&mut crate::base::hash::WordSet::default()))
             + authorization.heap_bytes(&mut seen)
             + sources.heap_bytes()
+            + forwarded.heap_bytes()
             + retained_http
             + queued_payloads
     }
@@ -194,7 +197,8 @@ impl Requests {
     /// Whether no request, file, delivery or clipboard entry is held.
     #[cfg(test)]
     pub(crate) fn is_idle(&self) -> bool {
-        self.handles.is_empty()
+        self.forwarded.is_empty()
+            && self.handles.is_empty()
             && self.files.is_empty()
             && self.active.is_empty()
             && self.dirty_results.is_empty()

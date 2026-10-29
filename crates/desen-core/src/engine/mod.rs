@@ -19,6 +19,7 @@ pub mod draw;
 pub mod facts;
 pub mod hit;
 pub mod input;
+mod input_boundary;
 mod links;
 pub mod load;
 pub mod package;
@@ -181,6 +182,10 @@ impl Engine {
     pub(crate) fn set_embedded_sources(&mut self, sources: crate::runtime::library_sources::EmbeddedSources) {
         self.embedded_sources = sources;
     }
+    pub(crate) fn set_source_system(&mut self, allow: bool) {
+        self.program.source_system(allow);
+    }
+
     pub(crate) fn set_source_modes(&mut self, modes: crate::value::Record) {
         self.program.source_modes(modes);
     }
@@ -521,11 +526,58 @@ impl Engine {
             self.embedded_depth + 1,
             || program.child_seed(),
         );
+        self.flush_source_requests(time, out);
         out.schedule.vsync |= schedule.vsync;
         if let Some(due) = schedule.due {
             out.schedule.due = Some(out.schedule.due.map_or(due, |other| other.min(due)));
         }
         self.diagnostics.extend(self.program.take_diagnostics());
+    }
+
+    /// Child transactions have committed before their transport identities
+    /// are allocated in the parent's existing native request ledger.
+    fn flush_source_requests(&mut self, time: f64, out: &mut TickOutput) {
+        for owner in self.embedded.take_retired() {
+            out.requests.extend(
+                self.program
+                    .retire_source_requests(owner)
+                    .into_iter()
+                    .map(|(_, id)| Request::RequestCancel { id }),
+            );
+        }
+        for owner in self.embedded.take_revoked() {
+            for (request, id) in self.program.retire_source_requests(owner) {
+                out.requests.push(Request::RequestCancel { id });
+                let route = crate::runtime::forwarded_system::ForwardRoute { owner, request };
+                out.schedule.vsync |= self.embedded.send_data(
+                    route,
+                    crate::runtime::forwarded_system::denied("The source system policy was revoked."),
+                    time,
+                );
+            }
+        }
+        for (owner, mut request) in self.embedded.take_requests() {
+            if self.program.identity(owner.thing).is_none() {
+                continue;
+            }
+            if let Request::RequestCancel { id } = &request {
+                if let Some(request) = self.program.cancel_source_request(owner, *id) {
+                    out.requests.push(request);
+                }
+                continue;
+            }
+            let child = crate::runtime::forwarded_system::system_id(&mut request).map(|id| *id);
+            match self.program.forward_source_request(owner, request) {
+                Ok(Some(request)) => out.requests.push(request),
+                Ok(None) => {}
+                Err(part) => {
+                    if let Some(request) = child {
+                        let route = crate::runtime::forwarded_system::ForwardRoute { owner, request };
+                        out.schedule.vsync |= self.embedded.send_data(route, part, time);
+                    }
+                }
+            }
+        }
     }
 
     /// Coalesces unobserved clock buckets between messages, preserving
@@ -630,6 +682,7 @@ impl Engine {
         let mut task = TaskOut::default();
         let held = {
             let mut cx = Cx {
+                boundary: None,
                 program: &mut *self.program,
                 pipeline: &self.pipeline,
                 env: &self.environment,
@@ -649,6 +702,7 @@ impl Engine {
         let mut task = TaskOut::default();
         let changed = {
             let mut cx = Cx {
+                boundary: None,
                 program: &mut *self.program,
                 pipeline: &self.pipeline,
                 env: &self.environment,
@@ -685,6 +739,7 @@ impl Engine {
         let mut task = TaskOut::default();
         let scrolled = {
             let mut cx = Cx {
+                boundary: None,
                 program: &mut *self.program,
                 pipeline: &self.pipeline,
                 env: &self.environment,
@@ -773,6 +828,7 @@ impl Engine {
         let mut task = TaskOut::default();
         let ran = {
             let mut cx = Cx {
+                boundary: None,
                 program: &mut *self.program,
                 pipeline: &self.pipeline,
                 env: &self.environment,
@@ -808,43 +864,45 @@ impl Engine {
         let mut task = TaskOut::default();
         let report = {
             let mut focus_applied = false;
-            let mut layout_task =
-                |program: &mut (dyn Program + 'static), pipeline: &mut Pipeline, kind: LayoutTask| {
-                    let geometry = pipeline.geometry();
-                    if kind == LayoutTask::Completed {
-                        program.history_layout_complete();
+            let mut layout_task = |program: &mut (dyn Program + 'static),
+                                   pipeline: &mut Pipeline,
+                                   kind: LayoutTask| {
+                let geometry = pipeline.geometry();
+                if kind == LayoutTask::Completed {
+                    program.history_layout_complete();
+                }
+                program.begin_task(&geometry, program::TaskKind::Layout, t);
+                if kind == LayoutTask::Feedback {
+                    program.history_sync(true);
+                    for (thing, leaf, value) in pipeline.sync_writes() {
+                        program.write_bind(&geometry, *thing, *leaf, value.clone());
                     }
-                    program.begin_task(&geometry, program::TaskKind::Layout, t);
-                    if kind == LayoutTask::Feedback {
-                        program.history_sync(true);
-                        for (thing, leaf, value) in pipeline.sync_writes() {
-                            program.write_bind(&geometry, *thing, *leaf, value.clone());
-                        }
-                        program.history_sync(false);
+                    program.history_sync(false);
+                }
+                {
+                    let mut cx =
+                        Cx { boundary: None, program, pipeline, env: &self.environment, t, out: &mut task };
+                    self.input.sync_scroll_activity(&mut cx);
+                    if !focus_applied {
+                        self.input.layout_focus(&mut cx);
+                        focus_applied = true;
                     }
-                    {
-                        let mut cx = Cx { program, pipeline, env: &self.environment, t, out: &mut task };
-                        self.input.sync_scroll_activity(&mut cx);
-                        if !focus_applied {
-                            self.input.layout_focus(&mut cx);
-                            focus_applied = true;
-                        }
-                    }
-                    if kind == LayoutTask::Completed {
-                        program.layout_visibility(&geometry);
-                        program.layout_completed(&geometry);
-                    } else {
-                        program.layout_visibility(&geometry);
-                    }
-                    let effects = program.end_task(&geometry);
-                    task.requests.extend(effects.requests);
-                    task.focus.extend(effects.focus);
-                    task.diagnostics.extend(program.take_diagnostics());
-                    if let Some(thing) = self.input.take_reveal() {
-                        pipeline.reveal_focus(thing, t);
-                    }
-                    pipeline.retain_layout(&[self.input.focus.focused_thing(), self.input.capture_target()]);
-                };
+                }
+                if kind == LayoutTask::Completed {
+                    program.layout_visibility(&geometry);
+                    program.layout_completed(&geometry);
+                } else {
+                    program.layout_visibility(&geometry);
+                }
+                let effects = program.end_task(&geometry);
+                task.requests.extend(effects.requests);
+                task.focus.extend(effects.focus);
+                task.diagnostics.extend(program.take_diagnostics());
+                if let Some(thing) = self.input.take_reveal() {
+                    pipeline.reveal_focus(thing, t);
+                }
+                pipeline.retain_layout(&[self.input.focus.focused_thing(), self.input.capture_target()]);
+            };
             self.pipeline.layout_phase_with_completion(&mut *self.program, view, editing, &mut layout_task)
         };
         // A completion handler can mount a new history owner. Its initial
@@ -893,6 +951,7 @@ impl Engine {
                 let mut task = TaskOut::default();
                 {
                     let mut cx = Cx {
+                        boundary: None,
                         program: &mut *self.program,
                         pipeline: &self.pipeline,
                         env: &self.environment,
@@ -910,6 +969,7 @@ impl Engine {
                     let mut task = TaskOut::default();
                     {
                         let mut cx = Cx {
+                            boundary: None,
                             program: &mut *self.program,
                             pipeline: &self.pipeline,
                             env: &self.environment,
@@ -949,6 +1009,7 @@ impl Engine {
                 let mut task = TaskOut::default();
                 {
                     let mut cx = Cx {
+                        boundary: None,
                         program: &mut *self.program,
                         pipeline: &self.pipeline,
                         env: &self.environment,
@@ -989,6 +1050,15 @@ impl Engine {
                 }));
             }
             MessageBody::Data(reply) => {
+                let terminal = !matches!(&reply.part, desen_frame::DataPart::Update { .. });
+                if let Some(route) = self.program.source_reply_route(reply.request, terminal) {
+                    if self.program.identity(route.owner.thing).is_some() {
+                        out.schedule.vsync |= self.embedded.send_data(route, reply.part, t);
+                    }
+                    // A recognised old generation never falls into the host
+                    // ledger; parent ids are monotonic across source owners.
+                    return;
+                }
                 let effects = self.program.data(&self.pipeline.geometry(), &reply, t);
                 let task = TaskOut {
                     requests: effects.requests,

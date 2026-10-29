@@ -238,6 +238,7 @@ pub(super) struct TaskOut {
     pub strip: Option<Option<ThingId>>,
     /// A handler, `prevent` or a built-in used the input (06 §9.5).
     pub consumed: bool,
+    pub propagation: Outcome,
     /// A text press/tap, with the focus revision at its real activation.
     pub text_input: Option<(ThingId, u64)>,
     pub diagnostics: Vec<Diagnostic>,
@@ -417,6 +418,7 @@ pub(super) struct Cx<'a> {
     pub env: &'a EnvironmentValues,
     pub t: f64,
     pub out: &'a mut TaskOut,
+    pub boundary: Option<&'a mut dyn super::input_boundary::InputBoundary>,
 }
 
 impl Cx<'_> {
@@ -425,9 +427,7 @@ impl Cx<'_> {
     }
 
     fn dispatch(&mut self, target: ThingId, event: &Event, payload: &Payload) -> Outcome {
-        let outcome = self.program.dispatch(&self.pipeline.geometry(), target, event, payload);
-        self.out.consumed |= outcome.consumed;
-        outcome
+        self.dispatch_input(target, event, payload, None)
     }
 
     fn dispatch_keyboard(
@@ -437,9 +437,39 @@ impl Cx<'_> {
         payload: &Payload,
         typing: bool,
     ) -> Outcome {
-        let outcome =
-            self.program.dispatch_keyboard(&self.pipeline.geometry(), target, event, payload, typing);
+        self.dispatch_input(target, event, payload, Some(typing))
+    }
+
+    fn dispatch_input(
+        &mut self,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        typing: Option<bool>,
+    ) -> Outcome {
+        use super::input_boundary::merge;
+        use crate::runtime::DispatchPhase;
+        let mut outcome = self.boundary.as_mut().map_or(Outcome::default(), |boundary| {
+            boundary.phase(DispatchPhase::Capture, event, payload, typing)
+        });
+        if !outcome.stopped {
+            let child = if let Some(typing) = typing {
+                self.program.dispatch_keyboard(&self.pipeline.geometry(), target, event, payload, typing)
+            } else {
+                self.program.dispatch(&self.pipeline.geometry(), target, event, payload)
+            };
+            outcome = merge(outcome, child);
+            if !outcome.stopped {
+                outcome = merge(
+                    outcome,
+                    self.boundary.as_mut().map_or(Outcome::default(), |boundary| {
+                        boundary.phase(DispatchPhase::Bubble, event, payload, typing)
+                    }),
+                );
+            }
+        }
         self.out.consumed |= outcome.consumed;
+        self.out.propagation = merge(self.out.propagation, outcome);
         outcome
     }
 
@@ -461,6 +491,9 @@ impl Cx<'_> {
     }
 
     fn begin(&mut self, kind: TaskKind) {
+        if let Some(boundary) = self.boundary.as_mut() {
+            boundary.begin_task(kind, self.t);
+        }
         self.program.begin_task(&self.pipeline.geometry(), kind, self.t);
     }
 
@@ -470,6 +503,9 @@ impl Cx<'_> {
         self.out.focus.extend(effects.focus);
         let diagnostics = self.program.take_diagnostics();
         self.out.diagnostics.extend(diagnostics);
+        if let Some(boundary) = self.boundary.as_mut() {
+            boundary.end_task();
+        }
     }
 
     fn modality(&mut self, modality: Modality) {

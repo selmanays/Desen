@@ -879,3 +879,238 @@ fn active_sample_stream_resume_keeps_its_real_chunk_cursor() {
     );
     assert_eq!(engine.state("screens/s.dsn#s", "h"), Some(handle));
 }
+
+#[test]
+fn embedded_system_requests_use_the_parent_ledger_without_colliding_with_local_handles() {
+    let app = manifest("test/app", Some("app"), "");
+    let left = manifest("acme/left", Some("inner"), "");
+    let right = manifest("acme/right", Some("inner"), "");
+    let host = "page app\n\nthing app\n  structure.screen: true\n  state.local: { $h: handle<any>?, $seen: text = \"\" }\n  state.derived: { $left: list<desen::Diagnostic> = @left.structure.package.diagnostics, $right: list<desen::Diagnostic> = @right.structure.package.diagnostics }\n  lifecycle.mount: set $h = invoke system.store.read(store: \"root-cap\")\n  network.response($h): if event.status == success then set $seen = \"{event.result}\"\n\n  thing left\n    geometry.size.width: 80\n    geometry.size.height: 40\n    structure.package.source: \"acme/left@0.1.0\"\n    structure.package.system: allow\n\n  thing right\n    geometry.size.width: 80\n    geometry.size.height: 40\n    structure.package.source: \"acme/right@0.1.0\"\n    structure.package.system: allow\n";
+    let child = |cap: &str| {
+        format!(
+            "page inner\n\nthing inner\n  structure.screen: true\n  state.local: {{ $h: handle<any>?, $zero: number = 0, $result: number = 0 }}\n  lifecycle.mount: set $h = invoke system.store.read(store: \"{cap}\")\n  network.response($h): if event.status == success and event.result == \"{cap}\" then set $result = 1 / $zero\n  content.text.value: \"{{$result}}\"\n"
+        )
+    };
+    let left_source = child("left-cap");
+    let right_source = child("right-cap");
+    let mut engine = loaded(&[
+        ("package.dsn", &app),
+        ("pages/app.dsn", host),
+        ("embedded/acme/left@0.1.0/package.dsn", &left),
+        ("embedded/acme/left@0.1.0/pages/inner.dsn", &left_source),
+        ("embedded/acme/right@0.1.0/package.dsn", &right),
+        ("embedded/acme/right@0.1.0/pages/inner.dsn", &right_source),
+    ]);
+    let out = tick(&mut engine, 3.0);
+    let ids: std::collections::BTreeMap<_, _> = out
+        .requests
+        .iter()
+        .filter_map(|request| match request {
+            desen_frame::Request::Store {
+                id,
+                store: Some(store),
+                operation: desen_frame::StoreOperation::Read,
+                ..
+            } => Some((store.as_str(), *id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.len(), 3, "root and two real source requests must all reach the shell");
+    assert_eq!(
+        ids.values().copied().collect::<std::collections::BTreeSet<_>>().len(),
+        3,
+        "both children use native h1; their parent transport identities must be distinct from root h1"
+    );
+    for (cap, at) in [("root-cap", 10.0), ("left-cap", 20.0)] {
+        engine.send(Message {
+            t: at,
+            body: MessageBody::Data(desen_frame::DataReply {
+                request: ids[cap],
+                part: desen_frame::DataPart::End { value: desen_frame::ReplyValue::Text(cap.into()) },
+            }),
+        });
+        tick(&mut engine, at);
+        tick(&mut engine, at + 1.0);
+    }
+    let root = root_identity(&engine);
+    assert_eq!(engine.state(&root, "seen"), Some(Value::text("root-cap")));
+    assert_eq!(errors(&mut engine, "left").len(), 1, "the reply must reach its actual child handle");
+    assert!(
+        errors(&mut engine, "right").is_empty(),
+        "a sibling with the same local h1 cannot receive that reply"
+    );
+    engine.send(Message {
+        t: 30.0,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request: ids["right-cap"],
+            part: desen_frame::DataPart::End { value: desen_frame::ReplyValue::Text("right-cap".into()) },
+        }),
+    });
+    tick(&mut engine, 30.0);
+    tick(&mut engine, 31.0);
+    assert_eq!(errors(&mut engine, "right").len(), 1);
+}
+
+#[test]
+fn embedded_native_cancel_uses_the_original_parent_transport_identity() {
+    let app = manifest("test/app", Some("app"), "");
+    let source = manifest("acme/widget", Some("inner"), "");
+    let host = "page app\n\nthing app\n  structure.screen: true\n  state.derived: { $errors: list<desen::Diagnostic> = @preview.structure.package.diagnostics }\n\n  thing preview\n    geometry.size.width: 80\n    geometry.size.height: 40\n    structure.package.source: \"acme/widget@0.1.0\"\n    structure.package.system: allow\n";
+    let child = "page inner\n\nthing inner\n  structure.screen: true\n  state.local: { $h: handle<any>?, $trigger: handle<any>?, $zero: number = 0, $result: number = 0 }\n  lifecycle.mount: [set $h = invoke system.store.read(store: \"cancel-cap\"), set $trigger = invoke system.store.read(store: \"cancel-trigger\")]\n  network.response($trigger): if event.status == success then cancel $h\n  network.response($h): if event.status == cancelled then set $result = 1 / $zero\n  content.text.value: \"{$result}\"\n";
+    let mut engine = loaded(&[
+        ("package.dsn", &app),
+        ("pages/app.dsn", host),
+        ("embedded/acme/widget@0.1.0/package.dsn", &source),
+        ("embedded/acme/widget@0.1.0/pages/inner.dsn", child),
+    ]);
+    let out = tick(&mut engine, 3.0);
+    let ids: std::collections::BTreeMap<_, _> = out
+        .requests
+        .iter()
+        .filter_map(|request| match request {
+            desen_frame::Request::Store {
+                id,
+                store: Some(store),
+                operation: desen_frame::StoreOperation::Read,
+                ..
+            } => Some((store.as_str(), *id)),
+            _ => None,
+        })
+        .collect();
+    let request = *ids.get("cancel-cap").expect("real forwarded store request");
+    let trigger = *ids.get("cancel-trigger").expect("real forwarded trigger request");
+    assert_ne!(request, trigger, "both actual child requests keep distinct parent transport identities");
+    engine.send(Message {
+        t: 13.0,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request: trigger,
+            part: desen_frame::DataPart::End { value: desen_frame::ReplyValue::None },
+        }),
+    });
+    let out = tick(&mut engine, 13.0);
+    assert!(
+        out.requests.contains(&desen_frame::Request::RequestCancel { id: request }),
+        "native child cancellation must cancel the matching parent transport operation"
+    );
+    tick(&mut engine, 14.0);
+    assert_eq!(errors(&mut engine, "errors").len(), 1);
+    engine.send(Message {
+        t: 20.0,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request,
+            part: desen_frame::DataPart::End { value: desen_frame::ReplyValue::Text("late".into()) },
+        }),
+    });
+    tick(&mut engine, 20.0);
+    tick(&mut engine, 21.0);
+    assert!(
+        errors(&mut engine, "errors").is_empty(),
+        "the late result cannot reopen a cancelled child handle"
+    );
+}
+
+#[test]
+fn a_retired_source_generation_cannot_deliver_into_a_new_mount_local_h1() {
+    let app = manifest("test/app", Some("app"), "");
+    let source = manifest("acme/widget", Some("inner"), "");
+    let host = "page app\n\nthing app\n  structure.screen: true\n  state.local: { $shown: boolean = true }\n  state.derived: { $errors: list<desen::Diagnostic> = @preview.structure.package.diagnostics ?? [] }\n  interaction.keyboard.key(\"g\"): toggle $shown\n  interaction.keyboard.key(\"h\"): toggle $shown\n\n  thing preview\n    existence.mounted: $shown\n    geometry.size.width: 80\n    geometry.size.height: 40\n    structure.package.source: \"acme/widget@0.1.0\"\n    structure.package.system: allow\n";
+    let child = "page inner\n\nthing inner\n  structure.screen: true\n  state.local: { $h: handle<any>?, $zero: number = 0, $result: number = 0 }\n  lifecycle.mount: set $h = invoke system.store.read(store: \"mount-cap\")\n  network.response($h): if event.status == success then set $result = 1 / $zero\n  content.text.value: \"{$result}\"\n";
+    let mut engine = loaded(&[
+        ("package.dsn", &app),
+        ("pages/app.dsn", host),
+        ("embedded/acme/widget@0.1.0/package.dsn", &source),
+        ("embedded/acme/widget@0.1.0/pages/inner.dsn", child),
+    ]);
+    let out = tick(&mut engine, 3.0);
+    let old = out
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::Store { id, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("first real child request");
+    engine.send(key(10.0, 1, "g", false));
+    let retired = tick(&mut engine, 10.0);
+    assert!(retired.requests.contains(&desen_frame::Request::RequestCancel { id: old }));
+    engine.send(key(20.0, 2, "h", false));
+    let mounted = tick(&mut engine, 20.0);
+    let new = mounted
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::Store { id, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("new source's actual h1");
+    assert_ne!(old, new, "parent identity must not restart with a new source generation");
+    engine.send(Message {
+        t: 21.0,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request: old,
+            part: desen_frame::DataPart::End { value: desen_frame::ReplyValue::None },
+        }),
+    });
+    tick(&mut engine, 21.0);
+    tick(&mut engine, 22.0);
+    assert!(errors(&mut engine, "errors").is_empty());
+    engine.send(Message {
+        t: 30.0,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request: new,
+            part: desen_frame::DataPart::End { value: desen_frame::ReplyValue::None },
+        }),
+    });
+    tick(&mut engine, 30.0);
+    tick(&mut engine, 31.0);
+    assert_eq!(errors(&mut engine, "errors").len(), 1);
+}
+
+#[test]
+fn forwarded_file_replies_keep_the_child_file_custody_and_actual_bytes() {
+    let app = manifest("test/app", Some("app"), "");
+    let source = manifest("acme/widget", Some("inner"), "");
+    let host = "page app\n\nthing app\n  structure.screen: true\n\n  thing preview\n    geometry.size.width: 80\n    geometry.size.height: 40\n    structure.package.source: \"acme/widget@0.1.0\"\n    structure.package.system: allow\n";
+    let child = "page inner\n\nthing inner\n  structure.screen: true\n  state.local: { $h: handle<any>? }\n  lifecycle.mount: set $h = invoke system.store.read(store: \"file-cap\")\n  network.response($h): if event.status == success then [let $file = event.result, match $file { file: invoke system.store.write(store: \"file-cap\", revision: \"r1\", files: { \"copy.bin\": $file }), _: [] }]\n";
+    let mut engine = loaded(&[
+        ("package.dsn", &app),
+        ("pages/app.dsn", host),
+        ("embedded/acme/widget@0.1.0/package.dsn", &source),
+        ("embedded/acme/widget@0.1.0/pages/inner.dsn", child),
+    ]);
+    let out = tick(&mut engine, 3.0);
+    let id = out
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::Store { id, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("actual child file read");
+    let file = desen_frame::File {
+        reference: 41,
+        name: "proof.bin".into(),
+        mime_type: "application/octet-stream".into(),
+        size: 5,
+        bytes: Some(b"proof".to_vec()),
+    };
+    engine.send(Message {
+        t: 10.0,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request: id,
+            part: desen_frame::DataPart::End { value: desen_frame::ReplyValue::File(file) },
+        }),
+    });
+    let out = tick(&mut engine, 10.0);
+    let files = out
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::Store { operation: desen_frame::StoreOperation::Write, files, .. } => {
+                Some(files)
+            }
+            _ => None,
+        })
+        .expect("the actual File result must be usable by its owning child native store writer");
+    assert_eq!(files, &vec![desen_frame::StoreFile { path: "copy.bin".into(), bytes: b"proof".to_vec() }]);
+}

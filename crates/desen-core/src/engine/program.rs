@@ -146,6 +146,34 @@ pub trait Program: Scene {
     fn child_seed(&mut self) -> Option<u64> {
         None
     }
+    fn source_system(&mut self, _allow: bool) {}
+    fn forward_source_request(
+        &mut self,
+        _owner: crate::runtime::library_live::SourceOwner,
+        _request: desen_frame::Request,
+    ) -> Result<Option<desen_frame::Request>, desen_frame::DataPart> {
+        Err(crate::runtime::forwarded_system::denied("This program has no system request ledger."))
+    }
+    fn source_reply_route(
+        &mut self,
+        _parent: u64,
+        _terminal: bool,
+    ) -> Option<crate::runtime::forwarded_system::ForwardRoute> {
+        None
+    }
+    fn cancel_source_request(
+        &mut self,
+        _owner: crate::runtime::library_live::SourceOwner,
+        _child: u64,
+    ) -> Option<desen_frame::Request> {
+        None
+    }
+    fn retire_source_requests(
+        &mut self,
+        _owner: crate::runtime::library_live::SourceOwner,
+    ) -> Vec<(u64, u64)> {
+        Vec::new()
+    }
     fn source_modes(&mut self, _modes: crate::value::Record) {}
     fn source_samples(&mut self, _options: crate::runtime::SampleOptions) {}
     fn sample_configuration_pending(&self) -> bool {
@@ -264,6 +292,29 @@ pub trait Program: Scene {
         event: &Event,
         payload: &Payload,
     ) -> Outcome;
+
+    /// A native scope boundary separates propagation without replacing
+    /// the host's key matching or savepoint implementation.
+    fn dispatch_phase(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        phase: crate::runtime::DispatchPhase,
+        typing: Option<bool>,
+    ) -> Outcome {
+        match phase {
+            crate::runtime::DispatchPhase::Capture => Outcome::default(),
+            _ => {
+                if let Some(typing) = typing {
+                    self.dispatch_keyboard(geometry, target, event, payload, typing)
+                } else {
+                    self.dispatch(geometry, target, event, payload)
+                }
+            }
+        }
+    }
 
     /// Key and shortcut handlers share one dispatch (06 §6.3 item 5).
     fn dispatch_keyboard(

@@ -22,6 +22,13 @@ pub struct SourceSite {
     pub viewport: Option<(f64, f64)>,
 }
 
+/// One actual source-engine generation under a never-reused host mount.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SourceOwner {
+    pub thing: ThingId,
+    pub generation: u64,
+}
+
 pub(crate) enum Notification {
     Diagnostics(Value),
     Invoked(super::SampleInvocation),
@@ -33,6 +40,7 @@ pub(crate) struct Pending {
 }
 
 struct Instance {
+    generation: u64,
     values: Record,
     scope: String,
     engine: Option<SourceEngine>,
@@ -48,6 +56,10 @@ pub(crate) struct Instances {
     prepared: BTreeMap<(String, String), Result<Rc<Prepared>, Vec<Diagnostic>>>,
     live: BTreeMap<ThingId, Instance>,
     pending: Vec<Pending>,
+    next_generation: u64,
+    outgoing: Vec<(SourceOwner, desen_frame::Request)>,
+    retired: Vec<SourceOwner>,
+    revoked: Vec<SourceOwner>,
 }
 
 fn diagnostics(site: &SourceSite, mut found: Vec<Diagnostic>) -> Value {
@@ -94,9 +106,6 @@ pub(super) fn crosses_world(value: &Value) -> bool {
     }
 }
 fn options(values: &Record) -> Result<(), Vec<Diagnostic>> {
-    if matches!(value(values, "system"), Some(Value::Symbol(mode)) if &**mode == "allow") {
-        return Err(unsupported("Embedded system allow requires the native parent request/input bridge."));
-    }
     for field in ["parameters", "data", "statuses", "modes", "environment"] {
         if value(values, field).is_some_and(crosses_world) {
             return Err(vec![Diagnostic::new(
@@ -108,7 +117,41 @@ fn options(values: &Record) -> Result<(), Vec<Diagnostic>> {
     Ok(())
 }
 
+fn system_allowed(values: &Record) -> bool {
+    matches!(value(values, "system"), Some(Value::Symbol(policy)) if &**policy == "allow")
+}
+
 impl Instances {
+    pub(crate) fn take_requests(&mut self) -> Vec<(SourceOwner, desen_frame::Request)> {
+        std::mem::take(&mut self.outgoing)
+    }
+    pub(crate) fn take_retired(&mut self) -> Vec<SourceOwner> {
+        std::mem::take(&mut self.retired)
+    }
+    pub(crate) fn take_revoked(&mut self) -> Vec<SourceOwner> {
+        std::mem::take(&mut self.revoked)
+    }
+    pub(crate) fn send_data(
+        &mut self,
+        route: super::forwarded_system::ForwardRoute,
+        part: desen_frame::DataPart,
+        time: f64,
+    ) -> bool {
+        let Some(instance) = self
+            .live
+            .get_mut(&route.owner.thing)
+            .filter(|instance| instance.generation == route.owner.generation)
+        else {
+            return false;
+        };
+        let Some(engine) = instance.engine.as_mut() else { return false };
+        engine.send(Message {
+            t: time,
+            body: MessageBody::Data(desen_frame::DataReply { request: route.request, part }),
+        });
+        true
+    }
+
     pub(crate) fn take_pending(&mut self) -> Vec<Pending> {
         std::mem::take(&mut self.pending)
     }
@@ -129,7 +172,14 @@ impl Instances {
         mut seed: impl FnMut() -> Option<u64>,
     ) -> Schedule {
         let mounted: BTreeSet<_> = sites.iter().map(|site| site.thing).collect();
-        self.live.retain(|thing, _| mounted.contains(thing));
+        let retired = &mut self.retired;
+        self.live.retain(|thing, instance| {
+            if mounted.contains(thing) {
+                return true;
+            }
+            retired.push(SourceOwner { thing: *thing, generation: instance.generation });
+            false
+        });
         let mut schedule = Schedule::default();
         for site in sites {
             let Some((width, height)) = site.viewport else { continue };
@@ -142,8 +192,9 @@ impl Instances {
             if let Some(given) = value(&site.values, "environment") {
                 crate::engine::apply_update(&mut environment, &super::globals::environment_update(given));
             }
-            // Clipboard reads are empty under the source's deny policy.
-            environment.clipboard_formats = Some(Vec::new());
+            if !system_allowed(&site.values) {
+                environment.clipboard_formats = Some(Vec::new());
+            }
             let mut created = false;
             // A failed preflight owns no child world. Retry changed valid
             // inputs (or a newly valid rejected option set) at this mount.
@@ -186,12 +237,15 @@ impl Instances {
                         deep_link: None,
                         cursors: Vec::new(),
                     };
-                    let mut engine = prepared.spawn_with_samples(
+                    let mut engine = prepared.spawn_with_policy(
                         entry(&site.values),
                         record(&site.values, "parameters"),
-                        super::SampleOptions {
-                            data: record(&site.values, "data"),
-                            statuses: record(&site.values, "statuses"),
+                        super::library_instance::Configuration {
+                            samples: super::SampleOptions {
+                                data: record(&site.values, "data"),
+                                statuses: record(&site.values, "statuses"),
+                            },
+                            system: system_allowed(&site.values),
                         },
                         launch,
                         time,
@@ -221,9 +275,11 @@ impl Instances {
                 } else {
                     site.values.clone()
                 };
+                self.next_generation += 1;
                 self.live.insert(
                     site.thing,
                     Instance {
+                        generation: self.next_generation,
                         values,
                         scope: site.scope.clone(),
                         engine,
@@ -264,6 +320,13 @@ impl Instances {
             instance.failed_transition = false;
             let Some(engine) = instance.engine.as_mut() else { continue };
             if invalid_options.is_none() {
+                if !created && instance.values.get("system") != site.values.get("system") {
+                    let allow = system_allowed(&site.values);
+                    engine.set_system(allow);
+                    if !allow {
+                        self.revoked.push(SourceOwner { thing: site.thing, generation: instance.generation });
+                    }
+                }
                 if !created
                     && ["data", "statuses"].iter().any(|key| instance.values.get(key) != site.values.get(key))
                 {
@@ -288,6 +351,8 @@ impl Instances {
                 instance.environment = Some(environment);
             }
             let (out, mut runtime_diagnostics) = engine.tick(time);
+            let owner = SourceOwner { thing: site.thing, generation: instance.generation };
+            self.outgoing.extend(out.requests.into_iter().map(|request| (owner, request)));
             for notice in engine.take_notifications() {
                 let arguments = match &notice {
                     super::SourceNotification::Invoked(invocation) => &invocation.arguments,
