@@ -14,7 +14,7 @@ use std::rc::Rc;
 use super::env::{Env, EvalError, EvalResult, Locals};
 use super::evaluate;
 use super::limits::{VALUE_NESTING, too_deep};
-use super::ops::equal;
+use super::ops::equal_counting;
 use crate::syntax::node::Node;
 use crate::value::{Record, Value};
 
@@ -100,7 +100,35 @@ fn field_of<'a>(item: &'a Value, field: &str) -> Option<&'a Value> {
 /// deep-equals `value` (`xs[f: v]`). Items that are not records never
 /// match; a missing field reads as `none`, so `[f: none]` finds it.
 pub fn field_position(list: &[Value], field: &str, value: &Value) -> Option<usize> {
-    list.iter().position(|item| field_of(item, field).is_some_and(|f| equal(f, value)))
+    field_position_with(list, field, value, &mut |_| Ok(())).ok().flatten()
+}
+
+fn field_position_with(
+    list: &[Value],
+    field: &str,
+    value: &Value,
+    spend: &mut dyn FnMut(u64) -> EvalResult<()>,
+) -> EvalResult<Option<usize>> {
+    for (i, item) in list.iter().enumerate() {
+        spend(1)?;
+        if matches_field(item, field, value, spend)? {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+fn matches_field(
+    item: &Value,
+    field: &str,
+    value: &Value,
+    spend: &mut dyn FnMut(u64) -> EvalResult<()>,
+) -> EvalResult<bool> {
+    let Some(found) = field_of(item, field) else { return Ok(false) };
+    let mut cost = 0;
+    let matches = equal_counting(found, value, &mut cost);
+    spend(cost)?;
+    Ok(matches)
 }
 
 /// The children of a tree node: `Some(&[])` for `children: none` or a
@@ -131,28 +159,110 @@ pub fn descendants(root: &Value) -> Vec<(Vec<usize>, &Value)> {
 }
 
 fn push_children<'a>(stack: &mut Vec<(Vec<usize>, &'a Value)>, path: &[usize], node: &'a Value) {
+    let _ = push_children_with(stack, path, node, &mut |_| Ok(()));
+}
+
+fn push_children_with<'a>(
+    stack: &mut Vec<(Vec<usize>, &'a Value)>,
+    path: &[usize],
+    node: &'a Value,
+    spend: &mut dyn FnMut(u64) -> EvalResult<()>,
+) -> EvalResult<()> {
     if let Some(items) = children(node) {
         for (i, child) in items.iter().enumerate().rev() {
+            spend(path.len() as u64 + 1)?;
             let mut child_path = path.to_vec();
             child_path.push(i);
             stack.push((child_path, child));
         }
     }
+    Ok(())
 }
 
 /// The path of child indices, from `root` through `children`, to the first
 /// descendant in pre-order whose `field` deep-equals `value`
 /// (`x[tree f: v]`). The root itself is never a match.
 pub fn tree_path(root: &Value, field: &str, value: &Value) -> Option<Vec<usize>> {
+    tree_path_with(root, field, value, &mut |_| Ok(())).ok().flatten()
+}
+
+fn tree_path_with(
+    root: &Value,
+    field: &str,
+    value: &Value,
+    spend: &mut dyn FnMut(u64) -> EvalResult<()>,
+) -> EvalResult<Option<Vec<usize>>> {
     let mut stack: Vec<(Vec<usize>, &Value)> = Vec::new();
-    push_children(&mut stack, &[], root);
+    push_children_with(&mut stack, &[], root, spend)?;
     while let Some((path, node)) = stack.pop() {
-        if field_of(node, field).is_some_and(|f| equal(f, value)) {
-            return Some(path);
+        spend(1)?;
+        if matches_field(node, field, value, spend)? {
+            return Ok(Some(path));
         }
-        push_children(&mut stack, &path, node);
+        push_children_with(&mut stack, &path, node, spend)?;
     }
-    None
+    Ok(None)
+}
+
+/// A physical field or list position, independent of the written selector.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LocationStep {
+    Field(Rc<str>),
+    Index(usize),
+}
+
+/// Resolves the same target as `update`, including a final new map key.
+/// Missing intermediate values have no current location. Selection shares
+/// the native first-match traversal with reads and writes.
+pub(crate) fn location(
+    root: &Value,
+    steps: &[Step],
+    spend: &mut dyn FnMut(u64) -> EvalResult<()>,
+) -> EvalResult<Option<Vec<LocationStep>>> {
+    let mut at = root;
+    let mut path = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
+        spend(1)?;
+        at = match (at, step) {
+            (Value::Record(record), Step::Field(key))
+            | (Value::Record(record), Step::Index(Value::Text(key))) => {
+                path.push(LocationStep::Field(key.clone()));
+                match record.get(key) {
+                    Some(child) => child,
+                    None if index + 1 == steps.len() => return Ok(Some(path)),
+                    None => return Ok(None),
+                }
+            }
+            (Value::List(items), Step::Index(value)) => {
+                let Some(i) = list_position(items.len(), value) else { return Ok(None) };
+                path.push(LocationStep::Index(i));
+                let Some(child) = items.get(i) else { return Ok(None) };
+                child
+            }
+            (Value::List(items), Step::Select { field, value }) => {
+                let Some(i) = field_position_with(items, field, value, spend)? else {
+                    return Ok(None);
+                };
+                path.push(LocationStep::Index(i));
+                let Some(child) = items.get(i) else { return Ok(None) };
+                child
+            }
+            (Value::Record(_), Step::Tree { field, value }) => {
+                let Some(indices) = tree_path_with(at, field, value, spend)? else {
+                    return Ok(None);
+                };
+                for &i in &indices {
+                    spend(2)?;
+                    path.push(LocationStep::Field(Rc::from(CHILDREN)));
+                    path.push(LocationStep::Index(i));
+                }
+                let Some(child) = node_at(at, &indices) else { return Ok(None) };
+                child
+            }
+            _ => return Ok(None),
+        };
+    }
+    Ok(Some(path))
 }
 
 /// The node at a path of child indices; the root for `[]`.

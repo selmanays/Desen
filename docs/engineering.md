@@ -40,7 +40,9 @@ Desen App’in tüketici paketi, backend'i, belgeleri, başlatıcıları ve kabu
 crates/
   desen-frame        boundary types: draw parts, Frame, input messages, requests
   desen-core         lexer, parser, formatter, checker, data.schema, compiler, runtime, layout, text
+  desen-render-geometry shared Frame-only curve, stroke and boolean boundary math
   desen-render-cpu   turns a Frame into pixels
+  desen-render-gpu   prepares the same Frame geometry for the GPU
   desen-shell        the shells' shared part: drives the core, rasterizes Frames, turns damage into pixel rects
   desen-shell-web    web shell: WebAssembly + a small JavaScript glue
   desen-shell-native the native shells' shared platform-free part: load policy, session, environment, storage, ticks
@@ -60,14 +62,16 @@ desen-shell-ios ───┴▶ desen-shell-apple ──▶ desen-shell-native �
                                                    └─────────▶ desen-store ──▶ desen-core
 desen-shell-web ─────────────────────────▶ desen-shell
 desen-shell ──▶ desen-core ──▶ desen-frame
-desen-shell ──▶ desen-render-cpu ──▶ desen-frame
+desen-core ──▶ desen-render-geometry ──▶ desen-frame
+desen-shell ──▶ desen-render-cpu ──▶ desen-render-geometry
+desen-shell-apple ──▶ desen-render-gpu ──▶ desen-render-geometry
 desen-cli ──▶ desen-agent ──▶ desen-core
 desen-cli ──▶ desen-core
 ```
 
 - Native shell'ler (`desen-shell-macos`, `desen-shell-ios`) platformdan bağımsız yarıyı `desen-shell-native`'den, ortak Apple çerçeve köprülerini `desen-shell-apple`'dan alır; kendi crate'lerinde yalnız AppKit/UIKit köprüsü kalır. `desen-shell-native` ve `desen-shell-apple` App paketini bilmez ve web shell'e girmez. Sürüm denetiminin kararları `desen-shell`'dedir (`update`); web shell onları WebAssembly üzerinden kullanır.
 
-- `desen-render-cpu` sadece `desen-frame`'e bağlıdır, `desen-core`'u hiç görmez. "Renderer dili bilmez" kuralını böylece derleyici garanti eder.
+- CPU ve GPU renderer'ları yalnız `desen-frame` ile ortak `desen-render-geometry` matematiğini kullanır; `desen-core`'u görmez. Core, native boolean sonucunu aynı Frame path sınırına dönüştürmek için bu Frame-only geometriyi kullanır. Geometri crate'i Core, App veya renderer'a bağlı değildir; yeni ürün dışı dependency yoktur. "Renderer dili bilmez" kuralı korunur.
 - `desen-frame` hiçbir crate'e bağlı değildir. İçinde sadece veri tipleri vardır.
 - App kabul testleri engine ve shell’leri kullanır; bağımlılık yönü App testlerinden genel sisteme doğrudur. Genel motor, herhangi bir tasarımı çalıştırdığı gibi App’i de çalıştırır.
 - macOS’un canlı smoke koşusu `native-tests` geliştirme feature’ını ve shell'in kendi `crates/desen-shell-macos/tests/fixtures/` tasarımını kullanır. `app-tests` eski çağrılar için uyumluluk alias'ıdır. App arayüzü kabulü ayrı App workspace'indedir; normal shell ürünü bu kabul kaynaklarını içermez.

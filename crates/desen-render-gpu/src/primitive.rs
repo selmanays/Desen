@@ -33,6 +33,9 @@ fn finite(commands: &[Command]) -> bool {
     commands.iter().all(|c| match c {
         Command::Move(p) | Command::Line(p) => p.x.is_finite() && p.y.is_finite(),
         Command::Quad(a, b) => [a, b].iter().all(|p| p.x.is_finite() && p.y.is_finite()),
+        Command::Conic(a, b, w) => {
+            w.is_finite() && *w > 0.0 && [a, b].iter().all(|p| p.x.is_finite() && p.y.is_finite())
+        }
         Command::Cubic(a, b, c) => [a, b, c].iter().all(|p| p.x.is_finite() && p.y.is_finite()),
         Command::Close => true,
     })
@@ -48,6 +51,9 @@ fn edges(commands: &[Command], matrix: &Mat3, bounds: PixelRect) -> Result<Vec<E
     let mut f = Flattener::default();
     f.begin(matrix, bounds);
     f.commands(commands);
+    if f.failed() {
+        return Err(PrimitiveError::Invalid);
+    }
     Ok(f.edges)
 }
 fn rect_edges(rect: [f64; 4], radii: [[f64; 2]; 4], m: &Mat3, bounds: PixelRect) -> Vec<Edge> {

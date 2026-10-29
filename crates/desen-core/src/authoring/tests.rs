@@ -8414,3 +8414,189 @@ fn authoring_source_discovery_indexes_only_written_repeat_aliases() {
 
 #[path = "asset_import_tests.rs"]
 mod asset_import;
+
+// A1_PACKET21_RUNTIME_ALIAS_TESTS_BEGIN
+// These tests use the existing Session/archive/Engine public boundaries. They
+// do not prescribe a new runtime error code for a converged bind target.
+fn bind_alias_runtime_engine(
+    states: &str,
+    types: Option<&str>,
+    arguments: [&str; 2],
+    observed: [&str; 2],
+    transitions: [&str; 2],
+    forwarded: bool,
+) -> (crate::engine::Engine, &'static str) {
+    let [left, right] = arguments;
+    let [first, second] = observed;
+    let [converge, separate] = transitions;
+    use crate::base::archive::{Archive, Entry};
+    use desen_frame::{Launch, Load, Message, MessageBody};
+    let leaf = "thing edit-pair\n  geometry.size: 32\n  accessibility.label: \"Edit values\"\n  interaction.keyboard.key(\"l\"): set $left = 7\n  interaction.keyboard.key(\"r\"): set $right = 11\n  interaction.focus.focusable: true\n  interaction.focus.autofocus: true\n  structure.template: true\n  structure.parameters: { $left: bind number = 0, $right: bind number = 0 }\n";
+    let bridge = "thing forwarder\n  structure.template: true\n  structure.parameters: { $left: bind number = 0, $right: bind number = 0 }\n\n  thing inner\n    left: $left\n    right: $right\n    structure.instance: edit-pair\n";
+    let page = format!(
+        "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  interaction.keyboard.key(\"c\"): {converge}\n  interaction.keyboard.key(\"d\"): {separate}\n  state.local: {{ {states} }}\n  state.derived: {{ $observed_first = {first}, $observed_second = {second} }}\n  structure.screen: true\n\n  thing widget\n    left: {left}\n    right: {right}\n    structure.instance: {}\n",
+        if forwarded { "forwarder" } else { "edit-pair" },
+    );
+    let mut files = vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(&page)),
+        ("templates/edit-pair.dsn", text(leaf)),
+    ];
+    if forwarded {
+        files.push(("templates/forwarder.dsn", text(bridge)));
+    }
+    if let Some(types) = types {
+        files.push(("types.dsn", text(types)));
+    }
+    let mut session = Session::new();
+    let opened = call(&mut session, "open", vec![("files", object(files))]);
+    let snapshot = result(&opened);
+    reference_fixture_clean(&mut session);
+    let Json::Object(files) = snapshot.get("files").unwrap() else { panic!("no fixture files") };
+    let entries = files
+        .iter()
+        .map(|(path, value)| {
+            let Json::String(source) = value else { panic!("fixture source is text") };
+            Entry { path: path.to_string(), bytes: source.as_bytes().to_vec() }
+        })
+        .collect();
+    let mut engine = crate::engine::Engine::new();
+    let archive = Archive::from_entries(entries).unwrap().to_bytes();
+    let crate::engine::Reply::Load(loaded) = engine
+        .send(Message { t: 1.0, body: MessageBody::Load(Load { archive, hash: None, bindings: None }) })
+    else {
+        panic!("no native load result")
+    };
+    assert!(loaded.ok, "bind fixture did not load: {:#?}", loaded.diagnostics);
+    engine.send(Message {
+        t: 2.0,
+        body: MessageBody::Launch(Launch {
+            seed: 7,
+            environment: crate::engine::default_environment(),
+            storage: Vec::new(),
+            deep_link: None,
+            cursors: Vec::new(),
+        }),
+    });
+    let crate::engine::Reply::Tick(out) = engine.send(Message { t: 3.0, body: MessageBody::Tick }) else {
+        panic!("no native tick")
+    };
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    let target =
+        if forwarded { "screens/home.dsn#home/widget/.inner" } else { "screens/home.dsn#home/widget" };
+    assert!(engine.find(target).is_some(), "bind fixture target is not mounted");
+    assert_eq!(engine.focused(), engine.find(target), "authored autofocus must route the real key input");
+    (engine, target)
+}
+
+fn bind_alias_runtime_key(engine: &mut crate::engine::Engine, key: &str, turn: u64) -> Vec<String> {
+    use desen_frame::{Input, InputKind, KeyInput, KeyPhase, Message, MessageBody, Modifiers};
+    let time = 10.0 + turn as f64 * 10.0;
+    for (offset, phase) in [(0_u32, KeyPhase::Down), (1_u32, KeyPhase::Up)] {
+        engine.send(Message {
+            t: time + f64::from(offset),
+            body: MessageBody::Input(Input {
+                id: turn * 2 + u64::from(offset),
+                kind: InputKind::Key(KeyInput {
+                    kind: phase,
+                    key: key.into(),
+                    physical: key.into(),
+                    text: None,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                    clipboard: None,
+                }),
+            }),
+        });
+    }
+    let crate::engine::Reply::Tick(out) = engine.send(Message { t: time + 2.0, body: MessageBody::Tick })
+    else {
+        panic!("no native tick")
+    };
+    out.diagnostics.iter().map(|diagnostic| format!("{diagnostic:?}")).collect()
+}
+
+fn assert_bind_alias_runtime_isolation(mut engine: crate::engine::Engine, target: &str) {
+    let host = "screens/home.dsn#home";
+    // Equal initial values at different physical locations do not alias.
+    assert_eq!(engine.state(host, "observed_first"), Some(Value::Number(0.0)));
+    assert_eq!(engine.state(host, "observed_second"), Some(Value::Number(0.0)));
+    let diagnostics = bind_alias_runtime_key(&mut engine, "l", 1);
+    assert!(diagnostics.is_empty(), "distinct bind targets must remain writable: {diagnostics:?}");
+    assert_eq!(engine.state(host, "observed_first"), Some(Value::Number(7.0)));
+    assert_eq!(engine.state(host, "observed_second"), Some(Value::Number(0.0)));
+    let diagnostics = bind_alias_runtime_key(&mut engine, "c", 2);
+    assert!(diagnostics.is_empty(), "changing a host selector must stay ordinary state: {diagnostics:?}");
+    // Reads re-evaluate the host lvalue as required by03§4.3.6. This
+    // confirms that the negative case really reached a converged target.
+    assert_eq!(engine.state(target, "left"), Some(Value::Number(7.0)));
+    assert_eq!(engine.state(target, "right"), Some(Value::Number(7.0)));
+    let _collision_diagnostics = bind_alias_runtime_key(&mut engine, "r", 3);
+    assert_eq!(
+        engine.state(host, "observed_first"),
+        Some(Value::Number(7.0)),
+        "writing the converged right bind changed the left bind's host location (03§4.3.8)"
+    );
+    assert_eq!(engine.state(host, "observed_second"), Some(Value::Number(0.0)));
+    let diagnostics = bind_alias_runtime_key(&mut engine, "d", 4);
+    assert!(diagnostics.is_empty(), "separating targets must preserve the instance: {diagnostics:?}");
+    assert_eq!(engine.focused(), engine.find(target));
+    let diagnostics = bind_alias_runtime_key(&mut engine, "r", 5);
+    assert!(diagnostics.is_empty(), "a separated bind target must be writable again: {diagnostics:?}");
+    assert_eq!(engine.state(host, "observed_first"), Some(Value::Number(7.0)));
+    assert_eq!(engine.state(host, "observed_second"), Some(Value::Number(11.0)));
+}
+
+#[test]
+fn authoring_bind_runtime_map_keys_cannot_converge_and_change_another_parameter() {
+    let (engine, target) = bind_alias_runtime_engine(
+        "$values: map<number> = { a: 0, b: 0 }, $left_key = \"a\", $right_key = \"b\"",
+        None,
+        ["$values[$left_key]", "$values[$right_key]"],
+        ["$values[\"a\"]", "$values[\"b\"]"],
+        ["set $right_key = $left_key", "set $right_key = \"b\""],
+        false,
+    );
+    assert_bind_alias_runtime_isolation(engine, target);
+}
+
+#[test]
+fn authoring_bind_runtime_index_and_selector_compare_the_actual_location() {
+    let (engine, target) = bind_alias_runtime_engine(
+        "$rows: list<{ id: text, count: number }> = [{ id: \"a\", count: 0 }, { id: \"b\", count: 0 }], $slot = 0, $key = \"b\"",
+        None,
+        ["$rows[$slot].count", "$rows[id: $key].count"],
+        ["$rows[0].count", "$rows[1].count"],
+        ["set $key = \"a\"", "set $key = \"b\""],
+        false,
+    );
+    assert_bind_alias_runtime_isolation(engine, target);
+}
+
+#[test]
+fn authoring_bind_runtime_tree_selector_compares_the_actual_descendant_location() {
+    let (engine, target) = bind_alias_runtime_engine(
+        "$tree: Root = { children: [{ id: \"a\", count: 0, children: [] }, { id: \"b\", count: 0, children: [] }] }, $key = \"b\"",
+        Some(
+            "type Node\n  id: text\n  count: number\n  children: list<Node>\n\ntype Root\n  children: list<Node>\n",
+        ),
+        ["$tree.children[0].count", "$tree[tree id: $key].count"],
+        ["$tree.children[0].count", "$tree.children[1].count"],
+        ["set $key = \"a\"", "set $key = \"b\""],
+        false,
+    );
+    assert_bind_alias_runtime_isolation(engine, target);
+}
+
+#[test]
+fn authoring_bind_runtime_forwarded_arguments_keep_the_host_alias_boundary() {
+    let (engine, target) = bind_alias_runtime_engine(
+        "$values: map<number> = { a: 0, b: 0 }, $left_key = \"a\", $right_key = \"b\"",
+        None,
+        ["$values[$left_key]", "$values[$right_key]"],
+        ["$values[\"a\"]", "$values[\"b\"]"],
+        ["set $right_key = $left_key", "set $right_key = \"b\""],
+        true,
+    );
+    assert_bind_alias_runtime_isolation(engine, target);
+}

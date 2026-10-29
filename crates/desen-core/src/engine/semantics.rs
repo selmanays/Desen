@@ -673,6 +673,19 @@ pub(super) struct SourceAnchor {
 }
 
 impl Semantics {
+    #[cfg(test)]
+    pub(super) fn oracle_evict_caches(&mut self) {
+        self.mark = None;
+        self.version = None;
+        for kept in self.kept.iter_mut().flatten() {
+            kept.resolved = None;
+            kept.leaves = Vec::new();
+            kept.read.detail = None;
+            kept.touched = true;
+        }
+        // Sent nodes/focus/places remain the shell's actual last baseline.
+        // The next walk rebuilds all source inputs before comparing it.
+    }
     pub(super) fn native_nodes(&self) -> Vec<SemanticsNode> {
         self.kept
             .iter()

@@ -812,6 +812,12 @@ impl Runtime {
         }
         result
     }
+    pub(crate) fn vector_document(
+        &mut self,
+        source: &Value,
+    ) -> crate::eval::EvalResult<Option<Rc<crate::paint::svg::Document>>> {
+        self.w.images.vector_document(source)
+    }
     pub(crate) fn allocation_memory(&self) -> crate::base::memory::Memory {
         self.w.images.allocation_memory()
     }

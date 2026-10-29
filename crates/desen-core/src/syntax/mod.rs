@@ -14,6 +14,7 @@ pub(crate) mod order;
 pub(crate) mod parser;
 pub mod printer;
 pub(crate) mod source;
+pub(crate) mod svg_path;
 mod zero;
 pub(crate) use zero::document_zero;
 

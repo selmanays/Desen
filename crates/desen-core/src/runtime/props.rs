@@ -63,6 +63,7 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
             }
             NodeKind::DataArguments { site, index, .. } => super::sources::arguments(self, g, site, index),
             NodeKind::Param { copy, index } => param(self, g, copy, index),
+            NodeKind::BindAliases { copy } => super::actions::bind_aliases(self, g, copy),
             NodeKind::Line { thing, layer, index } => line(self, g, thing, layer, index),
             NodeKind::Spread { thing, layer } => spread(self, g, thing, layer),
             NodeKind::Leaf { thing, leaf } => Ok(resolve_leaf(self, g, thing, leaf)),

@@ -365,6 +365,13 @@ pub(super) struct SceneLeaves<'s, 'g> {
 }
 
 impl Leaves for SceneLeaves<'_, '_> {
+    fn vector_document(
+        &mut self,
+        source: &Value,
+    ) -> crate::eval::EvalResult<Option<Rc<crate::paint::svg::Document>>> {
+        self.scene.vector_document(source)
+    }
+
     fn selected(&mut self) -> bool {
         let selected = self.scene.selected(self.geometry, self.thing);
         if let Some(read) = self.read.as_mut() {
@@ -1228,7 +1235,8 @@ impl Pipeline {
         self.list = list;
         let mut index = 0;
         let mut flags = RowFlags::default();
-        let reuse = self.listing.is_some() && self.list == self.listed;
+        let same_things = self.list == self.listed;
+        let reuse = self.listing.is_some() && same_things;
         #[cfg(test)]
         let reuse = reuse && !FORCE_TOPOLOGY_REBUILD.with(std::cell::Cell::get);
         let mut listing =
@@ -1297,7 +1305,11 @@ impl Pipeline {
         }
         flags.structure_changed |= self.entries.len() != index;
         self.entries.truncate(index);
-        self.list = std::mem::replace(&mut self.listed, list);
+        if !same_things {
+            self.list = std::mem::replace(&mut self.listed, list);
+        }
+        // An identical topology keeps its one retained listing; the rebuilt
+        // temporary is dropped instead of becoming a second full scratch copy.
         self.listing = reusable.then_some(listing);
         self.listed_mark = listed_mark;
         let removed = self.remove_stale();
@@ -1596,6 +1608,16 @@ impl Pipeline {
                 layout::Content::Natural { width, height },
                 previous,
             );
+        }
+        if parent_shown {
+            match super::vector::intrinsic(&mut leaves) {
+                Ok(Some(vector)) => {
+                    let previous = self.tree.style(node).map(|style| &style.content);
+                    style.content = leaves.scene.combine_content(style.content, vector, previous);
+                }
+                Ok(None) => {}
+                Err(error) => leaves.scene.motion_error(error.code, &error.message),
+            }
         }
         style.each_group = thing.each;
         if let Some(scroll) = style.scroll.as_mut()
@@ -2508,6 +2530,22 @@ impl Pipeline {
 }
 
 impl Pipeline {
+    #[cfg(test)]
+    pub(super) fn oracle_evict_caches(&mut self) {
+        self.layout.oracle_evict_caches();
+        self.draws.clear();
+        self.version = None;
+        self.listing = None;
+        self.listed_mark = None;
+        self.read_view = None;
+        for slot in &mut self.slots {
+            slot.read = None;
+            slot.touched = true;
+        }
+        if let Some(measurer) = self.measurer.as_mut() {
+            measurer.oracle_evict();
+        }
+    }
     fn appearance_settled(&mut self, scene: &mut dyn Scene) -> bool {
         let geometry = self.geometry();
         scene.prepare_appearances(&geometry, &self.on_screen);
@@ -2524,6 +2562,7 @@ impl Pipeline {
     ) -> usize {
         self.builder.retained_heap_bytes(count, seen)
             + self.paint.frozen_heap_bytes()
+            + self.paint.vector_heap_bytes(count, seen)
             + self.paint.snapshot_heap_bytes(count, seen)
             + self.ghosts.snapshot_heap_bytes(count, seen)
     }

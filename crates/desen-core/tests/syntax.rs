@@ -1101,7 +1101,10 @@ fn packages() {
         ("templates/home.dsn".to_string(), b"thing home\n".to_vec()),
         ("templates/con.dsn".to_string(), b"thing con\n".to_vec()),
         (".DS_Store".to_string(), b"\x00\x01".to_vec()),
-        ("assets/vectors/x.svg".to_string(), b"<svg/>".to_vec()),
+        (
+            "assets/vectors/x.svg".to_string(),
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"/>"#.to_vec(),
+        ),
         ("notes.txt".to_string(), b"x".to_vec()),
     ];
     let (package, diagnostics) = parse_package(&files);
@@ -1151,7 +1154,7 @@ fn a_folder_reads_assets_and_vendored_folders_by_path() {
         file("assets/images/logo@2x.png", b"png"),
         file("assets/images/logo.png", b"png"),
         file("assets/fonts/inter/700-italic.ttf", b"ttf"),
-        file("assets/vectors/logo.svg", b"<svg/>"),
+        file("assets/vectors/logo.svg", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"/>"#),
         file("assets/images/clip.gif", b"gif"),
         file("packages/ui/package.dsn", b"desen 1\n\npackage a/ui\n"),
         file("packages/ui/templates/chip.dsn", b"thing tag\n"),
@@ -1300,4 +1303,46 @@ fn packages_keep_templates_separate_and_derive_screens_from_pages() {
         printed.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(),
         ["package.dsn", "pages/empty.dsn", "pages/work.dsn", "templates/button.dsn"]
     );
+}
+
+/// L02 §7.2 / L10 parse: the same SVG subset guard owns package admission.
+#[test]
+fn package_parse_reports_svg_subset_errors_and_keeps_valid_file_identity() {
+    use desen_core::value::FileRef;
+    let invalid = FileRef::new(
+        "bad.svg",
+        "image/svg+xml",
+        br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><filter/></svg>"##.to_vec(),
+    );
+    let valid = FileRef::new(
+        "good.svg",
+        "image/svg+xml",
+        br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4" fill="#f00"/></svg>"##.to_vec(),
+    );
+    let files = vec![
+        ("package.dsn".to_string(), Content::from_bytes("package.dsn", b"desen 1\n\npackage a/b\n".to_vec())),
+        ("assets/vectors/bad.svg".to_string(), Content::File(invalid.clone())),
+        ("assets/vectors/good.svg".to_string(), Content::File(valid.clone())),
+    ];
+    let folder = read_folder(files, &[]);
+    let codes: Vec<_> = folder.diagnostics.iter().map(|d| (d.file.as_str(), d.code)).collect();
+    assert_eq!(
+        codes,
+        [("assets/vectors/bad.svg", "D6301")],
+        "a well-formed unsupported SVG must fail during package parsing"
+    );
+    assert_eq!(folder.unparsed, ["assets/vectors/bad.svg"]);
+    assert_eq!(folder.vectors.len(), 1, "the rejected file contributes no native asset");
+    let asset = &folder.vectors[0];
+    assert_eq!(asset.name, "good");
+    assert!(FileRef::ptr_eq(&asset.data, &valid), "admission keeps the actual input file alias");
+    assert_eq!(asset.data.bytes(), valid.bytes());
+    assert_eq!(asset.data.mime_type(), valid.mime_type());
+    let (_, diagnostics) = parse_package(&[
+        ("package.dsn".into(), b"desen 1\n\npackage a/b\n".to_vec()),
+        ("assets/vectors/bad.svg".into(), invalid.bytes().unwrap().to_vec()),
+        ("assets/vectors/good.svg".into(), valid.bytes().unwrap().to_vec()),
+    ]);
+    let codes: Vec<_> = diagnostics.iter().map(|d| (d.file.as_str(), d.code)).collect();
+    assert_eq!(codes, [("assets/vectors/bad.svg", "D6301")], "parse_package uses the same parse guard");
 }

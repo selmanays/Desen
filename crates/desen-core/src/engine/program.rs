@@ -233,6 +233,9 @@ pub trait Program: Scene {
         Effects::default()
     }
 
+    #[cfg(test)]
+    fn oracle_evict_caches(&mut self) {}
+
     /// Existing semantic source cells, without evaluating or retaining values.
     #[cfg(test)]
     fn oracle_observation(&self) -> Option<crate::runtime::OracleObservation> {

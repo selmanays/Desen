@@ -58,7 +58,7 @@ fn a_loaded_package_reads_and_parses_its_own_archive() {
     let (file, _) = crate::syntax::parse_file("pages/app.dsn", APP.as_bytes());
     assert_eq!(crate::syntax::format_file(&file.unwrap()).as_deref(), Some(APP), "the screen is canonical");
     let mut engine = loaded(&[
-        ("assets/vectors/dot.svg", b"<svg viewBox=\"0 0 1 1\"/>"),
+        ("assets/vectors/dot.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>"),
         ("package.dsn", MANIFEST.as_bytes()),
         ("pages/app.dsn", APP.as_bytes()),
     ]);

@@ -73,6 +73,17 @@ pub struct SceneThing {
 
 /// The running package, as the frame pipeline reads and writes it.
 pub trait Scene: AsScene {
+    fn vector_document(
+        &mut self,
+        source: &Value,
+    ) -> crate::eval::EvalResult<Option<Rc<crate::paint::svg::Document>>> {
+        if source.is_none() {
+            Ok(None)
+        } else {
+            Err(crate::eval::EvalError::not_implemented("Native SVG source ownership"))
+        }
+    }
+
     fn take_exits(&mut self) -> Vec<crate::motion::exit::Change> {
         Vec::new()
     }

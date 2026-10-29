@@ -19,6 +19,7 @@
 //! Touch selection circles follow the authored scene in one interaction
 //! layer, replaying their owner's transform, effect and scene-clip chain.
 
+mod booleans;
 #[cfg(test)]
 pub(super) mod bytes;
 
@@ -60,6 +61,7 @@ pub struct FrameBuilder {
     frame_slots: WordMap<u64, FrameSlots>,
     frame_resources: WordMap<u64, u64>,
     frame_errors: Vec<(u64, super::CaptureError)>,
+    vector_errors: Vec<(u64, String)>,
     frame_store: Option<Box<super::frames::FrameStore>>,
     frame_context: Option<super::FrameContext>,
     last_density: Option<f64>,
@@ -93,6 +95,7 @@ impl FrameBuilder {
             frame_slots: WordMap::default(),
             frame_resources: WordMap::default(),
             frame_errors: Vec::new(),
+            vector_errors: Vec::new(),
             frame_store: None,
             frame_context: None,
             last_density: None,
@@ -149,6 +152,10 @@ impl FrameBuilder {
         self.frame_store.get_or_insert_with(Default::default).capture(frame, density, ids)
     }
 
+    pub(crate) fn take_vector_errors(&mut self) -> Vec<(u64, String)> {
+        std::mem::take(&mut self.vector_errors)
+    }
+
     pub fn take_frame_errors(&mut self) -> Vec<(u64, super::CaptureError)> {
         std::mem::take(&mut self.frame_errors)
     }
@@ -166,6 +173,7 @@ impl FrameBuilder {
         let density = super::frames::normalized_density(window.density);
         self.last_density = Some(f64::from(f32_of(density)));
         self.frame_errors.clear();
+        self.vector_errors.clear();
         let snap = match self.frame_context {
             Some(context) if context.snap => Snap::DEVICE.then(&context.matrix),
             Some(_) => None,
@@ -183,6 +191,7 @@ impl FrameBuilder {
             frame_slots: &mut self.frame_slots,
             frame_resources: &mut self.frame_resources,
             frame_errors: &mut self.frame_errors,
+            vector_errors: &mut self.vector_errors,
             slots: &mut self.slots,
             glyphs: &mut self.glyphs,
             images: &mut self.images,
@@ -282,6 +291,12 @@ struct FillImageSlots {
     inset: u64,
 }
 
+#[derive(Debug, Default)]
+struct SvgSlots {
+    layers: Vec<LayerIds>,
+    parts: Vec<u64>,
+}
+
 /// The ids of one thing's layers and parts, assigned on first use.
 #[derive(Debug, Default)]
 struct NodeSlots {
@@ -295,6 +310,9 @@ struct NodeSlots {
     fill: u64,
     gradient: u64,
     image: u64,
+    vector: u64,
+    boolean: Option<Box<crate::paint::booleans::Retained>>,
+    svg: Option<Box<SvgSlots>>,
     fill_image: Option<Box<FillImageSlots>>,
     border: u64,
     caret: u64,
@@ -311,6 +329,8 @@ enum PartSlot {
     Fill,
     Gradient,
     Image,
+    Vector,
+    Svg(usize),
     FillImage,
     FillInset,
     Border,
@@ -327,6 +347,7 @@ enum PartSlot {
 
 #[derive(Debug, Clone, Copy)]
 enum LayerSlot {
+    Svg(usize),
     Effect,
     Clip,
     TextClip,
@@ -343,6 +364,8 @@ impl NodeSlots {
             PartSlot::Fill => &mut self.fill,
             PartSlot::Gradient => &mut self.gradient,
             PartSlot::Image => &mut self.image,
+            PartSlot::Vector => &mut self.vector,
+            PartSlot::Svg(i) => at(&mut self.svg.get_or_insert_with(Box::default).parts, i),
             PartSlot::FillImage => &mut self.fill_image.get_or_insert_with(Box::default).image,
             PartSlot::FillInset => &mut self.fill_image.get_or_insert_with(Box::default).inset,
             PartSlot::Border => &mut self.border,
@@ -364,6 +387,13 @@ impl NodeSlots {
 
     fn layer(&mut self, slot: LayerSlot, counter: &super::ids::Ids) -> LayerIds {
         let cell = match slot {
+            LayerSlot::Svg(i) => {
+                let layers = &mut self.svg.get_or_insert_with(Box::default).layers;
+                if layers.len() <= i {
+                    layers.resize(i + 1, LayerIds::default());
+                }
+                &mut layers[i]
+            }
             LayerSlot::Effect => &mut self.effect,
             LayerSlot::Clip => &mut self.clip,
             LayerSlot::TextClip => &mut self.text_clip,
@@ -502,6 +532,7 @@ struct Walk<'b> {
     frame_slots: &'b mut WordMap<u64, FrameSlots>,
     frame_resources: &'b mut WordMap<u64, u64>,
     frame_errors: &'b mut Vec<(u64, super::CaptureError)>,
+    vector_errors: &'b mut Vec<(u64, String)>,
     slots: &'b mut WordMap<u64, NodeSlots>,
     glyphs: &'b mut GlyphCache,
     images: &'b mut BTreeMap<Digest, (u64, u64)>,
@@ -559,6 +590,12 @@ impl Walk<'_> {
     fn enter(&mut self, index: u32) {
         let tree = self.tree;
         let Some(node) = tree.node(index) else { return };
+        if node.boolean_suppressed {
+            return;
+        }
+        if node.boolean.is_none() {
+            self.slots.entry(node.key).or_default().boolean = None;
+        }
         // Exact zero opacity makes the whole isolated subtree contribute
         // nothing. Its source, geometry and input owners remain untouched.
         if node.opacity == 0.0 {
@@ -590,8 +627,12 @@ impl Walk<'_> {
         if let (true, Some(backdrop)) = (effect, node.backdrop) {
             self.set_backdrop(shape, backdrop);
         }
-        let has_inner =
-            node.image.is_some() || node.text.is_some() || node.frame.is_some() || node.first_child != NONE;
+        let has_inner = node.image.is_some()
+            || node.vector.is_some()
+            || node.svg.is_some()
+            || node.text.is_some()
+            || node.frame.is_some()
+            || node.first_child != NONE;
         let border = match &node.border {
             Some(b) if node.has_border() => {
                 let alone = !has_inner && node.scrollbars.is_none();
@@ -624,6 +665,15 @@ impl Walk<'_> {
         if let Some(image) = node.image.and_then(|index| tree.image(index)) {
             self.emit_image(node.key, image, origin, PartSlot::Image);
         }
+        if let Some(boolean) = &node.boolean {
+            self.emit_boolean(node.key, boolean, origin);
+        }
+        if let Some(vector) = &node.vector {
+            self.emit_vector(node.key, vector, origin, PartSlot::Vector);
+        }
+        if let Some(svg) = &node.svg {
+            self.emit_svg(node.key, svg, origin);
+        }
         if let Some(text) = &node.text {
             if node.scroll.is_some() && clip {
                 self.open_segment(self.open.len().saturating_sub(1));
@@ -638,6 +688,93 @@ impl Walk<'_> {
         }
         self.steps.push(Step::Exit);
         self.steps.push(Step::Next(node.first_child));
+    }
+
+    fn emit_vector(&mut self, key: u64, vector: &super::Vector, origin: Point64, slot: PartSlot) {
+        use super::vectors::PathCommand;
+        if vector.fill.is_none() && vector.stroke.is_none() {
+            return;
+        }
+        let Some(bounds) = vector.geometry.bounds else { return };
+        let at = vector.origin.offset(origin);
+        let point = |p: Point64| frame_point(p.offset(at));
+        let mut commands = Vec::with_capacity(vector.geometry.commands.len());
+        for command in &vector.geometry.commands {
+            commands.push(match *command {
+                PathCommand::Move(p) => Command::Move(point(p)),
+                PathCommand::Line(p) => Command::Line(point(p)),
+                PathCommand::Quad(c, p) => Command::Quad(point(c), point(p)),
+                PathCommand::Conic(c, p, weight) => Command::Conic(point(c), point(p), f32_of(weight)),
+                PathCommand::Cubic(c, d, p) => Command::Cubic(point(c), point(d), point(p)),
+                PathCommand::Close => Command::Close,
+                PathCommand::Arc { .. } => continue, // Its exact rational segments follow the source marker.
+            });
+        }
+        let paint_origin = Point64::new(at.x + bounds.x, at.y + bounds.y);
+        let fill = vector.fill.as_ref().map(|p| frame_paint(p, paint_origin));
+        let stroke = vector.stroke.as_ref().map(|s| frame::Stroke {
+            paint: frame_paint(&s.paint, paint_origin),
+            width: f32_of(s.width),
+            cap: s.cap,
+            join: s.join,
+            miter: f32_of(s.miter),
+            dash: s.dash.iter().map(|&d| f32_of(d)).collect(),
+            offset: f32_of(s.offset),
+        });
+        // The control extrema are exact; the miter limit gives a conservative
+        // real stroke damage reach. Renderer coverage still uses the path.
+        let reach = vector.stroke.as_ref().map_or(0.0, |s| s.width * 0.5 * s.miter.max(2.0));
+        let local = Aabb::of(bounds.offset(at)).expand(reach);
+        let id = self.part_id(key, slot);
+        self.emit(
+            id,
+            PartKind::Path(PathPart { commands, fill_rule: vector.winding, fill, stroke }),
+            Some(local),
+        );
+    }
+
+    fn emit_svg(&mut self, key: u64, source: &super::svg::SourcePaint, origin: Point64) {
+        if source.content.width <= 0.0 || source.content.height <= 0.0 {
+            return;
+        }
+        let mut matrix = source.matrix();
+        matrix[2] += origin.x;
+        matrix[5] += origin.y;
+        let ids = self.layer_ids(key, LayerSlot::Svg(0));
+        self.push_layer(ids, &matrix, false);
+        if let Some(open) = self.stack.last_mut() {
+            open.layer.clip = Some(frame::Clip {
+                rect: frame_rect(source.document.view_box),
+                radii: frame::Radii::default(),
+            });
+            open.clip = Some(Aabb::of(source.document.view_box));
+        }
+        let mut depth = 0usize;
+        for (index, element) in source.document.elements.iter().enumerate() {
+            while depth > element.depth {
+                self.pop_layer();
+                depth -= 1;
+            }
+            let ids = self.layer_ids(key, LayerSlot::Svg(index + 1));
+            self.push_layer(ids, &element.matrix, false);
+            depth += 1;
+            if let Some(open) = self.stack.last_mut() {
+                open.layer.opacity = f32_of(element.opacity);
+                if let Some(clip) = element.clip {
+                    open.layer.clip =
+                        Some(frame::Clip { rect: frame_rect(clip), radii: frame::Radii::default() });
+                    open.clip = Some(Aabb::of(clip));
+                }
+            }
+            if let Some(path) = source.path(element) {
+                self.emit_vector(key, &path, Point64::default(), PartSlot::Svg(index));
+            }
+        }
+        while depth > 0 {
+            self.pop_layer();
+            depth -= 1;
+        }
+        self.pop_layer();
     }
 
     fn emit_frame(&mut self, key: u64, content: &super::frames::FrameContent, origin: Point64) {

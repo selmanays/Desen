@@ -6,7 +6,8 @@
 
 use super::{Runtime, world};
 use super::{SourceIdentity, SourcePayload, SourceSnapshot, SourceSnapshotError};
-use crate::value::{SourceRef, Value};
+use crate::eval::node_map::{FieldMap, FieldValue};
+use crate::value::{FileRef, SourceRef, Value};
 use std::cell::RefCell;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,6 +48,15 @@ pub enum OracleValue {
         result_type: String,
     },
     Source(OracleSourceRef),
+    File {
+        alias: usize,
+        name: String,
+        mime_type: String,
+        size: u64,
+        bytes: Option<Vec<u8>>,
+        shell_reference: Option<u64>,
+    },
+    Expr(Box<OracleValue>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,11 +104,12 @@ pub struct OracleSource {
 struct Observer<'a> {
     runtime: &'a Runtime,
     invalid_sources: RefCell<Vec<&'a SourceRef>>,
+    files: RefCell<Vec<&'a FileRef>>,
 }
 
 impl<'a> Observer<'a> {
     fn new(runtime: &'a Runtime) -> Self {
-        Self { runtime, invalid_sources: RefCell::new(Vec::new()) }
+        Self { runtime, invalid_sources: RefCell::new(Vec::new()), files: RefCell::new(Vec::new()) }
     }
 
     fn invalid_alias(&self, source: &'a SourceRef) -> usize {
@@ -175,9 +186,9 @@ pub struct OracleClock {
     pub value: OracleValue,
 }
 
-/// A semantic subtotal, not a complete runtime savepoint or eviction mode.
-/// File and expression values stop explicitly until their own identity and
-/// structural observers are supplied; they are never replaced by a default.
+/// A read-only semantic subtotal, not a complete runtime savepoint.
+/// File identities are equality aliases, and expressions borrow the same
+/// canonical native field representation used by get/put and persistence.
 #[derive(Debug, PartialEq)]
 pub struct OracleObservation {
     pub things: Vec<OracleThing>,
@@ -195,6 +206,11 @@ pub struct OracleObservation {
 }
 
 impl Runtime {
+    #[cfg(test)]
+    pub(crate) fn oracle_evict_caches(&mut self) {
+        self.g.oracle_evict_derived();
+    }
+
     #[cfg(test)]
     pub(crate) fn oracle_observation(&self) -> OracleObservation {
         let observer = Observer::new(self);
@@ -290,6 +306,34 @@ impl Runtime {
 }
 
 impl<'a> Observer<'a> {
+    fn field(&self, field: FieldValue<'a>) -> OracleValue {
+        match field {
+            FieldValue::Native(value) => self.value(value),
+            FieldValue::Text(text) => OracleValue::Text(text.to_string()),
+            FieldValue::StaticText(text) => OracleValue::Text(text.to_string()),
+            FieldValue::Symbol(symbol) => OracleValue::Symbol(symbol.to_string()),
+            FieldValue::Boolean(value) => OracleValue::Boolean(value),
+            FieldValue::None => OracleValue::None,
+            FieldValue::Hole => OracleValue::Expr(Box::new(OracleValue::Record(vec![(
+                "op".into(),
+                OracleValue::Text("hole".into()),
+            )]))),
+            FieldValue::List(list) => {
+                OracleValue::List((0..list.entry_count()).map(|index| self.field(list.at(index))).collect())
+            }
+            FieldValue::Map(map) => {
+                let mut fields = Vec::with_capacity(map.entry_count());
+                let result: Result<(), std::convert::Infallible> = map.visit(&mut |name, field| {
+                    fields.push((name.to_owned(), self.field(field)));
+                    Ok(())
+                });
+                match result {
+                    Ok(()) => OracleValue::Record(fields),
+                    Err(never) => match never {},
+                }
+            }
+        }
+    }
     fn value(&self, value: &'a Value) -> OracleValue {
         match value {
             Value::None => OracleValue::None,
@@ -316,8 +360,28 @@ impl<'a> Observer<'a> {
             Value::Handle(handle) => {
                 OracleValue::Handle { id: handle.id(), result_type: handle.result_type().to_string() }
             }
-            Value::Expr(_) => panic!("the semantic oracle needs a structural expression observer"),
-            Value::File(_) => panic!("the semantic oracle needs the file owner's identity observer"),
+            Value::Expr(node) => {
+                OracleValue::Expr(Box::new(self.field(FieldValue::Map(FieldMap::Node(node)))))
+            }
+            Value::File(file) => {
+                let mut files = self.files.borrow_mut();
+                let alias = match files.iter().position(|seen| FileRef::ptr_eq(seen, file)) {
+                    Some(alias) => alias,
+                    None => {
+                        let alias = files.len();
+                        files.push(file);
+                        alias
+                    }
+                };
+                OracleValue::File {
+                    alias,
+                    name: file.name().to_owned(),
+                    mime_type: file.mime_type().to_owned(),
+                    size: file.size(),
+                    bytes: file.bytes().map(<[u8]>::to_vec),
+                    shell_reference: file.shell_reference(),
+                }
+            }
             Value::Image(image) => OracleValue::Image {
                 encoded: image.encoded().to_vec(),
                 width: image.width(),
@@ -544,3 +608,6 @@ mod source_observer_tests {
         assert!(h.diagnostics().is_empty());
     }
 }
+
+#[cfg(test)]
+mod file_expr_tests;

@@ -6,11 +6,11 @@
 //!
 //! Every parse diagnostic is fatal for its file (10 §4 item 2): a file that
 //! has one adds nothing to the document and is listed in
-//! [`Folder::unparsed`]. This build reads assets by their paths: it neither
-//! decodes nor checks their contents, and it applies to font families and
-//! faces only the limits every file name has. Engine-reserved family
-//! names are rejected (D6003); content/face checks D6301–D6306 are not
-//! in this build, docs/mvp-subset.md).
+//! [`Folder::unparsed`]. SVG contents use the same native subset reader as
+//! paint (D6301). Other assets are read by their paths, with the limits
+//! every file name has; engine-reserved font families are rejected
+//! (D6003). Raster content/density and font-face checks D6302–D6306 remain
+//! outside this folder reader.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -359,6 +359,10 @@ fn read_asset(
             FileRef::new(file_name, format.mime_type(), text.as_bytes().to_vec())
         }
     };
+    if format == AssetFormat::Svg {
+        let _ = crate::paint::svg::Document::read(data.clone(), &crate::base::memory::Memory::default())
+            .map_err(|message| Box::new(Diagnostic::new("D6301", message).in_file(path)))?;
+    }
     Ok((format, Asset { name: name.to_string(), variant, format, data }))
 }
 

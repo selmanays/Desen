@@ -52,7 +52,7 @@ fn a_running_package_reads_its_own_files() {
         let (file, _) = crate::syntax::parse_file(path, text.as_bytes());
         assert_eq!(crate::syntax::format_file(&file.unwrap()).as_deref(), Some(text), "{path} is canonical");
     }
-    let svg: &[u8] = b"<svg viewBox=\"0 0 1 1\"/>";
+    let svg: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>";
     let mut h = launch_files(&[
         ("assets/vectors/dot.svg", svg),
         ("package.dsn", MANIFEST.as_bytes()),

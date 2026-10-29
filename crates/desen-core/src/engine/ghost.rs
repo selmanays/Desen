@@ -32,6 +32,7 @@ pub(super) struct Ghost {
     current: BTreeMap<Leaf, Value>,
     native: Option<std::rc::Rc<crate::runtime::native_values::NativeValues>>,
     visuals: Option<crate::paint::VisualStyle>,
+    controls: Option<crate::paint::ControlPaint>,
     pub(super) text_input: Option<std::rc::Rc<super::text::CapturedText>>,
 }
 #[derive(Debug, Default)]
@@ -182,8 +183,7 @@ impl Ghost {
                 .ok_or_else(|| EvalError::not_implemented("Frozen native input ownership"))?;
             let baseline = paint
                 .frozen_root()
-                .ok_or_else(|| EvalError::new("R7011", "The frozen native root is absent."))?
-                .rect;
+                .ok_or_else(|| EvalError::new("R7011", "The frozen native root is absent."))?;
             let projected = super::frozen::project(
                 native,
                 &self.current,
@@ -191,9 +191,16 @@ impl Ghost {
                 self.entry.direction == layout::Direction::Rtl,
                 &self.plan.targets,
                 self.plan.images.as_deref(),
+                paint.frozen_root().and_then(|root| root.vector.as_ref()),
             )?;
             paint.edit_frozen_root(|root| {
                 root.rect = projected.frame;
+                root.vector = projected.vector;
+                root.svg = projected.svg;
+                root.boolean = projected.boolean.map(|mut next| {
+                    next.shape = root.boolean.as_ref().and_then(|old| old.shape.clone());
+                    next
+                });
                 root.transform = projected.transform;
                 root.transform_in_motion |= projected.transform_in_motion;
             });
@@ -202,6 +209,7 @@ impl Ghost {
                 .map_err(|_| EvalError::new("R7005", "Updating the frozen native image slots failed."))?;
             self.entry.z = projected.z;
             self.visuals = Some(projected.visuals);
+            self.controls = Some(projected.controls);
         }
         self.done = done;
         self.stepped = u != 0.0;
@@ -447,7 +455,7 @@ impl Pipeline {
                 }
             };
             if let (Some(paint), Some(native)) = (paint.as_ref(), native.as_deref()) {
-                let baseline = paint.frozen_root().map(|root| root.rect);
+                let baseline = paint.frozen_root();
                 if let Some(baseline) = baseline {
                     let current = from.iter().cloned().collect();
                     if let Err(error) = super::frozen::project(
@@ -457,6 +465,7 @@ impl Pipeline {
                         entry.direction == layout::Direction::Rtl,
                         &plan.targets,
                         plan.images.as_deref(),
+                        paint.frozen_root().and_then(|root| root.vector.as_ref()),
                     ) {
                         scene.motion_error(error.code, &error.message);
                         continue;
@@ -497,6 +506,7 @@ impl Pipeline {
                     current: from.iter().cloned().collect(),
                     native,
                     visuals: None,
+                    controls: None,
                     text_input,
                     from,
                     start: self.ghosts.time,
@@ -673,7 +683,13 @@ impl Pipeline {
             root.rect.x += shift.0;
             root.rect.y += shift.1;
         });
-        let result = self.paint.append_frozen(paint, parent, ghost.visuals.as_ref(), text.as_ref());
+        let result = self.paint.append_frozen(
+            paint,
+            parent,
+            ghost.visuals.as_ref(),
+            text.as_ref(),
+            ghost.controls.as_ref(),
+        );
         paint.edit_frozen_root(|root| {
             root.rect.x -= shift.0;
             root.rect.y -= shift.1;
@@ -726,10 +742,11 @@ impl Ghosts {
                     }
                     _ => 0,
                 }
-                + ghost
-                    .paint
-                    .as_ref()
-                    .map_or(0, |paint| paint.frozen_heap_bytes() + paint.snapshot_heap_bytes(count, seen));
+                + ghost.paint.as_ref().map_or(0, |paint| {
+                    paint.frozen_heap_bytes()
+                        + paint.snapshot_heap_bytes(count, seen)
+                        + paint.vector_heap_bytes(count, seen)
+                });
             for (_, value) in &ghost.from {
                 bytes += value.bytes(seen, count);
             }

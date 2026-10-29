@@ -231,7 +231,7 @@ thing save
    - Bir yere çıkmayan okuma, parameter type'ı optional ise `none` verir, değilse R7012'dir.
    - Bir yere çıkmayan yazım R7002'dir.
 7. Argument verilmezse instance özel bir cell tutar. Cell default ile, optional parameter'da `none` ile başlar. Default'u olmayan, optional olmayan bir `bind` parameter'ı required'dır (D3001).
-8. Bir instance'ın iki `bind` argument'ı aynı lvalue olamaz, biri diğerinin prefix'i de olamaz (D1103). Böylece template içinde bir `bind` parameter'ına yazmak başka birini değiştirmez.
+8. Bir instance'ın iki `bind` argument'ı aynı lvalue olamaz, biri diğerinin prefix'i de olamaz (D1103). Böylece template içinde bir `bind` parameter'ına yazmak başka birini değiştirmez. Index veya selector değişince gerçek hedefler runtime'da çakışırsa yazım R7002 ile reddedilir; action savepoint'i geri alınır, built-in yazım atılır. Aynı host cell'inde çözülemeyen bir peer hedefi de güvenli olmayan yazıma izin vermez. Bu koruma iç içe forwarding sınırlarında da geçerlidir; hedefler ayrılınca normal yazım yeniden mümkündür.
 
 ### 4.4 Gelenek
 

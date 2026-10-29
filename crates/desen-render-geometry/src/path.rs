@@ -15,9 +15,9 @@ use desen_frame::Command;
 /// Maximum distance between a curve and its polyline, in device pixels.
 pub const TOLERANCE: f64 = 0.05;
 /// Bounds the work one curve can cause.
-const MAX_SEGMENTS: usize = 1024;
+pub(crate) const MAX_SEGMENTS: usize = 1024;
 /// Homogeneous `w` below this is treated as behind the viewer.
-const MIN_W: f64 = 1e-6;
+pub(crate) const MIN_W: f64 = 1e-6;
 /// Kappa for a quarter ellipse as one cubic Bézier.
 const KAPPA: f64 = 0.552_284_749_830_793_4;
 
@@ -41,6 +41,8 @@ pub struct Flattener {
     start: Pt,
     current: Pt,
     open: bool,
+    failed: bool,
+    capture: Option<Vec<Vec<Pt>>>,
 }
 
 impl Default for Flattener {
@@ -57,6 +59,8 @@ impl Default for Flattener {
             start: [0.0; 2],
             current: [0.0; 2],
             open: false,
+            failed: false,
+            capture: None,
         }
     }
 }
@@ -77,6 +81,7 @@ impl Flattener {
         self.start = [0.0; 2];
         self.current = [0.0; 2];
         self.open = false;
+        self.failed = false;
     }
 
     /// The pixels the edges added so far can cover.
@@ -95,11 +100,33 @@ impl Flattener {
                 Command::Move(p) => self.move_to(pt(p)),
                 Command::Line(p) => self.line_to(pt(p)),
                 Command::Quad(c, p) => self.quad_to(pt(c), pt(p)),
+                Command::Conic(c, p, w) => self.conic_to(pt(c), pt(p), f64::from(w)),
                 Command::Cubic(c1, c2, p) => self.cubic_to(pt(c1), pt(c2), pt(p)),
                 Command::Close => self.close(),
             }
+            if self.failed {
+                self.edges.clear();
+                self.contour.clear();
+                self.open = false;
+                self.extent = EMPTY_EXTENT;
+                return;
+            }
         }
         self.close();
+    }
+    /// A rational curve was invalid or exceeded the existing tolerance/work bound.
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
+    fn conic_to(&mut self, c: Pt, p: Pt, weight: f64) {
+        self.ensure_open();
+        let matrix = self.m;
+        let result = crate::conic::flatten(self.current, c, p, weight, &matrix, |point| self.push(point));
+        if result.is_err() {
+            self.failed = true;
+        }
+        self.current = p;
     }
 
     pub fn move_to(&mut self, p: Pt) {
@@ -189,7 +216,7 @@ impl Flattener {
             for (d, p) in dev.iter_mut().zip(layer_pts) {
                 *d = self.m.map(p[0], p[1]);
             }
-            if self.outside_bounds(&dev[..layer_pts.len()]) {
+            if self.capture.is_none() && self.outside_bounds(&dev[..layer_pts.len()]) {
                 return 1;
             }
         }
@@ -229,6 +256,8 @@ impl Flattener {
         }
         if self.projective {
             self.flush_projective();
+        } else if let Some(capture) = self.capture.as_mut() {
+            capture.push(self.contour.clone());
         } else {
             let n = self.contour.len();
             for i in 0..n {
@@ -263,6 +292,10 @@ impl Flattener {
         }
         let n = self.clipped.len();
         if n < 2 {
+            return;
+        }
+        if let Some(capture) = self.capture.as_mut() {
+            capture.push(self.clipped.iter().map(|p| [p[0] / p[2], p[1] / p[2]]).collect());
             return;
         }
         for i in 0..n {
@@ -360,6 +393,10 @@ pub fn command_bounds(commands: &[Command]) -> Option<[f64; 4]> {
         let points: &[desen_frame::Point] = match c {
             Command::Move(p) | Command::Line(p) => std::slice::from_ref(p),
             Command::Quad(c, p) => &[*c, *p],
+            Command::Conic(c, p, w) => {
+                finite &= w.is_finite() && *w > 0.0;
+                &[*c, *p]
+            }
             Command::Cubic(c1, c2, p) => &[*c1, *c2, *p],
             Command::Close => &[],
         };
@@ -369,6 +406,31 @@ pub fn command_bounds(commands: &[Command]) -> Option<[f64; 4]> {
         }
     }
     (finite && b[0] <= b[2] && b[1] <= b[3]).then_some(b)
+}
+
+/// Closed directed device-space contours for geometry composition. The last
+/// vertex connects to the first; horizontal segments and winding are retained.
+/// This shares native curves and horizon clipping, but performs no viewport
+/// clipping, dropped raster edges, or projection onto the viewport's left side.
+pub fn contours(commands: &[Command], matrix: &Mat3) -> Result<Vec<Vec<[f64; 2]>>, String> {
+    if !matrix.is_finite() {
+        return Err("The native contour matrix is not finite.".into());
+    }
+    if command_bounds(commands).is_none() && commands.iter().any(|c| !matches!(c, Command::Close)) {
+        return Err("The native contour geometry is invalid.".into());
+    }
+    let mut native = Flattener::default();
+    native.begin(matrix, PixelRect::EMPTY);
+    native.capture = Some(Vec::new());
+    native.commands(commands);
+    if native.failed() {
+        return Err("The native contour exceeds its curve tolerance/work bound.".into());
+    }
+    let result = native.capture.take().unwrap_or_default();
+    if result.iter().flatten().flatten().any(|v| !v.is_finite()) {
+        return Err("The native projected contour is not finite.".into());
+    }
+    Ok(result)
 }
 
 fn pt(p: desen_frame::Point) -> Pt {

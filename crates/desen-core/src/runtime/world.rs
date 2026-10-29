@@ -350,6 +350,8 @@ pub(crate) struct Copy {
     pub index: Option<NodeId>,
     /// Parameter values, parallel to the template's parameters.
     pub params: Vec<NodeId>,
+    /// The dependency-tracked set of overlapping bind arguments.
+    pub bind_aliases: Option<NodeId>,
     /// The eager `existence.mounted` node; unwritten in both layers is true.
     pub mounted: Option<NodeId>,
     /// The mounted value the structure reflects.
@@ -420,6 +422,9 @@ pub(crate) enum NodeKind {
     Param {
         copy: CopyId,
         index: usize,
+    },
+    BindAliases {
+        copy: CopyId,
     },
     Line {
         thing: ThingRef,
@@ -1287,6 +1292,7 @@ impl World {
                     item: _,
                     index: _,
                     params,
+                    bind_aliases: _,
                     mounted: _,
                     applied: _,
                     thing: _,

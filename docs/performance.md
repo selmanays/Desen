@@ -97,7 +97,7 @@ Yerleşim/sıra/ghost değişiminde hazırlanan sparse paint frontier, görünü
 
 ## Kararlar
 
-1. **Her scroller ayıklar; tasarımcı performans ayarı yapmaz.** Mevcut güvenli ayıklama yolu artık her scroller tarafından kullanılır; eski `scroll.virtualization` satırı geçiş uyumluluğu için okunur, optimizasyonu açıp kapatmaz ([S7](language/schema/03-interaction-input.md#09--scroll--viewport)). Satırın dil yüzeyinden kaldırılması ve aşağıdaki daha geniş boyut ağacı/kenar bütçesi adımları ayrı kalan işlerdir. Üç modlu hareket/iş/bellek doğrulaması bu kaynak için henüz tamamlanmadı (#18, #15).
+1. **Her scroller ayıklar; tasarımcı performans ayarı yapmaz.** Mevcut güvenli ayıklama yolu artık her scroller tarafından kullanılır; eski `scroll.virtualization` satırı geçiş uyumluluğu için okunur, optimizasyonu açıp kapatmaz ([S7](language/schema/03-interaction-input.md#09--scroll--viewport)). Satırın dil yüzeyinden kaldırılması ve aşağıdaki daha geniş boyut ağacı/kenar bütçesi adımları ayrı kalan işlerdir. Üç modlu gerçek cache boşaltma, hareket ve iş/bellek kontrollerinin 30 Ekim dilimi [test rehberinde](tests.md#30-ekim--vektör-bind-ve-cache-doğruluğu) kayıtlıdır; son release/Wasm/platform ölçümleri ayrıdır.
 2. **Spec'in değişen yerleri sadece geometri ve erişilebilirliktir.** Tasarımın davranışı değişmez. Değişiklikler aşağıdaki listededir.
 3. **Kaydırma ekseninde boyutlar 1/64 px'e yuvarlanır.** Böylece öğe konumları O(log N)'lik bir ağaçla toplanır ve determinizm bozulmaz (07 §14).
 4. **Pencere kenarındaki öğeler kare başına bütçeyle doldurulur.** Görünen alan her zaman tamdır.

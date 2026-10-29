@@ -343,19 +343,22 @@ Kaynak/alias, PNG/JPEG içerikleri, immutable dosya görüntüsü, add-asset →
 
 ## Renderer ve shell
 
-**Draw part'lar** ([09](language/09-engine-publish-security.md) §3):
+**Draw part’lar — çalışma kaynağı** ([09](language/09-engine-publish-security.md) §3):
 
-| | Gereken | Bu sürümün dışında |
+30 Ekim kaynak denetimi, ortak Frame sözleşmesinin CPU ve native Metal yollarını aşağıda ayırır. Bir satırın kaynakta bulunması son framework kapısı, bütün platformlar veya yeni SDK/App teslimi değildir; pinli koşular yalnız kendi kaynak/ABI kesitlerini doğrular.
+
+| Part | Çalışma kaynağındaki üretici | Açık sınır |
 |---|---|---|
-| `layer` | affine `transform` (scroll ve zoom için öteleme ve uniform scale), `clip` (rect ve radii) | projective transform, `opacity` < 1, `blend`, `filters`, `blur`, `backdrop`, `mask` |
-| `rect` | bounds, radii, RGBA8 fill, dört kenar `solid`, `dashed`, `dotted` border | shadow'lar, gradient |
-| `text` | glyph run'ları, RGBA8 paint | `stroke` |
-| `path` | IME preedit'inin alt çizgisi (§3.3); glyph outline'larıyla aynı rasterizer | stroke'lu ve dash'li path'ler |
-| `image` | PNG/JPEG asset ve dosya görüntüsü → decode edilmiş premultiplied RGBA8 resource → CPU; crop, smooth/pixelated örnekleme, transform, clip, group opacity ve damage | diğer formatlar ve bütün media/platform son kabulü |
+| `layer` | Native Metal’de projective dönüşüm, rect/radii clip, opacity, blend, filters, yerel Gaussian blur, backdrop ve alpha mask; CPU’da clip, opacity, blend, filters ve alpha mask | CPU `layer.blur` ve `backdrop` için açık `Skipped` sonucu verir; web’in olağan raster seçimi CPU’dur. Son native/platform kapısı ayrıdır. |
+| `rect` | RGBA8 ve linear/radial/angular gradient fill, radii, dört kenar solid/dashed/dotted border, outer/inset shadow; ortak native geometri Metal primitive yoluna taşınır | CPU bulanık shadow için affine dönüşüm ve kendi gerçek Gaussian sınırıyla sınırlıdır; projective bulanık shadow `Skipped::SHADOW` verir. |
+| `text` | Gerçek glyph resource/run’ları, fill/gradient ve katman pikselindeki genel stroke; tüm fill’lerden sonra stroke sırası | Font/platform ve yeni Frame ABI’sinin son kapısı ayrıdır; eksik glyph başarı sayılmaz. |
+| `path` | Genel path/fill-rule; ortak curve/Conic geometri, cap/join/miter/dash/offset stroke, CPU ve Metal yürütmesi | Biçimsiz, non-finite veya gerçek kaynak sınırını aşan geometri açık hata/`Skipped` sonucudur; bütün vector/canvas kabulü değildir. |
+| `image` | Gerçek premultiplied RGBA8 kaynak, crop, smooth/pixelated örnekleme, Clamp/Repeat addressing; CPU image ve native Metal image/media, dönüşüm/clip/opacity/damage | Diğer codec’ler, bütün medya/platform kabulü ve SDK/App teslimi ayrıdır; eksik resource sahte piksel üretmez. |
 
-- CPU renderer `glyph` (outline ve renk katmanları) ile decode edilmiş `image` resource'larını ilk eklemeden son kullanım sonrası kaldırmaya kadar tutar. Eksik/bozuk image resource `Skipped::IMAGE` verir; media resource desteği açık kalır. Yedi görüntü regresyonu ve bütün renderer paketi doğrulandı ([testler](tests.md)). Engine’in PNG/JPEG decode/asset ve dosya görüntüsü hattı da çalışma kaynağında dar olarak doğrulandı. Bütün GPU/medya ve SDK/App kabulü açık kalır.
+- `desen-render-geometry` gerçek curve/stroke/dash hazırlığını CPU ve GPU ile paylaşır; native Metal edge coverage/paint/composition’ı kendisi çalıştırır. GPU, CPU renderer’ın ürettiği tam RGBA görüntüsüne geri düşmez. Gerçek kaynak yükleme/bırakma, glyph/image katalogları, tile sahipliği ve sıralı 4×4 örnek bileşimi korunur.
+- [107 CPU/GPU kontrolü](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a5-library-and-embedded/a7-repeat-current-renderers-1/receipt.json), [altı native tile ve AVFoundation koşusu](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a5-library-and-embedded/a8-native-current-precision-2/receipt.json) ve [tam native Metal oracle](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a5-library-and-embedded/a8-current-full-metal-oracle-1/receipt.json) kendi pinli kaynaklarında exit0 verdi. Sonraki Frame/Conic/boolean ve Core değişikliklerine bu sonuçlar otomatik aktarılmaz. Güncel strict/native doğrulama, son `check: ok`, yeni SDK/App kapıları ve canlı platform kabulü ayrı kalır; [kanıtların sınırları](tests.md#30-ekim--görüntü-sahipliği-ve-güncel-native-çizim).
 - Kesik ve noktalı border deseni [schema/02](language/schema/02-appearance-content.md) PA4’teki kalınlık oranlarını izler; her köşede yeniden başlar. Bu ortak renderer desteğidir; App işaretlerinin rengi ve kullanımı App tasarımındadır.
-- Kurallar: f32 çevirimi, row-major matris, premultiplied sRGB compositing, boya sırası, damage, resource yaşam döngüsü (§3.2), pixel snapping (§3.4). Hit-testing renderer'da değildir.
+- Kurallar: f32 çevirimi, row-major matris, premultiplied sRGB compositing, boya sırası, damage, resource yaşam döngüsü (§3.2), pixel snapping (§3.4). Hit-testing renderer’da değildir.
 
 **Shell → core** ([09](language/09-engine-publish-security.md) §4):
 - `load`: `DSNPKG1` archive'ı (§7.1); `hash` yok. `bindings` çalışan package için verilen dosyadır; core onu adapter'a verir.
@@ -403,8 +406,8 @@ Native embedded non-HTTP system transport’u artık parent’ın mevcut request
 - Locale'e bağlı formatlama ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).
 - Editor altyapısının kalan kısmı: tam §8.6 değer kurucu, `run-command`'ın `undo`/`redo` komutları, merge ve tasarım içinde çalışan preview ([08](language/08-document-editor.md) §7–§10). Genel Rust seçenek/API kapsamı yukarıdadır; API snapshot önizlemesi çalışan tasarım preview'ı değildir. Desen App kullanıcı tarafından seçilen projeyi `parse-package` ile okur, `run-command` ve `run-commands` ile düzenler; belge değişikliklerini genel `state.history` ile geri alır. Option set'lerini henüz kullanmaz ([sürüm 2](../apps/desen-app/docs/version-2.md)). App hesap kayıt/geçmiş/export/yayın akışlarını genel contract action'larıyla, klasör içe aktarma ve bootstrap yazarlığını genel `system.store` ile kurar. HTTP unary/stream action ve native source yükleme temeli yukarıdadır; bunun yeni SDK ile App'e ve çalışan preview'a teslimi ayrı açık iştir.
 - GitHub repository bağlantısı, otomatik binding PR’ları ve yukarıda desteklendiği belirtilmeyen CLI komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11). Kayıtlı build için uyumlu yayın seçimi, manuel pull ve shell açılışındaki sürüm politikası uygulanmıştır.
-- GPU renderer ([decisions.md](decisions.md) #13).
-- Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, üç boyutlu transform/perspective, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, renkli glyph'ler. Metindeki sınırlar Text bölümündedir.
+- GPU’nun bütün platform/codec kapsamı ve son teslimi ([decisions.md](decisions.md) #13). Native Metal üreticisi yukarıda tanımlıdır; varlığı web/diğer GPU backend’lerinin veya son SDK/App/native kapılarının geçtiğini göstermez.
+- Canvas’ın bütün görsel/layout/text satırlarıyla eşitliği ve nihai platform kabulü. Gradient, shadow, effect, opacity/blend/mask ve projective üreticileri artık toptan “çizilmiyor” sayılmaz; Renderer bölümündeki backend ayrımları geçerlidir. Layout ve Text başlıklarının kendi açık sınırları, font kapsamı ve yeni SDK/App teslimi ayrıca kapanır; destek editor’ün kullandığı satırlara göre seçilmez.
 
 ## 28 Ekim — Genel dil kurucusunun yeni dilimi
 
@@ -417,3 +420,7 @@ Gömülü kaynaklar, gerçek native karelerini ve canlı resource katalogların�
 ## Donmuş görsel değerlerin ortak çözümü — 29 Ekim
 
 Canlı ve çıkışta donmuş native kutu görselleri aynı typed çözümü paylaşır; unmount sonrasında ikinci kaynak/runtime kurulmaz. Gerçek son boya girdileri ve conditional typed sonuçlar kendi ömürleriyle tutulur. Border/radius, gradient, material, backdrop ve clipping için [287 ilgili kontrol](tests.md#29-ekim--ortak-donmuş-görsel-değerler) geçti. Sonraki normal core entegrasyonunda hazır görüntü, 2D dönüşüm ve typed text/run/dekorasyon yolları da ortak native üreticiye bağlandı ([2273 test](tests.md#29-ekim--normal-core-ve-donmuş-içerik-entegrasyonu)). Ortak M3 seçim, G12 projective dönüşüm, tile ve donmuş URL ticket aktarımı [348 ilgili kontrolde](tests.md#29-ekim--ortak-seçim-projective-dönüşüm-ve-görüntü-bileşimi) geçti. Yeni ImageAddress ABI gerçek native altılı tile ve AVFoundation koşusuyla, tam Metal oracle/ordered sample bileşimiyle doğrulandı. Görüntü retirement kuyruğunun gerçek tahsis sahipliği düzeltildi; mevcut canvas tartı kontrolleri dahil 440 ilgili kontrol geçti ([kanıt](tests.md#30-ekim--görüntü-sahipliği-ve-güncel-native-çizim)). Vector/mask/canvas, kalan metin/input/scrollbar/platform ve SDK/App/final kapılar açıktır; bütün M4/A8 kapanmadı.
+
+## 30 Ekim — Vektör ve dinamik bind çalışma kaynağı
+
+Genel path/Arc/Conic, SVG kaynağı/viewBox, boolean çizim sınırı, native caret/scrollbar ve dinamik bind yalıtımı kaynakta uygulandı; [509 ilgili kontrol ve kanıt sınırları](tests.md#30-ekim--vektör-bind-ve-cache-doğruluğu) kaydedildi. SVG’nin dosya ayrıştırması da aynı tek okuyucuyla D6301 üretir. Gerçek cache boşaltma; önceki state, UID, task ve shell baseline’larını korurken türetilmiş hesapları ve sunum cache’lerini yeniden kurar. Aynı topology’nin ikinci tam SceneThing kopyası tutulmaz. Bu, tüm A6/A7/A8 veya kurulu App kabulü değildir: CPU blur/backdrop, overlay/geçiş/lifecycle.update, son ölçümler, yeni SDK ve App teslimi ayrı kalır.

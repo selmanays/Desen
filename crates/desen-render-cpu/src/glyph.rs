@@ -137,6 +137,9 @@ fn render(key: GlyphKey, outline: &Outline<'_>, flattener: &mut Flattener, raste
     }
     flattener.begin(&m, bounds);
     flattener.commands(outline.commands);
+    if flattener.failed() {
+        return Entry::TooLarge;
+    }
     let mut mask = Mask::default();
     raster.fill(&flattener.edges, flattener.extent(), FillRule::NonZero, bounds, &mut mask);
     Entry::Mask(mask)

@@ -128,7 +128,7 @@ fn check_outlines(face: &Face, step: usize) {
                 }
                 Command::Line(p) => &[*p],
                 Command::Quad(c, p) => &[*c, *p],
-                Command::Cubic(..) => panic!("TrueType outlines are quadratic"),
+                Command::Cubic(..) | Command::Conic(..) => panic!("TrueType outlines are quadratic"),
                 Command::Close => {
                     assert!(open, "glyph {g:?}: Close without Move");
                     open = false;

@@ -12,8 +12,16 @@ struct Inputs<'a> {
     current: &'a BTreeMap<Leaf, Value>,
     consumed: BTreeSet<Leaf>,
     fault: Option<EvalError>,
+    endpoints: Option<&'a crate::runtime::native_values::NativeImages>,
 }
 impl Leaves for Inputs<'_> {
+    fn vector_document(
+        &mut self,
+        source: &Value,
+    ) -> EvalResult<Option<std::rc::Rc<crate::paint::svg::Document>>> {
+        self.captured.vector_document(source, self.endpoints)
+    }
+
     fn leaf(&mut self, leaf: Leaf) -> Value {
         self.consumed.insert(leaf);
         match self.current.get(&leaf).cloned().map(Ok).unwrap_or_else(|| self.captured.read(leaf)) {
@@ -37,15 +45,20 @@ pub(super) struct Projected {
     pub transform: Option<[f64; 9]>,
     pub transform_in_motion: bool,
     pub z: f64,
+    pub vector: Option<crate::paint::Vector>,
+    pub svg: Option<crate::paint::svg::SourcePaint>,
+    pub boolean: Option<crate::paint::booleans::BooleanPaint>,
     pub images: (Option<crate::paint::images::Image>, Option<crate::paint::images::Image>),
+    pub controls: crate::paint::ControlPaint,
 }
 pub(super) fn project(
     captured: &NativeValues,
     current: &BTreeMap<Leaf, Value>,
-    baseline: Rect64,
+    baseline: &crate::paint::NodeData,
     rtl: bool,
     targets: &[(Leaf, Value)],
     endpoints: Option<&crate::runtime::native_values::NativeImages>,
+    previous_vector: Option<&crate::paint::Vector>,
 ) -> EvalResult<Projected> {
     // These four are the normative M2 frame channel, not a visual-property
     // whitelist. All other fields go through the ordinary typed native owner.
@@ -57,12 +70,12 @@ pub(super) fn project(
         }
     };
     let frame = Rect64::new(
-        coordinate(crate::leaf!("geometry.position.x"), baseline.x)?,
-        coordinate(crate::leaf!("geometry.position.y"), baseline.y)?,
-        coordinate(crate::leaf!("geometry.size.width"), baseline.width)?.max(0.0),
-        coordinate(crate::leaf!("geometry.size.height"), baseline.height)?.max(0.0),
+        coordinate(crate::leaf!("geometry.position.x"), baseline.rect.x)?,
+        coordinate(crate::leaf!("geometry.position.y"), baseline.rect.y)?,
+        coordinate(crate::leaf!("geometry.size.width"), baseline.rect.width)?.max(0.0),
+        coordinate(crate::leaf!("geometry.size.height"), baseline.rect.height)?.max(0.0),
     );
-    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None };
+    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None, endpoints };
     let visuals = super::style::visuals(&mut inputs, rtl, frame.width, frame.height);
     let raw_transform = super::style::transform(&mut inputs);
     let matrix = crate::layout::resolve_transform(
@@ -73,6 +86,29 @@ pub(super) fn project(
     let transform = (transform_in_motion || !matrix.is_identity()).then_some(matrix.0);
     let z = super::style::z(&mut inputs);
     let images = image_channels(&mut inputs, frame, rtl, endpoints)?;
+    let vector = super::vector::read(
+        &mut inputs,
+        captured.geometry.content_for(frame),
+        previous_vector.map(|vector| &vector.geometry),
+    )?;
+    let svg = vector.svg;
+    let boolean = vector.boolean;
+    let vector = vector.paint;
+    for leaf in super::style::CONTROL_INPUTS {
+        inputs.consumes(leaf);
+    }
+    let caret_width = baseline
+        .text
+        .as_ref()
+        .filter(|text| text.caret.is_some() || !text.touch_carets.is_empty())
+        .map(|_| super::text::caret_width(&mut inputs));
+    let caret_color = baseline
+        .text
+        .as_ref()
+        .filter(|text| text.caret.is_some())
+        .map(|_| super::text::caret_color(&mut inputs));
+    let scrollbar = baseline.scrollbars.as_ref().map(|_| super::style::scrollbar_paint(&mut inputs));
+    let controls = crate::paint::ControlPaint { caret_width, caret_color, scrollbar };
     if targets.iter().any(|(leaf, _)| leaf.path().starts_with("content.text.")) {
         let text = inputs.leaf(crate::leaf!("content.text.value"));
         let style = super::text::text_style(
@@ -95,7 +131,18 @@ pub(super) fn project(
             )));
         }
     }
-    Ok(Projected { frame, visuals, transform, transform_in_motion, z, images })
+    Ok(Projected {
+        frame,
+        visuals,
+        transform,
+        transform_in_motion,
+        z,
+        images,
+        controls,
+        vector,
+        svg,
+        boolean,
+    })
 }
 
 type ImagePair = (Option<crate::paint::images::Image>, Option<crate::paint::images::Image>);
@@ -127,7 +174,7 @@ pub(super) fn refresh_images(
     rtl: bool,
     endpoints: Option<&crate::runtime::native_values::NativeImages>,
 ) -> EvalResult<ImagePair> {
-    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None };
+    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None, endpoints: None };
     let images = image_channels(&mut inputs, frame, rtl, endpoints)?;
     if let Some(error) = inputs.fault {
         return Err(error);
@@ -143,7 +190,7 @@ pub(super) fn text(
     rtl: bool,
     display: &super::text::CapturedText,
 ) -> EvalResult<super::text::ResolvedText> {
-    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None };
+    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None, endpoints: None };
     let text = super::text::resolve_native(
         &mut inputs,
         if rtl { crate::layout::Direction::Rtl } else { crate::layout::Direction::Ltr },

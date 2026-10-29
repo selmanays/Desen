@@ -47,6 +47,12 @@ pub(crate) struct ShapeCache {
 }
 
 impl ShapeCache {
+    #[cfg(test)]
+    pub(crate) fn oracle_evict(&mut self) {
+        let budget = self.budget;
+        *self = Self::new(budget);
+    }
+
     /// A cache that keeps at most `budget` bytes of shaped text.
     pub fn new(budget: usize) -> ShapeCache {
         ShapeCache { budget, bytes: 0, lookups: 0, kept: BTreeMap::new(), by_use: BTreeMap::new() }

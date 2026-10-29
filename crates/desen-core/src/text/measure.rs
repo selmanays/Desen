@@ -87,6 +87,15 @@ pub struct TextMeasurer {
 }
 
 impl TextMeasurer {
+    #[cfg(test)]
+    pub(crate) fn oracle_evict(&mut self) {
+        for entry in self.nodes.values_mut() {
+            let _ = entry.paragraph.take();
+            entry.heights = Vec::new();
+        }
+        self.cache.oracle_evict();
+    }
+
     pub fn new(fonts: FontRegistry) -> TextMeasurer {
         TextMeasurer { fonts, nodes: BTreeMap::new(), cache: ShapeCache::new(SHAPE_CACHE_BYTES) }
     }

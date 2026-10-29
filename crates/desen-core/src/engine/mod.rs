@@ -37,6 +37,7 @@ pub mod style;
 pub mod text;
 mod text_handles;
 pub mod tree;
+mod vector;
 pub(crate) mod window_focus;
 mod window_tab;
 
@@ -167,6 +168,14 @@ impl Default for Engine {
 }
 
 impl Engine {
+    #[cfg(test)]
+    pub(crate) fn oracle_evict_caches(&mut self) {
+        self.program.oracle_evict_caches();
+        self.pipeline.oracle_evict_caches();
+        self.semantics.oracle_evict_caches();
+        self.embedded.oracle_evict_caches();
+    }
+
     pub fn new() -> Self {
         let environment = default_environment();
         Engine {

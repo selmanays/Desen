@@ -423,6 +423,14 @@ pub(super) struct Solver<'a> {
 }
 
 impl Layout {
+    #[cfg(test)]
+    pub(crate) fn oracle_evict_caches(&mut self) {
+        self.scratch.reference = Some(Reference::Plain);
+        self.scratch.sizes = Default::default();
+        self.scratch.fit_widths = Default::default();
+        self.scratch.baselines = Default::default();
+    }
+
     /// The same native reference solver, reused by message-trace tests.
     #[cfg(test)]
     pub(crate) fn oracle_reference(uncached: bool) -> Self {

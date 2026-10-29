@@ -238,6 +238,10 @@ pub struct Node<'a> {
     pub image: Option<Image>,
     pub fill_image: Option<Image>,
     pub frame: Option<super::FrameContent>,
+    pub vector: Option<super::Vector>,
+    pub(crate) boolean: Option<super::booleans::BooleanPaint>,
+    pub(crate) boolean_suppressed: bool,
+    pub(crate) svg: Option<super::svg::SourcePaint>,
     /// Physical corner radii in px (top-left, top-right, bottom-right,
     /// bottom-left), `%` resolved; PA1's reduction is applied here.
     pub radii: [f64; 4],
@@ -273,6 +277,10 @@ impl<'a> Node<'a> {
             image: None,
             fill_image: None,
             frame: None,
+            vector: None,
+            boolean: None,
+            boolean_suppressed: false,
+            svg: None,
             radii: [0.0; 4],
             border: None,
             shadows: &[],
@@ -341,6 +349,10 @@ pub(crate) struct NodeData {
     pub image: Option<u32>,
     pub fill_image: Option<u32>,
     pub frame: Option<u32>,
+    pub vector: Option<super::Vector>,
+    pub(crate) boolean: Option<super::booleans::BooleanPaint>,
+    pub(crate) boolean_suppressed: bool,
+    pub svg: Option<super::svg::SourcePaint>,
     pub radii: [f64; 4],
     pub border: Option<Border>,
     pub shadows: Span,
@@ -485,6 +497,10 @@ impl PaintTree {
             image,
             fill_image,
             frame,
+            vector: node.vector,
+            boolean: node.boolean,
+            boolean_suppressed: node.boolean_suppressed,
+            svg: node.svg,
             radii: node.radii.map(length),
             border: node.border.map(|b| Border {
                 widths: Sides {
@@ -610,6 +626,54 @@ impl PaintTree {
             touch_handles,
             touch_carets,
         })
+    }
+
+    pub(crate) fn node_mut(&mut self, index: u32) -> Option<&mut NodeData> {
+        self.nodes.get_mut(index as usize)
+    }
+    /// The actual native rect/transform/scroll chain retained by this paint tree.
+    /// Used only by an exit operand that deliberately no longer has a hit node.
+    pub(crate) fn local_to_root(&self, index: u32) -> Option<Matrix> {
+        let mut chain = Vec::new();
+        let mut at = index;
+        while at != NONE {
+            if chain.len() > self.nodes.len() {
+                return None;
+            }
+            let node = self.node(at)?;
+            chain.push(at);
+            at = node.parent;
+        }
+        let mut matrix = super::geom::IDENTITY;
+        let mut parent = None::<&NodeData>;
+        for index in chain.into_iter().rev() {
+            let node = self.node(index)?;
+            if !node.unscrolled
+                && let Some(scroll) = parent.and_then(|parent| parent.scroll)
+            {
+                let s = [
+                    scroll.zoom,
+                    0.0,
+                    -scroll.offset.x * scroll.zoom,
+                    0.0,
+                    scroll.zoom,
+                    -scroll.offset.y * scroll.zoom,
+                    0.0,
+                    0.0,
+                    1.0,
+                ];
+                matrix = super::geom::multiply(&matrix, &s);
+            }
+            matrix = super::geom::multiply(
+                &matrix,
+                &super::geom::translation(Point64::new(node.rect.x, node.rect.y)),
+            );
+            if let Some(transform) = node.transform {
+                matrix = super::geom::multiply(&matrix, &transform);
+            }
+            parent = Some(node);
+        }
+        matrix.iter().all(|n| n.is_finite()).then_some(matrix)
     }
 
     pub(crate) fn node(&self, index: u32) -> Option<&NodeData> {
@@ -748,7 +812,7 @@ impl PaintTree {
             .into_iter()
             .map(|(key, root)| {
                 let mut frozen = Self::new();
-                let result = frozen.append_branch(self, root, None, None, None).map(|_| frozen);
+                let result = frozen.append_branch(self, root, None, None, None, None).map(|_| frozen);
                 (key, result)
             })
             .collect()
@@ -798,11 +862,12 @@ impl PaintTree {
         parent: Option<NodeId>,
         visuals: Option<&super::VisualStyle>,
         text: Option<&Text<'_>>,
+        controls: Option<&super::ControlPaint>,
     ) -> Result<Option<NodeId>, TreeError> {
         if source.nodes.is_empty() {
             return Ok(None);
         }
-        self.append_branch(source, 0, parent, visuals, text).map(Some)
+        self.append_branch(source, 0, parent, visuals, text, controls).map(Some)
     }
     fn append_branch(
         &mut self,
@@ -811,6 +876,7 @@ impl PaintTree {
         parent: Option<NodeId>,
         visuals: Option<&super::VisualStyle>,
         text_override: Option<&Text<'_>>,
+        controls: Option<&super::ControlPaint>,
     ) -> Result<NodeId, TreeError> {
         let mut stack = vec![(root, parent)];
         let mut first = None;
@@ -938,6 +1004,31 @@ impl PaintTree {
                 }
                 text.runs = extend(&mut self.runs, runs.into_iter())?;
             }
+            if index == root
+                && let Some(controls) = controls
+            {
+                if let (Some(bars), Some(style)) = (node.scrollbars.as_mut(), controls.scrollbar) {
+                    bars.thickness = style.thickness;
+                    bars.color = style.color;
+                }
+                if let Some(text) = node.text.as_mut() {
+                    if let Some(caret) = text.caret.as_mut() {
+                        if let Some(width) = controls.caret_width {
+                            caret.rect.width = width;
+                        }
+                        if let Some(color) = controls.caret_color {
+                            caret.color = color;
+                        }
+                    }
+                    // Endpoint bars share the real caret's width, but their
+                    // colour belongs to the selection, not caret.color.
+                    if let Some(width) = controls.caret_width {
+                        for caret in &mut self.highlights[text.touch_carets.range()] {
+                            caret.rect.width = width;
+                        }
+                    }
+                }
+            }
             self.nodes.push(node);
             if parent_index == NONE {
                 match self.last_root {
@@ -1016,6 +1107,10 @@ impl PaintTree {
                 image: _,
                 fill_image: _,
                 frame: _,
+                vector: _,
+                boolean: _,
+                boolean_suppressed: _,
+                svg,
                 radii: _,
                 border,
                 shadows: _,
@@ -1035,6 +1130,7 @@ impl PaintTree {
                 last_child: _,
                 next_sibling: _,
             } = node;
+            bytes += svg.as_ref().map_or(0, super::svg::SourcePaint::heap_bytes);
             bytes += fill_gradient
                 .as_ref()
                 .map_or(0, |gradient| gradient.stops.capacity() * size_of::<GradientStop>())
@@ -1049,6 +1145,23 @@ impl PaintTree {
 
 #[cfg(test)]
 impl PaintTree {
+    pub(crate) fn vector_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        self.nodes
+            .iter()
+            .filter_map(|node| node.vector.as_ref())
+            .map(|vector| vector.heap_bytes(count, seen))
+            .sum::<usize>()
+            + self
+                .nodes
+                .iter()
+                .filter_map(|node| node.boolean.as_ref())
+                .map(|value| value.heap_bytes(count, seen))
+                .sum::<usize>()
+    }
     pub(crate) fn snapshot_heap_bytes(
         &self,
         count: crate::base::bytes::Count,

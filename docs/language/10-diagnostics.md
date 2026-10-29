@@ -549,7 +549,7 @@ Bütün R kodlarının aşaması `runtime`'dır.
 | Kod | Seviye | Anlam |
 |---|---|---|
 | R7001 | W | An `@{}` or relation lookup found two candidates at the same distance; the first in pre-order was used. |
-| R7002 | E | A write target is missing: an index out of range or not an integer, a selector with no match, a missing intermediate value, `add … at` out of range, a key rename to an existing key, or a missing path in `put`, `merge` or `tree-insert`; the savepoint rolls back. |
+| R7002 | E | A write target is missing: an index out of range or not an integer, a selector with no match, a missing intermediate value, `add … at` out of range, a key rename to an existing key, a missing path in `put`, `merge` or `tree-insert`, or a runtime bind target that overlaps or cannot be disambiguated from another argument in the same host cell; the savepoint rolls back. |
 | R7003 | W | A duplicate `each` key; later items are not mounted. |
 | R7004 | E | An arithmetic failure: division by zero, a non-finite result, a time out of range, lengths that cannot be compared, or a `%` part where only px is allowed. |
 | R7005 | E | A function, action or request argument outside its domain. |

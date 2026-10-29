@@ -309,6 +309,7 @@ fn add_copy(
         item,
         index,
         params: Vec::new(),
+        bind_aliases: None,
         mounted,
         applied: false,
         thing: None,
@@ -346,8 +347,11 @@ fn add_copy(
         };
         params.push(node);
     }
+    let bind_aliases = (declared.iter().filter(|param| param.bind).count() > 1)
+        .then(|| cx.derived(g, NodeKind::BindAliases { copy }));
     if let Some(c) = cx.w.copy_mut(copy) {
         c.params = params.clone();
+        c.bind_aliases = bind_aliases;
     }
     if canvas_root && let Some(def) = def {
         let key = cx.w.copy(copy).map_or(Value::None, |c| c.key.clone());
@@ -1018,6 +1022,9 @@ fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
     if let Some(node) = copy.mounted {
         cx.remove_node(g, node);
     }
+    if let Some(node) = copy.bind_aliases {
+        cx.remove_node(g, node);
+    }
 }
 
 /// Frees a taken and stripped thing: its cells (a screen root's own
@@ -1142,6 +1149,9 @@ pub(crate) fn revive_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId, mut copy: Copy
                 *node = cx.derived(g, NodeKind::Param { copy: id, index });
             }
         }
+    }
+    if copy.bind_aliases.is_some() {
+        copy.bind_aliases = Some(cx.derived(g, NodeKind::BindAliases { copy: id }));
     }
     let def = cx.w.slot(copy.slot).map(|slot| slot.def);
     let mounted = mounted_node(g, &program, def);

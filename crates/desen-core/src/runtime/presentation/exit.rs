@@ -149,10 +149,11 @@ fn record_kind(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, hidden: bool) {
         if duration == 0.0 && delay == 0.0 {
             return Ok(None);
         }
-        let images = if targets
-            .iter()
-            .any(|(leaf, value)| super::super::images::source_leaves().contains(leaf) && !value.is_none())
-        {
+        let images = if targets.iter().any(|(leaf, value)| {
+            (super::super::images::source_leaves().contains(leaf)
+                || *leaf == crate::leaf!("content.vector.source"))
+                && !value.is_none()
+        }) {
             let density = match props::global(cx, g, "responsive.density")? {
                 Value::Number(value) if value.is_finite() && value > 0.0 => value,
                 _ => return Err(EvalError::new("R7005", "Image density must be finite and positive.")),

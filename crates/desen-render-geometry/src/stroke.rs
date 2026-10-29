@@ -7,6 +7,7 @@ type P = [f64; 2];
 pub enum Error {
     NonFinite,
     InvalidDash,
+    Curve,
 }
 #[derive(Default, Clone)]
 struct Contour {
@@ -112,6 +113,15 @@ fn contours(commands: &[Command], matrix: &Mat3) -> Result<Vec<Contour>, Error> 
                     let u = 1.0 - t;
                     contour.points.push(add(add(mul(a, u * u), mul(c, 2.0 * u * t)), mul(b, t * t)));
                 }
+                current = b;
+            }
+            Command::Conic(c, v, weight) => {
+                let (a, c, b) = (current, p(c), p(v));
+                if contour.points.is_empty() {
+                    contour.points.push(a);
+                }
+                crate::conic::flatten(a, c, b, f64::from(weight), matrix, |point| contour.points.push(point))
+                    .map_err(|_| Error::Curve)?;
                 current = b;
             }
             Command::Cubic(c, d, v) => {
@@ -274,6 +284,9 @@ fn outlined(source: Vec<Contour>, stroke: &Stroke) -> Result<Vec<Command>, Error
     if out.iter().any(|c| match c {
         Command::Move(p) | Command::Line(p) => !p.x.is_finite() || !p.y.is_finite(),
         Command::Quad(a, b) => [a, b].iter().any(|p| !p.x.is_finite() || !p.y.is_finite()),
+        Command::Conic(a, b, w) => {
+            !w.is_finite() || *w <= 0.0 || [a, b].iter().any(|p| !p.x.is_finite() || !p.y.is_finite())
+        }
         Command::Cubic(a, b, c) => [a, b, c].iter().any(|p| !p.x.is_finite() || !p.y.is_finite()),
         Command::Close => false,
     }) {

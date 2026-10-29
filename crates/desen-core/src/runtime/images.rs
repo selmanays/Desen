@@ -1,4 +1,4 @@
-//! Package image validation and active decoded-resource ownership.
+//! Package image/SVG validation and actual native-resource ownership.
 use super::scope::Cx;
 use super::world::Effect;
 use super::world::{G, NodeKind};
@@ -89,9 +89,18 @@ impl ImageLease {
             .map_or(0, |header| header + lease.source.bytes(seen, count))
     }
 }
+#[derive(Debug)]
+struct VectorAsset {
+    file: FileRef,
+    parsed: Option<Result<Rc<crate::paint::svg::Document>, String>>,
+}
 #[derive(Debug, Default)]
 pub struct Catalog {
     assets: BTreeMap<String, BTreeMap<String, Vec<Variant>>>,
+    vectors: BTreeMap<String, BTreeMap<String, VectorAsset>>,
+    active_vectors: BTreeSet<(String, String)>,
+    vector_errors_bytes: usize,
+    active_vector_names_bytes: usize,
     // File identity caches only immutable metadata/errors, never pixel owners.
     files: BTreeMap<(usize, usize), (WeakFileRef, Result<Metadata, DecodeError>)>,
     pool: BTreeMap<Digest, Weak<Pixels>>,
@@ -154,6 +163,33 @@ impl Catalog {
                     .saturating_add(Value::File(variant.file.clone()).heap_bytes(&mut seen));
             }
         }
+        for (i, count) in [Count::Least, Count::Most].into_iter().enumerate() {
+            catalog.asset_table_bytes[i] += count.map(
+                catalog.vectors.len(),
+                std::mem::size_of::<String>(),
+                std::mem::size_of::<BTreeMap<String, VectorAsset>>(),
+            );
+            for (package, namespace) in &catalog.vectors {
+                catalog.asset_table_bytes[i] += package.capacity()
+                    + count.map(
+                        namespace.len(),
+                        std::mem::size_of::<String>(),
+                        std::mem::size_of::<VectorAsset>(),
+                    );
+                for (name, asset) in namespace {
+                    catalog.asset_table_bytes[i] += name.capacity();
+                    if i == 0 {
+                        if let Some(bytes) = asset.file.bytes()
+                            && buffers.insert((bytes.as_ptr() as usize, bytes.len()))
+                        {
+                            catalog.asset_table_bytes[0] += bytes.len();
+                        }
+                    } else {
+                        catalog.asset_table_bytes[1] += Value::File(asset.file.clone()).heap_bytes(&mut seen);
+                    }
+                }
+            }
+        }
         catalog.account_tables();
         catalog
     }
@@ -177,10 +213,61 @@ impl Catalog {
     pub fn decode_count(&self) -> usize {
         self.decodes
     }
+    pub(crate) fn vector_document(
+        &mut self,
+        source: &Value,
+    ) -> crate::eval::EvalResult<Option<Rc<crate::paint::svg::Document>>> {
+        let Value::Asset(asset) = source else {
+            return if source.is_none() {
+                Ok(None)
+            } else {
+                Err(EvalError::new("R7403", "The SVG source is not an asset."))
+            };
+        };
+        if asset.kind() != AssetKind::Vector || !asset.is_bound() {
+            return Err(EvalError::new("R7403", "The SVG source has no bound source identity."));
+        }
+        let package =
+            asset.package().ok_or_else(|| EvalError::new("R7403", "The SVG source owner is absent."))?;
+        let memory = self.memory.clone();
+        let stem = asset.stem();
+        let entry = self
+            .vectors
+            .get_mut(package)
+            .and_then(|namespace| namespace.get_mut(stem))
+            .ok_or_else(|| EvalError::new("R7403", "The SVG source payload is absent."))?;
+        let first = entry.parsed.is_none();
+        let result = entry
+            .parsed
+            .get_or_insert_with(|| crate::paint::svg::Document::read(entry.file.clone(), &memory))
+            .clone();
+        let cached_error_bytes =
+            entry.parsed.as_ref().and_then(|result| result.as_ref().err()).map_or(0, String::capacity);
+        if first {
+            match &result {
+                Ok(_) => {
+                    let key = (package.to_owned(), stem.to_owned());
+                    let bytes = key.0.capacity() + key.1.capacity();
+                    if self.active_vectors.insert(key) {
+                        self.active_vector_names_bytes += bytes;
+                    }
+                }
+                Err(_) => self.vector_errors_bytes += cached_error_bytes,
+            }
+        }
+        self.account_tables();
+        result.map(Some).map_err(|message| EvalError::new("R7403", message))
+    }
     fn collect(&mut self, folder: &Folder) {
         // Compile's actual package/version identity is also the payload key.
         // Alias spelling never becomes asset identity or a second Value kind.
         let package = crate::compile::package_name(&folder.package);
+        for vector in &folder.vectors {
+            self.vectors
+                .entry(package.to_string())
+                .or_default()
+                .insert(vector.name.clone(), VectorAsset { file: vector.data.clone(), parsed: None });
+        }
         let mut namespace = BTreeMap::<String, Vec<Variant>>::new();
         for asset in &folder.images {
             let density = match asset.variant.as_deref() {
@@ -267,6 +354,16 @@ impl Catalog {
         diagnostics
     }
     fn validate_folder(&mut self, folder: &Folder, prefix: &str, out: &mut Vec<crate::diag::Diagnostic>) {
+        for asset in &folder.vectors {
+            let result = crate::paint::svg::Document::read(asset.data.clone(), &self.memory);
+            if let Err(message) = &result {
+                out.push(
+                    crate::diag::Diagnostic::new("D6301", message)
+                        .in_file(format!("{prefix}assets/vectors/{}.svg", asset.name)),
+                );
+            }
+        }
+
         let mut groups: BTreeMap<&str, Vec<(&Asset, Metadata, u8)>> = BTreeMap::new();
         for asset in &folder.images {
             let suffix = asset.variant.as_ref().map_or(String::new(), |variant| format!("@{variant}"));
@@ -458,6 +555,31 @@ impl Catalog {
         self.sweep();
     }
     fn sweep(&mut self) {
+        // Only actual decoded sources participate; unrelated package assets
+        // are never scanned on a frame. A final native owner releases the
+        // geometry/source allocation at this same resource sweep.
+        let vectors = &mut self.vectors;
+        let names = &mut self.active_vector_names_bytes;
+        self.active_vectors.retain(|(package, stem)| {
+            let keep = if let Some(entry) = vectors.get_mut(package).and_then(|ns| ns.get_mut(stem)) {
+                if entry
+                    .parsed
+                    .as_ref()
+                    .is_some_and(|result| result.as_ref().is_ok_and(|doc| Rc::strong_count(doc) > 1))
+                {
+                    true
+                } else {
+                    entry.parsed = None;
+                    false
+                }
+            } else {
+                false
+            };
+            if !keep {
+                *names -= package.capacity() + stem.capacity();
+            }
+            keep
+        });
         self.files.retain(|_, (file, _)| file.upgrade().is_some());
         self.pool.retain(|_, pixels| pixels.strong_count() != 0);
         let retained: BTreeSet<Digest> = self
@@ -490,6 +612,9 @@ impl Catalog {
                 self.input_reads_bytes,
                 self.touched.capacity() * size_of::<(u64, Leaf)>(),
                 self.fetches.bounds(count),
+                self.vector_errors_bytes,
+                count.set(self.active_vectors.len(), size_of::<(String, String)>()),
+                self.active_vector_names_bytes,
                 self.image_requests.capacity() * size_of::<Request>(),
             ];
             if count == Count::Least {

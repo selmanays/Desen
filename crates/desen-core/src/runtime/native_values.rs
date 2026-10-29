@@ -45,11 +45,17 @@ struct NativeImage {
     resolved: Result<Option<crate::raster::Resolved>, crate::raster::DecodeError>,
     lease: Option<Rc<super::images::ImageLease>>,
 }
-/// Immutable actual resolved source endpoints. Pixels keep the Catalog's own
-/// allocation owner; cloning these handles never decodes or invents resources.
+/// Immutable actual resolved native endpoints. Pixels and parsed SVG keep
+/// the Catalog's allocation owner; handles never invent a resource/source.
+#[derive(Debug, Clone, PartialEq)]
+struct NativeVector {
+    source: Value,
+    document: EvalResult<Option<Rc<crate::paint::svg::Document>>>,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NativeImages {
     images: BTreeMap<Leaf, NativeImage>,
+    vectors: Vec<NativeVector>,
 }
 impl NativeImages {
     pub(crate) fn capture<'a>(
@@ -58,14 +64,23 @@ impl NativeImages {
         density: f64,
     ) -> Option<Rc<Self>> {
         let mut images = BTreeMap::new();
+        let mut vectors = Vec::new();
         for (leaf, source) in sources {
+            if leaf == crate::leaf!("content.vector.source") && !source.is_none() {
+                vectors
+                    .push(NativeVector { source: source.clone(), document: catalog.vector_document(source) });
+            }
+
             if super::images::source_leaves().contains(&leaf) && !source.is_none() {
                 let resolved = catalog.snapshot(source, density);
                 let lease = catalog.lease_existing(source, density, resolved.clone());
                 images.insert(leaf, NativeImage { source: source.clone(), resolved, lease });
             }
         }
-        (!images.is_empty()).then(|| Rc::new(Self { images }))
+        (!images.is_empty() || !vectors.is_empty()).then(|| Rc::new(Self { images, vectors }))
+    }
+    fn vector(&self, source: &Value) -> Option<EvalResult<Option<Rc<crate::paint::svg::Document>>>> {
+        self.vectors.iter().find(|seen| seen.source == *source).map(|seen| seen.document.clone())
     }
     fn image(
         &self,
@@ -97,6 +112,15 @@ impl NativeImages {
             .map_or(0, |header| {
                 header
                     + count.map(images.images.len(), size_of::<Leaf>(), size_of::<NativeImage>())
+                    + images.vectors.capacity() * size_of::<NativeVector>()
+                    + images
+                        .vectors
+                        .iter()
+                        .map(|vector| {
+                            vector.source.bytes(seen, count)
+                                + vector.document.as_ref().err().map_or(0, |e| e.message.capacity())
+                        })
+                        .sum::<usize>()
                     + images
                         .images
                         .values()
@@ -120,6 +144,20 @@ pub struct NativeValues {
     pub(crate) pulls: usize,
 }
 impl NativeValues {
+    pub(crate) fn vector_document(
+        &self,
+        source: &Value,
+        endpoints: Option<&NativeImages>,
+    ) -> EvalResult<Option<Rc<crate::paint::svg::Document>>> {
+        if source.is_none() {
+            return Ok(None);
+        }
+        self.images
+            .as_deref()
+            .and_then(|assets| assets.vector(source))
+            .or_else(|| endpoints.and_then(|assets| assets.vector(source)))
+            .ok_or_else(|| EvalError::not_implemented("An uncaptured frozen SVG source"))?
+    }
     pub(crate) fn image_revision(&self) -> u64 {
         self.images.as_deref().map_or(0, NativeImages::revision)
     }

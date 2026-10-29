@@ -102,13 +102,16 @@ Border   = { width: f32, paint: Paint, style: solid | dashed | dotted }
 Shadow   = { x: f32, y: f32, blur: f32, spread: f32, color: RGBA8, inset: boolean }
 Stroke   = { paint: Paint, width: f32, cap: butt | round | square,
              join: miter | round | bevel, miter: f32, dash: list<f32>, offset: f32 }
-Command  = move(p) | line(p) | quad(c, p) | cubic(c1, c2, p) | close
+Command  = move(p) | line(p) | quad(c, p) | conic(c, p, weight) | cubic(c1, c2, p) | close
 Paint    = RGBA8 | Gradient
 Gradient = { stops: list<{ at: f32, color: RGBA8 }> } and one of:
              linear  { from: Point, to: Point }
              radial  { center: Point, radius: f32 }
              angular { center: Point, start: f32 }  // start in degrees, clockwise from the top
 ```
+
+`conic` pozitif sonlu ağırlıklı rational quadratic eğridir; `weight = 1` aynı quadratic eğriyi verir. SVG elliptical arc gerçek endpoint/radius/rotation/sweep verisinden en fazla dört exact conic üretir; kaba line veya cubic yaklaşımı verilmez. Native CPU/GPU aynı transformed adaptive geometri sahibini, mevcut 0.05 device-px toleransını ve 1024 eğri iş sınırını kullanır. Bu sınırda geometri güvenle çözülemiyorsa coarse chord yerine açık curve refusal döner; koşulmuş test kabulü ayrı makbuzdadır.
+
 
 ### 3.2 Kurallar
 

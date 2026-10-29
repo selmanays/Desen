@@ -25,9 +25,16 @@ mod ids;
 pub mod images;
 pub use frames::{CaptureError, FrameContent, FrameContext, FrameSnapshot};
 pub use ids::FrameIds;
+pub(crate) mod booleans;
 mod scrollbar;
+pub mod svg;
 mod tree;
+pub(crate) mod vectors;
 mod visual;
+pub use vectors::Vector;
+mod controls;
+pub(crate) use controls::{ControlPaint, ScrollbarPaint};
+pub(crate) use tree::NodeData;
 pub use visual::VisualStyle;
 
 pub use builder::{FrameBuilder, Window};

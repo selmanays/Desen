@@ -161,6 +161,8 @@ impl<V, E> Slot<V, E> {
 /// A slot's bookkeeping marks, at the slot's index in `Graph::marks`.
 #[derive(Debug, Clone, Copy, Default)]
 struct Marks {
+    #[cfg(test)]
+    oracle_recompute: bool,
     /// In `stale_eager`, until the next `take_stale_eager`.
     queued: bool,
     /// The last computation failed, even if an older success is retained.
@@ -650,6 +652,34 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         }
     }
 
+    /// Diagnostic cache eviction. The previous result remains solely the
+    /// semantic comparison/error baseline, never an accepted memo read.
+    /// Source cells, dependency edges, versions and eager queues are untouched.
+    #[cfg(test)]
+    pub(crate) fn oracle_evict_derived(&mut self) {
+        assert!(
+            self.frames.is_empty() && self.savepoints.is_empty(),
+            "eviction is a message-boundary operation"
+        );
+        for index in 0..self.slots.len() {
+            let slot = &self.slots[index];
+            // A never-read derived slot has no accepted memo to evict.
+            // Cached successes and failures both retain their baseline and
+            // must recompute; cold slots already compute on their first read.
+            if slot.live && slot.kind == Kind::Derived && slot.result.is_some() {
+                // Invalidating a memo does not mutate its retained payload.
+                // Actual writes/removals keep their normal owner reports.
+                self.marks[index].oracle_recompute = true;
+            }
+        }
+        self.projections = WordMap::default();
+        self.projections_capacity = 0;
+        for marks in &mut self.marks {
+            marks.projected = false;
+        }
+        self.spare = Vec::new();
+    }
+
     /// Makes a derived node compute again on its next read, as if for the
     /// first time, and its readers check it: what it computes from changed
     /// under it outside the graph. Its next result is a change.
@@ -680,6 +710,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     /// Whether a live node is current and has kept its result since the
     /// clock read `mark`.
     pub fn unchanged_since(&self, id: NodeId, mark: u64) -> bool {
+        #[cfg(test)]
+        if self.marks.get(id.index()).is_some_and(|marks| marks.oracle_recompute) {
+            return false;
+        }
         self.slot(id).is_some_and(|slot| slot.state == State::Clean && slot.version <= mark)
     }
 
@@ -1083,10 +1117,14 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             Some(slot) => (slot.kind, slot.state),
             None => return Err(ReadError::Removed),
         };
+        #[cfg(test)]
+        let oracle = self.marks.get(id.index()).is_some_and(|marks| marks.oracle_recompute);
+        #[cfg(not(test))]
+        let oracle = false;
         match state {
-            State::Clean => return Ok(()),
+            State::Clean if !oracle => return Ok(()),
             State::Computing => return Err(ReadError::Cycle),
-            State::Stale => {}
+            State::Clean | State::Stale => {}
         }
         if kind == Kind::Cell {
             if let Some(slot) = self.slot_mut(id) {
@@ -1094,7 +1132,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             }
             return Ok(());
         }
-        if self.slot(id).is_some_and(|slot| slot.result.is_some()) && !self.deps_changed(id, compute)? {
+        if !oracle
+            && self.slot(id).is_some_and(|slot| slot.result.is_some())
+            && !self.deps_changed(id, compute)?
+        {
             if let Some(slot) = self.slot_mut(id) {
                 slot.state = State::Clean;
             }
@@ -1171,6 +1212,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         id: NodeId,
         compute: &mut C,
     ) -> Result<(), ReadError<E>> {
+        #[cfg(test)]
+        if let Some(marks) = self.marks_mut(id) {
+            marks.oracle_recompute = false;
+        }
         if let Some(slot) = self.slot_mut(id) {
             slot.state = State::Computing;
         }

@@ -293,6 +293,32 @@ impl CapturedText {
     }
 }
 
+fn native_ink(value: &Value) -> Rgba8 {
+    color(value)
+        .or_else(|| match solid_paint(value) {
+            Some(Paint::Gradient(gradient)) => gradient.stops.first().map(|stop| stop.color),
+            _ => None,
+        })
+        .unwrap_or(Rgba8::new(0, 0, 0, 255))
+}
+pub(super) fn caret_width(leaves: &mut dyn Leaves) -> f64 {
+    number(&leaves.leaf(leaf!("input.caret.width"))).unwrap_or(2.0).max(0.0)
+}
+pub(super) fn caret_color(leaves: &mut dyn Leaves) -> Rgba8 {
+    let value = leaves.leaf(leaf!("input.caret.color"));
+    color(&value).unwrap_or_else(|| native_ink(&leaves.leaf(leaf!("content.text.fill"))))
+}
+fn half_paint(mut paint: Paint) -> Paint {
+    match &mut paint {
+        Paint::Solid(color) => color.a /= 2,
+        Paint::Gradient(gradient) => {
+            for stop in &mut gradient.stops {
+                stop.color.a /= 2;
+            }
+        }
+    }
+    paint
+}
 /// The same actual text paint inputs for mounted and frozen glyph production.
 #[derive(Debug)]
 pub(super) struct TextPaintStyle {
@@ -307,12 +333,13 @@ pub(super) struct TextPaintStyle {
 impl TextPaintStyle {
     pub(super) fn read(leaves: &mut dyn Leaves, placeholder: bool) -> Self {
         let fill = leaves.leaf(leaf!("content.text.fill"));
-        let ink = color(&fill).unwrap_or(Rgba8::new(0, 0, 0, 255));
+        let ink = native_ink(&fill);
+        let base = solid_paint(&fill).unwrap_or(Paint::Solid(ink));
         let run_paint = if placeholder {
-            color(&leaves.leaf(leaf!("input.placeholder-fill")))
-                .map_or(Paint::Solid(Rgba8 { a: ink.a / 2, ..ink }), Paint::Solid)
+            solid_paint(&leaves.leaf(leaf!("input.placeholder-fill"))).unwrap_or_else(|| half_paint(base))
         } else {
-            solid_paint(&fill).unwrap_or(Paint::Solid(ink))
+            leaves.consumes(leaf!("input.placeholder-fill"));
+            base
         };
         let selection_color = color(&leaves.leaf(leaf!("content.text.selection.color")))
             .unwrap_or(Rgba8::new(13, 153, 255, 64));

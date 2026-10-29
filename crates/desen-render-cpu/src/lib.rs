@@ -56,6 +56,8 @@ impl Skipped {
     pub const MISSING_GLYPH: Skipped = Skipped(1 << 7);
     /// Geometry or transforms with non-finite numbers.
     pub const NON_FINITE: Skipped = Skipped(1 << 8);
+    /// Invalid rational geometry or a curve beyond the native tolerance/work bound.
+    pub const CURVE: Skipped = Skipped(1 << 9);
 
     pub const fn is_empty(self) -> bool {
         self.0 == 0

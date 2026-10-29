@@ -647,6 +647,10 @@ impl Renderer {
 
     /// Rasterizes the edges now in the flattener and paints them.
     fn fill_edges(&mut self, rule: FillRule, shader: &Shader<'_>, dst: &mut Surface<'_>, clip: PixelRect) {
+        if self.flattener.failed() {
+            self.skipped.insert(Skipped::CURVE);
+            return;
+        }
         let mut mask = self.take_mask();
         self.raster.fill(&self.flattener.edges, self.flattener.extent(), rule, clip, &mut mask);
         fill_mask(dst, &mask, (0, 0), clip, shader, &mut self.colors);
@@ -679,8 +683,12 @@ impl Renderer {
         let (geometry, scale) = geometry;
         let outline = match desen_render_geometry::stroke::outline_scaled(commands, stroke, scale, geometry) {
             Ok(outline) => outline,
-            Err(_) => {
-                self.skipped.insert(Skipped::NON_FINITE);
+            Err(error) => {
+                self.skipped.insert(if error == desen_render_geometry::stroke::Error::Curve {
+                    Skipped::CURVE
+                } else {
+                    Skipped::NON_FINITE
+                });
                 return;
             }
         };
@@ -691,8 +699,12 @@ impl Renderer {
         self.flattener.commands(&outline);
         let dash = match desen_render_geometry::stroke::Dash::new(commands, stroke, geometry) {
             Ok(dash) => dash,
-            Err(_) => {
-                self.skipped.insert(Skipped::NON_FINITE);
+            Err(error) => {
+                self.skipped.insert(if error == desen_render_geometry::stroke::Error::Curve {
+                    Skipped::CURVE
+                } else {
+                    Skipped::NON_FINITE
+                });
                 return;
             }
         };

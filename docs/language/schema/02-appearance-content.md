@@ -433,7 +433,7 @@ Bold hiçbir zaman sentezlenmez.
 
 **VE1. Kaynak.** Bir `source` asset'i viewBox'ının en-boy oranı korunarak content box'a sığdırılır ve ortalanır. Asset'in `currentColor`'u `fill`'dir; `stroke.width` set ise asset'teki her stroke genişliğinin yerini alır. Asset'in diğer renkleri, stroke'ları ve fill kuralları kalır.
 
-**VE2. Path.** `path`, SVG path data'sıdır: `M L H V C S Q T A Z` komutları, mutlak ve göreli. Parse edilemeyen bir literal D2108'dir; runtime'da parse edilemeyen bir değer hiçbir şey çizmez.
+**VE2. Path.** `path`, SVG path data'sıdır: `M L H V C S Q T A Z` komutları, mutlak ve göreli. Parse edilemeyen bir literal D2108'dir; runtime'da parse edilemeyen bir değer hiçbir şey çizmez. Arc bayrakları tek `0` veya `1` rakamıdır; bitişik SVG flag/koordinat yazımı aynı grammar ile okunur. `2`, işaretli veya ondalıklı flag geçersizdir.
 
 **VE3. Boolean.**
 - `content.vector.boolean` set iken thing'in children'ının vector şekilleri, child sırasıyla tek bir şekilde birleştirilir. Bir child'ın şekli, çizildiği yerde kendi `source`'unun dolu şekli, `path`'i ya da kendi `boolean` sonucudur ve thing'in local space'ine çevrilir. Vector içeriği olmayan bir child hiçbir şey katmaz.

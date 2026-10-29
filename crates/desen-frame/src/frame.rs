@@ -319,6 +319,8 @@ pub enum Command {
     Move(Point),
     Line(Point),
     Quad(Point, Point),
+    /// Rational quadratic: control, end, positive middle weight; endpoint weights are one.
+    Conic(Point, Point, f32),
     Cubic(Point, Point, Point),
     Close,
 }

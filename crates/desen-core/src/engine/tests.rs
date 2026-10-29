@@ -44,6 +44,7 @@ mod motion_appearance;
 mod motion_clock;
 mod motion_enter;
 mod motion_exit;
+mod motion_frozen_controls;
 mod motion_frozen_effects;
 mod motion_frozen_geometry;
 mod motion_frozen_images;
@@ -74,6 +75,8 @@ mod touch;
 mod touch_selection;
 mod touched_reads;
 mod transform_projective_3d;
+mod vector_boolean;
+mod vector_path;
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
 
@@ -2612,3 +2615,5 @@ mod pagination;
 mod samples_timeline;
 
 mod credential_causality;
+
+mod vector_svg;

@@ -91,7 +91,7 @@ pub(super) fn bounds(commands: &[Command]) -> Option<Aabb> {
     for command in commands {
         match command {
             Command::Move(p) | Command::Line(p) => add(p),
-            Command::Quad(c, p) => {
+            Command::Quad(c, p) | Command::Conic(c, p, _) => {
                 add(c);
                 add(p);
             }

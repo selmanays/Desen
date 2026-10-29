@@ -2,13 +2,15 @@
 //! once by the next item. A failure returns the error; the caller rolls the
 //! savepoint back (07 §4.3).
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::dispatch;
 use super::evaluate::{self, Step};
 use super::scope::{Cx, Scope, VarRef};
-use super::world::{G, Payload, Rename, Site};
+use super::world::{CopyId, G, LayerKind, Payload, Rename, Site};
 use crate::compile::Program;
+use crate::eval::select::{self, LocationStep};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::reactive::NodeId;
 use crate::syntax::node::Node;
@@ -419,6 +421,18 @@ impl Run<'_> {
     /// Resolves an lvalue (06 §2.4): the base `$x` and its steps, with the
     /// index and selector values evaluated left to right.
     fn lvalue(&self, cx: &mut Cx<'_>, g: &mut G, locals: &mut Locals, target: &Value) -> EvalResult<Target> {
+        self.lvalue_inner(cx, g, locals, target, 0, true)
+    }
+
+    fn lvalue_inner(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        locals: &mut Locals,
+        target: &Value,
+        depth: u32,
+        check_aliases: bool,
+    ) -> EvalResult<Target> {
         let mut chain: Vec<&Node> = Vec::new();
         let mut at = target;
         let base = loop {
@@ -437,7 +451,7 @@ impl Run<'_> {
                 return Err(EvalError::new("R7008", "The target nests too deeply."));
             }
         };
-        let (cell, ty, mut steps) = self.base(cx, g, &base, 0)?;
+        let (cell, ty, mut steps) = self.base(cx, g, &base, depth, check_aliases)?;
         let mut path: Vec<Rc<str>> = vec![base.clone()];
         let mut plain_path = true;
         for node in chain.into_iter().rev() {
@@ -478,6 +492,7 @@ impl Run<'_> {
         g: &mut G,
         name: &str,
         depth: u32,
+        check_aliases: bool,
     ) -> EvalResult<(NodeId, Option<Type>, Vec<Step>)> {
         if depth > MAX_DEPTH {
             return Err(EvalError::new("R7008", "`bind` parameters nest too deeply."));
@@ -493,7 +508,19 @@ impl Run<'_> {
             Some(VarRef::BindArgument { copy, argument, .. }) => {
                 let host = Run { site: Site::Copy(copy, super::world::LayerKind::Own), event: None };
                 let mut locals = Locals::new();
-                let target = host.lvalue(cx, g, &mut locals, &argument)?;
+                let target = host.lvalue_inner(cx, g, &mut locals, &argument, depth + 1, check_aliases)?;
+                if check_aliases {
+                    let guard = cx.w.copy(copy).and_then(|copy| copy.bind_aliases);
+                    if let Some(guard) = guard {
+                        let conflicts = cx.read(g, guard)?;
+                        let Value::Record(conflicts) = conflicts else {
+                            return Err(alias_error());
+                        };
+                        if conflicts.get(name) == Some(&Value::Boolean(true)) {
+                            return Err(alias_error());
+                        }
+                    }
+                }
                 Ok((target.cell, target.ty_at_end(&cx.w.program), target.steps))
             }
             _ => Err(EvalError::new("D2706", format!("`${name}` cannot be written."))),
@@ -548,6 +575,112 @@ impl Run<'_> {
         g.write(target.cell, new);
         Ok(())
     }
+}
+
+fn alias_error() -> EvalError {
+    EvalError::new("R7002", "The bind argument overlaps another bind argument in this instance.")
+}
+
+/// Computes actual overlapping parameter names once per dependency change.
+/// Forwarding resolves to the terminal cell; each write checks every
+/// instance boundary on its way there. This computation bypasses its own
+/// guard and records ordinary graph dependencies through the native scope.
+pub(crate) fn bind_aliases(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> EvalResult<Value> {
+    let missing = || EvalError::new("R7011", "The bind instance no longer exists.");
+    let program = cx.w.program.clone();
+    let instance = cx.w.copy(copy).cloned().ok_or_else(missing)?;
+    let (def_id, is_root) =
+        cx.w.slot(instance.slot).map(|slot| (slot.def, slot.parent.is_none())).ok_or_else(missing)?;
+    let def = program.def(def_id).ok_or_else(missing)?;
+    let declared = super::mount::declared_params(&program, def_id, is_root);
+    let host = Run { site: Site::Copy(copy, LayerKind::Own), event: None };
+    let mut arguments = BTreeMap::new();
+    for (name, argument) in &def.arguments {
+        cx.w.step(1)?;
+        arguments.insert(name.as_ref(), argument);
+    }
+    let mut occupied: BTreeMap<NodeId, BTreeMap<Vec<LocationStep>, usize>> = BTreeMap::new();
+    let mut unresolved: BTreeMap<NodeId, usize> = BTreeMap::new();
+    crate::eval::limits::check_entries(declared.len())?;
+    let mut conflicts = vec![false; declared.len()];
+    for (index, param) in declared.iter().enumerate() {
+        cx.w.step(1)?;
+        if !param.bind {
+            continue;
+        }
+        let argument = arguments.get(param.name.as_ref());
+        let (cell, path) = match argument {
+            Some(argument) => {
+                let target = host.lvalue_inner(cx, g, &mut Locals::new(), argument, 0, false)?;
+                let path = if target.steps.is_empty() {
+                    Some(Vec::new())
+                } else {
+                    let root = cx.read(g, target.cell)?;
+                    select::location(&root, &target.steps, &mut |cost| cx.w.step(cost))?
+                };
+                (target.cell, path)
+            }
+            None => (*instance.params.get(index).ok_or_else(missing)?, Some(Vec::new())),
+        };
+        let paths = occupied.entry(cell).or_default();
+        if let Some(&owner) = unresolved.get(&cell) {
+            conflicts[owner] = true;
+            conflicts[index] = true;
+            continue;
+        }
+        let Some(path) = path else {
+            // A write to this same cell could create or retarget the
+            // missing peer. Keep uncertainty explicit, rather than
+            // inventing a physical path or authorizing an unsafe write.
+            for &owner in paths.values() {
+                cx.w.step(1)?;
+                conflicts[owner] = true;
+                conflicts[index] = true;
+            }
+            paths.clear();
+            unresolved.insert(cell, index);
+            continue;
+        };
+        let mut covered = false;
+        for length in 0..=path.len() {
+            cx.w.step(1)?;
+            if let Some(&owner) = paths.get(&path[..length]) {
+                conflicts[owner] = true;
+                conflicts[index] = true;
+                covered = true;
+                break;
+            }
+        }
+        if covered {
+            continue;
+        }
+        // Retain only minimal prefixes. Previously covered owners are
+        // already marked, so each active path is removed at most once.
+        let mut descendants = Vec::new();
+        cx.w.step(path.len() as u64)?;
+        for (other, &owner) in paths.range(path.clone()..) {
+            cx.w.step(1)?;
+            if !other.starts_with(&path) {
+                break;
+            }
+            cx.w.step(other.len() as u64)?;
+            descendants.push(other.clone());
+            conflicts[owner] = true;
+            conflicts[index] = true;
+        }
+        for descendant in descendants {
+            paths.remove(&descendant);
+        }
+        paths.insert(path, index);
+    }
+    let mut result = Record::new();
+    for (param, overlaps) in declared.iter().zip(conflicts) {
+        cx.w.step(1)?;
+        if overlaps {
+            result.insert(param.name.clone(), Value::Boolean(true));
+        }
+    }
+    Ok(Value::record(result))
 }
 
 /// Whether a line's value is a writable lvalue at its site (schema/00

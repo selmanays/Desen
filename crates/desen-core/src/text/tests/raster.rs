@@ -50,7 +50,7 @@ impl Canvas {
                     }
                     current = next;
                 }
-                Command::Cubic(..) => panic!("glyph outlines are quadratic"),
+                Command::Cubic(..) | Command::Conic(..) => panic!("glyph outlines are quadratic"),
                 Command::Close => {
                     edges.push((current, start));
                     current = start;

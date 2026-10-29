@@ -601,6 +601,9 @@ impl Scene for Running {
         self.runtime.resolve_image(owner, leaf, source, density)
     }
 
+    fn vector_document(&mut self, source: &Value) -> EvalResult<Option<Rc<crate::paint::svg::Document>>> {
+        self.runtime.vector_document(source)
+    }
     fn native_values_enabled(&self, thing: ThingId) -> bool {
         self.ref_of(thing).is_some_and(|thing| self.runtime.native_values_enabled(thing))
     }
@@ -1259,6 +1262,13 @@ impl Program for Running {
 
     fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
         self.runtime.take_diagnostics()
+    }
+
+    #[cfg(test)]
+    fn oracle_evict_caches(&mut self) {
+        self.runtime.oracle_evict_caches();
+        self.listing_mark = None;
+        self.names.last_ref.set(None);
     }
 
     #[cfg(test)]

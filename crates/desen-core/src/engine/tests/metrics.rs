@@ -179,9 +179,9 @@ impl OracleMode {
 
     fn before_message(self, engine: &mut Engine, message: &Message) {
         if matches!(self, Self::UncachedMeasurementsAndPaint) && matches!(&message.body, MessageBody::Tick) {
-            // Geometry, anchoring and authored/mounted state are semantic
-            // state. Only the retained paint leaf cache is discarded here.
-            engine.pipeline.draws.clear();
+            // These are real diagnostic evictions, not a fresh Engine.
+            // Last semantic/output baselines and all mutable state survive.
+            engine.oracle_evict_caches();
         }
     }
 }
@@ -1097,3 +1097,5 @@ fn active_text_selection_keeps_its_offscreen_layout_and_range() {
 
 #[path = "metrics/motion.rs"]
 mod motion;
+
+mod oracle_evict_tests;

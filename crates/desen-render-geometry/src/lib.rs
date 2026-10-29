@@ -1,6 +1,8 @@
 //! Pure Frame geometry preparation; no renderer, language or platform calls.
 #![forbid(unsafe_code)]
+pub mod boolean;
 pub mod border;
+pub(crate) mod conic;
 pub mod geom;
 pub mod paint;
 pub mod path;

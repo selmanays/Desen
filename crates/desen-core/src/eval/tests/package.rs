@@ -929,12 +929,19 @@ fn parse_package_costs_its_bytes() {
 /// of its UTF-8 bytes.
 #[test]
 fn a_text_given_for_an_asset_is_the_file_of_its_bytes() {
-    let files = text_files(&[("assets/vectors/dot.svg", "<svg/>"), ("package.dsn", MANIFEST)]);
+    let files = text_files(&[
+        ("assets/vectors/dot.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"/>"#),
+        ("package.dsn", MANIFEST),
+    ]);
     let dot = eval(&[("f", files)], "parse-package($f).document.vectors[0].data");
     let Ok(Value::File(dot)) = dot else { panic!("{dot:?}") };
     assert_eq!(
         (dot.name(), dot.mime_type(), dot.bytes()),
-        ("dot.svg", "image/svg+xml", Some(&b"<svg/>"[..]))
+        (
+            "dot.svg",
+            "image/svg+xml",
+            Some(&br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"/>"#[..])
+        )
     );
 }
 
@@ -1122,7 +1129,10 @@ fn a3_merge_package_uses_real_file_bytes_for_budget_and_cache_warmth_does_not_re
         &parse_package(&text_files(&[
             ("package.dsn", &stale),
             ("pages/home.dsn", "page home\n\nthing home\n  content.text.value: \"A\"\n"),
-            ("assets/vectors/dot.svg", "<svg><path d=\"M0 0L1 1\"/></svg>"),
+            (
+                "assets/vectors/dot.svg",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path d="M0 0L1 1"/></svg>"#,
+            ),
         ])),
         "document",
     );
@@ -1141,7 +1151,10 @@ fn a3_merge_package_uses_real_file_bytes_for_budget_and_cache_warmth_does_not_re
         &parse_package(&text_files(&[
             ("package.dsn", A3_MERGE_MANIFEST),
             ("pages/home.dsn", "page home\n\nthing home\n  content.text.value: \"A\"\n"),
-            ("assets/vectors/dot.svg", "<svg><path d=\"M0 0L1 1\"/></svg>"),
+            (
+                "assets/vectors/dot.svg",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path d="M0 0L1 1"/></svg>"#,
+            ),
         ])),
         "document",
     );

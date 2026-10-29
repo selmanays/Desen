@@ -19,6 +19,17 @@ use crate::value::Value;
 
 /// Reads a thing's resolved leaves.
 pub trait Leaves {
+    fn vector_document(
+        &mut self,
+        source: &Value,
+    ) -> crate::eval::EvalResult<Option<std::rc::Rc<crate::paint::svg::Document>>> {
+        if source.is_none() {
+            Ok(None)
+        } else {
+            Err(crate::eval::EvalError::not_implemented("Native SVG source ownership"))
+        }
+    }
+
     fn leaf(&mut self, leaf: Leaf) -> Value;
     /// Native selected readout; a pure leaf resolver owns no selection state.
     fn selected(&mut self) -> bool {
@@ -521,6 +532,20 @@ pub(crate) fn fill_image(
         alignment,
         desen_frame::Sampling::Smooth,
     ))
+}
+
+pub(crate) const CONTROL_INPUTS: [Leaf; 5] = [
+    leaf!("scroll.scrollbar.color"),
+    leaf!("scroll.scrollbar.thickness"),
+    leaf!("input.placeholder-fill"),
+    leaf!("input.caret.color"),
+    leaf!("input.caret.width"),
+];
+pub(super) fn scrollbar_paint(leaves: &mut dyn Leaves) -> crate::paint::ScrollbarPaint {
+    let thickness = number(&leaves.leaf(leaf!("scroll.scrollbar.thickness")), 6.0).max(0.0);
+    let color =
+        color(&leaves.leaf(leaf!("scroll.scrollbar.color"))).unwrap_or(Rgba8::new(0x80, 0x80, 0x80, 0x99));
+    crate::paint::ScrollbarPaint { thickness, color }
 }
 
 #[cfg(test)]

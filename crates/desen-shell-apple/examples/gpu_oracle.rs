@@ -91,6 +91,7 @@ fn main() -> Result<(), String> {
     bounded_effect_texture_reuse_oracle()?;
     primitive_gradient_oracle()?;
     primitive_path_oracle()?;
+    primitive_conic_oracle()?;
     primitive_stroke_oracle()?;
     primitive_text_oracle()?;
     primitive_shadow_border_oracle()?;
@@ -1576,6 +1577,74 @@ fn ordered_sample_composition_case(kind: u8) -> Result<(), String> {
 fn ordered_sample_composition_oracle() -> Result<(), String> {
     for kind in 0..4 {
         ordered_sample_composition_case(kind)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_vendor = "apple")]
+fn primitive_conic_oracle() -> Result<(), String> {
+    use desen_core::base::archive::{Archive, Entry};
+    use desen_core::engine::{Engine, Reply, default_environment};
+    use desen_frame::*;
+    let manifest = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
+    let source = "thing app\n  geometry.size: 12\n  content.vector.path: \"M10 6 A4 4 0 1 1 2 6 A4 4 0 1 1 10 6 Z\"\n  content.vector.fill: #FF0000\n";
+    let archive = Archive::from_entries(vec![
+        Entry { path: "package.dsn".into(), bytes: manifest.as_bytes().to_vec() },
+        Entry { path: "screens/app.dsn".into(), bytes: source.as_bytes().to_vec() },
+    ])
+    .map_err(|e| format!("native Arc archive: {e:?}"))?
+    .to_bytes();
+    let mut engine = Engine::new();
+    let Reply::Load(load) = engine
+        .send(Message { t: 1.0, body: MessageBody::Load(Load { archive, hash: None, bindings: None }) })
+    else {
+        return Err("native Arc load reply absent".into());
+    };
+    if !load.ok || !load.diagnostics.is_empty() {
+        return Err(format!("native Arc load: {:?}", load.diagnostics));
+    }
+    let mut environment = default_environment();
+    environment.viewport.width = 12.0;
+    environment.viewport.height = 12.0;
+    environment.density = 1.0;
+    engine.send(Message {
+        t: 2.0,
+        body: MessageBody::Launch(Launch {
+            seed: 7,
+            environment,
+            storage: vec![],
+            deep_link: None,
+            cursors: vec![],
+        }),
+    });
+    let Reply::Tick(out) = engine.send(Message { t: 3.0, body: MessageBody::Tick }) else {
+        return Err("native Arc tick absent".into());
+    };
+    if !out.diagnostics.is_empty() {
+        return Err(format!("native authored Arc: {:?}", out.diagnostics));
+    }
+    let initial = out.frame.ok_or("native authored Arc Frame absent")?;
+    fn path(layer: &Layer) -> bool {
+        layer.parts.iter().any(|part| match &part.kind {
+            PartKind::Path(_) => true,
+            PartKind::Layer(child) => path(child),
+            _ => false,
+        })
+    }
+    if !path(&initial.root) {
+        return Err("native authored Arc PathPart absent".into());
+    }
+    for transform in [
+        IDENTITY,
+        [1.3, 0.0, 0.0, 0.0, 0.8, 0.2, 0.0, 0.0, 1.0],
+        [1.1, 0.1, -0.2, -0.05, 0.9, 1.0, 0.015, -0.01, 1.0],
+    ] {
+        let mut frame = initial.clone();
+        frame.root.transform = transform;
+        let actual = primitive_pixels(&frame)?;
+        primitive_pixel(&actual, 5, 5, [255, 0, 0, 255])?;
+        primitive_pixel(&actual, 0, 0, [0; 4])?;
+        primitive_pixel(&actual, 11, 11, [0; 4])?;
     }
     Ok(())
 }

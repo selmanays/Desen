@@ -2163,3 +2163,102 @@ fn native_selection_membership_index_preserves_list_aliases_and_retires_real_own
         assert!(h.diagnostics().is_empty(), "{:?}", h.diagnostics());
     }
 }
+
+// A1_PACKET23_RUNTIME_ALIAS_TESTS_BEGIN
+fn assert_bind_runtime_prefix_isolation(parameters: &str) {
+    let leaf = format!(
+        "thing pair\n  interaction.pointer.click: set $part = 11\n  \
+         structure.template: true\n  structure.parameters: {{ {parameters} }}\n"
+    );
+    let source = "thing s\n  interaction.pointer.press: set $part_key = $whole_key\n  \
+                  interaction.pointer.release: [set $part_key = \"b\", set $nodes.b.count = 0]\n  \
+                  state.local: { $nodes: map<{ count: number }> = { a: { count: 0 }, b: { count: 0 } }, $whole_key = \"a\", $part_key = \"b\" }\n  \
+                  state.derived: { $first = $nodes.a.count, $second = $nodes.b.count }\n\n  \
+                  thing widget\n    whole: $nodes[$whole_key]\n    part: $nodes[$part_key].count\n    structure.instance: pair\n";
+    let fixture = package("s", &[("screens/s.dsn", source), ("templates/pair.dsn", &leaf)]);
+    let mut h = Harness::launch(&fixture);
+    assert!(h.diagnostics().is_empty());
+    let root = h.find("screens/s.dsn#s");
+    let widget = h.find("screens/s.dsn#s/widget");
+    h.click(widget);
+    assert!(h.diagnostics().is_empty(), "different target paths must remain writable");
+    assert_eq!(h.state(root, "first"), Value::Number(0.0));
+    assert_eq!(h.state(root, "second"), Value::Number(11.0));
+    h.fire(root, "interaction.pointer.press", Payload::none());
+    assert!(h.diagnostics().is_empty());
+    assert_eq!(h.state(widget, "part"), Value::Number(0.0));
+    h.click(widget);
+    assert_eq!(
+        h.state(root, "first"),
+        Value::Number(0.0),
+        "a converged descendant bind write changed the whole bind's location"
+    );
+    assert!(codes(&mut h).contains(&"R7002".to_string()));
+    h.fire(root, "interaction.pointer.release", Payload::none());
+    assert!(h.diagnostics().is_empty());
+    assert_eq!(h.state(root, "second"), Value::Number(0.0));
+    h.click(widget);
+    assert!(h.diagnostics().is_empty());
+    assert_eq!(h.state(root, "second"), Value::Number(11.0));
+    assert_eq!(h.state(root, "first"), Value::Number(0.0));
+}
+
+#[test]
+fn bind_runtime_prefix_before_descendant_preserves_the_other_parameter() {
+    assert_bind_runtime_prefix_isolation("$whole: bind any = 0, $part: bind number = 0");
+}
+
+#[test]
+fn bind_runtime_descendant_before_prefix_preserves_the_other_parameter() {
+    assert_bind_runtime_prefix_isolation("$part: bind number = 0, $whole: bind any = 0");
+}
+
+fn assert_bind_runtime_unresolved_peer(index: &str, absent: &str, code: &str) {
+    let source = format!(
+        "thing s\n  interaction.pointer.press: set $position = {absent}\n  \
+         interaction.pointer.release: set $position = 1\n  \
+         state.local: {{ $rows: list<{{ count: number }}> = [{{ count: 0 }}, {{ count: 0 }}], $position = 1 }}\n  \
+         state.derived: {{ $first = $rows[0].count }}\n\n  thing widget\n    \
+         left: $rows[0].count\n    right: $rows[{index}].count\n    structure.instance: pair\n"
+    );
+    let fixture = package(
+        "s",
+        &[
+            ("screens/s.dsn", source.as_str()),
+            (
+                "templates/pair.dsn",
+                "thing pair\n  interaction.pointer.click: set $left = 7\n  \
+                 structure.template: true\n  structure.parameters: { $left: bind number = 0, $right: bind number = 0 }\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&fixture);
+    assert!(h.diagnostics().is_empty());
+    let root = h.find("screens/s.dsn#s");
+    let widget = h.find("screens/s.dsn#s/widget");
+    assert_eq!(h.state(widget, "right"), Value::Number(0.0));
+    h.fire(root, "interaction.pointer.press", Payload::none());
+    assert!(h.diagnostics().is_empty());
+    h.click(widget);
+    assert_eq!(
+        h.state(root, "first"),
+        Value::Number(0.0),
+        "a peer's failed target resolution cannot authorize an unchecked bind write"
+    );
+    assert!(codes(&mut h).contains(&code.to_string()));
+    h.fire(root, "interaction.pointer.release", Payload::none());
+    assert!(h.diagnostics().is_empty());
+    h.click(widget);
+    assert!(h.diagnostics().is_empty());
+    assert_eq!(h.state(root, "first"), Value::Number(7.0));
+}
+
+#[test]
+fn bind_runtime_uncertain_peer_resolution_refuses_the_write_and_recovers() {
+    assert_bind_runtime_unresolved_peer("1 / $position", "0", "R7004");
+}
+
+#[test]
+fn bind_runtime_missing_peer_in_the_same_cell_refuses_the_write_and_recovers() {
+    assert_bind_runtime_unresolved_peer("$position", "9", "R7002");
+}

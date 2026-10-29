@@ -20,7 +20,7 @@ use super::cursor::{CursorFacts, from_symbol};
 use super::hit::{HitNode, HitShape};
 use super::pipeline::{Pipeline, SceneLeaves, View};
 use super::scene::{Geometry, Scene, ThingId};
-use super::style::{Leaves, color, visuals};
+use super::style::{Leaves, visuals};
 
 #[cfg(test)]
 std::thread_local! {
@@ -70,6 +70,8 @@ pub(super) struct DrawRead {
     thing: ThingId,
     native: Option<std::rc::Rc<crate::runtime::native_values::NativeValues>>,
     native_text: Option<std::rc::Rc<super::text::CapturedText>>,
+    vector_geometry: Option<std::rc::Rc<crate::paint::vectors::Geometry>>,
+    boolean_shape: Option<std::rc::Rc<crate::paint::booleans::Shape>>,
     /// The scene clock after the read, and the tracked leaves' handles.
     mark: Option<u64>,
     resolved: Option<crate::runtime::ResolvedReads>,
@@ -98,6 +100,8 @@ impl DrawRead {
             thing: _,
             native,
             native_text,
+            vector_geometry,
+            boolean_shape,
             mark: _,
             resolved,
             tracked,
@@ -107,6 +111,9 @@ impl DrawRead {
             used: _,
         } = self;
         size_of::<Self>()
+            + boolean_shape
+                .as_ref()
+                .map_or(0, |shape| crate::paint::booleans::Shape::shared_heap(shape, count, seen))
             + tracked.capacity() * size_of::<crate::schema::Leaf>()
             + values.capacity() * size_of::<(crate::schema::Leaf, Value)>()
             + resolved.as_ref().map_or(0, |read| read.retained_heap_bytes(count, seen))
@@ -114,6 +121,9 @@ impl DrawRead {
             + native.as_ref().map_or(0, |values| {
                 crate::runtime::native_values::NativeValues::shared_heap(values, count, seen)
             })
+            + vector_geometry
+                .as_ref()
+                .map_or(0, |value| crate::paint::vectors::Geometry::shared_heap(value, count, seen))
             + native_text
                 .as_ref()
                 .map_or(0, |value| super::text::CapturedText::shared_heap(value, count, seen))
@@ -142,6 +152,11 @@ pub(super) fn assert_record_byte_bounds() {
         let read = Box::new(DrawRead {
             thing: 1,
             native: None,
+            boolean_shape: None,
+            vector_geometry: Some(crate::paint::vectors::Geometry::read(
+                Rc::from(format!("M0 0 {}", "L1 1 ".repeat(len))),
+                None,
+            )),
             native_text: Some(Rc::new(super::text::CapturedText {
                 display: Some(Rc::from(format!("captured {len}"))),
                 kind: crate::text::paragraph::ParagraphKind::Text,
@@ -182,6 +197,13 @@ struct PaintLeaves<'p, 's, 'g> {
 }
 
 impl Leaves for PaintLeaves<'_, '_, '_> {
+    fn vector_document(
+        &mut self,
+        source: &Value,
+    ) -> crate::eval::EvalResult<Option<std::rc::Rc<crate::paint::svg::Document>>> {
+        self.scene.vector_document(source)
+    }
+
     fn leaf(&mut self, leaf: crate::schema::Leaf) -> Value {
         if let Some(values) = self.replay {
             let at = match values.get(self.next) {
@@ -282,13 +304,6 @@ fn symbol(value: &Value) -> Option<&str> {
     match value {
         Value::Symbol(name) => Some(name),
         _ => None,
-    }
-}
-
-fn length_px(value: &Value, default: f64) -> f64 {
-    match value {
-        Value::Number(px) if px.is_finite() => *px,
-        _ => default,
     }
 }
 
@@ -408,7 +423,107 @@ impl Pipeline {
                 false
             }
         });
+        self.resolve_vector_booleans(scene, &placed);
         PreparedPaint { placed }
+    }
+
+    /// Only this frame's materialized vector owners and their real operands.
+    /// Runtime child order, including a fixed overlay, is distinct from z order.
+    fn resolve_vector_booleans(&mut self, scene: &mut dyn Scene, placed: &WordMap<usize, Placed>) {
+        use crate::paint::booleans::Shape;
+        let mut owners: Vec<_> = placed
+            .iter()
+            .filter_map(|(&index, slot)| {
+                let node = slot.paint.and_then(|id| self.paint.node(id.index()))?;
+                node.boolean.as_ref().map(|_| index)
+            })
+            .collect();
+        if owners.is_empty() {
+            return;
+        }
+        owners.sort_by_key(|&index| std::cmp::Reverse(self.entries[index].depth));
+        let owner_set: crate::base::hash::WordSet<_> = owners.iter().copied().collect();
+        for &index in &owners {
+            let Some(slot) = placed.get(&index) else { continue };
+            if slot.frozen {
+                continue;
+            }
+            let Some(owner) = slot.paint else { continue };
+            let Some(matrix) = self.boolean_painted_matrix(index, placed).and_then(|matrix| matrix.inverse())
+            else {
+                scene.motion_error("R7403", "A vector boolean owner has no invertible actual painted matrix");
+                continue;
+            };
+            let operation = match self.paint.node(owner.index()).and_then(|node| node.boolean.as_ref()) {
+                Some(paint) => paint.operation,
+                None => continue,
+            };
+            let mut children = Vec::new();
+            for &child in self.children_of(index) {
+                let Some(slot) = placed.get(&child) else { continue };
+                let Some(node) = slot.paint.and_then(|id| self.paint.node(id.index())) else { continue };
+                let Some(child_matrix) = self.boolean_painted_matrix(child, placed) else { continue };
+                let relative = matrix.then_apply(&child_matrix);
+                if let Some(shape) = Shape::node(node, crate::paint::Point64::default(), relative.0) {
+                    children.push(shape);
+                }
+            }
+            let shape = Shape::Boolean { operation, children };
+            let previous = self
+                .draws
+                .get(self.entries[index].node as usize)
+                .and_then(Option::as_ref)
+                .and_then(|read| read.boolean_shape.as_ref());
+            let shape = match previous {
+                Some(previous) if **previous == shape => previous.clone(),
+                _ => std::rc::Rc::new(shape),
+            };
+            if let Some(paint) = self.paint.node_mut(owner.index()).and_then(|node| node.boolean.as_mut()) {
+                paint.shape = Some(shape.clone());
+            }
+            if let Some(read) = self.draws.get_mut(self.entries[index].node as usize).and_then(Option::as_mut)
+            {
+                read.boolean_shape = Some(shape);
+            }
+        }
+        for (&index, slot) in placed {
+            let mut parent = self.entries[index].parent;
+            let mut suppressed = false;
+            while let Some(index) = parent {
+                if owner_set.contains(&index) {
+                    suppressed = true;
+                    break;
+                }
+                parent = self.entries[index].parent;
+            }
+            if suppressed {
+                if let Some(node) = slot.paint.and_then(|id| self.paint.node_mut(id.index())) {
+                    node.boolean_suppressed = true;
+                }
+                if let Some(hit) = slot.hit.and_then(|hit| self.hits.get_mut(hit)) {
+                    hit.hittable = false;
+                }
+            }
+        }
+    }
+    fn boolean_painted_matrix(
+        &self,
+        index: usize,
+        placed: &WordMap<usize, Placed>,
+    ) -> Option<layout::Matrix> {
+        let slot = placed.get(&index)?;
+        if let Some(matrix) = slot
+            .hit
+            .and_then(|hit| self.hits.get(hit))
+            .and_then(|hit| hit.shape)
+            .and_then(|shape| shape.inverse.inverse())
+        {
+            return Some(matrix);
+        }
+        // Retained exits have no live hit owner. Their current native paint
+        // records still carry the real projected rect/transform/scroll chain.
+        let node = slot.paint?;
+        self.paint.local_to_root(node.index()).map(layout::Matrix)
     }
 
     pub(super) fn source_frame_context(
@@ -455,6 +570,9 @@ impl Pipeline {
             }
         }
         let frame = self.build_prepared(view);
+        for (_, message) in self.builder.take_vector_errors() {
+            scene.motion_error("R7403", &message);
+        }
         for (thing, error) in frame_errors {
             self.builder.frame_error(thing, error);
         }
@@ -589,6 +707,9 @@ impl Pipeline {
             native_bindings: native_values_enabled.then(Vec::new),
         };
         if native_values_enabled {
+            for leaf in super::style::CONTROL_INPUTS {
+                leaves.consumes(leaf);
+            }
             for leaf in super::style::TRANSFORM_INPUTS {
                 leaves.consumes(leaf);
             }
@@ -641,6 +762,24 @@ impl Pipeline {
             );
         }
 
+        let vector = super::vector::read(
+            &mut leaves,
+            Rect64::new(content.x, content.y, content.width, content.height),
+            last.as_ref().and_then(|read| read.vector_geometry.as_ref()),
+        );
+        let (vector_geometry, vector_error) = match vector {
+            Ok(vector) => {
+                node.vector = vector.paint;
+                node.svg = vector.svg;
+                node.boolean = vector.boolean;
+                (vector.geometry, None)
+            }
+            Err(error) => (None, Some(error)),
+        };
+
+        let boolean_shape =
+            node.boolean.as_ref().and_then(|_| last.as_ref().and_then(|read| read.boolean_shape.clone()));
+
         if let Some(s) = scroll_state {
             node.scroll = Some(Scroll { offset: Point64::new(s.offset.x, s.offset.y), zoom: s.zoom });
             let hold = self.scroll.entry(thing).or_default();
@@ -674,7 +813,7 @@ impl Pipeline {
             let origin = Point64::new(content.x, content.y);
             let mine = editing.filter(|e| e.thing == thing);
             let scroll = mine.map_or(Point64::default(), |e| e.scroll);
-            let caret_width = length_px(&leaves.leaf(leaf!("input.caret.width")), 2.0).max(0.0);
+            let caret_width = super::text::caret_width(&mut leaves);
             let input = InputGeometry::new(paragraph, origin, scroll, caret_width);
             text_origin = input.text_origin();
             let paint = super::text::paint_glyphs(paragraph, text_origin, &text_style);
@@ -707,7 +846,7 @@ impl Pipeline {
                     };
                 }
                 if e.caret_lit && start == end && !e.selection_handle_drag {
-                    let caret_color = color(&leaves.leaf(leaf!("input.caret.color"))).unwrap_or(ink);
+                    let caret_color = super::text::caret_color(&mut leaves);
                     caret = Some(Highlight { rect, color: caret_color });
                 }
                 if let Some((start, end)) = e.preedit {
@@ -758,6 +897,9 @@ impl Pipeline {
         let passthrough = boolean(&leaves.leaf(leaf!("interaction.pointer.passthrough")));
         let PaintLeaves { record, missed, replay, native_bindings, .. } = leaves;
         let replayed = replay.is_some();
+        if let Some(error) = vector_error {
+            scene.motion_error(error.code, &error.message);
+        }
         let read = match last {
             // A complete replay keeps its record; a partial one adds its actual misses.
             Some(mut last) if replayed => {
@@ -772,6 +914,8 @@ impl Pipeline {
                     last.mark = scene.mark();
                     last.resolved = scene.resolve_presented_reads(thing, &last.tracked);
                 }
+                last.vector_geometry = vector_geometry;
+                last.boolean_shape = boolean_shape;
                 last.touched = false;
                 last.era = era;
                 last.used = true;
@@ -788,6 +932,8 @@ impl Pipeline {
                     thing,
                     native: None,
                     native_text: None,
+                    vector_geometry,
+                    boolean_shape,
                     mark,
                     resolved,
                     tracked,
@@ -1030,12 +1176,12 @@ fn scrollbars(
         offset,
         opacity,
     };
+    let paint = super::style::scrollbar_paint(leaves);
     Some(Scrollbars {
         vertical: vertical.then(|| axis(scroll.content_size.height, frame.height, scroll.offset.y)),
         horizontal: horizontal.then(|| axis(scroll.content_size.width, frame.width, scroll.offset.x)),
-        thickness: length_px(&leaves.leaf(leaf!("scroll.scrollbar.thickness")), 6.0).max(0.0),
-        color: color(&leaves.leaf(leaf!("scroll.scrollbar.color")))
-            .unwrap_or(Rgba8::new(0x80, 0x80, 0x80, 0x99)),
+        thickness: paint.thickness,
+        color: paint.color,
         vertical_on_left: rtl,
     })
 }
