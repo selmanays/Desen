@@ -17,8 +17,8 @@
 //! live regions and announcements (A5); `semantics.merge`; the
 //! `level`, `position`, `set-size`, `orientation`, `shortcut` and
 //! `language` rows; `value.now`, `.min` and `.max`; custom actions; and
-//! the derivations of `state.selected` and `state.invalid`, which read the
-//! selection scopes and validation readouts this engine does not keep.
+//! the derivation of `state.invalid`, which reads validation readouts this
+//! engine does not keep. Native M3 selection supplies derived `state.selected`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -268,6 +268,10 @@ struct Own<'s, 'g, 'l> {
 }
 
 impl Leaves for Own<'_, '_, '_> {
+    fn selected(&mut self) -> bool {
+        self.leaves.selected()
+    }
+
     fn leaf(&mut self, leaf: Leaf) -> Value {
         if let Some(assigned) = self.assigned
             && leaf.path().starts_with("accessibility.")
@@ -340,7 +344,9 @@ fn detail(
         // A3's derivation of `required` reads it on every node; where no
         // line can set it, it is its default, false.
         required: lines.required && flag(leaves, leaf!("input.required")) == Some(true),
-        selected: flag(leaves, leaf!("accessibility.state.selected")),
+        selected: flag(leaves, leaf!("accessibility.state.selected")).or_else(|| {
+            (flag(leaves, leaf!("manipulation.selectable")) == Some(true)).then(|| leaves.selected())
+        }),
         checked: tristate(leaves, leaf!("accessibility.state.checked")),
         pressed: tristate(leaves, leaf!("accessibility.state.pressed")),
         expanded: flag(leaves, leaf!("accessibility.state.expanded")),

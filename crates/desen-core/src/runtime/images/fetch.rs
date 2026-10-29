@@ -1,12 +1,13 @@
 //! Actual image transfers, keyed by the shared request ledger's ids.
-use super::Metadata;
+use super::{ImageLease, Metadata};
 use crate::base::bytes::Count;
 use crate::base::memory::{Allocation, Memory};
 use crate::base::sha256::sha256;
 use crate::schema::Leaf;
 use desen_frame::ResponsePart;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 type Owner = (u64, Leaf);
 use super::super::requests::RESPONSE_SIZE;
@@ -26,6 +27,7 @@ enum State {
 struct Fetch {
     url: Rc<str>,
     owners: BTreeSet<Owner>,
+    leases: BTreeMap<usize, Weak<ImageLease>>,
     sent: bool,
     state: State,
 }
@@ -39,6 +41,28 @@ pub(super) struct Fetches {
     created: Vec<u64>,
     sets_upper: u128,
     url_upper: u128,
+    lease_bounds: [u128; 2],
+    retired: Option<Rc<RefCell<Retired>>>,
+}
+/// Real retirement storage can grow in ImageLease::drop, outside Catalog
+/// tasks. Its allocation follows the shared owner at every mutation.
+#[derive(Debug)]
+pub(super) struct Retired {
+    entries: Vec<(u64, usize)>,
+    allocation: Allocation,
+}
+impl Retired {
+    fn header_bytes() -> usize {
+        2 * std::mem::size_of::<usize>() + std::mem::size_of::<RefCell<Self>>()
+    }
+    fn new(memory: &Memory) -> Rc<RefCell<Self>> {
+        Rc::new(RefCell::new(Self { entries: Vec::new(), allocation: memory.own(Self::header_bytes()) }))
+    }
+    pub(super) fn push(&mut self, ticket: (u64, usize)) {
+        self.entries.push(ticket);
+        self.allocation
+            .resize(Self::header_bytes() + self.entries.capacity() * std::mem::size_of::<(u64, usize)>());
+    }
 }
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Checkpoint {
@@ -55,10 +79,49 @@ pub(super) enum Status {
 pub(super) struct Update {
     pub handled: bool,
     pub owners: Vec<Owner>,
+    pub leases: Vec<Rc<ImageLease>>,
     pub cancel: Option<u64>,
     pub limit: bool,
 }
 impl Fetches {
+    fn lease_change(&mut self, before: usize, after: usize) {
+        for (i, count) in [Count::Least, Count::Most].into_iter().enumerate() {
+            self.lease_bounds[i] = self.lease_bounds[i]
+                - count.map(before, std::mem::size_of::<usize>(), std::mem::size_of::<Weak<ImageLease>>())
+                    as u128
+                + count.map(after, std::mem::size_of::<usize>(), std::mem::size_of::<Weak<ImageLease>>())
+                    as u128;
+        }
+    }
+    fn owned(fetch: &Fetch) -> bool {
+        !fetch.owners.is_empty() || fetch.leases.values().any(|lease| lease.strong_count() != 0)
+    }
+    pub fn lease(
+        &mut self,
+        id: u64,
+        source: crate::value::Value,
+        density: f64,
+        resolved: Result<Option<crate::raster::Resolved>, crate::raster::DecodeError>,
+        memory: &Memory,
+    ) -> Option<Rc<ImageLease>> {
+        let fetch = self.entries.get_mut(&id)?;
+        if !matches!(fetch.state, State::Receiving { .. }) {
+            return None;
+        }
+        let lease = Rc::new(ImageLease {
+            request: id,
+            source,
+            density,
+            resolved: RefCell::new(resolved),
+            revision: std::cell::Cell::new(0),
+            retired: self.retired.get_or_insert_with(|| Retired::new(memory)).clone(),
+        });
+        let before = fetch.leases.len();
+        fetch.leases.insert(Rc::as_ptr(&lease) as usize, Rc::downgrade(&lease));
+        let after = fetch.leases.len();
+        self.lease_change(before, after);
+        Some(lease)
+    }
     pub fn find(&self, url: &str) -> Option<u64> {
         self.urls.get(url).copied()
     }
@@ -70,6 +133,7 @@ impl Fetches {
             Fetch {
                 url,
                 owners: BTreeSet::new(),
+                leases: BTreeMap::new(),
                 sent: false,
                 state: State::Receiving { head: false, bytes: Vec::new(), allocation: memory.own(0) },
             },
@@ -102,7 +166,7 @@ impl Fetches {
         }
         while self.created.len() > checkpoint.created {
             if let Some(id) = self.created.pop()
-                && self.entries.get(&id).is_some_and(|fetch| !fetch.sent && fetch.owners.is_empty())
+                && self.entries.get(&id).is_some_and(|fetch| !fetch.sent && !Self::owned(fetch))
             {
                 self.remove(id);
             }
@@ -112,6 +176,36 @@ impl Fetches {
     pub fn commit(&mut self) -> Vec<u64> {
         let pending = std::mem::take(&mut self.pending);
         let mut touched = BTreeSet::new();
+        // A clone releases the field borrow while the actual queue drains.
+        // Drain retains its real capacity, so its Allocation remains exact
+        // even during lease removal; no untracked temporary Vec is created.
+        if let Some(retired) = self.retired.clone() {
+            let mut retired = retired.borrow_mut();
+            for (id, key) in retired.entries.drain(..) {
+                let change = self.entries.get_mut(&id).and_then(|fetch| {
+                    // A queued old destructor must not remove a new live Rc
+                    // allocated at the same address before this commit.
+                    if fetch.leases.get(&key).is_none_or(|lease| lease.strong_count() != 0) {
+                        return None;
+                    }
+                    let before = fetch.leases.len();
+                    fetch.leases.remove(&key);
+                    Some((before, fetch.leases.len()))
+                });
+                if let Some((before, after)) = change {
+                    self.lease_change(before, after);
+                    touched.insert(id);
+                }
+            }
+        }
+        if self
+            .retired
+            .as_ref()
+            .is_some_and(|retired| Rc::strong_count(retired) == 1 && retired.borrow().entries.is_empty())
+        {
+            // No ticket can append again: release the actual last queue owner.
+            self.retired = None;
+        }
         for (owner, next) in pending {
             let previous = self.owners.get(&owner).copied();
             if previous == next {
@@ -142,7 +236,7 @@ impl Fetches {
         let mut cancel = Vec::new();
         for id in touched {
             if let Some(fetch) = self.entries.get(&id)
-                && fetch.owners.is_empty()
+                && !Self::owned(fetch)
             {
                 if fetch.sent {
                     cancel.push(id);
@@ -156,7 +250,7 @@ impl Fetches {
     /// Called by the existing request commit filter, with an actual effect.
     pub fn send(&mut self, id: u64) -> bool {
         let Some(fetch) = self.entries.get_mut(&id) else { return false };
-        if fetch.owners.is_empty() || fetch.sent {
+        if !Self::owned(fetch) || fetch.sent {
             return false;
         }
         fetch.sent = true;
@@ -164,7 +258,7 @@ impl Fetches {
     }
     pub fn cancel(&mut self, id: u64) -> bool {
         let Some(fetch) = self.entries.get_mut(&id) else { return false };
-        let orphan = fetch.owners.is_empty();
+        let orphan = !Self::owned(fetch);
         if !orphan && !matches!(fetch.state, State::Error) {
             return false;
         }
@@ -252,12 +346,18 @@ impl Fetches {
         Update {
             handled: true,
             owners: if changed { fetch.owners.iter().copied().collect() } else { Vec::new() },
+            leases: if changed {
+                fetch.leases.values().filter_map(Weak::upgrade).collect()
+            } else {
+                Vec::new()
+            },
             cancel: cancel.then_some(id),
             limit,
         }
     }
     fn remove(&mut self, id: u64) {
         if let Some(fetch) = self.entries.remove(&id) {
+            self.lease_change(fetch.leases.len(), 0);
             self.sets_upper -= Count::Most.set(fetch.owners.len(), std::mem::size_of::<Owner>()) as u128;
             self.url_upper -= crate::base::bytes::text(fetch.url.len()) as u128;
             if self.urls.get(&fetch.url) == Some(&id) {
@@ -276,9 +376,14 @@ impl Fetches {
             self.created.capacity() * size_of::<u64>(),
         ];
         if count == Count::Least {
-            parts.into_iter().sum::<usize>() + self.owners.len() * size_of::<Owner>()
+            parts.into_iter().sum::<usize>()
+                + self.owners.len() * size_of::<Owner>()
+                + self.lease_bounds[0].min(usize::MAX as u128) as usize
         } else {
-            let wide = parts.into_iter().map(|n| n as u128).sum::<u128>() + self.sets_upper + self.url_upper;
+            let wide = parts.into_iter().map(|n| n as u128).sum::<u128>()
+                + self.sets_upper
+                + self.url_upper
+                + self.lease_bounds[1];
             wide.min(usize::MAX as u128) as usize
         }
     }

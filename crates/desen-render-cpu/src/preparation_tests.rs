@@ -239,6 +239,7 @@ fn check_offscreen_diagnostics() {
                         source: Rect::new(0.0, 0.0, 1.0, 1.0),
                         dest: Rect::new(0.0, 0.0, 1.0, 1.0),
                         sampling: Sampling::Smooth,
+                        addressing: desen_frame::ImageAddress::Clamp,
                     }),
                 });
             },

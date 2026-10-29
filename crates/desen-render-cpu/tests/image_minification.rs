@@ -11,6 +11,7 @@ fn smooth_minification_averages_every_covered_texel() {
             source: Rect::new(0.0, 0.0, 4.0, 1.0),
             dest: Rect::new(0.0, 0.0, 1.0, 1.0),
             sampling: Sampling::Smooth,
+            addressing: desen_frame::ImageAddress::Clamp,
         }),
     });
     let frame = Frame {

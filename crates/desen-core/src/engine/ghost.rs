@@ -11,6 +11,8 @@ use crate::schema::Leaf;
 use crate::value::{Color, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+type SampleStamp = (f64, (u64, u64), bool, Option<f64>);
+
 #[derive(Debug)]
 pub(super) struct Ghost {
     pub entry: Entry,
@@ -26,7 +28,7 @@ pub(super) struct Ghost {
     pub done: bool,
     pub order: usize,
     pub stepped: bool,
-    sampled: Option<(f64, bool, Option<f64>)>,
+    sampled: Option<SampleStamp>,
     current: BTreeMap<Leaf, Value>,
     native: Option<std::rc::Rc<crate::runtime::native_values::NativeValues>>,
     visuals: Option<crate::paint::VisualStyle>,
@@ -103,8 +105,13 @@ impl Ghost {
         }
     }
     fn sample(&mut self, now: f64) -> EvalResult<(bool, Option<f64>)> {
-        if let Some((at, active, due)) = self.sampled
+        let revision = (
+            self.native.as_deref().map_or(0, |native| native.image_revision()),
+            self.plan.images.as_deref().map_or(0, |images| images.revision()),
+        );
+        if let Some((at, prepared, active, due)) = self.sampled
             && at == now
+            && prepared == revision
         {
             return Ok((active, due));
         }
@@ -115,7 +122,23 @@ impl Ghost {
         }
         if elapsed < 0.0 {
             let due = Some(start + self.plan.delay);
-            self.sampled = Some((now, false, due));
+            if let (Some(paint), Some(native)) = (self.paint.as_mut(), self.native.as_deref()) {
+                let frame = paint
+                    .frozen_root()
+                    .ok_or_else(|| EvalError::new("R7011", "The frozen native root is absent."))?
+                    .rect;
+                let images = super::frozen::refresh_images(
+                    native,
+                    &self.current,
+                    frame,
+                    self.entry.direction == layout::Direction::Rtl,
+                    self.plan.images.as_deref(),
+                )?;
+                paint
+                    .set_frozen_images(images.0, images.1)
+                    .map_err(|_| EvalError::new("R7005", "Updating the frozen image slots failed."))?;
+            }
+            self.sampled = Some((now, revision, false, due));
             return Ok((false, due));
         }
         let spring = matches!(&self.plan.easing,Value::Symbol(name)if &**name=="spring");
@@ -182,7 +205,7 @@ impl Ghost {
         }
         self.done = done;
         self.stepped = u != 0.0;
-        self.sampled = Some((now, !done, None));
+        self.sampled = Some((now, revision, !done, None));
         Ok((!done, None))
     }
 }

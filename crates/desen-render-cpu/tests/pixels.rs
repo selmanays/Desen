@@ -604,6 +604,7 @@ fn unsupported_content_is_reported() {
             source: Rect::new(0.0, 0.0, 1.0, 1.0),
             dest: Rect::new(0.0, 0.0, 4.0, 4.0),
             sampling: Sampling::Smooth,
+            addressing: desen_frame::ImageAddress::Clamp,
         }),
     }];
     let mut dashed = Borders::uniform(solid_border(2.0, BLACK));

@@ -98,6 +98,12 @@ pub trait Scene: AsScene {
     }
 
     fn finish_image_paint(&mut self, _painted: &[ThingId]) {}
+    fn take_image_requests(&mut self) -> Vec<desen_frame::Request> {
+        Vec::new()
+    }
+    fn image_revision(&self) -> u64 {
+        0
+    }
 
     fn image(
         &mut self,
@@ -127,6 +133,11 @@ pub trait Scene: AsScene {
     /// A thing's resolved leaf (03 §11): the schema default when nothing
     /// sets it or when the thing is not mounted.
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value;
+
+    /// The native M3 selected readout, separate from assignable property leaves.
+    fn selected(&mut self, _geometry: &Geometry<'_>, _thing: ThingId) -> bool {
+        false
+    }
 
     /// The resolved value and whether retained input must track it.
     /// A scene without an immutability proof tracks every read.

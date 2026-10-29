@@ -13,6 +13,7 @@ use crate::syntax::document::Asset;
 use crate::syntax::folder::Folder;
 use crate::value::{AssetKind, FileRef, ThingRef, Value, WeakFileRef};
 use desen_frame::{Request, Response};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 mod fetch;
@@ -43,6 +44,51 @@ struct Input {
     reads: Vec<NodeId>,
 }
 
+/// One actual response/resource ticket. Strong handles belong to frozen
+/// input scopes; the shared fetch ledger keeps only weak registrations.
+#[derive(Debug)]
+pub(crate) struct ImageLease {
+    request: u64,
+    source: Value,
+    density: f64,
+    resolved: RefCell<Result<Option<ResolvedImage>, DecodeError>>,
+    revision: Cell<u64>,
+    retired: Rc<RefCell<fetch::Retired>>,
+}
+impl PartialEq for ImageLease {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+impl Drop for ImageLease {
+    fn drop(&mut self) {
+        let owner = self as *const Self as usize;
+        self.retired.borrow_mut().push((self.request, owner));
+    }
+}
+impl ImageLease {
+    pub(crate) fn read(&self) -> Result<Option<ResolvedImage>, DecodeError> {
+        self.resolved.borrow().clone()
+    }
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+    #[cfg(test)]
+    pub(crate) fn shared_heap(
+        lease: &Rc<Self>,
+        count: Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        count
+            .shared(
+                Rc::as_ptr(lease) as usize,
+                Rc::strong_count(lease),
+                2 * std::mem::size_of::<usize>() + std::mem::size_of::<Self>(),
+                seen,
+            )
+            .map_or(0, |header| header + lease.source.bytes(seen, count))
+    }
+}
 #[derive(Debug, Default)]
 pub struct Catalog {
     assets: BTreeMap<String, BTreeMap<String, Vec<Variant>>>,
@@ -62,6 +108,8 @@ pub struct Catalog {
     input_reads_bytes: usize,
     touched: Vec<(u64, Leaf)>,
     fetches: fetch::Fetches,
+    image_requests: Vec<Request>,
+    image_revision: u64,
 }
 impl Catalog {
     pub fn from_folder(folder: &Folder) -> Self {
@@ -296,6 +344,26 @@ impl Catalog {
         self.account_tables();
         result
     }
+    pub(crate) fn lease_existing(
+        &mut self,
+        source: &Value,
+        density: f64,
+        resolved: Result<Option<ResolvedImage>, DecodeError>,
+    ) -> Option<Rc<ImageLease>> {
+        let Value::Text(url) = source else { return None };
+        let id = self.fetches.find(url)?;
+        let lease = self.fetches.lease(id, source.clone(), density, resolved, &self.memory);
+        self.account_tables();
+        lease
+    }
+    pub(crate) fn image_revision(&self) -> u64 {
+        self.image_revision
+    }
+    pub(crate) fn take_image_requests(&mut self) -> Vec<Request> {
+        let requests = std::mem::take(&mut self.image_requests);
+        self.account_tables();
+        requests
+    }
     /// Resolve through the same actual source/cache owner without replacing
     /// the currently painted mounting's active leaf with an exit endpoint.
     pub(crate) fn snapshot(
@@ -380,6 +448,13 @@ impl Catalog {
     pub fn finish_paint(&mut self, painted: &[u64]) {
         let painted: BTreeSet<u64> = painted.iter().copied().collect();
         self.active.retain(|(owner, _), _| painted.contains(owner));
+        // A frozen scope can end during frame preparation, outside a source
+        // task. Drain only actual retired tickets through the same ledger.
+        for id in self.fetches.commit() {
+            if self.fetches.cancel(id) {
+                self.image_requests.push(Request::HttpCancel { id });
+            }
+        }
         self.sweep();
     }
     fn sweep(&mut self) {
@@ -415,6 +490,7 @@ impl Catalog {
                 self.input_reads_bytes,
                 self.touched.capacity() * size_of::<(u64, Leaf)>(),
                 self.fetches.bounds(count),
+                self.image_requests.capacity() * size_of::<Request>(),
             ];
             if count == Count::Least {
                 asset + parts.iter().sum::<usize>()
@@ -548,6 +624,30 @@ fn readouts(
     }
 }
 
+fn ensure_fetch(cx: &mut Cx<'_>, url: &Rc<str>) -> u64 {
+    if let Some(id) = cx.w.images.fetches.find(url) {
+        id
+    } else {
+        let id = cx.w.requests.allocate_id();
+        let memory = cx.w.images.memory.clone();
+        cx.w.images.fetches.create(id, url.clone(), &memory);
+        if let Some(task) = cx.w.task.as_mut() {
+            task.effects.push(Effect::Request(Request::ImageFetch { id, url: url.to_string() }));
+        }
+        id
+    }
+}
+/// Prepare the real ticket before unmount; no property read, namespace or
+/// second runtime is needed once its typed source and density are captured.
+pub(crate) fn prepare_frozen(cx: &mut Cx<'_>, source: &Value) {
+    let Value::Text(url) = source else { return };
+    if crate::binding::image_url(url)
+        && cx.w.requests.adapter.as_ref().is_none_or(|adapter| adapter.allows_image(url))
+        && cx.w.task.is_some()
+    {
+        ensure_fetch(cx, url);
+    }
+}
 fn refresh(cx: &mut Cx<'_>, g: &mut G, key: (u64, Leaf)) {
     let Some((thing, node)) = cx.w.images.inputs.get(&key).map(|input| (input.thing, input.node)) else {
         return;
@@ -596,17 +696,7 @@ fn refresh(cx: &mut Cx<'_>, g: &mut G, key: (u64, Leaf)) {
             cx.w.images.fetches.stage(key, None);
             Some(fetch::Status::Error)
         } else {
-            let id = if let Some(id) = cx.w.images.fetches.find(url) {
-                id
-            } else {
-                let id = cx.w.requests.allocate_id();
-                let memory = cx.w.images.memory.clone();
-                cx.w.images.fetches.create(id, url.clone(), &memory);
-                if let Some(task) = cx.w.task.as_mut() {
-                    task.effects.push(Effect::Request(Request::ImageFetch { id, url: url.to_string() }));
-                }
-                id
-            };
+            let id = ensure_fetch(cx, url);
             cx.w.images.fetches.stage(key, Some(id));
             Some(cx.w.images.fetches.status(id))
         }
@@ -720,6 +810,17 @@ pub(crate) fn response(cx: &mut Cx<'_>, _g: &mut G, response: &Response) -> bool
             .and_then(|key| cx.w.images.inputs.get(key))
             .and_then(|input| cx.w.thing_origin(input.thing));
         cx.w.report("R7303", "The image response exceeded the response size limit.".to_string(), origin);
+    }
+    let published = !update.leases.is_empty();
+    for lease in update.leases {
+        if lease.request == response.request {
+            let actual = cx.w.images.snapshot(&lease.source, lease.density);
+            *lease.resolved.borrow_mut() = actual;
+            lease.revision.set(lease.revision.get().wrapping_add(1));
+        }
+    }
+    if published {
+        cx.w.images.image_revision = cx.w.images.image_revision.wrapping_add(1);
     }
     for key in update.owners {
         if let Some(input) = cx.w.images.inputs.get_mut(&key) {

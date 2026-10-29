@@ -365,6 +365,15 @@ pub(super) struct SceneLeaves<'s, 'g> {
 }
 
 impl Leaves for SceneLeaves<'_, '_> {
+    fn selected(&mut self) -> bool {
+        let selected = self.scene.selected(self.geometry, self.thing);
+        if let Some(read) = self.read.as_mut() {
+            // Native retainers resolve this real capability to its selected node.
+            read.push(leaf!("manipulation.selectable"));
+        }
+        selected
+    }
+
     fn leaf(&mut self, leaf: Leaf) -> Value {
         let (value, tracked) = self.scene.read_presented_leaf(self.geometry, self.thing, leaf);
         if tracked && let Some(read) = self.read.as_mut() {
@@ -540,6 +549,7 @@ fn facts_heap_bytes(
         focused: _,
         focus_scope: _,
         selectable: _,
+        item_selected: _,
         input,
         scroll: _,
         movable: _,
@@ -1691,6 +1701,7 @@ impl Pipeline {
                 || old.facts.autofocus != entry.facts.autofocus
                 || old.facts.focused != entry.facts.focused
                 || old.facts.focus_scope != entry.facts.focus_scope
+                || old.facts.item_selected != entry.facts.item_selected
         });
         if let Some(current) = self.entries.get_mut(index) {
             *current = entry;

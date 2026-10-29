@@ -167,8 +167,8 @@ impl FocusTree for Tree<'_> {
         }
     }
 
-    fn selected(&self, _id: ThingId) -> bool {
-        false
+    fn selected(&self, id: ThingId) -> bool {
+        self.entry(id).is_some_and(|entry| entry.facts.item_selected)
     }
 
     fn bounds(&self, id: ThingId) -> Rect {

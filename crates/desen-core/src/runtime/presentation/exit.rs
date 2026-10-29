@@ -157,6 +157,11 @@ fn record_kind(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, hidden: bool) {
                 Value::Number(value) if value.is_finite() && value > 0.0 => value,
                 _ => return Err(EvalError::new("R7005", "Image density must be finite and positive.")),
             };
+            for (leaf, source) in &targets {
+                if super::super::images::source_leaves().contains(leaf) {
+                    super::super::images::prepare_frozen(cx, source);
+                }
+            }
             super::super::native_values::NativeImages::capture(
                 &mut cx.w.images,
                 targets.iter().map(|(leaf, value)| (*leaf, value)),

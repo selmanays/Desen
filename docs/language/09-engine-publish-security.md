@@ -86,7 +86,8 @@ Part     = { id: u64 } and one of:
                      shadows: list<Shadow> }
              text  { glyphs: list<{ glyph: u64, x: f32, y: f32 }>, size: f32, paint: Paint,
                      stroke: { paint: Paint, width: f32 }? }
-             image { image: u64, source: Rect, dest: Rect, sampling: smooth | pixelated }
+             image { image: u64, source: Rect, dest: Rect, sampling: smooth | pixelated,
+                     addressing: clamp | repeat }
              path  { commands: list<Command>, fill-rule: nonzero | evenodd, fill: Paint?,
                      stroke: Stroke? }
              layer { layer: Layer }

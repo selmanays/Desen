@@ -8,6 +8,8 @@
 //! here lays out. Scroll changes and the text-input session reach the
 //! pipeline and the shell after the task.
 
+mod selection;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
@@ -273,6 +275,7 @@ pub(super) fn take_focus_observation_work() -> usize {
 
 /// The engine's interaction state.
 pub(super) struct InputState {
+    selection: selection::Selection,
     pointer: PointerMachine<ThingId>,
     hover: HoverTracker<ThingId>,
     pub focus: Focus<ThingId>,
@@ -351,6 +354,7 @@ pub(super) struct InputState {
 impl InputState {
     pub fn new(env: &EnvironmentValues) -> Self {
         InputState {
+            selection: selection::Selection::default(),
             pointer: PointerMachine::new(env.density, env.multi_click),
             hover: HoverTracker::new(),
             focus: Focus::new(),
@@ -914,6 +918,10 @@ impl InputState {
 
     /// Publish the input's coordinates before its handlers or maintenance read them.
     pub fn prepare_input(&mut self, input: &InputKind) {
+        if matches!(input, InputKind::Pointer(pointer) if matches!(pointer.kind, PointerPhase::Down | PointerPhase::Cancel))
+        {
+            self.selection.pending = None;
+        }
         match input {
             InputKind::Key(key) => self.window.set_modifiers(key.modifiers),
             InputKind::Pointer(pointer) => self.window.set_modifiers(pointer.modifiers),
@@ -1272,6 +1280,7 @@ impl InputState {
                 PointerStep::Dispatch(event) => {
                     if event.kind == PointerEventKind::Release && event.cancelled {
                         self.text_handle_drag = None;
+                        self.selection.pending = None;
                     }
                     let (name, payload) = pointer_event(&event, cx.os());
                     let outcome = cx.dispatch(event.target, &name, &payload);
@@ -1288,9 +1297,20 @@ impl InputState {
                         })
                         .unwrap_or(1);
                     self.press_builtins(cx, target, count, shift, self.position, TaskModality::Pointer);
+                    let modifiers = steps
+                        .iter()
+                        .find_map(|step| match step {
+                            PointerStep::Dispatch(event) if event.kind == PointerEventKind::Press => {
+                                Some(event.modifiers)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+                    self.selection.pending = self.selection_press(cx, target, modifiers);
                 }
                 PointerStep::FollowUp(next) => self.queue.push_back(Next::Pointer(next)),
                 PointerStep::ClaimStart(claim) => {
+                    self.selection.pending = None;
                     if claim.kind != ClaimKind::TextSelection {
                         self.text_handle_drag = None;
                     }
@@ -1774,6 +1794,7 @@ impl InputState {
                         point,
                         TaskModality::Pointer,
                     );
+                    self.selection.pending = self.selection_press(cx, target, raw.modifiers);
                 }
             }
             "interaction.gesture.tap" => {
@@ -1786,9 +1807,12 @@ impl InputState {
                         point,
                         TaskModality::Touch,
                     );
+                    self.selection.pending = self.selection_press(cx, target, raw.modifiers);
                 }
             }
             "interaction.pointer.click" => {
+                let pending = self.selection.pending.take();
+                self.selection_click(cx, target, pending);
                 if let Some(link) = point.and_then(|point| super::links::at(cx.pipeline, target, point)) {
                     self.activate_link(cx, target, link.index);
                 }
@@ -2239,6 +2263,7 @@ impl InputState {
         {
             if let Some(target) = outcome.target {
                 self.set_focus(cx, Some(target), TaskModality::Keyboard, false);
+                self.selection_focus(cx, target, input.modifiers, true);
             }
             cx.out.builtins = true;
             cx.out.consumed = true;
@@ -2249,6 +2274,7 @@ impl InputState {
             cx.out.consumed = true;
             return;
         }
+        let selection = focused.is_some_and(|thing| self.selection_key(cx, thing, input));
         // 8. Activation keys (06 §6.7): Enter activates only in the web
         // shell's rule, Space in every shell's (item 7).
         if let Some(f) = focused {
@@ -2269,6 +2295,11 @@ impl InputState {
                 }
                 ActivationPress::None => {}
             }
+        }
+        if selection {
+            cx.out.builtins = true;
+            cx.out.consumed = true;
+            return;
         }
         // 10. Clipboard chords (M4, C13): the command joins the queue; its
         // default runs once the queue has dispatched it.
@@ -2581,7 +2612,7 @@ impl InputState {
     fn follow_ups(&mut self, cx: &mut Cx<'_, '_>) {
         while let Some(next) = self.queue.pop_front() {
             match next {
-                Next::Pointer(FollowUp::Click { event, double_click, .. }) => {
+                Next::Pointer(FollowUp::Click { event, builtins, double_click }) => {
                     let Some(target) = cx.tree().chain(event.target).find(|&t| cx.tree().can_receive(t))
                     else {
                         continue;
@@ -2590,10 +2621,12 @@ impl InputState {
                     cx.begin(TaskKind::FollowUp { activation: true });
                     let (name, payload) = pointer_event(&event, cx.os());
                     let outcome = cx.dispatch(target, &name, &payload);
-                    if !outcome.prevented
-                        && let Some(link) = super::links::at(cx.pipeline, target, event.position)
-                    {
-                        self.activate_link(cx, target, link.index);
+                    let pending = self.selection.pending.take();
+                    if builtins && !outcome.prevented {
+                        self.selection_click(cx, target, pending);
+                        if let Some(link) = super::links::at(cx.pipeline, target, event.position) {
+                            self.activate_link(cx, target, link.index);
+                        }
                     }
                     self.end_task(cx);
                     if double_click {
@@ -2621,6 +2654,7 @@ impl InputState {
                     let (name, payload) = pointer_event(&event, cx.os());
                     let prevented = cx.dispatch(target, &name, &payload).prevented;
                     if builtins && !prevented {
+                        self.selection.pending = self.selection_press(cx, target, event.modifiers);
                         // One tap on the focused input's selected range keeps
                         // it and asks for its callout (06 §5.8 item 2).
                         let single = event.count == 1 && !event.modifiers.shift;
@@ -2956,6 +2990,7 @@ impl InputState {
                             x: (bounds.x + bounds.width / 2.0) as f32,
                             y: (bounds.y + bounds.height / 2.0) as f32,
                         };
+                        let modifiers = self.window.modifiers();
                         let payload = Payload::default()
                             .call("position", point_call(at))
                             .call(
@@ -2969,16 +3004,18 @@ impl InputState {
                             .field("button", sym("primary"))
                             .field("count", number(1.0))
                             .field("pressure", number(0.0))
-                            .field("modifiers", modifiers_value(Modifiers::default(), cx.os()))
+                            .field("modifiers", modifiers_value(modifiers, cx.os()))
                             .field("cancelled", Value::Boolean(false))
                             .field("moved", Value::Boolean(false))
                             .thing("target", Some(thing))
                             .thing("over", Some(thing));
-                        cx.dispatch(
+                        let press = cx.dispatch(
                             thing,
                             &Event::new("interaction.pointer.press").with("button", sym("primary")),
                             &payload,
                         );
+                        let selection =
+                            if press.prevented { None } else { self.selection_press(cx, thing, modifiers) };
                         // Focus moved only in the Assist default above; a
                         // synthesized press never moves it a second time.
                         self.drain(cx);
@@ -2989,10 +3026,11 @@ impl InputState {
                         );
                         self.drain(cx);
                         let click = cx.dispatch(thing, &Event::new("interaction.pointer.click"), &payload);
-                        if !click.prevented
-                            && let Some(link) = super::links::at(cx.pipeline, thing, at)
-                        {
-                            self.activate_link(cx, thing, link.index);
+                        if !press.prevented && !click.prevented {
+                            self.selection_click(cx, thing, selection);
+                            if let Some(link) = super::links::at(cx.pipeline, thing, at) {
+                                self.activate_link(cx, thing, link.index);
+                            }
                         }
                         cx.out.builtins = true;
                         cx.out.consumed = true;
@@ -3267,6 +3305,7 @@ impl InputState {
                     }
                     if let Some(target) = target {
                         self.set_focus(cx, Some(target), TaskModality::Keyboard, false);
+                        self.selection_focus(cx, target, input.modifiers, false);
                     }
                     return true;
                 }
@@ -3282,6 +3321,7 @@ impl InputState {
     /// Deferred requests run once after the task's first layout pass
     /// (06 §7.2), after the layout sync writes (07 §7.3).
     pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_, '_>) {
+        self.selection_reconcile(cx);
         let closed_scopes: BTreeMap<_, _> =
             cx.program.take_closed_focus_scopes().into_iter().map(|scope| (scope.scope, scope)).collect();
         let modality = self.focus_modality;
@@ -3824,6 +3864,7 @@ impl InputState {
     /// cancelled, held keys and modifiers clear without releases, wheel
     /// sequences end and Space activation disarms. Focus stays.
     pub fn window_blur(&mut self, cx: &mut Cx<'_, '_>) {
+        self.selection.pending = None;
         self.text_press = None;
         self.text_handle_drag = None;
         self.window_revision = self.window_revision.wrapping_add(1);

@@ -20,6 +20,10 @@ use crate::value::Value;
 /// Reads a thing's resolved leaves.
 pub trait Leaves {
     fn leaf(&mut self, leaf: Leaf) -> Value;
+    /// Native selected readout; a pure leaf resolver owns no selection state.
+    fn selected(&mut self) -> bool {
+        false
+    }
     /// Declares a conditional native field without evaluating its value.
     fn consumes(&mut self, _leaf: Leaf) {}
 
@@ -158,7 +162,7 @@ pub struct ScrollState {
 
 /// Actual input fields of the existing native transform owner. A potential
 /// exit capture declares these bindings without evaluating unused live paint.
-pub(crate) const TRANSFORM_INPUTS: [Leaf; 9] = [
+pub(crate) const TRANSFORM_INPUTS: [Leaf; 12] = [
     leaf!("geometry.transform.rotate.z"),
     leaf!("geometry.transform.skew.x"),
     leaf!("geometry.transform.skew.y"),
@@ -168,27 +172,51 @@ pub(crate) const TRANSFORM_INPUTS: [Leaf; 9] = [
     leaf!("geometry.transform.translate.y"),
     leaf!("geometry.transform.origin.x"),
     leaf!("geometry.transform.origin.y"),
+    leaf!("geometry.transform.rotate.x"),
+    leaf!("geometry.transform.rotate.y"),
+    leaf!("geometry.transform.perspective"),
 ];
-/// The ordinary typed native 2D transform; layout and frozen paint share it.
+/// The typed G12 plane homography; layout, readouts and frozen paint share it.
 pub(crate) fn transform(leaves: &mut dyn Leaves) -> Option<Transform> {
     let angle = |value: Value| match value {
         Value::Angle(a) | Value::Number(a) => a,
         _ => 0.0,
     };
+    use crate::base::math;
     let rotation = angle(leaves.leaf(leaf!("geometry.transform.rotate.z")));
-    let (sin, cos) = if rotation.rem_euclid(90.0) == 0.0 {
-        match (rotation / 90.0).rem_euclid(4.0) as u8 {
-            0 => (0.0, 1.0),
-            1 => (1.0, 0.0),
-            2 => (0.0, -1.0),
-            _ => (-1.0, 0.0),
-        }
-    } else {
-        rotation.to_radians().sin_cos()
-    };
+    let (sin, cos) = (math::sin_degrees(rotation), math::cos_degrees(rotation));
     let rotate = Matrix([cos, -sin, 0.0, sin, cos, 0.0, 0.0, 0.0, 1.0]);
-    let skew_x = angle(leaves.leaf(leaf!("geometry.transform.skew.x"))).to_radians().tan();
-    let skew_y = angle(leaves.leaf(leaf!("geometry.transform.skew.y"))).to_radians().tan();
+    let rx = angle(leaves.leaf(leaf!("geometry.transform.rotate.x")));
+    let ry = angle(leaves.leaf(leaf!("geometry.transform.rotate.y")));
+    let (sx, cx) = (math::sin_degrees(rx), math::cos_degrees(rx));
+    let (sy, cy) = (math::sin_degrees(ry), math::cos_degrees(ry));
+    let distance = length(&leaves.leaf(leaf!("geometry.transform.perspective"))).map(|value| value.px);
+    // On z=0, P·Rx·Ry sends (u,v) to
+    // (cy*u, sx*sy*u+cx*v) / (1+(cx*sy*u-sx*v)/d).
+    // This positive homogeneous normalization bounds all camera coefficients;
+    // it changes no point, clamps no distance and keeps d=0 singular.
+    let tilt = match distance {
+        None => Matrix([cy, 0.0, 0.0, sx * sy, cx, 0.0, 0.0, 0.0, 1.0]),
+        Some(d) if sx == 0.0 && sy == 0.0 && d != 0.0 => Matrix([cy, 0.0, 0.0, 0.0, cx, 0.0, 0.0, 0.0, 1.0]),
+        Some(d) => {
+            let divisor = d.abs().max(1.0);
+            let focal = d.abs() / divisor;
+            let projection = if d.is_sign_negative() { -1.0 / divisor } else { 1.0 / divisor };
+            Matrix([
+                focal * cy,
+                0.0,
+                0.0,
+                focal * sx * sy,
+                focal * cx,
+                0.0,
+                projection * cx * sy,
+                -projection * sx,
+                focal,
+            ])
+        }
+    };
+    let skew_x = math::tan(angle(leaves.leaf(leaf!("geometry.transform.skew.x"))).to_radians());
+    let skew_y = math::tan(angle(leaves.leaf(leaf!("geometry.transform.skew.y"))).to_radians());
     let skew = Matrix([1.0, skew_x, 0.0, skew_y, 1.0, 0.0, 0.0, 0.0, 1.0]);
     let scale = Matrix::scale(
         number(&leaves.leaf(leaf!("geometry.transform.scale.x")), 1.0),
@@ -202,7 +230,7 @@ pub(crate) fn transform(leaves: &mut dyn Leaves) -> Option<Transform> {
         length(&leaves.leaf(leaf!("geometry.transform.origin.x"))).unwrap_or(Length::percent(50.0)),
         length(&leaves.leaf(leaf!("geometry.transform.origin.y"))).unwrap_or(Length::percent(50.0)),
     ];
-    let matrix = rotate.then_apply(&skew).then_apply(&scale);
+    let matrix = tilt.then_apply(&rotate).then_apply(&skew).then_apply(&scale);
     if !matrix.is_identity() || translate != [Length::ZERO; 2] || origin != [Length::percent(50.0); 2] {
         return Some(Transform { translate, origin, matrix });
     }
@@ -482,9 +510,7 @@ pub(crate) fn fill_image(
     let fit = match symbol(&leaves.leaf(leaf!("appearance.fill.image.fit"))) {
         Some("contain") => crate::paint::images::Fit::Contain,
         Some("stretch") => crate::paint::images::Fit::Stretch,
-        Some("tile") => {
-            return Err(crate::eval::EvalError::not_implemented("Native tiled fill-image placement"));
-        }
+        Some("tile") => crate::paint::images::Fit::Tile,
         _ => crate::paint::images::Fit::Cover,
     };
     let alignment = image_alignment(leaves, leaf!("appearance.fill.image.alignment"), rtl);

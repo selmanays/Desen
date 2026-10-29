@@ -49,6 +49,7 @@ pub enum Op<'f> {
         vertices: [ImageVertex; 6],
         source: Rect,
         sampling: Sampling,
+        addressing: desen_frame::ImageAddress,
     },
     Clip {
         target: Target,
@@ -219,6 +220,7 @@ impl Encoder {
                             vertices: image_vertices(image, size)?,
                             source: image.source,
                             sampling: image.sampling,
+                            addressing: image.addressing,
                         });
                     }
                     PartKind::Text(text) => {

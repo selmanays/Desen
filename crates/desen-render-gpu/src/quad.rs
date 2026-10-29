@@ -7,6 +7,7 @@ pub struct QuadParams {
     pub inverse: [[f32; 4]; 3],
     pub bounds: [f32; 4],
     pub source: [f32; 4],
+    pub source_scale: [f32; 4],
     pub color: [f32; 4],
     pub radius_x: [f32; 4],
     pub radius_y: [f32; 4],
@@ -102,7 +103,19 @@ pub fn image_quad(image: &ImagePart, transform: Transform) -> Result<Option<Quad
         inverse: inverse(transform)?,
         bounds,
         source,
-        options: [u32::from(image.sampling == Sampling::Pixelated), 0, 0, 0],
+        // Preserve the real density ratio before Metal fast reciprocal math.
+        source_scale: [
+            (f64::from(s.width) / f64::from(d.width)) as f32,
+            (f64::from(s.height) / f64::from(d.height)) as f32,
+            0.0,
+            0.0,
+        ],
+        options: [
+            u32::from(image.sampling == Sampling::Pixelated),
+            u32::from(image.addressing == desen_frame::ImageAddress::Repeat),
+            0,
+            0,
+        ],
         ..QuadParams::default()
     }))
 }

@@ -4,7 +4,7 @@ using namespace metal;
 // All positions come from the Frame and the accumulated layer matrix.
 struct Params {
     float4 inverse0, inverse1, inverse2;
-    float4 bounds, source, color, radius_x, radius_y;
+    float4 bounds, source, source_scale, color, radius_x, radius_y;
     uint4 size; // target width/height and this dispatch's device origin
     uint4 options; // 0: smooth, 1: pixelated
 };
@@ -44,8 +44,19 @@ kernel void solid_quad(texture2d<float,access::read_write> target[[texture(0)]],
     target.write(over(p.color*c,target.read(pixel)),pixel);
     knockout.write(float4(knockout.read(pixel).x*(1.0-p.color.a*c)),pixel);
 }
-float2 image_point(float2 device_point,constant Params& p){return p.source.xy+(local_point(device_point,p)-p.bounds.xy)/p.bounds.zw*p.source.zw;}
+float2 image_point(float2 device_point,constant Params& p){
+    float2 delta=local_point(device_point,p)-p.bounds.xy;
+    if(p.options.y==1u)return p.source.xy+delta*p.source_scale.xy;
+    return p.source.xy+delta/p.bounds.zw*p.source.zw;
+}
 float4 sample_image(texture2d<float,access::sample> image,float2 at,constant Params& p) {
+    if(p.options.y==1u){
+        float2 limits=float2(image.get_width(),image.get_height());
+        float2 wrapped=fmod(at,limits);wrapped+=select(float2(0.0),limits,wrapped<0.0);
+        if(p.options.x==1u)return image.read(uint2(floor(wrapped)));
+        constexpr sampler repeated(coord::normalized,address::repeat,filter::linear);
+        return image.sample(repeated,wrapped/limits);
+    }
     float2 lo=p.source.xy,hi=lo+p.source.zw;
     float2 limits=float2(image.get_width(),image.get_height());
     float2 first=clamp(floor(lo),float2(0.0),limits-1.0);
@@ -54,12 +65,41 @@ float4 sample_image(texture2d<float,access::sample> image,float2 at,constant Par
     constexpr sampler linear(coord::normalized,address::clamp_to_edge,filter::linear);
     return image.sample(linear,clamp(at,first+0.5,last+0.5)/limits);
 }
+float periodic_weight(float start,float span,uint cell,uint side){
+    float period=float(side);if(!isfinite(span))return 1.0/period;
+    float phase=fmod(start,period);if(phase<0.0)phase+=period;
+    float rem=fmod(span,period),lo=float(cell),hi=lo+1.0,tail=max(0.0,phase+rem-period);
+    float residual=max(0.0,min(phase+rem,min(period,hi))-max(phase,lo))+max(0.0,min(tail,hi)-lo);
+    return (1.0-rem/span)/period+residual/span;
+}
+uint4 periodic_ranges(float start,float span,uint side){
+    float period=float(side);if(!isfinite(span)||span>=period)return uint4(0u,side,0u,0u);
+    float phase=fmod(start,period);if(phase<0.0)phase+=period;float end=phase+span;
+    return uint4(uint(floor(phase)),uint(ceil(min(end,period))),0u,uint(ceil(max(0.0,end-period))));
+}
+float4 periodic_area(texture2d<float,access::sample> image,float2 pixel,constant Params& p){
+    float2 a=image_point(pixel,p),b=image_point(pixel+float2(1.0,0.0),p);
+    float2 c=image_point(pixel+float2(0.0,1.0),p),d=image_point(pixel+1.0,p);
+    float2 lo=min(min(a,b),min(c,d)),hi=max(max(a,b),max(c,d));float2 span=hi-lo;
+    if(all(isfinite(a))&&all(isfinite(b))&&all(isfinite(c))&&all(isfinite(d))){
+        if((distance(a,b)<=1.0&&distance(a,c)<=1.0)||any(span<=0.0))return sample_image(image,image_point(pixel+0.5,p),p);
+    }else{lo=0.0;span=INFINITY;}
+    uint4 xr=periodic_ranges(lo.x,span.x,image.get_width()),yr=periodic_ranges(lo.y,span.y,image.get_height());
+    float4 sum=0.0;
+    for(uint ys=0u;ys<2u;ys++)for(uint y=yr[ys*2u];y<yr[ys*2u+1u];y++){
+        float wy=periodic_weight(lo.y,span.y,y,image.get_height());
+        for(uint xs=0u;xs<2u;xs++)for(uint x=xr[xs*2u];x<xr[xs*2u+1u];x++)
+            sum+=image.read(uint2(x,y))*wy*periodic_weight(lo.x,span.x,x,image.get_width());
+    }
+    return sum;
+}
 kernel void image_quad(texture2d<float,access::read_write> target[[texture(0)]],texture2d<float,access::sample> image[[texture(1)]],texture2d<float,access::read_write> knockout[[texture(2)]],constant Params& p[[buffer(0)]],uint2 id[[thread_position_in_grid]]) {
     uint2 pixel=id+p.size.zw;if(any(pixel>=p.size.xy))return;
     float c=coverage(pixel,p);if(c==0.0)return;
     float2 at=image_point(float2(pixel)+0.5,p);
     float4 color=sample_image(image,at,p);
-    if(p.options.x==0) {
+    if(p.options.y==1u&&p.options.x==0u)color=periodic_area(image,float2(pixel),p);
+    if(p.options.x==0&&p.options.y==0) {
         float2 a=image_point(float2(pixel),p),b=image_point(float2(pixel)+float2(1.0,0.0),p);
         float2 d=image_point(float2(pixel)+float2(0.0,1.0),p),e=image_point(float2(pixel)+1.0,p);
         if(all(isfinite(a))&&all(isfinite(b))&&all(isfinite(d))&&all(isfinite(e))&&(distance(a,b)>1.0||distance(a,d)>1.0)) {
@@ -404,7 +444,8 @@ kernel void samples_solid(constant Params& p[[buffer(0)]],device float4* colors[
 float4 sampled_draw_image(uint2 pixel,texture2d<float,access::sample> image,constant Params& p){
     float2 at=image_point(float2(pixel)+0.5,p);
     float4 color=sample_image(image,at,p);
-    if(p.options.x==0) {
+    if(p.options.y==1u&&p.options.x==0u)color=periodic_area(image,float2(pixel),p);
+    if(p.options.x==0&&p.options.y==0) {
         float2 a=image_point(float2(pixel),p),b=image_point(float2(pixel)+float2(1.0,0.0),p);
         float2 d=image_point(float2(pixel)+float2(0.0,1.0),p),e=image_point(float2(pixel)+1.0,p);
         if(all(isfinite(a))&&all(isfinite(b))&&all(isfinite(d))&&all(isfinite(e))&&(distance(a,b)>1.0||distance(a,d)>1.0)) {

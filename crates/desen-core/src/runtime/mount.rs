@@ -1023,6 +1023,10 @@ fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
 /// Frees a taken and stripped thing: its cells (a screen root's own
 /// parameters belong to its copy), its persisted entries and its place.
 pub(crate) fn finish_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, t: ThingRec) {
+    cx.w.selections.remove(r);
+    if let Some(&id) = t.readouts.get("manipulation.selected") {
+        cx.remove_node(g, id);
+    }
     super::history::forget(cx.w, g, super::history::Owner(r, LayerKind::Own), t.own.history.as_ref());
     super::history::forget(
         cx.w,

@@ -21,6 +21,7 @@ fn main() -> Result<(), String> {
             source: Rect::new(0.0, 0.0, 1.0, 1.0),
             dest: Rect::new(1.0, 1.0, 2.0, 2.0),
             sampling: Sampling::Pixelated,
+            addressing: desen_frame::ImageAddress::Clamp,
         }),
     });
     let mut frame = Frame {
@@ -929,6 +930,7 @@ fn projective_gaussian_oracle() -> Result<(), String> {
             source: Rect::new(0.0, 0.0, 1.0, 1.0),
             dest: Rect::new(-100.0, -100.0, 200.0, 200.0),
             sampling: Sampling::Smooth,
+            addressing: desen_frame::ImageAddress::Clamp,
         }),
     });
     let mut mask = Layer::plain(914);
@@ -1527,6 +1529,7 @@ fn ordered_sample_composition_case(kind: u8) -> Result<(), String> {
                     source: Rect::new(0.0, 0.0, 1.0, 1.0),
                     dest: Rect::new(-100.0, 2.0, 200.0, 98.0),
                     sampling: Sampling::Smooth,
+                    addressing: desen_frame::ImageAddress::Clamp,
                 }),
             }
         }

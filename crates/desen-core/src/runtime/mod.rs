@@ -101,6 +101,7 @@ mod optimistic;
 mod pagination;
 mod presentation;
 mod props;
+mod selection;
 pub(crate) use presentation::frame::{
     Context as FrameContext, Environment as FrameEnvironment, Rect as PaintedFrame,
 };
@@ -719,6 +720,7 @@ impl Runtime {
             history: history::Histories::default(),
             requests: requests::Requests::default(),
             images: images::Catalog::default(),
+            selections: Default::default(),
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
             budgets: Vec::new(),
@@ -826,6 +828,12 @@ impl Runtime {
         density: f64,
     ) -> Result<Option<crate::raster::Resolved>, crate::raster::DecodeError> {
         self.w.images.resolve(owner, leaf, source, density)
+    }
+    pub(crate) fn image_revision(&self) -> u64 {
+        self.w.images.image_revision()
+    }
+    pub(crate) fn take_image_requests(&mut self) -> Vec<desen_frame::Request> {
+        self.w.images.take_image_requests()
     }
     pub(crate) fn finish_image_paint(&mut self, painted: &[u64]) {
         self.w.images.finish_paint(painted);
@@ -1407,6 +1415,15 @@ impl Runtime {
         props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None)
     }
 
+    /// A typed native readout; this does not turn it into an assignable Leaf.
+    pub(crate) fn scene_selected(&mut self, host: &mut dyn Host, thing: ThingRef) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        matches!(
+            props::readout(&mut cx, &mut self.g, thing, "manipulation.selected"),
+            Ok(Value::Boolean(true))
+        )
+    }
+
     /// A scene snapshot tracks mounting through its tree listing, rather
     /// than a reactive dependency on immutable defaults and literal sources.
     /// Dynamic, failing and bind leaves keep ordinary reactive resolution.
@@ -1649,6 +1666,17 @@ impl Runtime {
         task::pending_work(&mut cx, &mut self.g)
     }
 
+    pub(crate) fn selection_anchor(&self, scope: ThingRef) -> Option<ThingRef> {
+        self.w.selections.anchor(scope).filter(|anchor| self.w.is_mounted(*anchor))
+    }
+
+    pub(crate) fn set_selection_anchor(&mut self, scope: ThingRef, anchor: Option<ThingRef>) {
+        if self.w.is_mounted(scope) {
+            let anchor = anchor.filter(|anchor| self.w.is_mounted(*anchor));
+            self.w.selections.set_anchor(scope, anchor);
+        }
+    }
+
     /// Where a bind leaf of a thing takes its value from.
     pub fn bind_source(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> BindSource {
         let mut cx = Self::cx(&mut self.w, host);
@@ -1704,7 +1732,11 @@ impl Runtime {
     /// leaves was read yet is not current.
     pub fn leaves_current(&self, thing: ThingRef) -> bool {
         self.w.thing(thing).is_some_and(|t| {
-            t.leaves.read() && t.leaves.values().all(|&id| self.g.contains(id) && !self.g.is_stale(id))
+            t.leaves.read()
+                && t.leaves.values().all(|&id| self.g.contains(id) && !self.g.is_stale(id))
+                && t.readouts
+                    .get("manipulation.selected")
+                    .is_none_or(|&id| self.g.contains(id) && !self.g.is_stale(id))
         })
     }
 
@@ -1734,6 +1766,7 @@ impl Runtime {
             t.leaves.read()
                 && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark))
                 && self.w.images.owner_reads(t.mount_seq).all(|id| self.g.unchanged_since(id, mark))
+                && t.readouts.get("manipulation.selected").is_none_or(|&id| self.g.unchanged_since(id, mark))
         })
     }
 
@@ -1755,6 +1788,13 @@ impl Runtime {
             #[cfg(test)]
             READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
             if self.w.images.read_nodes(t.mount_seq, leaf).iter().any(|&id| !self.g.unchanged_since(id, mark))
+            {
+                return false;
+            }
+            if leaf == crate::leaf!("manipulation.selectable")
+                && t.readouts
+                    .get("manipulation.selected")
+                    .is_some_and(|id| !self.g.unchanged_since(*id, mark))
             {
                 return false;
             }
@@ -1794,6 +1834,11 @@ impl Runtime {
             #[cfg(test)]
             READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
             nodes.extend_from_slice(self.w.images.read_nodes(t.mount_seq, leaf));
+            if leaf == crate::leaf!("manipulation.selectable")
+                && let Some(&node) = t.readouts.get("manipulation.selected")
+            {
+                nodes.push(node);
+            }
             let Some(slot) = def.leaves.slot(leaf) else { continue };
             if fixed.and_then(|leaves| leaves.get(slot)).and_then(Option::as_ref).is_some_and(Option::is_some)
             {
@@ -1893,7 +1938,9 @@ impl Runtime {
         let Some(def) = self.w.program.def(t.def) else { return };
         let fixed = self.w.fixed_leaves.get(t.def.0 as usize);
         leaves.retain(|leaf| {
-            let tracked = (presented && presentation::has_node(&self.w, thing, *leaf))
+            let tracked = (*leaf == crate::leaf!("manipulation.selectable")
+                && t.readouts.contains_key("manipulation.selected"))
+                || (presented && presentation::has_node(&self.w, thing, *leaf))
                 || leaf.is_bind()
                 || !self.w.images.read_nodes(t.mount_seq, *leaf).is_empty()
                 || def.leaves.slot(*leaf).is_some_and(|slot| {

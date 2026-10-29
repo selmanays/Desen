@@ -11495,7 +11495,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "duplicates are removed, the first is kept. The selected ids in multiple mode, in selection order. Binding is as for `value`, with the exact type `list<text>` (D2107).",
+        meaning: "no normalization; authored unknown, unmounted and duplicate ids remain (M3 §8). The selected ids in multiple mode, in selection order. Binding is as for `value`, with the exact type `list<text>` (D2107).",
     },
     SchemaEntry {
         path: "manipulation.selection.required",

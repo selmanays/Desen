@@ -50,7 +50,7 @@ fn main() -> Result<(), String> {
         let mut last_status = None;
         loop {
             let poll = autoreleasepool(|| client.poll());
-            if let Some(value) = poll.data.iter().filter_map(status).last() {
+            if let Some(value) = poll.data.iter().filter_map(status).next_back() {
                 last_status = Some(value.to_owned());
             }
             for frame in &poll.frames {
@@ -294,6 +294,7 @@ fn main() -> Result<(), String> {
                 source: Rect::new(0.0, 0.0, 4.0, 4.0),
                 dest: Rect::new(0.0, 0.0, 4.0, 4.0),
                 sampling: Sampling::Smooth,
+                addressing: desen_frame::ImageAddress::Clamp,
             }),
         });
         let scene = Frame {

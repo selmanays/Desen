@@ -96,6 +96,8 @@ pub struct Facts {
     pub focus_scope: Option<FocusScope<ThingId>>,
     /// `content.text.selection.enabled`.
     pub selectable: bool,
+    /// The native M3 selected readout, independent of enabled state.
+    pub item_selected: bool,
     pub input: Option<InputFacts>,
     pub scroll: Option<ScrollFacts>,
     /// The axes reported by `manipulation.movable` (M1).
@@ -229,6 +231,7 @@ pub fn read(
         },
         focus_scope: focus_scope(leaves),
         selectable: boolean(&leaves.leaf(leaf!("content.text.selection.enabled")), false),
+        item_selected: boolean(&leaves.leaf(leaf!("manipulation.selectable")), false) && leaves.selected(),
         input,
         scroll,
         movable: match symbol(&leaves.leaf(leaf!("manipulation.movable.axis"))) {

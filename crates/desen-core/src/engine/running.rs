@@ -581,6 +581,12 @@ impl Scene for Running {
         a.combine(b, previous, &self.runtime.allocation_memory())
     }
 
+    fn image_revision(&self) -> u64 {
+        self.runtime.image_revision()
+    }
+    fn take_image_requests(&mut self) -> Vec<desen_frame::Request> {
+        self.runtime.take_image_requests()
+    }
     fn finish_image_paint(&mut self, painted: &[ThingId]) {
         self.runtime.finish_image_paint(painted);
     }
@@ -617,6 +623,12 @@ impl Scene for Running {
         };
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.scene_leaf(&mut host, r, leaf)
+    }
+
+    fn selected(&mut self, geometry: &Geometry<'_>, thing: ThingId) -> bool {
+        let Some(thing) = self.ref_of(thing) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.scene_selected(&mut host, thing)
     }
 
     fn read_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {
@@ -1224,6 +1236,19 @@ impl Program for Running {
         let mut host = Readouts { geometry, names: &self.names };
         let result = self.runtime.environment_task(&mut host, t, &update);
         self.complete(geometry, previous, result)
+    }
+
+    fn selection_anchor(&self, scope: ThingId) -> Option<ThingId> {
+        let scope = self.ref_of(scope)?;
+        let anchor = self.runtime.selection_anchor(scope)?;
+        self.names.ids.get(&anchor).copied()
+    }
+
+    fn set_selection_anchor(&mut self, scope: ThingId, anchor: Option<ThingId>) {
+        if let Some(scope) = self.ref_of(scope) {
+            let anchor = anchor.and_then(|anchor| self.ref_of(anchor));
+            self.runtime.set_selection_anchor(scope, anchor);
+        }
     }
 
     fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf, value: Value) -> bool {

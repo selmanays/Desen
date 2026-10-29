@@ -3892,3 +3892,347 @@ fn native_source_assist_orientation_uses_effective_horizontal_and_wrap_flow_with
     check_assist_orientation("group", "vertical", None, false);
     check_assist_orientation("group", "vertical", Some("horizontal"), true);
 }
+
+fn selection_document(mode: &str, extra: &str, children: &str) -> String {
+    format!(
+        "page app\n\nthing app\n  structure.screen: true\n  geometry.size.width: 240\n  geometry.size.height: 100\n  layout.flow: horizontal\n  manipulation.selection.mode: {mode}\n{extra}{children}"
+    )
+}
+
+fn selection_item(name: &str, extra: &str) -> String {
+    format!(
+        "\n  thing {name}\n    identity.id: \"{name}\"\n    geometry.size: 40\n    manipulation.selectable: true\n    interaction.focus.focusable: true\n    state.derived: {{ $picked: boolean = self.manipulation.selected }}\n    accessibility.label: \"{name}\"\n    appearance.fill.color: self.manipulation.selected ? #FF0000 : #0000FF\n{extra}"
+    )
+}
+
+fn selection_engine(source: &str) -> Engine {
+    let app = manifest("test/app", Some("app"), "");
+    loaded(&[("package.dsn", &app), ("pages/app.dsn", source)])
+}
+
+fn selection_input(
+    engine: &mut Engine,
+    t: f64,
+    name: &str,
+    kind: desen_frame::PointerPhase,
+    pointer_type: desen_frame::PointerType,
+    modifiers: desen_frame::Modifiers,
+) -> desen_frame::TickOutput {
+    let thing = engine.find(&format!("{}/{name}", root_identity(engine))).expect("actual authored item");
+    let bounds = engine.bounds(thing).expect("actual settled item geometry");
+    engine.send(Message {
+        t,
+        body: MessageBody::Input(desen_frame::Input {
+            id: t as u64,
+            kind: desen_frame::InputKind::Pointer(desen_frame::PointerInput {
+                kind,
+                pointer: 91,
+                pointer_type,
+                button: Some(desen_frame::PointerButton::Primary),
+                buttons: if kind == desen_frame::PointerPhase::Down {
+                    vec![desen_frame::PointerButton::Primary]
+                } else {
+                    Vec::new()
+                },
+                position: desen_frame::Point {
+                    x: (bounds.x + bounds.width / 2.0) as f32,
+                    y: (bounds.y + bounds.height / 2.0) as f32,
+                },
+                pressure: 0.0,
+                modifiers,
+            }),
+        }),
+    });
+    tick(engine, t + 0.01)
+}
+
+fn selection_tap(
+    engine: &mut Engine,
+    t: f64,
+    name: &str,
+    kind: desen_frame::PointerType,
+    modifiers: desen_frame::Modifiers,
+) {
+    selection_input(engine, t, name, desen_frame::PointerPhase::Down, kind, modifiers);
+    selection_input(engine, t + 1.0, name, desen_frame::PointerPhase::Up, kind, modifiers);
+}
+
+fn selection_key_input(
+    engine: &mut Engine,
+    t: f64,
+    name: &str,
+    repeat: bool,
+    modifiers: desen_frame::Modifiers,
+) {
+    engine.send(Message {
+        t,
+        body: MessageBody::Input(desen_frame::Input {
+            id: t as u64,
+            kind: desen_frame::InputKind::Key(desen_frame::KeyInput {
+                kind: desen_frame::KeyPhase::Down,
+                key: name.to_string(),
+                physical: name.to_string(),
+                text: (name.len() == 1).then(|| name.to_string()),
+                repeat,
+                modifiers,
+                clipboard: None,
+            }),
+        }),
+    });
+    let output = tick(engine, t + 0.01);
+    assert!(output.diagnostics.is_empty(), "{:#?}", output.diagnostics);
+}
+
+fn selection_values(engine: &mut Engine) -> Value {
+    engine.state(&root_identity(engine), "values").expect("actual selection binding")
+}
+
+fn selection_texts(ids: &[&str]) -> Value {
+    Value::list(ids.iter().map(|id| Value::text(id)).collect())
+}
+
+#[test]
+fn native_selection_mouse_and_pen_share_single_binding_readout_and_frame() {
+    for pointer_type in [desen_frame::PointerType::Mouse, desen_frame::PointerType::Pen] {
+        let source = selection_document(
+            "single",
+            "  state.local: { $value: text?, $required: boolean = false, $enabled: boolean = true }\n  manipulation.selection.value: $value\n  manipulation.selection.required: $required\n  interaction.keyboard.key(\"r\"): set $required = true\n  interaction.keyboard.key(\"d\"): set $enabled = false\n",
+            &(selection_item("a", "    existence.enabled: $enabled\n")
+                + &selection_item("b", "    interaction.pointer.press: prevent\n")),
+        );
+        let mut engine = selection_engine(&source);
+        tick(&mut engine, 3.0);
+        let selected = selection_input(
+            &mut engine,
+            10.0,
+            "a",
+            desen_frame::PointerPhase::Down,
+            pointer_type,
+            Modifiers::default(),
+        );
+        assert_eq!(
+            engine.state(&root_identity(&engine), "value"),
+            Some(Value::text("a")),
+            "native primary press selects through the real two-way scope binding"
+        );
+        assert_eq!(
+            engine.state(&format!("{}/a", root_identity(&engine)), "picked"),
+            Some(Value::Boolean(true))
+        );
+        let frame = selected.frame.expect("selection changes the actual Frame");
+        assert_eq!(composed_rects(&frame, desen_frame::Rgba8::new(255, 0, 0, 255)).len(), 1);
+        selection_input(
+            &mut engine,
+            11.0,
+            "a",
+            desen_frame::PointerPhase::Up,
+            pointer_type,
+            Modifiers::default(),
+        );
+        let toggle = Modifiers { ctrl: true, cmd: true, ..Modifiers::default() };
+        selection_tap(&mut engine, 20.0, "a", pointer_type, toggle);
+        assert_eq!(engine.state(&root_identity(&engine), "value"), Some(Value::None));
+        selection_key_input(&mut engine, 25.0, "r", false, Modifiers::default());
+        selection_tap(&mut engine, 30.0, "a", pointer_type, Modifiers::default());
+        selection_tap(&mut engine, 40.0, "a", pointer_type, toggle);
+        assert_eq!(
+            engine.state(&root_identity(&engine), "value"),
+            Some(Value::text("a")),
+            "required never clears the final selection"
+        );
+        selection_tap(&mut engine, 50.0, "b", pointer_type, Modifiers::default());
+        assert_eq!(
+            engine.state(&root_identity(&engine), "value"),
+            Some(Value::text("a")),
+            "press prevent cancels selection defaults"
+        );
+        selection_key_input(&mut engine, 60.0, "d", false, Modifiers::default());
+        assert_eq!(
+            engine.state(&format!("{}/a", root_identity(&engine)), "picked"),
+            Some(Value::Boolean(true)),
+            "disabled items retain their real selected readout"
+        );
+    }
+}
+
+#[test]
+fn native_selection_multiple_keeps_anchor_ranges_and_defers_selected_click() {
+    let children = selection_item("a", "")
+        + &selection_item("b", "    existence.enabled: false\n")
+        + &selection_item("c", "")
+        + &selection_item("d", "");
+    let source = selection_document(
+        "multiple",
+        "  state.local: { $values: list<text> = [] }\n  manipulation.selection.values: $values\n  interaction.keyboard.key(\"u\"): set $values = [\"gone\", \"gone\", \"a\"]\n",
+        &children,
+    );
+    let mut engine = selection_engine(&source);
+    tick(&mut engine, 3.0);
+    let mouse = desen_frame::PointerType::Mouse;
+    selection_tap(&mut engine, 10.0, "a", mouse, Modifiers::default());
+    assert_eq!(selection_values(&mut engine), selection_texts(&["a"]));
+    let toggle = Modifiers { ctrl: true, cmd: true, ..Modifiers::default() };
+    selection_tap(&mut engine, 20.0, "c", mouse, toggle);
+    assert_eq!(selection_values(&mut engine), selection_texts(&["a", "c"]));
+    selection_tap(&mut engine, 30.0, "d", mouse, Modifiers { shift: true, ..Modifiers::default() });
+    assert_eq!(
+        selection_values(&mut engine),
+        selection_texts(&["c", "d"]),
+        "shift keeps the real last anchor"
+    );
+    selection_tap(&mut engine, 40.0, "a", mouse, Modifiers { shift: true, ..toggle });
+    assert_eq!(
+        selection_values(&mut engine),
+        selection_texts(&["c", "d", "a"]),
+        "add-range skips disabled b and appends missing ids in mounted tree order"
+    );
+    selection_input(&mut engine, 50.0, "c", desen_frame::PointerPhase::Down, mouse, Modifiers::default());
+    assert_eq!(
+        selection_values(&mut engine),
+        selection_texts(&["c", "d", "a"]),
+        "press on a selected item preserves the group until click"
+    );
+    selection_input(&mut engine, 51.0, "c", desen_frame::PointerPhase::Up, mouse, Modifiers::default());
+    assert_eq!(selection_values(&mut engine), selection_texts(&["c"]));
+    selection_key_input(&mut engine, 60.0, "u", false, Modifiers::default());
+    assert_eq!(
+        selection_values(&mut engine),
+        selection_texts(&["gone", "gone", "a"]),
+        "authored unknown and duplicate ids are not normalized"
+    );
+    selection_tap(&mut engine, 70.0, "c", mouse, toggle);
+    assert_eq!(selection_values(&mut engine), selection_texts(&["gone", "gone", "a", "c"]));
+}
+
+#[test]
+fn native_selection_touch_tap_keyboard_navigation_and_typeahead_share_anchor() {
+    let children = selection_item("a", "") + &selection_item("b", "") + &selection_item("c", "");
+    let source = selection_document(
+        "multiple",
+        "  state.local: { $values: list<text> = [] }\n  manipulation.selection.values: $values\n  manipulation.selection.follows-focus: true\n  interaction.focus.focus-scope.navigation: horizontal-arrows\n  interaction.focus.focus-scope.typeahead: true\n",
+        &children,
+    );
+    let mut engine = selection_engine(&source);
+    tick(&mut engine, 3.0);
+    selection_input(
+        &mut engine,
+        10.0,
+        "a",
+        desen_frame::PointerPhase::Down,
+        desen_frame::PointerType::Touch,
+        Modifiers::default(),
+    );
+    assert_eq!(
+        selection_values(&mut engine),
+        selection_texts(&[]),
+        "touch press cannot select before its unclaimed tap"
+    );
+    selection_input(
+        &mut engine,
+        11.0,
+        "a",
+        desen_frame::PointerPhase::Up,
+        desen_frame::PointerType::Touch,
+        Modifiers::default(),
+    );
+    assert_eq!(selection_values(&mut engine), selection_texts(&["a"]));
+    selection_key_input(&mut engine, 20.0, "Space", false, Modifiers::default());
+    assert_eq!(selection_values(&mut engine), selection_texts(&[]), "Space toggles the same focused item");
+    selection_key_input(&mut engine, 21.0, "Space", true, Modifiers::default());
+    assert_eq!(selection_values(&mut engine), selection_texts(&[]), "selection ignores repeat");
+    selection_key_input(&mut engine, 30.0, "Enter", false, Modifiers::default());
+    assert_eq!(selection_values(&mut engine), selection_texts(&["a"]));
+    selection_key_input(
+        &mut engine,
+        40.0,
+        "ArrowRight",
+        false,
+        Modifiers { shift: true, ..Modifiers::default() },
+    );
+    assert_eq!(selection_values(&mut engine), selection_texts(&["a", "b"]));
+    selection_key_input(&mut engine, 50.0, "c", false, Modifiers::default());
+    assert_eq!(
+        selection_values(&mut engine),
+        selection_texts(&["c"]),
+        "typeahead's follows-focus effect uses the same scope"
+    );
+    selection_key_input(
+        &mut engine,
+        60.0,
+        "a",
+        false,
+        Modifiers { ctrl: true, cmd: true, ..Modifiers::default() },
+    );
+    assert_eq!(selection_values(&mut engine), selection_texts(&["a", "b", "c"]));
+}
+
+#[test]
+fn native_selection_assist_uses_child_scope_and_bubbles_pointer_only_once() {
+    let app = manifest("test/app", Some("app"), "");
+    let source = manifest("acme/widget", Some("inner"), "");
+    let host = "page app\n\nthing app\n  structure.screen: true\n  geometry.size.width: 400\n  geometry.size.height: 300\n  state.local: { $presses: number = 0, $clicks: number = 0, $actions: number = 0 }\n  interaction.pointer.press: increment $presses\n  interaction.pointer.click: increment $clicks\n  accessibility.actions.activate: increment $actions\n\n  thing portal\n    geometry.size.width: 160\n    geometry.size.height: 100\n    structure.package.source: \"acme/widget@0.1.0\"\n";
+    let child = "page inner\n\nthing inner\n  structure.screen: true\n  geometry.size.width: 160\n  geometry.size.height: 100\n  state.local: { $values: list<text> = [] }\n  manipulation.selection.mode: multiple\n  manipulation.selection.values: $values\n\n  thing a\n    identity.id: \"a\"\n    geometry.size: 40\n    manipulation.selectable: true\n    interaction.focus.focusable: true\n    state.local: { $presses: number = 0, $clicks: number = 0 }\n    state.derived: { $picked: boolean = self.manipulation.selected, $label: text = $picked ? \"true\" : \"false\" }\n    accessibility.label: \"A {$label}/{$presses}/{$clicks}\"\n    interaction.pointer.press: increment $presses\n    interaction.pointer.click: increment $clicks\n";
+    let mut engine = loaded(&[
+        ("package.dsn", &app),
+        ("pages/app.dsn", host),
+        ("embedded/acme/widget@0.1.0/package.dsn", &source),
+        ("embedded/acme/widget@0.1.0/pages/inner.dsn", child),
+    ]);
+    let first = tick(&mut engine, 3.0).semantics.expect("real child semantics");
+    let id =
+        first.add.iter().find(|node| node.name == "A false/0/0").expect("actual selectable child").id.clone();
+    send_assist(&mut engine, 4.0, &id, desen_frame::AssistAction::Activate);
+    let out = tick(&mut engine, 5.0);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert!(
+        out.semantics
+            .expect("native selected child diff")
+            .update
+            .iter()
+            .any(|node| node.id == id && node.name == "A true/1/1")
+    );
+    assert_eq!(engine.state(&root_identity(&engine), "presses"), Some(Value::Number(1.0)));
+    assert_eq!(engine.state(&root_identity(&engine), "clicks"), Some(Value::Number(1.0)));
+    assert_eq!(engine.state(&root_identity(&engine), "actions"), Some(Value::Number(0.0)));
+    send_assist(&mut engine, 6.0, &id, desen_frame::AssistAction::Activate);
+    let out = tick(&mut engine, 7.0);
+    assert!(
+        out.semantics
+            .expect("same source still owns selection")
+            .update
+            .iter()
+            .any(|node| node.id == id && node.name == "A true/2/2")
+    );
+    assert_eq!(engine.state(&root_identity(&engine), "clicks"), Some(Value::Number(2.0)));
+}
+
+#[test]
+fn native_selection_uncontrolled_scope_retires_and_one_way_values_stay_authored() {
+    let first = "\n  thing free\n    existence.mounted: $show\n    geometry.size.width: 80\n    geometry.size.height: 40\n    manipulation.selection.mode: single\n\n    thing a\n      identity.id: \"free-a\"\n      geometry.size: 40\n      manipulation.selectable: true\n      state.derived: { $picked: boolean = self.manipulation.selected }\n";
+    let one = "\n  thing one\n    geometry.size.width: 120\n    geometry.size.height: 40\n    layout.flow: horizontal\n    manipulation.selection.mode: multiple\n    manipulation.selection.values: [\"ghost\", \"a\", \"a\"]\n    state.derived: { $seen: list<text> = self.manipulation.selection.values }\n\n    thing a\n      identity.id: \"a\"\n      geometry.size: 40\n      manipulation.selectable: true\n      state.derived: { $picked: boolean = self.manipulation.selected }\n\n    thing b\n      identity.id: \"b\"\n      geometry.size: 40\n      manipulation.selectable: true\n";
+    let source = selection_document(
+        "single",
+        "  state.local: { $show: boolean = true }\n  interaction.keyboard.key(\"h\"): set $show = false\n  interaction.keyboard.key(\"s\"): set $show = true\n",
+        &(first.to_string() + one),
+    );
+    let mut engine = selection_engine(&source);
+    tick(&mut engine, 3.0);
+    selection_tap(&mut engine, 10.0, "free/a", desen_frame::PointerType::Mouse, Modifiers::default());
+    let root = root_identity(&engine);
+    assert_eq!(engine.state(&format!("{root}/free/a"), "picked"), Some(Value::Boolean(true)));
+    assert_eq!(engine.state(&format!("{root}/one/a"), "picked"), Some(Value::Boolean(true)));
+    selection_tap(&mut engine, 20.0, "one/b", desen_frame::PointerType::Mouse, Modifiers::default());
+    assert_eq!(
+        engine.state(&format!("{root}/one"), "seen"),
+        Some(selection_texts(&["ghost", "a", "a"])),
+        "one-way built-in changes are discarded without normalization"
+    );
+    selection_key_input(&mut engine, 30.0, "h", false, Modifiers::default());
+    assert!(engine.find(&format!("{root}/free/a")).is_none());
+    selection_key_input(&mut engine, 40.0, "s", false, Modifiers::default());
+    assert_eq!(
+        engine.state(&format!("{root}/free/a"), "picked"),
+        Some(Value::Boolean(false)),
+        "new scope mount does not inherit the retired owner's held selection"
+    );
+}

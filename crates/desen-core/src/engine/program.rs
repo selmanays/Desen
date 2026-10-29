@@ -442,6 +442,12 @@ pub trait Program: Scene {
     /// when one-way. Returns whether a value changed.
     fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf, value: Value) -> bool;
 
+    /// The native M3 anchor of this mounted selection scope.
+    fn selection_anchor(&self, _scope: ThingId) -> Option<ThingId> {
+        None
+    }
+    fn set_selection_anchor(&mut self, _scope: ThingId, _anchor: Option<ThingId>) {}
+
     /// Runtime diagnostics since the last call, in order.
     fn take_diagnostics(&mut self) -> Vec<Diagnostic>;
 
@@ -490,6 +496,10 @@ impl<S: Scene> Scene for Inert<S> {
 
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
         self.0.leaf(geometry, thing, leaf)
+    }
+
+    fn selected(&mut self, geometry: &Geometry<'_>, thing: ThingId) -> bool {
+        self.0.selected(geometry, thing)
     }
 
     fn physical_in_motion(&self, thing: ThingId) -> bool {

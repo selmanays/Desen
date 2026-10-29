@@ -43,6 +43,7 @@ impl NativeGeometry {
 struct NativeImage {
     source: Value,
     resolved: Result<Option<crate::raster::Resolved>, crate::raster::DecodeError>,
+    lease: Option<Rc<super::images::ImageLease>>,
 }
 /// Immutable actual resolved source endpoints. Pixels keep the Catalog's own
 /// allocation owner; cloning these handles never decodes or invents resources.
@@ -60,7 +61,8 @@ impl NativeImages {
         for (leaf, source) in sources {
             if super::images::source_leaves().contains(&leaf) && !source.is_none() {
                 let resolved = catalog.snapshot(source, density);
-                images.insert(leaf, NativeImage { source: source.clone(), resolved });
+                let lease = catalog.lease_existing(source, density, resolved.clone());
+                images.insert(leaf, NativeImage { source: source.clone(), resolved, lease });
             }
         }
         (!images.is_empty()).then(|| Rc::new(Self { images }))
@@ -70,7 +72,13 @@ impl NativeImages {
         leaf: Leaf,
         source: &Value,
     ) -> Option<Result<Option<crate::raster::Resolved>, crate::raster::DecodeError>> {
-        self.images.get(&leaf).filter(|image| image.source == *source).map(|image| image.resolved.clone())
+        self.images
+            .get(&leaf)
+            .filter(|image| image.source == *source)
+            .map(|image| image.lease.as_ref().map_or_else(|| image.resolved.clone(), |lease| lease.read()))
+    }
+    pub(crate) fn revision(&self) -> u64 {
+        self.images.values().filter_map(|image| image.lease.as_ref()).map(|lease| lease.revision()).sum()
     }
     #[cfg(test)]
     pub(crate) fn shared_heap(
@@ -89,7 +97,16 @@ impl NativeImages {
             .map_or(0, |header| {
                 header
                     + count.map(images.images.len(), size_of::<Leaf>(), size_of::<NativeImage>())
-                    + images.images.values().map(|image| image.source.bytes(seen, count)).sum::<usize>()
+                    + images
+                        .images
+                        .values()
+                        .map(|image| {
+                            image.source.bytes(seen, count)
+                                + image.lease.as_ref().map_or(0, |lease| {
+                                    super::images::ImageLease::shared_heap(lease, count, seen)
+                                })
+                        })
+                        .sum::<usize>()
                 // Pixels already carry the original Catalog Memory allocation.
             })
     }
@@ -103,6 +120,9 @@ pub struct NativeValues {
     pub(crate) pulls: usize,
 }
 impl NativeValues {
+    pub(crate) fn image_revision(&self) -> u64 {
+        self.images.as_deref().map_or(0, NativeImages::revision)
+    }
     pub(crate) fn read(&self, leaf: Leaf) -> EvalResult<Value> {
         if let Some(value) = self.values.get(&leaf) {
             return value.clone();

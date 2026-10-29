@@ -43,6 +43,7 @@ fn native_frame(pixels: usize, add: bool) -> Frame {
             source: desen_frame::Rect::new(0.0, 0.0, (pixels / 4) as f32, 1.0),
             dest: desen_frame::Rect::new(0.0, 0.0, 16.0, 16.0),
             sampling: desen_frame::Sampling::Smooth,
+            addressing: desen_frame::ImageAddress::Clamp,
         }),
     });
     root.parts.push(Part {

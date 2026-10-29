@@ -370,6 +370,11 @@ pub(crate) fn resolve(
         // A fixed source can acquire real image bytes without its authored
         // value changing. Retain those ordinary availability dependencies.
         nodes.extend_from_slice(w.images.read_nodes(t.mount_seq, leaf));
+        if leaf == leaf!("manipulation.selectable")
+            && let Some(&node) = t.readouts.get("manipulation.selected")
+        {
+            nodes.push(node);
+        }
         // Retain the same input scene_presented_leaf_read actually consumed.
         // Frame layout reads authored leaves even after paint creates a
         // resolved-frame presentation node for the same property.

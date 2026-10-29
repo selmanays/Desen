@@ -72,18 +72,7 @@ pub(super) fn project(
     let transform_in_motion = targets.iter().any(|(leaf, _)| super::style::TRANSFORM_INPUTS.contains(leaf));
     let transform = (transform_in_motion || !matrix.is_identity()).then_some(matrix.0);
     let z = super::style::z(&mut inputs);
-    for leaf in super::style::IMAGE_INPUTS {
-        inputs.consumes(leaf);
-    }
-    let source = inputs.leaf(crate::leaf!("content.image.source"));
-    let image = captured.image(crate::leaf!("content.image.source"), &source, endpoints)?.and_then(|image| {
-        super::style::content_image(&mut inputs, &image, captured.geometry.content_for(frame), rtl)
-    });
-    let source = inputs.leaf(crate::leaf!("appearance.fill.image.source"));
-    let fill_image = match captured.image(crate::leaf!("appearance.fill.image.source"), &source, endpoints)? {
-        Some(image) => super::style::fill_image(&mut inputs, &image, frame, rtl)?,
-        None => None,
-    };
+    let images = image_channels(&mut inputs, frame, rtl, endpoints)?;
     if targets.iter().any(|(leaf, _)| leaf.path().starts_with("content.text.")) {
         let text = inputs.leaf(crate::leaf!("content.text.value"));
         let style = super::text::text_style(
@@ -106,7 +95,44 @@ pub(super) fn project(
             )));
         }
     }
-    Ok(Projected { frame, visuals, transform, transform_in_motion, z, images: (image, fill_image) })
+    Ok(Projected { frame, visuals, transform, transform_in_motion, z, images })
+}
+
+type ImagePair = (Option<crate::paint::images::Image>, Option<crate::paint::images::Image>);
+fn image_channels(
+    inputs: &mut Inputs<'_>,
+    frame: Rect64,
+    rtl: bool,
+    endpoints: Option<&crate::runtime::native_values::NativeImages>,
+) -> EvalResult<ImagePair> {
+    let captured = inputs.captured;
+    for leaf in super::style::IMAGE_INPUTS {
+        inputs.consumes(leaf);
+    }
+    let source = inputs.leaf(crate::leaf!("content.image.source"));
+    let image = captured.image(crate::leaf!("content.image.source"), &source, endpoints)?.and_then(|image| {
+        super::style::content_image(inputs, &image, captured.geometry.content_for(frame), rtl)
+    });
+    let source = inputs.leaf(crate::leaf!("appearance.fill.image.source"));
+    let fill_image = match captured.image(crate::leaf!("appearance.fill.image.source"), &source, endpoints)? {
+        Some(image) => super::style::fill_image(inputs, &image, frame, rtl)?,
+        None => None,
+    };
+    Ok((image, fill_image))
+}
+pub(super) fn refresh_images(
+    captured: &NativeValues,
+    current: &BTreeMap<Leaf, Value>,
+    frame: Rect64,
+    rtl: bool,
+    endpoints: Option<&crate::runtime::native_values::NativeImages>,
+) -> EvalResult<ImagePair> {
+    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None };
+    let images = image_channels(&mut inputs, frame, rtl, endpoints)?;
+    if let Some(error) = inputs.fault {
+        return Err(error);
+    };
+    Ok(images)
 }
 
 /// Resolve through the normal typed text owner, after the source has closed.

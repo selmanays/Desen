@@ -850,6 +850,7 @@ fn image_part(
     vertices: &[desen_render_gpu::ImageVertex; 6],
     source: Rect,
     sampling: desen_frame::Sampling,
+    addressing: desen_frame::ImageAddress,
 ) -> ImagePart {
     let _ = id;
     ImagePart {
@@ -862,6 +863,7 @@ fn image_part(
             vertices[2].position[1] - vertices[0].position[1],
         ),
         sampling,
+        addressing,
     }
 }
 fn preflight(plan: &Plan<'_>, glyphs: &Glyphs) -> Result<(), Error> {
@@ -914,12 +916,12 @@ fn preflight(plan: &Plan<'_>, glyphs: &Glyphs) -> Result<(), Error> {
                         prepare_primitive(part, matrix, bounds, glyphs).map_err(|_| Error::InvalidFrame)?;
                 }
             }
-            Op::Image { target, id, resource, vertices, source, sampling } => {
+            Op::Image { target, id, resource, vertices, source, sampling, addressing } => {
                 if *target != stack.last().ok_or(Error::InvalidFrame)?.1 {
                     return Err(Error::InvalidFrame);
                 }
                 image_quad(
-                    &image_part(*id, *resource, vertices, *source, *sampling),
+                    &image_part(*id, *resource, vertices, *source, *sampling, *addressing),
                     stack.last().ok_or(Error::InvalidFrame)?.2,
                 )
                 .map_err(|_| Error::InvalidFrame)?;
@@ -1212,8 +1214,8 @@ impl MetalDevice {
                         }
                     }
                 }
-                Op::Image { target, id, resource, vertices, source, sampling, .. } => {
-                    let image = image_part(*id, *resource, vertices, *source, *sampling);
+                Op::Image { target, id, resource, vertices, source, sampling, addressing, .. } => {
+                    let image = image_part(*id, *resource, vertices, *source, *sampling, *addressing);
                     let texture =
                         textures.get(resource).ok_or(Error::Unavailable("ready image/media GPU texture"))?;
                     if let Some(params) = image_quad(

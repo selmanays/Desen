@@ -1075,6 +1075,7 @@ impl Engine {
                 self.frame_composition_error(thing, error);
             }
         }
+        out.requests.extend(self.program.as_scene().take_image_requests());
         let (ghost_vsync, ghost_due) = self.pipeline.ghost_schedule();
         out.schedule.vsync |= ghost_vsync;
         if let Some(due) = ghost_due {
@@ -1714,7 +1715,9 @@ impl Engine {
                 self.dirty = true;
             }
             MessageBody::Response(response) => {
+                let image_revision = self.program.as_scene().image_revision();
                 let effects = self.program.response(&self.pipeline.geometry(), &response, t);
+                self.repaint |= image_revision != self.program.as_scene().image_revision();
                 let task = TaskOut {
                     requests: effects.requests,
                     focus: effects.focus,

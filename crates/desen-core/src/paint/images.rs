@@ -12,6 +12,7 @@ pub struct Image {
     pub source: Rect64,
     pub dest: Rect64,
     pub sampling: Sampling,
+    pub addressing: desen_frame::ImageAddress,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,7 @@ pub enum Fit {
     Contain,
     Stretch,
     Natural,
+    Tile,
 }
 
 impl ResolvedImage {
@@ -35,6 +37,27 @@ impl ResolvedImage {
     ) -> Option<Image> {
         if box_rect.width <= 0.0 || box_rect.height <= 0.0 {
             return None;
+        }
+        if fit == Fit::Tile {
+            let width = f64::from(self.pixels.width);
+            let height = f64::from(self.pixels.height);
+            let scale = [width / self.natural_width, height / self.natural_height];
+            let anchor = [
+                (box_rect.width - self.natural_width) * alignment[0].clamp(0.0, 1.0),
+                (box_rect.height - self.natural_height) * alignment[1].clamp(0.0, 1.0),
+            ];
+            return Some(Image {
+                pixels: self.pixels.clone(),
+                source: Rect64::new(
+                    (-anchor[0] * scale[0]).rem_euclid(width),
+                    (-anchor[1] * scale[1]).rem_euclid(height),
+                    box_rect.width * scale[0],
+                    box_rect.height * scale[1],
+                ),
+                dest: box_rect,
+                sampling,
+                addressing: desen_frame::ImageAddress::Repeat,
+            });
         }
         let crop = crop.unwrap_or(Rect64::new(0.0, 0.0, 1.0, 1.0));
         if ![crop.x, crop.y, crop.width, crop.height].iter().all(|v| v.is_finite()) {
@@ -55,7 +78,7 @@ impl ResolvedImage {
         let scale = match fit {
             Fit::Cover => (box_rect.width / nw).max(box_rect.height / nh),
             Fit::Contain => (box_rect.width / nw).min(box_rect.height / nh),
-            Fit::Natural => 1.0,
+            Fit::Natural | Fit::Tile => 1.0,
             Fit::Stretch => 0.0,
         };
         let (dw, dh) =
@@ -83,7 +106,13 @@ impl ResolvedImage {
         source.width *= clipped.width / dest.width;
         source.height *= clipped.height / dest.height;
         dest = clipped;
-        Some(Image { pixels: self.pixels.clone(), source, dest, sampling })
+        Some(Image {
+            pixels: self.pixels.clone(),
+            source,
+            dest,
+            sampling,
+            addressing: desen_frame::ImageAddress::Clamp,
+        })
     }
 }
 

@@ -49,8 +49,10 @@ mod motion_frozen_geometry;
 mod motion_frozen_images;
 mod motion_frozen_native;
 mod motion_frozen_text;
+mod motion_frozen_url_images;
 mod motion_ghost_batch;
 mod motion_hide;
+mod motion_image_repeat;
 mod motion_plan;
 mod motion_progress;
 mod motion_remount;
@@ -71,6 +73,7 @@ mod semantics;
 mod touch;
 mod touch_selection;
 mod touched_reads;
+mod transform_projective_3d;
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
 

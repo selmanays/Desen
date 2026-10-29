@@ -586,13 +586,24 @@ impl Renderer {
                 // just outside the quad; sample its nearest image edge.
                 let u = ((lx - dest[0]) / (dest[2] - dest[0])).clamp(0.0, 1.0);
                 let v = ((ly - dest[1]) / (dest[3] - dest[1])).clamp(0.0, 1.0);
-                let sx = source[0] + u * (source[2] - source[0]);
-                let sy = source[1] + v * (source[3] - source[1]);
-                let color = if part.sampling == Sampling::Smooth {
-                    image_area::sample(image, part, m, &inverse, x, y)
-                        .unwrap_or_else(|| sample_image(image, source, sx, sy, part.sampling))
+                let (sx, sy) = if part.addressing == desen_frame::ImageAddress::Repeat {
+                    (
+                        source[0]
+                            + (lx.clamp(dest[0], dest[2]) - dest[0])
+                                * ((source[2] - source[0]) / (dest[2] - dest[0])),
+                        source[1]
+                            + (ly.clamp(dest[1], dest[3]) - dest[1])
+                                * ((source[3] - source[1]) / (dest[3] - dest[1])),
+                    )
                 } else {
-                    sample_image(image, source, sx, sy, part.sampling)
+                    (source[0] + u * (source[2] - source[0]), source[1] + v * (source[3] - source[1]))
+                };
+                let color = if part.sampling == Sampling::Smooth {
+                    image_area::sample(image, part, m, &inverse, x, y).unwrap_or_else(|| {
+                        sample_image(image, source, sx, sy, part.sampling, part.addressing)
+                    })
+                } else {
+                    sample_image(image, source, sx, sy, part.sampling, part.addressing)
                 };
                 if let Some(pixel) = dst.pixel_mut(x, y) {
                     over(pixel, color, coverage);
@@ -1398,7 +1409,20 @@ fn first_paint_covers(mut layer: &Layer, damage: PixelRect) -> bool {
 
 /// Interpolate premultiplied channels directly, including alpha. Crop
 /// edges clamp to their own texels so an adjacent atlas entry cannot bleed.
-fn sample_image(image: &ImageResource, source: [f64; 4], x: f64, y: f64, sampling: Sampling) -> Px {
+fn sample_image(
+    image: &ImageResource,
+    source: [f64; 4],
+    x: f64,
+    y: f64,
+    sampling: Sampling,
+    addressing: desen_frame::ImageAddress,
+) -> Px {
+    let repeat = addressing == desen_frame::ImageAddress::Repeat;
+    let (x, y) = if repeat {
+        (x.rem_euclid(f64::from(image.width)), y.rem_euclid(f64::from(image.height)))
+    } else {
+        (x, y)
+    };
     let extent = |lo: f64, hi: f64, side: u32| {
         let last = i64::from(side) - 1;
         let first = (lo.floor() as i64).clamp(0, last);
@@ -1408,8 +1432,8 @@ fn sample_image(image: &ImageResource, source: [f64; 4], x: f64, y: f64, samplin
     let (x0, x1) = extent(source[0], source[2], image.width);
     let (y0, y1) = extent(source[1], source[3], image.height);
     let texel = |x: i64, y: i64| -> Px {
-        let x = x.clamp(x0, x1) as usize;
-        let y = y.clamp(y0, y1) as usize;
+        let x = if repeat { x.rem_euclid(i64::from(image.width)) } else { x.clamp(x0, x1) } as usize;
+        let y = if repeat { y.rem_euclid(i64::from(image.height)) } else { y.clamp(y0, y1) } as usize;
         let i = (y * image.width as usize + x) * 4;
         image.pixels[i..i + 4].try_into().unwrap_or([0; 4])
     };

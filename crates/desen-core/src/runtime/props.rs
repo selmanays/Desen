@@ -79,6 +79,7 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
                 Ok(assigned(self, g, thing, leaf, false).unwrap_or(Value::None))
             }
             NodeKind::Effective { thing, leaf } => compute_effective(self, g, thing, leaf),
+            NodeKind::Selection { thing } => super::selection::selected(self, g, thing),
             NodeKind::ImageInput { thing, leaf } => super::images::input(self, g, thing, leaf),
             NodeKind::Mounted { copy } => mounted(self, g, copy),
             NodeKind::Source { slot } => source(self, g, slot),
@@ -1179,6 +1180,11 @@ pub(crate) fn readout_cell(
     let t = cx.w.thing(thing)?;
     if let Some(id) = t.readouts.get(path) {
         return Some(*id);
+    }
+    if path == "manipulation.selected" && cx.w.canvas.is_none() {
+        let id = cx.derived(g, NodeKind::Selection { thing });
+        cx.w.thing_mut(thing)?.readouts.insert(path, id);
+        return Some(id);
     }
     // On the canvas a readout is forced or its schema default (08 §9.1
     // item 3): the canvas has no engine to maintain it.

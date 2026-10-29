@@ -257,6 +257,16 @@ pub struct ImagePart {
     pub source: Rect,
     pub dest: Rect,
     pub sampling: Sampling,
+    pub addressing: ImageAddress,
+}
+
+/// Source-coordinate addressing; Repeat wraps the full immutable image
+/// resource while the destination rectangle remains the actual paint clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ImageAddress {
+    #[default]
+    Clamp,
+    Repeat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -7,7 +7,16 @@ fn image(id: u64, width: u32, pixels: &[u8]) -> Resource {
 
 fn frame(width: u32, height: u32, source: Rect, dest: Rect, sampling: Sampling) -> Frame {
     let mut root = Layer::plain(1);
-    root.parts.push(Part { id: 2, kind: PartKind::Image(ImagePart { image: 3, source, dest, sampling }) });
+    root.parts.push(Part {
+        id: 2,
+        kind: PartKind::Image(ImagePart {
+            image: 3,
+            source,
+            dest,
+            sampling,
+            addressing: desen_frame::ImageAddress::Clamp,
+        }),
+    });
     Frame {
         size: Size { width, height },
         root,
@@ -43,6 +52,7 @@ fn image_pixels_are_premultiplied_and_resources_survive_frames() {
             source: Rect::new(0.0, 0.0, 2.0, 1.0),
             dest: Rect::new(0.0, 0.0, 2.0, 1.0),
             sampling: Sampling::Pixelated,
+            addressing: desen_frame::ImageAddress::Clamp,
         }),
     });
     let report = r.render(&f, &mut pixels).unwrap();

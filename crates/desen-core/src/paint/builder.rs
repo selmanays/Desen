@@ -792,6 +792,7 @@ impl Walk<'_> {
                 source: frame_rect(image.source),
                 dest: frame_rect(dest),
                 sampling: image.sampling,
+                addressing: image.addressing,
             }),
             Some(Aabb::of(dest)),
         );

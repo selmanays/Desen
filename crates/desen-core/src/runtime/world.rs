@@ -466,6 +466,9 @@ pub(crate) enum NodeKind {
         thing: ThingRef,
         leaf: Leaf,
     },
+    Selection {
+        thing: ThingRef,
+    },
     Mounted {
         copy: CopyId,
     },
@@ -856,6 +859,7 @@ pub(crate) struct World {
     pub history: super::history::Histories,
     pub requests: super::requests::Requests,
     pub images: super::images::Catalog,
+    pub selections: super::selection::Scopes,
     pub diagnostics: Vec<Diagnostic>,
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.
@@ -1093,8 +1097,11 @@ impl World {
     /// as last weighed; then its thing tables; then the results that
     /// changed since they were weighed.
     pub(crate) fn room(&mut self, g: &mut G, held: usize) -> usize {
-        let mut room =
-            g.slot_bytes() + self.program_bytes() + g.sole_bytes() + self.images.allocation_bounds().0;
+        let mut room = g.slot_bytes()
+            + self.program_bytes()
+            + g.sole_bytes()
+            + self.images.allocation_bounds().0
+            + self.selections.owned_bytes(Count::Least);
         if held > room {
             room += self.thing_bytes(Count::Least);
         }
@@ -1209,6 +1216,7 @@ impl World {
             history,
             requests,
             images,
+            selections,
             diagnostics,
             reported,
             budgets,
@@ -1434,6 +1442,7 @@ impl World {
         part("history", history.heap_bytes(seen));
         part("requests", requests.heap_bytes());
         part("image resources", images.allocation_bounds().1);
+        part("selection scopes", selections.heap_bytes(seen));
         part("drawings", drawings.held());
         let replaced_held = replaced.iter().map(|value| value.heap_bytes(seen)).sum::<usize>();
         part("replaced", replaced.capacity() * size_of::<Value>() + replaced_held);
@@ -1489,6 +1498,7 @@ impl World {
             "history" => let_go(&mut self.history, super::history::Histories::default()),
             "requests" => let_go(&mut self.requests, super::requests::Requests::default()),
             "image resources" => let_go(&mut self.images, super::images::Catalog::default()),
+            "selection scopes" => let_go(&mut self.selections, super::selection::Scopes::default()),
             "drawings" => let_go(&mut self.drawings, super::canvas::Drawings::default()),
             "replaced" => let_go(&mut self.replaced, Vec::new()),
             _ => panic!("the world has no part {name}"),

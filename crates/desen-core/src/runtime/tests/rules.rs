@@ -2101,3 +2101,65 @@ fn variable_part_references_follow_the_same_runtime_mode_and_aliases() {
     assert_eq!(h.leaf(s, "content.text.tracking"), Value::Number(12.0));
     assert!(h.diagnostics().is_empty(), "{:?}", h.diagnostics());
 }
+
+#[test]
+fn native_selection_membership_index_preserves_list_aliases_and_retires_real_owner() {
+    for scale in [32, 128, 512] {
+        let mut ids: Vec<_> = (0..scale).map(|i| format!("id{i}")).collect();
+        ids.extend(["gone".to_string(), "id0".to_string()]);
+        let literal = ids.iter().map(|id| format!("\"{id}\"")).collect::<Vec<_>>().join(", ");
+        let mut source = format!(
+            "thing s\n  state.local: {{ $show: boolean = true, $values: list<text> = [{literal}] }}\n  interaction.pointer.click: set $show = false\n\n  thing scope\n    existence.mounted: $show\n    manipulation.selection.mode: multiple\n    manipulation.selection.values: $values\n"
+        );
+        for i in 0..scale {
+            source.push_str(&format!(
+                "\n    thing row{i}\n      identity.id: \"id{i}\"\n      manipulation.selectable: true\n      state.derived: {{ $picked: boolean = self.manipulation.selected }}\n"
+            ));
+        }
+        source
+            .push_str("\n    thing extra\n      identity.id: \"id0\"\n      manipulation.selectable: true\n      state.derived: { $picked: boolean = self.manipulation.selected }\n");
+        let design = package("s", &[("screens/s.dsn", &source)]);
+        let mut h = Harness::launch(&design);
+        let s = h.find("screens/s.dsn#s");
+        for i in 0..scale {
+            let row = h.find(&format!("screens/s.dsn#s/scope/row{i}"));
+            assert_eq!(h.state(row, "picked"), Value::Boolean(true));
+        }
+        let authored = h.state(s, "values");
+        assert_eq!(authored, Value::list(ids.iter().map(|id| Value::text(id)).collect()));
+        let held = desen_counting_allocator::held();
+        let aliases: [Value; 8] = std::array::from_fn(|_| authored.clone());
+        assert_eq!(
+            desen_counting_allocator::held(),
+            held,
+            "List aliases allocate neither another list nor another membership index"
+        );
+        drop(aliases);
+        let mut counted = 0;
+        h.rt.w.weigh_parts(&mut crate::base::hash::WordSet::default(), &mut |name, bytes| {
+            if name == "selection scopes" {
+                counted = bytes;
+            }
+        });
+        assert!(counted > 0, "real membership owner must not be omitted from World accounting");
+        let freed = h.rt.w.let_part_go("selection scopes");
+        assert!(freed > 0, "dropping the actual owner releases native index allocations");
+        assert!(counted >= freed, "World CountMost {counted} must cover allocator-released {freed}");
+        let extra = h.find("screens/s.dsn#s/scope/extra");
+        assert_eq!(h.state(extra, "picked"), Value::Boolean(true));
+        h.click(s);
+        let mut remaining = 0;
+        h.rt.w.weigh_parts(&mut crate::base::hash::WordSet::default(), &mut |name, bytes| {
+            if name == "selection scopes" {
+                remaining = bytes;
+            }
+        });
+        assert_eq!(remaining, 0, "final scope unmount retires its actual membership owner");
+        assert_eq!(
+            h.state(s, "values"),
+            authored,
+            "retirement never rewrites authored unknown/duplicate IDs"
+        );
+        assert!(h.diagnostics().is_empty(), "{:?}", h.diagnostics());
+    }
+}

@@ -29,3 +29,7 @@ required-features = ["native-tests"]
 
 [dev-dependencies]
 desen-render-cpu.workspace = true
+
+[[test]]
+name = "native_image_repeat"
+required-features = ["native-tests"]
