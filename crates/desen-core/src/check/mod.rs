@@ -45,6 +45,7 @@ mod model;
 mod names;
 pub(crate) mod operators;
 mod package;
+mod pagination;
 mod patterns;
 pub(crate) mod query;
 #[cfg(test)]

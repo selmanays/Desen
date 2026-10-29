@@ -473,7 +473,7 @@ fn read_asset(value: &Value, at: At<'_>) -> Read<Asset> {
     };
     let format = format.ok_or_else(|| at.field("format").unfit("`png`, `jpeg`, `svg` or `ttf`"))?;
     let data = match required(r, "data", at)? {
-        Value::File(file) => file.clone(),
+        Value::File(file) if file.bytes().is_some() => file.clone(),
         _ => return Err(at.field("data").unfit("a file")),
     };
     Ok(Asset { name: text_field(r, "name", at)?, variant: opt_text_field(r, "variant", at)?, format, data })
@@ -485,7 +485,7 @@ fn read_vendored_files(value: &Value, at: At<'_>) -> Read<Vec<(String, Content)>
     let r = fields(value, at)?;
     map_field(r, "files", at, |value, at| match value {
         Value::Text(text) => Ok(Content::Text(text.clone())),
-        Value::File(file) => Ok(Content::File(file.clone())),
+        Value::File(file) if file.bytes().is_some() => Ok(Content::File(file.clone())),
         _ => Err(at.unfit("a text or a file")),
     })
 }

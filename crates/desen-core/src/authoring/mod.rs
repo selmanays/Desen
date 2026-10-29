@@ -1155,7 +1155,7 @@ impl Document {
         let written = written_value(&self.value).map_err(Error::unfit)?;
         let (files, lines) = self.print(&written)?;
         Ok(object(vec![
-            ("files", wire::files_json(&files)),
+            ("files", wire::files_json(&files)?),
             (
                 "lines",
                 Json::Object(lines.into_iter().map(|(identity, line)| (identity, text(&line))).collect()),

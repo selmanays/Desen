@@ -226,6 +226,15 @@ impl Engine {
         self.program.state(&self.pipeline.geometry(), thing, name)
     }
 
+    /// Reads the current fields of a live source through its owning program.
+    /// The opaque capability is validated by the runtime, never reconstructed.
+    pub fn source_fields(
+        &mut self,
+        source: &crate::value::SourceRef,
+    ) -> crate::eval::env::EvalResult<crate::value::Value> {
+        self.program.source_fields(&self.pipeline.geometry(), source)
+    }
+
     /// Takes one message (09 §4).
     pub fn send(&mut self, message: Message) -> Reply {
         match message.body {
@@ -313,6 +322,7 @@ impl Engine {
     /// One frame (07 §2.2) at time `t`.
     fn tick(&mut self, t: f64) -> TickOutput {
         let mut out = TickOutput::default();
+        self.program.begin_data_frame();
         let mut clocks = self.program.clock_timers();
         let mut long_press = self.input.long_press_timer();
         for queued in self.stream.take() {
@@ -330,11 +340,14 @@ impl Engine {
             self.frame(t, &mut out);
         }
         self.input.settle_text_inputs(&self.pipeline, &*self.program, &mut out.inputs);
-        if let Some(due) = self.program.clock_due() {
+        if let Some(due) =
+            [self.program.clock_due(), self.program.data_due()].into_iter().flatten().min_by(f64::total_cmp)
+        {
             out.schedule.due = Some(out.schedule.due.map_or(due, |other| other.min(due)));
         }
         coalesce_storage(&mut out.requests);
         out.diagnostics = self.take_diagnostics();
+        self.program.end_data_frame();
         out
     }
 
@@ -359,13 +372,39 @@ impl Engine {
             *long_press = None;
             // The gesture observes stepped clocks at its own deadline,
             // so clock coalescing must stop there before it continues.
+            self.data_tasks_before(clocks, due, true, out);
             self.clock_epochs(clocks, due, true, out);
             self.scroll_activity_task(due, out);
             if self.input.long_press_timer() == Some((token, due)) {
                 self.long_press_task(due, out);
             }
         }
+        self.data_tasks_before(clocks, t, inclusive, out);
         self.clock_epochs(clocks, t, inclusive, out);
+    }
+
+    fn data_tasks_before(
+        &mut self,
+        clocks: &mut [crate::runtime::ClockTimer],
+        t: f64,
+        inclusive: bool,
+        out: &mut TickOutput,
+    ) {
+        while let Some(due) = self.program.data_frame_due().filter(|due| *due < t || inclusive && *due <= t) {
+            // A timed Data delivery has message-first precedence at the
+            // same timestamp; observed clock epochs before it still settle.
+            self.clock_epochs(clocks, due, false, out);
+            self.scroll_activity_task(due, out);
+            let effects = self.program.data_tasks(&self.pipeline.geometry(), due);
+            let task = TaskOut {
+                requests: effects.requests,
+                focus: effects.focus,
+                diagnostics: self.program.take_diagnostics(),
+                ..TaskOut::default()
+            };
+            self.finish_task(task, due, out);
+            self.dirty = true;
+        }
     }
 
     fn clock_epochs(
@@ -449,6 +488,21 @@ impl Engine {
 
     /// Steps 5–8 of a frame: layout, paint and the outputs.
     fn frame(&mut self, t: f64, out: &mut TickOutput) {
+        if self.program.data_animating() {
+            let before = self.program.version();
+            let effects = self.program.data_frame(&self.pipeline.geometry(), t);
+            let changed =
+                before.is_none() || before != self.program.version() || !effects.requests.is_empty();
+            let task = TaskOut {
+                requests: effects.requests,
+                focus: effects.focus,
+                diagnostics: self.program.take_diagnostics(),
+                ..TaskOut::default()
+            };
+            self.finish_task(task, t, out);
+            self.dirty |= changed;
+        }
+        out.schedule.vsync |= self.program.data_animating();
         self.scroll_activity_task(t, out);
         // The core gesture timer of text drag-selection (07 §3.5).
         let mut task = TaskOut::default();
@@ -480,7 +534,7 @@ impl Engine {
         }
         // A completion handler's new mounts receive their first completion
         // in another frame, after their own geometry has settled.
-        self.dirty |= self.program.layout_completion_pending();
+        self.dirty |= self.program.layout_completion_pending() || self.program.data_pending();
         let report = if self.dirty || self.pipeline.needs_layout() {
             self.layout_phase(&view, editing.as_ref(), t, out)
         } else {
@@ -493,7 +547,7 @@ impl Engine {
             ));
         }
         out.schedule.vsync |= self.pipeline.needs_layout();
-        out.schedule.vsync |= self.program.layout_completion_pending();
+        out.schedule.vsync |= self.program.layout_completion_pending() || self.program.data_pending();
         self.input.forget_unmounted(&self.pipeline, &*self.program);
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);

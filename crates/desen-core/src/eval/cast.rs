@@ -141,9 +141,15 @@ impl Caster<'_> {
             Type::Expr => keep(matches!(value, Value::Expr(_))),
             Type::Image | Type::Vector | Type::Font => keep(matches!(value, Value::Symbol(_))),
             Type::File => keep(matches!(value, Value::File(_))),
-            // A source or handle value is the record of its fields (05 §3.5);
-            // only the canvas makes them (08 §9.1 item 3).
-            Type::Source(inner) => self.cast(value, &source_record(inner), depth + 1),
+            // A source is a live capability, never a forged field record.
+            Type::Source(inner) => match value {
+                Value::Source(source) => keep(crate::types::assignable(
+                    &Type::Source(Box::new(source.result_type().clone())),
+                    &Type::Source(inner.clone()),
+                    self.types,
+                )),
+                _ => None,
+            },
             Type::Handle(inner) => match value {
                 Value::Handle(handle) => {
                     keep(crate::types::equivalent(handle.result_type(), inner, self.types))

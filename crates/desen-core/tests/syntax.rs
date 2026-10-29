@@ -1189,7 +1189,10 @@ fn a_folder_reads_assets_and_vendored_folders_by_path() {
     assert_eq!(kept, ["package.dsn", "templates/chip.dsn"], "a vendored folder keeps every file");
     assert_eq!(folder.embedded.keys().collect::<Vec<_>>(), ["a/chat@1.0.0"]);
     // The loader and `desen check` read a folder the same way.
-    let bytes: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
+    let bytes: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|(p, c)| (p.clone(), c.bytes().expect("syntax fixture includes actual file bytes").to_vec()))
+        .collect();
     let (package, diagnostics) = parse_package(&bytes);
     assert_eq!(package.map(|p| p.manifest.name), Some("b".to_string()));
     assert_eq!(diagnostics, folder.diagnostics);

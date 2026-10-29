@@ -791,19 +791,19 @@ fn members_without_a_usable_entry_are_unbound() {
     assert_eq!(none.unbound("logout"), Some(Unbound::NoFile));
     assert_eq!(failure(&none, "logout"), "`logout` has no binding: the app has no `bindings.json`.");
 
-    // The example binds only `archive`: the others use what this build
-    // does not run.
+    // The native adapter now admits the full example, including page,
+    // credential store/clear, stream and multipart bindings.
     let example = Adapter::new(&package, Some(MAIL_BINDINGS.as_bytes()));
     assert_eq!(example.unbound("archive"), None);
-    assert_eq!(example.unbound("threads"), Some(Unbound::Unsupported("page")));
-    assert_eq!(example.unbound("login"), Some(Unbound::Unsupported("store")));
-    assert_eq!(example.unbound("logout"), Some(Unbound::Unsupported("clear")));
-    assert_eq!(example.unbound("summarize"), Some(Unbound::Unsupported("stream")));
-    assert_eq!(example.unbound("upload"), Some(Unbound::Unsupported("multipart")));
-    assert_eq!(
-        failure(&example, "threads"),
-        "`threads` has no binding: this engine build does not run `page`."
-    );
+    assert_eq!(example.unbound("threads"), None);
+    assert_eq!(example.unbound("login"), None);
+    assert_eq!(example.unbound("logout"), None);
+    assert_eq!(example.unbound("summarize"), None);
+    assert_eq!(example.unbound("upload"), None);
+    let absent =
+        Adapter::new(&package, Some(br#"{"desen":1,"package":"acme/mail","api":"https://api.acme.com/v1"}"#));
+    assert_eq!(absent.unbound("threads"), Some(Unbound::NoEntry));
+    assert_eq!(failure(&absent, "threads"), "`threads` has no binding: `bindings.json` has no entry for it.");
     let archive = example.request("archive", &args(&[("id", text("t 1"))])).unwrap();
     assert_eq!(
         (archive.method, archive.url.as_str()),
@@ -1125,11 +1125,95 @@ fn file_json_round_trips_immutable_bytes_and_rejects_noncanonical_base64() {
     );
     let decoded = decode(&encoded, "file").unwrap();
     let Value::File(file) = decoded else { panic!() };
-    assert_eq!(file.bytes(), bytes);
+    assert_eq!(file.bytes(), Some(bytes.as_slice()));
     assert_eq!(file.name(), "café.bin");
     for data in ["AP8BgA", "AP8BgB==", "AP8BgA==AAAA", "____"] {
         let json = format!("{{\"name\":\"a\",\"type\":\"\",\"data\":\"{data}\"}}");
         assert!(decode(&json, "file").is_err(), "{data}");
     }
     assert!(decode("{\"name\":\"a\",\"type\":\"\",\"data\":\"\",\"data\":\"\"}", "file").is_err());
+}
+
+#[test]
+fn multipart_call_preserves_binary_files_json_renames_and_argument_order() {
+    let contract = "action upload(id: text, content: file, copies: list<file>, meta: { title: text }, absent: text?): { ok: boolean }\n";
+    let package = package_of(TASKS_MANIFEST, contract, "thing inbox\n");
+    let bindings = br#"{ "desen": 1, "package": "acme/tasks", "api": "https://api.example.test", "actions": { "upload": { "post": "/files/{id}", "body": "multipart", "fields": { "meta.title": "label" } } } }"#;
+    let adapter = Adapter::new(&package, Some(bindings));
+    let file = Value::File(crate::value::FileRef::new("a.bin", "application/octet-stream", vec![0, 255, 7]));
+    let request = adapter
+        .request(
+            "upload",
+            &args(&[
+                ("id", text("x y")),
+                ("content", file.clone()),
+                ("copies", Value::list(vec![file.clone(), file])),
+                ("meta", record(&[("title", text("hello"))])),
+                ("absent", Value::None),
+            ]),
+        )
+        .expect("a valid multipart action must emit an HTTP request");
+    assert_eq!(request.url, "https://api.example.test/files/x%20y");
+    assert!(request.body.is_none());
+    assert_eq!(header_names(&request), ["Accept"]);
+    // Keep the assertions on BASE's existing public API: a test-only
+    // adapter call cannot prove the runtime-to-host multipart conversion.
+    assert_eq!(
+        adapter.respond("upload", 200, br#"{"ok":true}"#).unwrap(),
+        record(&[("ok", Value::Boolean(true))])
+    );
+}
+
+#[test]
+fn multipart_invalid_arguments_fail_as_shape_instead_of_unbound() {
+    let package = package_of(TASKS_MANIFEST, "action upload(content: file): none\n", "thing inbox\n");
+    let bindings = br#"{ "desen": 1, "package": "acme/tasks", "api": "https://api.example.test", "actions": { "upload": { "post": "/files", "body": "multipart" } } }"#;
+    let adapter = Adapter::new(&package, Some(bindings));
+    let failure = adapter.request("upload", &args(&[("content", text("not a file"))])).unwrap_err();
+    assert_eq!(&*failure.kind, "shape");
+    assert_eq!(failure.diagnostic.unwrap().code, "R7301");
+}
+
+#[test]
+fn stream_binding_constructs_http_without_exposing_websocket_credentials() {
+    let adapter = Adapter::new(&mail(), Some(MAIL_BINDINGS.as_bytes()));
+    let request = adapter
+        .request("summarize", &args(&[("threadId", text("a b"))]))
+        .expect("a valid stream action must emit HTTP");
+    assert_eq!(request.url, "https://api.acme.com/v1/threads/a%20b/summary");
+    assert_eq!(request.body, None);
+    let websocket = MAIL_BINDINGS.replace(
+        "\"post\": \"/threads/{threadId}/summary\", \"stream\": \"sse\"",
+        "\"get\": \"/threads/{threadId}/summary\", \"stream\": \"websocket\"",
+    );
+    let adapter = Adapter::new(&mail(), Some(websocket.as_bytes()));
+    let request = adapter.request("summarize", &args(&[("threadId", text("a"))])).unwrap();
+    assert!(request.headers.is_empty());
+    assert!(request.credentials.is_empty());
+}
+
+#[test]
+fn paginated_adapter_places_initial_position_and_extracts_items_without_envelope() {
+    let adapter = Adapter::new(&mail(), Some(MAIL_BINDINGS.as_bytes()));
+    let request = adapter
+        .request("threads", &args(&[("folder", text("inbox"))]))
+        .expect("valid cursor page data must bind");
+    assert_eq!(request.url, "https://api.acme.com/v1/folders/inbox/threads");
+    let value = adapter
+        .respond("threads", 200, br#"{"items":[],"next":"second"}"#)
+        .expect("items pointer is the typed result");
+    assert_eq!(value, Value::list(Vec::new()));
+}
+#[test]
+fn paginated_offset_initial_request_carries_zero_and_declared_page_size() {
+    let contract = "data numbers(): list<number>\n  paginated: true\n";
+    let package = package_of(TASKS_MANIFEST, contract, "thing inbox\n");
+    let bindings=br#"{"desen":1,"package":"acme/tasks","api":"https://api.example.test","data":{"numbers":{"get":"/numbers","page":{"kind":"offset","param":"offset","size":2,"sizeParam":"limit","items":"/items"}}}}"#;
+    let adapter = Adapter::new(&package, Some(bindings));
+    let request = adapter.request("numbers", &[]).expect("offset page must bind");
+    assert_eq!(request.url, "https://api.example.test/numbers?offset=0&limit=2");
+    assert_eq!(
+        adapter.respond("numbers", 200, br#"{"items":[1,2]}"#).unwrap(),
+        Value::list(vec![Value::Number(1.0), Value::Number(2.0)])
+    );
 }

@@ -421,9 +421,9 @@ impl Content {
         Content::File(FileRef::new(name, mime_type, bytes))
     }
 
-    pub fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> Option<&[u8]> {
         match self {
-            Content::Text(text) => text.as_bytes(),
+            Content::Text(text) => Some(text.as_bytes()),
             Content::File(file) => file.bytes(),
         }
     }

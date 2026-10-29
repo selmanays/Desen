@@ -75,6 +75,7 @@ pub mod globals;
 pub mod persist;
 
 mod actions;
+mod authorization;
 mod canvas;
 pub(crate) mod clocks;
 mod dispatch;
@@ -83,9 +84,14 @@ mod history;
 mod mount;
 mod names;
 mod navigation;
+mod optimistic;
+mod pagination;
 mod props;
 pub(crate) mod requests;
+mod samples;
 mod scope;
+mod sources;
+pub use samples::SampleOptions;
 mod task;
 mod transaction;
 mod watch;
@@ -245,6 +251,23 @@ pub enum BindSource {
     /// Any other expression: built-in changes are dropped (held) or kept
     /// only by the engine (edge).
     OneWay,
+}
+
+/// The actual scroller and its settled world-space window. A viewport
+/// fallback has no scroller reference and its real origin is (0, 0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaginationMeasurement {
+    pub scroller: Option<ThingRef>,
+    pub offset: crate::layout::Point,
+    pub size: crate::layout::Size,
+}
+
+/// A source selected by a static declaration name in its lexical scope.
+pub struct PaginationRequest<'a> {
+    pub owner: ThingRef,
+    pub name: &'a str,
+    pub start: bool,
+    pub measurement: PaginationMeasurement,
 }
 
 /// Already resolved consumer dependencies, bound to one runtime and mounting.
@@ -429,6 +452,82 @@ impl Runtime {
             read_owner: Rc::new(()),
             reports: Vec::new(),
         }
+    }
+
+    /// A preview/embedded execution with samples as its backend. The
+    /// normal app constructor never enables this mode.
+    pub fn for_samples(package: &Package, options: SampleOptions) -> Result<Self, CompileError> {
+        let mut runtime = Self::new(package)?;
+        runtime.w.requests.adapter = Some(crate::binding::Adapter::new(package, None));
+        runtime.w.requests.samples = Some(samples::Samples::new(options));
+        Ok(runtime)
+    }
+
+    pub(crate) fn begin_sample_frame(&mut self) {
+        if let Some(samples) = self.w.requests.samples.as_mut() {
+            samples.begin_frame();
+        }
+    }
+    pub(crate) fn end_sample_frame(&mut self) {
+        if let Some(samples) = self.w.requests.samples.as_mut() {
+            samples.end_frame();
+        }
+    }
+    pub(crate) fn sample_frame_due(&self) -> Option<f64> {
+        self.w.requests.samples.as_ref().and_then(samples::Samples::frame_due)
+    }
+
+    pub fn sample_due(&self) -> Option<f64> {
+        self.w.requests.samples.as_ref().and_then(samples::Samples::next_due)
+    }
+
+    pub fn sample_progressing(&self) -> bool {
+        self.w.requests.samples.as_ref().is_some_and(samples::Samples::progressing)
+    }
+
+    /// Consumes each due logical delivery in its own Data task. Timed
+    /// deliveries are removed before their subscriber transaction begins.
+    pub fn sample_tasks(&mut self, host: &mut dyn Host, time: f64) -> TaskResult {
+        let owns_frame = self.w.requests.samples.as_mut().is_some_and(samples::Samples::begin_frame);
+        let mut result = TaskResult::default();
+        loop {
+            let Some(delivery) =
+                self.w.requests.samples.as_mut().and_then(|samples| samples.take(time, true))
+            else {
+                break;
+            };
+            let mut cx = Self::cx(&mut self.w, host);
+            samples::begin_delivery(&mut cx, &mut self.g, delivery);
+            let task = task::end(&mut cx, &mut self.g);
+            if result.seq == 0 {
+                result.seq = task.seq;
+            }
+            result.effects.extend(task.effects);
+            result.follow_ups = result.follow_ups.saturating_add(task.follow_ups);
+        }
+        if owns_frame && let Some(samples) = self.w.requests.samples.as_mut() {
+            samples.end_frame();
+        }
+        result
+    }
+
+    /// Sample progress uses the actual frame time, without a synthetic
+    /// interval or a timer that would change its sampling behavior.
+    pub fn sample_progress(&mut self, host: &mut dyn Host, time: f64) -> TaskResult {
+        let mut result = self.sample_tasks(host, time);
+        let deliveries =
+            self.w.requests.samples.as_mut().map(|samples| samples.progress(time)).unwrap_or_default();
+        for delivery in deliveries {
+            let mut cx = Self::cx(&mut self.w, host);
+            samples::begin_delivery(&mut cx, &mut self.g, delivery);
+            let task = task::end(&mut cx, &mut self.g);
+            if result.seq == 0 {
+                result.seq = task.seq;
+            }
+            result.effects.extend(task.effects);
+            result.follow_ups = result.follow_ups.saturating_add(task.follow_ups);
+        }
+        result
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -714,6 +813,54 @@ impl Runtime {
         task::end(&mut cx, &mut self.g)
     }
 
+    /// The last allocated host request id. An owning engine must carry
+    /// this cursor across program replacement before launching the next
+    /// runtime, so replies from an old revision cannot match new requests.
+    pub fn request_cursor(&self) -> u64 {
+        self.w.requests.cursor()
+    }
+    pub fn continue_request_ids_after(&mut self, cursor: u64) {
+        self.w.requests.continue_after(cursor);
+    }
+
+    /// Eligible data maintenance carried beyond a task budget.
+    pub(crate) fn data_pending(&self) -> bool {
+        sources::loads_ready(&self.w)
+    }
+
+    /// A page selected explicitly by a static source name. Read-only source
+    /// parameters follow their actual instance arguments to the source cell.
+    pub fn page_task(
+        &mut self,
+        host: &mut dyn Host,
+        time: f64,
+        request: PaginationRequest<'_>,
+    ) -> TaskResult {
+        self.begin_task(host, TaskKind::Data, time);
+        let mut cx = Self::cx(&mut self.w, host);
+        let value = Value::expr(crate::syntax::node::Node::Var { name: Rc::from(request.name) });
+        let site = Site::Thing(request.owner, LayerKind::Own);
+        if let Some(cell) = pagination::reference(&mut cx, &mut self.g, site, &value)
+            && let Err(error) = sources::page(&mut cx, &mut self.g, cell, request.start, request.measurement)
+        {
+            cx.w.report(error.code, error.message, None);
+        }
+        task::end(&mut cx, &mut self.g)
+    }
+
+    /// Queues the authored pagination leaf in the current layout task. No
+    /// nested task is opened; maintenance and rollback share the task.
+    pub(crate) fn paginate(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        start: bool,
+        measurement: PaginationMeasurement,
+    ) {
+        let mut cx = Self::cx(&mut self.w, host);
+        pagination::queue(&mut cx, &mut self.g, thing, start, measurement);
+    }
+
     /// A whole task for one event without built-ins: dispatch, the emit
     /// queue, settle.
     pub fn dispatch_event(
@@ -937,18 +1084,29 @@ impl Runtime {
     pub fn state(&mut self, host: &mut dyn Host, thing: ThingRef, name: &str) -> Option<Value> {
         let mut cx = Self::cx(&mut self.w, host);
         for layer in [LayerKind::Own, LayerKind::Template] {
-            let scope = scope::Scope {
+            let mut scope = scope::Scope {
                 cx: &mut cx,
                 g: &mut self.g,
                 site: Site::Thing(thing, layer),
                 event: None,
                 tokens: Default::default(),
             };
-            if let Some(node) = scope.find_var(name) {
-                return cx.read(&mut self.g, node).ok();
+            if scope.find_var(name).is_some() {
+                return scope.lookup(name).ok();
             }
         }
         None
+    }
+
+    /// An explicit current snapshot for inspectors. Language source
+    /// Values themselves remain live capabilities and cannot serialize.
+    pub fn source_fields(
+        &mut self,
+        host: &mut dyn Host,
+        source: &crate::value::SourceRef,
+    ) -> EvalResult<Value> {
+        let mut cx = Self::cx(&mut self.w, host);
+        sources::fields(&mut cx, &mut self.g, source)
     }
 
     /// Writes an engine-maintained readout of a thing (07 §5.1). Returns

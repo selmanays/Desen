@@ -488,6 +488,12 @@ export class WebShell {
       case 'image-fetch':
         this.fetchImage(q);
         break;
+      case 'credential-store':
+        this.http.storeCredential(q.slot, q.value, q.persist);
+        break;
+      case 'credential-clear':
+        this.http.clearCredentials(q.slots);
+        break;
       case 'http':
         this.http.send(q);
         break;

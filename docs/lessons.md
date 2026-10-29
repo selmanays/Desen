@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-29 — CLI yazımını tam geri okumayla doğrula
+
+Uzun Obsidian eval yazımından sonra bir `ü` harfinin iki replacement character’a döndüğünü tam geri okuma yakaladı; exit0 ve JavaScript’in kendi iç kontrolü yeterli değildi. Bozulmayı küçük bağlam korumalı CLI düzeltmesiyle giderdim. Notun tamamını komut argümanında taşımak yerine küçük kesin değişiklik ve ASCII-escaped argüman kullan; ardından Obsidian’dan bütün güncel metni geri okuyup beklenen byte’larla ve gerçek Git diff’iyle eşleştir. [Düzeltme makbuzu](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a4-data-and-file-lifecycle/final-owner-note-receipt.json) özgün denemeyi başarılı yazım varsaymaz.
+
 ## 2026-10-28 — Karşı kanıt gerçek üretici ve geçerli fixture ister
 
 Eksik variables klasörü ve native komutun desteklemediği raw entry Set, merge davranışının RED'i değildir; fixture'ı normal dosya/builder akışıyla kurup aynı son assertion'ları tabanda yeniden çalıştır. Metadata ücretini ve kaynak satırı seçimini yalnız genel başarıdan çıkarma: gerçek eski producer/projeksiyon yolunu geri getirip hedef assertion'ın düştüğünü gör. Geçici kaynak denemesi sonunda byte ve mode birebir geri dönmeli; eski mtime'ı geri koymak Cargo'nun farklı prefix programını güncel sanmasına yol açabilir. Gerçek yazım mtime'ını koru ve son kaynak/program bağını doğrula. İlk compile/fixture retleri değişmez kalır. [A3 kanıt sınırı](authoring-api-tests.md#28-ekim--a3-native-merge-ve-kayıt) tam kapının yerine geçmez.

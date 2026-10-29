@@ -37,6 +37,46 @@ pub(crate) struct CustomEvent {
     pub payload: Option<Value>,
 }
 
+/// The shared lexical tree lookup. Definition-interface queries have no
+/// caller expression locals; ordinary checks still resolve those first.
+pub(super) fn lookup_in_tree(
+    tree: &TreeDoc<'_>,
+    site: Site,
+    name: &str,
+    hide_each: Option<Site>,
+) -> Option<Binding> {
+    let chain = tree.chain(site.thing);
+    for &id in &chain {
+        let here = Site { tree: site.tree, thing: id };
+        if hide_each == Some(here) {
+            continue;
+        }
+        if let Some(each) = tree.info(id).and_then(|t| t.each.as_ref()) {
+            if each.item.as_deref() == Some(name) {
+                return Some(Binding::Alias { site: here, item: true });
+            }
+            if each.index.as_deref() == Some(name) {
+                return Some(Binding::Alias { site: here, item: false });
+            }
+        }
+    }
+    for &id in &chain {
+        let info = tree.info(id)?;
+        if let Some(index) = info.decls.iter().position(|d| &*d.name == name) {
+            let decl = info.decls.get(index)?;
+            let bind = decl.kind == DeclKind::Parameter
+                && matches!(decl.entry.ty.as_ref().and_then(Value::as_node), Some(Node::TBind { .. }));
+            return Some(Binding::Decl {
+                site: Site { tree: site.tree, thing: id },
+                index,
+                kind: decl.kind,
+                bind,
+            });
+        }
+    }
+    None
+}
+
 impl<'a> Checker<'a> {
     /// Looks `$name` up from `cx`'s site (05 §6.1).
     pub fn lookup(&self, name: &str, cx: &Cx) -> Option<Binding> {
@@ -47,36 +87,7 @@ impl<'a> Checker<'a> {
         let site = cx.site?;
         let model = self.model?;
         let tree = model.tree(site.tree)?;
-        let chain = tree.chain(site.thing);
-        for &id in &chain {
-            let here = Site { tree: site.tree, thing: id };
-            if cx.limits.hide_each == Some(here) {
-                continue;
-            }
-            if let Some(each) = tree.info(id).and_then(|t| t.each.as_ref()) {
-                if each.item.as_deref() == Some(name) {
-                    return Some(Binding::Alias { site: here, item: true });
-                }
-                if each.index.as_deref() == Some(name) {
-                    return Some(Binding::Alias { site: here, item: false });
-                }
-            }
-        }
-        for &id in &chain {
-            let info = tree.info(id)?;
-            if let Some(index) = info.decls.iter().position(|d| &*d.name == name) {
-                let decl = info.decls.get(index)?;
-                let bind = decl.kind == DeclKind::Parameter
-                    && matches!(decl.entry.ty.as_ref().and_then(Value::as_node), Some(Node::TBind { .. }));
-                return Some(Binding::Decl {
-                    site: Site { tree: site.tree, thing: id },
-                    index,
-                    kind: decl.kind,
-                    bind,
-                });
-            }
-        }
-        None
+        lookup_in_tree(tree, site, name, cx.limits.hide_each)
     }
 
     /// Whether `$name` is visible here, for D1001.

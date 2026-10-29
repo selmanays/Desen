@@ -461,13 +461,14 @@ impl Codec<'_> {
         let expected = || Unwritable::Shape(Mismatch::new(format!("a `{ty}`")));
         Ok(match (ty, value) {
             (Type::File, Value::File(file)) => {
-                if file.bytes().len() > super::response::RESPONSE_SIZE {
-                    return Err(expected());
+                let bytes = file.bytes().ok_or(Unwritable::File)?;
+                if bytes.len() > super::response::RESPONSE_SIZE {
+                    return Err(Unwritable::File);
                 }
                 Json::Object(vec![
                     ("name".into(), Json::String(file.name().into())),
                     ("type".into(), Json::String(file.mime_type().into())),
-                    ("data".into(), Json::String(base64::encode(file.bytes()))),
+                    ("data".into(), Json::String(base64::encode(bytes))),
                 ])
             }
             (Type::Any, _) => self.write_any(value, at)?,
@@ -603,6 +604,7 @@ impl Codec<'_> {
             // The contract writes no files yet (docs/mvp-subset.md).
             Value::File(_) => return Err(Unwritable::File),
             Value::Handle(_) => return Err(unwritable("a handle")),
+            Value::Source(_) => return Err(unwritable("a source")),
         })
     }
 }

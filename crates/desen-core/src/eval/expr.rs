@@ -355,6 +355,10 @@ impl<'a> Eval<'a> {
                     current = value;
                     i += used.clamp(1, rest.len());
                 }
+                Value::Source(source) => {
+                    current = self.env.source_field(source, name)?;
+                    i += 1;
+                }
                 Value::Handle(handle) => {
                     current = self.env.handle_field(handle, name)?;
                     i += 1;
@@ -535,8 +539,8 @@ fn file_field(file: &FileRef, name: &str) -> EvalResult<Value> {
     match name {
         "name" => Ok(Value::text(file.name())),
         "type" => Ok(Value::text(file.mime_type())),
-        "size" => Ok(Value::Number(file.bytes().len() as f64)),
-        "image" if file.bytes().starts_with(PNG) || file.bytes().starts_with(JPEG) => {
+        "size" => Ok(Value::Number(file.size() as f64)),
+        "image" if file.bytes().is_some_and(|bytes| bytes.starts_with(PNG) || bytes.starts_with(JPEG)) => {
             Err(EvalError::not_implemented("Decoding the image of a file"))
         }
         _ => Ok(Value::None),

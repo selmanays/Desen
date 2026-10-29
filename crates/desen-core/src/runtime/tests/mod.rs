@@ -59,6 +59,15 @@ impl Harness {
         self.rt.state(&mut *self.host, thing, name).unwrap_or_else(|| panic!("no ${name}"))
     }
 
+    pub fn source_fields(&mut self, thing: ThingRef, name: &str) -> Value {
+        let Value::Source(source) = self.state(thing, name) else {
+            panic!("no source capability ${name}");
+        };
+        self.rt
+            .source_fields(&mut *self.host, &source)
+            .unwrap_or_else(|error| panic!("cannot inspect source ${name}: {error:?}"))
+    }
+
     pub fn leaf(&mut self, thing: ThingRef, path: &str) -> Value {
         let leaf = Leaf::of(path).unwrap_or_else(|| panic!("no leaf {path}"));
         self.rt.leaf(&mut *self.host, thing, leaf)
@@ -151,3 +160,17 @@ impl Host for BoxHost {
 pub(crate) fn texts(items: &[&str]) -> Value {
     Value::list(items.iter().map(|t| Value::text(t)).collect())
 }
+
+mod sources;
+
+mod optimistic;
+
+mod optimistic_order;
+
+mod review_p1;
+
+mod source_identity;
+
+mod samples_timeline;
+
+mod credential_causality;

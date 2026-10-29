@@ -8,10 +8,9 @@
 //!
 //! The constructs, from what the runtime and the evaluator carry:
 //! - the actions `scroll`, overlay `open`, `close`, deferred `copy`,
-//!   unimplemented system `invoke` requests, `reload` and the timers
+//!   unimplemented system `invoke` requests and the timers
 //!   (`runtime::actions` runs the others);
 //! - navigation transitions other than literal `instant`;
-//! - the key `data.binding` (data sources);
 //! - the manifest item `uses` (dependencies);
 //! - the calls `eval::unimplemented_call` names.
 //!
@@ -21,8 +20,6 @@
 //! out: this engine never evaluates it.
 
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use super::{CaptureTarget, HandlerKind, handler_kind};
 use crate::check::locate::{TextMap, member_identity, thing_identity};
@@ -32,8 +29,6 @@ use crate::syntax::document::{File, Member, Package, ThingTree};
 use crate::syntax::node::{MatchSubject, Node};
 use crate::syntax::normal::{for_each_child, normalize_package};
 use crate::syntax::{SpanKind, format_file_spans};
-use crate::types::Type;
-use crate::types::lower::{NameContext, lower};
 use crate::value::Value;
 
 /// Every use in `package` of a construct this engine build does not
@@ -55,11 +50,10 @@ pub(crate) fn unimplemented_with_statics(
         out.push(diagnostic("The manifest item `uses`").in_file("package.dsn"));
     }
     let empty = TextMap::empty();
-    let streams = stream_actions(package);
     let support = Support { package, provided, statics: OnceCell::new() };
     let mut found = Vec::new();
     for (path, tree) in thing_files(package) {
-        things(&path, tree, &empty, &streams, &support, &mut found);
+        things(&path, tree, &empty, &support, &mut found);
     }
     if !found.is_empty() {
         // Locate the uses on the normal form, as `check` does.
@@ -72,7 +66,7 @@ pub(crate) fn unimplemented_with_statics(
             let text = format_file_spans(&file)
                 .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
             for tree in &page.trees {
-                things(&path, tree, &text, &streams, &support, &mut out);
+                things(&path, tree, &text, &support, &mut out);
             }
         }
         for (name, tree) in &normal.templates {
@@ -81,7 +75,7 @@ pub(crate) fn unimplemented_with_statics(
             let File::Thing(tree) = &file else { continue };
             let text = format_file_spans(&file)
                 .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
-            things(&path, tree, &text, &streams, &support, &mut out);
+            things(&path, tree, &text, &support, &mut out);
         }
     }
     sort_and_dedup(&mut out);
@@ -107,38 +101,6 @@ fn thing_files(package: &Package) -> impl Iterator<Item = (String, &ThingTree)> 
     package.source_trees()
 }
 
-/// Resolve written aliases too: `desen check` reports unsupported uses even
-/// when the declaration also has a type error (09 §11).
-fn stream_actions(package: &Package) -> BTreeSet<Rc<str>> {
-    let mut streams = BTreeSet::new();
-    let Some(contract) = &package.contract else { return streams };
-    for member in &contract.actions {
-        let mut result = lower(&member.result, NameContext::Package).ok();
-        let mut seen = BTreeSet::new();
-        loop {
-            match result {
-                Some(Type::Stream(_)) => {
-                    streams.insert(Rc::from(member.name.as_str()));
-                    break;
-                }
-                Some(Type::Named(name)) if name.package.is_none() && seen.insert(name.name.clone()) => {
-                    result = package
-                        .types
-                        .iter()
-                        .flat_map(|file| &file.types)
-                        .chain(&contract.types)
-                        .find(|declaration| declaration.name == *name.name)
-                        .and_then(|declaration| declaration.alias.as_ref())
-                        .and_then(|alias| lower(alias, NameContext::Package).ok());
-                }
-                _ => break,
-            }
-        }
-    }
-    streams
-}
-
-/// The uses in every argument and property line of a file's things.
 struct Support<'p> {
     package: &'p Package,
     provided: Option<&'p crate::eval::Statics>,
@@ -156,14 +118,7 @@ impl Support<'_> {
     }
 }
 
-fn things(
-    file: &str,
-    tree: &ThingTree,
-    text: &TextMap,
-    streams: &BTreeSet<Rc<str>>,
-    support: &Support<'_>,
-    out: &mut Vec<Diagnostic>,
-) {
+fn things(file: &str, tree: &ThingTree, text: &TextMap, support: &Support<'_>, out: &mut Vec<Diagnostic>) {
     // Pre-order with an explicit stack, as the program's lowering walks.
     let mut stack = vec![(tree.root, Vec::new())];
     while let Some((id, parent_path)) = stack.pop() {
@@ -182,7 +137,6 @@ fn things(
         for (key, member, property) in members.chain(lines) {
             let mut finder = Finder {
                 text,
-                streams,
                 support,
                 key: text.find(SpanKind::Key, member),
                 instant: back_instant(tree, support.package),
@@ -236,7 +190,6 @@ fn back_instant(tree: &ThingTree, package: &Package) -> bool {
 /// The uses in one member line.
 struct Finder<'t> {
     text: &'t TextMap,
-    streams: &'t BTreeSet<Rc<str>>,
     support: &'t Support<'t>,
     /// Where the line's key is: the place of a use that has none of its own.
     key: Option<Location>,
@@ -247,7 +200,7 @@ struct Finder<'t> {
 impl Finder<'_> {
     fn property(&mut self, key: &str, member: &Member) {
         match key {
-            "data.binding" => self.found.push((self.key, format!("The key `{key}`"))),
+            "data.binding" => self.value(&member.value, false),
             "structure.example" => {}
             _ => match handler_kind(key) {
                 Some(kind) => {
@@ -335,17 +288,11 @@ impl Finder<'_> {
             {
                 Some("Navigation with a transition other than literal `instant`".into())
             }
-            Node::Scroll { .. }
-            | Node::Open { url: false, .. }
-            | Node::Reload { .. }
-            | Node::Timer { .. } => Some(format!("The action `{}`", node.op())),
+            Node::Scroll { .. } | Node::Open { url: false, .. } | Node::Timer { .. } => {
+                Some(format!("The action `{}`", node.op()))
+            }
             Node::Copy { .. } if self.support.copy_handle(node) => {
                 Some("The action `copy` with a handle operand".to_string())
-            }
-            Node::Invoke { target: crate::syntax::node::NameOrHole::Name(name), .. }
-                if self.streams.contains(name) =>
-            {
-                Some("The action `invoke` with a stream result".to_string())
             }
             Node::Invoke { target, .. } if !crate::runtime::requests::supported(target) => {
                 Some("The action `invoke`".to_string())

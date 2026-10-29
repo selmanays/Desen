@@ -3,8 +3,8 @@
 //! A `Value` is immutable and shares its parts through `Rc`. The variants here
 //! are the plain document values (08 §2.2) and `Expr`, a document node
 //! (05 §3.6), and the runtime-only kinds this engine has: thing references,
-//! `time`, `file` and request handles. Later stages add the others (sources,
-//! functions) as further variants; code that must work on every value
+//! `time`, `file`, request handles and live source capabilities. Later
+//! stages add functions as further variants; code that must work on every value
 //! matches them with a final `_` arm.
 
 use std::cell::{Cell, RefCell};
@@ -36,6 +36,37 @@ pub struct Color {
 pub struct ThingRef {
     pub index: u32,
     pub generation: u32,
+}
+
+/// An opaque source capability (05 §3.5, §7.2). The owner is the actual
+/// runtime's registry; NodeId carries the graph's real slot generation.
+/// It never embeds a snapshot of the source fields or a transport id.
+#[derive(Debug, Clone)]
+pub struct SourceRef(Rc<SourceData>);
+#[derive(Debug)]
+struct SourceData {
+    owner: Rc<()>,
+    node: crate::reactive::NodeId,
+    result: Type,
+}
+impl SourceRef {
+    pub(crate) fn new(owner: Rc<()>, node: crate::reactive::NodeId, result: Type) -> Self {
+        Self(Rc::new(SourceData { owner, node, result }))
+    }
+    pub fn result_type(&self) -> &Type {
+        &self.0.result
+    }
+    pub(crate) fn node(&self) -> crate::reactive::NodeId {
+        self.0.node
+    }
+    pub(crate) fn belongs_to(&self, owner: &Rc<()>) -> bool {
+        Rc::ptr_eq(&self.0.owner, owner)
+    }
+}
+impl PartialEq for SourceRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.node == other.0.node && Rc::ptr_eq(&self.0.owner, &other.0.owner)
+    }
 }
 
 /// An opaque request identity with a live state owned by its runtime.
@@ -94,9 +125,9 @@ impl WeakFileRef {
     }
 }
 
-/// A `file` (05 §3.6 item 1): bytes with a name and a MIME type, shared
-/// through `Rc`. A file is a reference: two files are equal only when they
-/// are the same file, so a copy of its bytes is another file.
+/// A file reference (05 §3.6; 09 §5.6). Bytes are optional for a shell
+/// file whose actual content remains with the host. Identity never comes
+/// from copied bytes, a name or a fabricated host reference.
 #[derive(Clone)]
 pub struct FileRef(Rc<FileData>);
 
@@ -104,7 +135,8 @@ pub struct FileRef(Rc<FileData>);
 struct FileData {
     name: Rc<str>,
     mime_type: Rc<str>,
-    bytes: Vec<u8>,
+    size: u64,
+    bytes: Option<Vec<u8>>,
     released: Option<(u64, Rc<RefCell<BTreeSet<u64>>>)>,
 }
 
@@ -117,16 +149,18 @@ impl Drop for FileData {
 }
 
 impl FileRef {
-    /// A new file; `mime_type` is `""` when the type is not known.
+    /// A core-owned file has real bytes and no host reference.
     pub fn new(name: &str, mime_type: &str, bytes: Vec<u8>) -> FileRef {
         FileRef(Rc::new(FileData {
             name: Rc::from(nfc_borrowed(name).as_ref()),
             mime_type: Rc::from(nfc_borrowed(mime_type).as_ref()),
-            bytes,
+            size: bytes.len() as u64,
+            bytes: Some(bytes),
             released: None,
         }))
     }
 
+    /// A shell file whose actual bytes are present (the existing entry).
     pub(crate) fn from_shell(
         name: &str,
         mime_type: &str,
@@ -134,33 +168,46 @@ impl FileRef {
         id: u64,
         released: Rc<RefCell<BTreeSet<u64>>>,
     ) -> FileRef {
+        Self::from_shell_metadata(name, mime_type, bytes.len() as u64, Some(bytes), id, released)
+    }
+
+    pub(crate) fn from_shell_metadata(
+        name: &str,
+        mime_type: &str,
+        size: u64,
+        bytes: Option<Vec<u8>>,
+        id: u64,
+        released: Rc<RefCell<BTreeSet<u64>>>,
+    ) -> FileRef {
         FileRef(Rc::new(FileData {
             name: Rc::from(nfc_borrowed(name).as_ref()),
             mime_type: Rc::from(nfc_borrowed(mime_type).as_ref()),
+            size,
             bytes,
             released: Some((id, released)),
         }))
     }
 
-    /// The file's name, like `logo@2x.png`.
     pub fn name(&self) -> &str {
         &self.0.name
     }
-
-    /// The MIME type, or `""` when it is not known.
     pub fn mime_type(&self) -> &str {
         &self.0.mime_type
     }
-
-    pub fn bytes(&self) -> &[u8] {
-        &self.0.bytes
+    pub fn size(&self) -> u64 {
+        self.0.size
     }
-
+    /// Actual available content. `None` never means an empty file.
+    pub fn bytes(&self) -> Option<&[u8]> {
+        self.0.bytes.as_deref()
+    }
+    /// The real opaque reference supplied by the shell, if there is one.
+    pub(crate) fn shell_reference(&self) -> Option<u64> {
+        self.0.released.as_ref().map(|(id, _)| *id)
+    }
     pub(crate) fn downgrade(&self) -> WeakFileRef {
         WeakFileRef(Rc::downgrade(&self.0))
     }
-
-    /// Whether both are the same file.
     pub fn ptr_eq(a: &FileRef, b: &FileRef) -> bool {
         Rc::ptr_eq(&a.0, &b.0)
     }
@@ -172,13 +219,12 @@ impl PartialEq for FileRef {
     }
 }
 
-/// The bytes are not listed: a file is named by what it is, not by its data.
 impl std::fmt::Debug for FileRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("File")
             .field("name", &self.name())
             .field("type", &self.mime_type())
-            .field("size", &self.bytes().len())
+            .field("size", &self.size())
             .finish()
     }
 }
@@ -464,6 +510,8 @@ pub enum Value {
     File(FileRef),
     /// A live request, compared by identity (05 §3.5).
     Handle(HandleRef),
+    /// A live source; identity is independent of its changing payload.
+    Source(SourceRef),
 }
 
 fn no_negative_zero(x: f64) -> f64 {
@@ -537,7 +585,7 @@ impl Value {
     /// immutable aggregate is inspected only on its first such observation.
     pub(crate) fn has_runtime_references(&self) -> bool {
         match self {
-            Value::Thing(_) | Value::File(_) | Value::Handle(_) => true,
+            Value::Thing(_) | Value::File(_) | Value::Handle(_) | Value::Source(_) => true,
             Value::Record(record) => cached_references(&record.references, || {
                 record.iter().any(|(_, value)| value.has_runtime_references())
             }),
@@ -666,9 +714,20 @@ impl Value {
                         for_each_child(expr, &mut |child| total += child.bytes(seen, count));
                     }
                 }
+                Value::Source(source) => {
+                    if seen.insert(Rc::as_ptr(&source.0) as usize) {
+                        total +=
+                            RC + std::mem::size_of::<SourceData>() + source.0.result.heap_bytes(seen, count);
+                        if seen.insert(Rc::as_ptr(&source.0.owner) as usize) {
+                            total += RC;
+                        }
+                    }
+                }
                 Value::File(file) => {
                     if seen.insert(Rc::as_ptr(&file.0) as *const u8 as usize) {
-                        total += RC + std::mem::size_of::<FileData>() + file.0.bytes.capacity();
+                        total += RC
+                            + std::mem::size_of::<FileData>()
+                            + file.0.bytes.as_ref().map_or(0, Vec::capacity);
                         total += text(&file.0.name, seen) + text(&file.0.mime_type, seen);
                     }
                 }
@@ -706,8 +765,18 @@ impl Value {
                         RC + std::mem::size_of::<Nested<Node>>() + node_buffers(expr, &mut |name| text(name));
                     for_each_child(expr, &mut |child| total += child.sole_bytes());
                 }
+                Value::Source(source) if Rc::strong_count(&source.0) == 1 => {
+                    let mut seen = crate::base::hash::WordSet::default();
+                    total += RC
+                        + std::mem::size_of::<SourceData>()
+                        + source.0.result.heap_bytes(&mut seen, Count::Least);
+                    if Rc::strong_count(&source.0.owner) == 1 {
+                        total += RC;
+                    }
+                }
                 Value::File(file) if Rc::strong_count(&file.0) == 1 => {
-                    total += RC + std::mem::size_of::<FileData>() + file.0.bytes.capacity();
+                    total +=
+                        RC + std::mem::size_of::<FileData>() + file.0.bytes.as_ref().map_or(0, Vec::capacity);
                     total += text(&file.0.name) + text(&file.0.mime_type);
                 }
                 _ => {}
@@ -725,6 +794,7 @@ impl Value {
             Value::Record(record) => Some(Rc::as_ptr(record) as *const u8 as usize),
             Value::Expr(expr) => Some(Rc::as_ptr(&expr.0) as *const u8 as usize),
             Value::File(file) => Some(Rc::as_ptr(&file.0) as *const u8 as usize),
+            Value::Source(source) => Some(Rc::as_ptr(&source.0) as usize),
             _ => None,
         }
     }
@@ -737,6 +807,7 @@ impl Value {
             Value::Record(record) => Rc::strong_count(record),
             Value::Expr(expr) => Rc::strong_count(&expr.0),
             Value::File(file) => Rc::strong_count(&file.0),
+            Value::Source(source) => Rc::strong_count(&source.0),
             _ => 1,
         }
     }
@@ -749,6 +820,7 @@ impl Value {
             Value::Record(record) => Rc::strong_count(record) == 1,
             Value::Expr(expr) => Rc::strong_count(&expr.0) == 1,
             Value::File(file) => Rc::strong_count(&file.0) == 1,
+            Value::Source(source) => Rc::strong_count(&source.0) == 1,
             _ => true,
         }
     }
@@ -883,6 +955,10 @@ impl Value {
             // their kind, so the hash stays deterministic.
             Value::File(_) => state.write_u8(15),
             Value::Handle(_) => state.write_u8(16),
+            Value::Source(source) => {
+                state.write_u8(17);
+                source.node().hash(state);
+            }
         }
     }
 }
@@ -893,9 +969,10 @@ fn hash_number<H: Hasher>(x: f64, state: &mut H) {
 }
 
 /// A value as a map key, hashed and compared by deep equality (05 §7.2).
-/// Values never hold a NaN, so every key equals itself. The cached depth
-/// of a record is its only inner mutability, and neither `==` nor the hash
-/// reads it.
+/// Values never hold a NaN, so every key equals itself. Cached aggregate
+/// depth/reference flags and runtime reference release queues are mutable,
+/// but neither `==` nor the hash reads them. Shared payloads and retained
+/// runtime reference identities remain immutable.
 #[derive(Debug, Clone)]
 struct DeepKey(Value);
 
@@ -978,7 +1055,11 @@ pub(crate) fn same_order(a: &Value, b: &Value) -> bool {
             same && at == children.len()
         }
         (Value::File(a), Value::File(b)) => {
-            a == b && a.name() == b.name() && a.mime_type() == b.mime_type() && a.bytes() == b.bytes()
+            a == b
+                && a.name() == b.name()
+                && a.mime_type() == b.mime_type()
+                && a.size() == b.size()
+                && a.bytes() == b.bytes()
         }
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
@@ -1009,6 +1090,7 @@ impl PartialEq for Value {
             (Value::Time(a), Value::Time(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
             (Value::Handle(a), Value::Handle(b)) => a == b,
+            (Value::Source(a), Value::Source(b)) => a == b,
             _ => false,
         }
     }
@@ -1385,7 +1467,10 @@ mod tests {
         assert_eq!(deep_hash(&shared), deep_hash(&Value::File(file.clone())));
         assert_ne!(shared, Value::File(copy), "the same bytes are another file");
         assert_ne!(shared, Value::text("logo.png"));
-        assert_eq!((file.name(), file.mime_type(), file.bytes()), ("logo.png", "image/png", &[1, 2, 3][..]));
+        assert_eq!(
+            (file.name(), file.mime_type(), file.bytes()),
+            ("logo.png", "image/png", Some(&[1, 2, 3][..]))
+        );
         assert_eq!(shared.nesting(), 0);
     }
 

@@ -109,6 +109,11 @@ pub(crate) enum UrlPart {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Endpoint {
     pub method: Method,
+    pub multipart: bool,
+    pub stream: Option<desen_frame::HttpStream>,
+    pub page: Option<super::page::Page>,
+    pub store: Vec<(String, Pointer)>,
+    pub clear: Vec<String>,
     pub url: Vec<UrlPart>,
     /// By the member's parameter index.
     pub placements: Vec<Placement>,
@@ -773,12 +778,34 @@ impl<'a> EntryCheck<'a> {
             fields.iter().filter_map(|f| Some((f.name.clone(), f.value.as_str()?.to_string()))).collect();
         Some(Endpoint {
             method: method?,
+            multipart: self.get("body").and_then(JsonNode::as_str) == Some("multipart"),
+            stream: match self.get("stream").and_then(JsonNode::as_str) {
+                Some("sse") => Some(desen_frame::HttpStream::Sse),
+                Some("ndjson") => Some(desen_frame::HttpStream::Ndjson),
+                Some("websocket") => Some(desen_frame::HttpStream::WebSocket),
+                _ => None,
+            },
             url: url?,
             placements: placements?,
             fields,
             result: result?,
             errors,
             refreshes,
+            page: self.get("page").and_then(super::page::Page::read),
+            store: self
+                .get("store")
+                .and_then(JsonNode::members)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|part| Some((part.name.clone(), Pointer::parse(part.value.as_str()?)?)))
+                .collect(),
+            clear: self
+                .get("clear")
+                .and_then(JsonNode::items)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect(),
             unsupported: self.unsupported(),
         })
     }
@@ -1051,7 +1078,7 @@ impl<'a> EntryCheck<'a> {
     /// D4506: `stream` exactly when the result is `stream<T>`; `websocket`
     /// only with `get`.
     fn stream(&mut self, method: Option<Method>) {
-        let is_stream = matches!(self.member.result, Type::Stream(_));
+        let is_stream = matches!(super::expand(&self.member.result, self.contract.types()), Type::Stream(_));
         match (self.get("stream"), is_stream) {
             (None, true) => {
                 let span = self.entry.name_span;
@@ -1221,20 +1248,24 @@ impl<'a> EntryCheck<'a> {
     /// The first key of the entry, or `file` in the member's types, that
     /// this engine build does not run.
     fn unsupported(&self) -> Option<&'static str> {
-        if self.member.paginated || self.get("page").is_some() {
-            return Some("page");
+        if self.get("stream").is_some() && (self.get("store").is_some() || self.get("clear").is_some()) {
+            return Some("stream credential lifecycle");
         }
-        if self.get("stream").is_some() || matches!(self.member.result, Type::Stream(_)) {
-            return Some("stream");
-        }
-        if self.get("body").and_then(JsonNode::as_str) == Some("multipart") {
-            return Some("multipart");
-        }
-        if self.get("store").is_some() {
-            return Some("store");
-        }
-        if self.get("clear").is_some() {
-            return Some("clear");
+        if super::expand(&self.member.result, self.contract.types()) != Type::None {
+            let result =
+                self.get("result").and_then(JsonNode::as_str).and_then(Pointer::parse).unwrap_or_default();
+            if self
+                .get("store")
+                .and_then(JsonNode::members)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|part| part.value.as_str().and_then(Pointer::parse))
+                .any(|pointer| pointer.overlaps(&result))
+            {
+                // This engine subset never exposes a stored slot through
+                // an overlapping result envelope, including `any`.
+                return Some("overlapping credential and result pointers");
+            }
         }
         None
     }

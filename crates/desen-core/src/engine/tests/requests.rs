@@ -171,10 +171,7 @@ fn loaded_bindings_and_typed_contract_results_cross_the_engine_message_boundary(
         let (package, diagnostics) = crate::syntax::parse_package(&files);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let unsupported = crate::compile::Program::unimplemented(&package.unwrap());
-        assert_eq!(unsupported.len(), 1, "{unsupported:?}");
-        assert_eq!(unsupported[0].code, "R7403");
-        assert_eq!(unsupported[0].identity.as_deref(), Some("pages/app.dsn#app@interaction.pointer.click"));
-        assert!(unsupported[0].message.contains("stream result"));
+        assert!(unsupported.is_empty(), "stream results now have a native adapter: {unsupported:?}");
         let archive =
             Archive::from_entries(files.into_iter().map(|(path, bytes)| Entry { path, bytes }).collect())
                 .unwrap()
@@ -185,13 +182,13 @@ fn loaded_bindings_and_typed_contract_results_cross_the_engine_message_boundary(
         else {
             panic!("a load result")
         };
-        assert!(!result.ok);
         if contract.starts_with("action") {
-            assert_eq!(result.reason, Some(LoadFailure::Engine));
-            assert!(result.diagnostics.iter().any(|diagnostic| diagnostic.code == "R7403"));
+            assert!(result.ok, "{:?}", result.diagnostics);
+            assert_eq!(result.reason, None);
         } else {
-            // A stream alias is itself forbidden in contract.dsn. Unsupported
-            // use reporting must still work on a package with check errors.
+            // A stream alias is still forbidden in contract.dsn; supporting
+            // the transport must not turn that check failure into a load.
+            assert!(!result.ok);
             assert_eq!(result.reason, Some(LoadFailure::Check));
         }
     }

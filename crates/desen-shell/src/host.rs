@@ -9,9 +9,9 @@
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    CursorImage, EditCommand, EditMenuKind, Frame, HttpRequest, InputResult, LoadResult, Message,
-    NavigationOperation, Point, Rect, Request, RuntimeDiagnostic, Schedule, Size, StoreFile, StoreOperation,
-    TextInputSession,
+    CredentialValue, CursorImage, EditCommand, EditMenuKind, Frame, HttpRequest, InputResult, LoadResult,
+    Message, NavigationOperation, Point, Rect, Request, RuntimeDiagnostic, Schedule, Size, StoreFile,
+    StoreOperation, TextInputSession,
 };
 
 use crate::pixels::{PixelRect, buffer_len, pixel_rect};
@@ -140,6 +140,14 @@ pub enum ShellRequest {
         url: Option<String>,
         input: Option<u64>,
     },
+    CredentialStore {
+        slot: String,
+        value: CredentialValue,
+        persist: bool,
+    },
+    CredentialClear {
+        slots: Vec<String>,
+    },
 }
 
 impl ShellRequest {
@@ -174,6 +182,10 @@ impl ShellRequest {
             Request::Store { id, operation, store, prefix, revision, label, files } => {
                 ShellRequest::Store { id, operation, store, prefix, revision, label, files }
             }
+            Request::CredentialStore { slot, value, persist } => {
+                ShellRequest::CredentialStore { slot, value, persist }
+            }
+            Request::CredentialClear { slots } => ShellRequest::CredentialClear { slots },
             Request::Navigation { operation, url, input } => {
                 ShellRequest::Navigation { operation, url, input }
             }

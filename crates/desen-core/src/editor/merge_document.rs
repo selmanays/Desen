@@ -48,8 +48,11 @@ fn source(document: &Value, bytes: &mut ByteWork<'_, '_>) -> EvalResult<Files> {
     let printed = printed.ok_or_else(|| input_error(Unfit::Unprintable))?;
     let mut files = Files::new();
     for (path, content) in &written.files {
-        bytes.write_bytes(content.bytes())?;
-        files.insert(path.clone(), content.bytes().to_vec());
+        let available = content.bytes().ok_or_else(|| {
+            EvalError::new("R7303", format!("The merge source file `{path}` has no available bytes."))
+        })?;
+        bytes.write_bytes(available)?;
+        files.insert(path.clone(), available.to_vec());
     }
     files.extend(printed.files.into_iter().map(|(p, text)| (p, text.into_bytes())));
     // Compare with derived metadata, using the already-read native package

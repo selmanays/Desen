@@ -15,7 +15,7 @@ use super::statics::NodeStatics;
 use crate::reactive::ReadTicket;
 use crate::syntax::node::Node;
 use crate::types::TypeEnv;
-use crate::value::{HandleRef, Value};
+use crate::value::{HandleRef, SourceRef, Value};
 
 /// A runtime evaluation failure (07 §15). `code` is the registry code, for
 /// example `"R7004"`; `message` is one English sentence (10 §2.3).
@@ -193,6 +193,11 @@ pub trait Env {
     /// Reads a live request field (05 §3.5).
     fn handle_field(&mut self, _handle: &HandleRef, _field: &str) -> EvalResult<Value> {
         Err(EvalError::new("R7006", "A live handle has no value in this environment."))
+    }
+
+    /// Reads one live source field; a source never carries a field snapshot.
+    fn source_field(&mut self, _source: &SourceRef, _field: &str) -> EvalResult<Value> {
+        Err(EvalError::new("R7011", "The source has no owning runtime in this environment."))
     }
 
     /// Named types for casts and type tests.

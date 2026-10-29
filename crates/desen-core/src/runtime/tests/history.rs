@@ -676,7 +676,7 @@ fn history_snapshots_keep_the_same_immutable_file_references() {
     assert!(replay(&mut h, s, false));
     let Value::File(restored) = h.state(s, "file") else { panic!("a file") };
     assert!(crate::value::FileRef::ptr_eq(&restored, &first));
-    assert_eq!(restored.bytes(), &[1, 2, 3]);
+    assert_eq!(restored.bytes(), Some(&[1, 2, 3][..]));
     assert!(replay(&mut h, s, false));
     assert_eq!(h.state(s, "file"), Value::None);
     assert!(replay(&mut h, s, true));

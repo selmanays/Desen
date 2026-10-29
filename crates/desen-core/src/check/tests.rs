@@ -3703,3 +3703,5 @@ fn named_assignability_discards_failed_union_assumptions() {
     assert!(!assignable(&named("Input"), &named("Target"), &env));
     assert!(!equivalent(&named("Input"), &named("Target"), &env));
 }
+
+mod pagination;

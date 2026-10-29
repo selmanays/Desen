@@ -107,12 +107,9 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn of(content: &Content) -> Self {
-        let bytes: &[u8] = match content {
-            Content::Text(source) => source.as_bytes(),
-            Content::File(file) => file.bytes(),
-        };
-        Stamp { sha256: sha256(bytes), bytes: bytes.len() }
+    fn of(content: &Content) -> Option<Self> {
+        let bytes = content.bytes()?;
+        Some(Stamp { sha256: sha256(bytes), bytes: bytes.len() })
     }
 
     fn json(&self) -> Json {
@@ -132,18 +129,26 @@ struct Point {
 impl Point {
     fn new(document: &Document, written: &Written) -> Result<Point> {
         let (files, _) = document.print(written)?;
-        Ok(Point::printed(document, written, &files))
+        Point::printed(document, written, &files)
     }
 
     /// The point of `document`, which `written` reads and prints as `files`.
-    fn printed(document: &Document, written: &Written, files: &BTreeMap<String, Content>) -> Point {
+    fn printed(document: &Document, written: &Written, files: &BTreeMap<String, Content>) -> Result<Point> {
         let (diagnostics, _) = crate::check::checked_with(&written.package, &document.context);
-        Point {
+        Ok(Point {
             document: document.clone(),
-            files: files.iter().map(|(path, content)| (path.clone(), Stamp::of(content))).collect(),
+            files: files
+                .iter()
+                .map(|(path, content)| {
+                    let stamp = Stamp::of(content).ok_or_else(|| {
+                        Error::new("unreadable-file", "A package file has no available bytes.")
+                    })?;
+                    Ok((path.clone(), stamp))
+                })
+                .collect::<Result<_>>()?,
             errors: diagnostics.iter().filter(|d| d.is_error()).cloned().collect(),
             unsupported: Program::unimplemented(&written.package),
-        }
+        })
     }
 
     /// Refuses unless the document is runnable, as `check` answers, with
@@ -515,7 +520,7 @@ impl Changes {
         }
         let written = written_value(&accepted.value).map_err(Error::unfit)?;
         let (files, _) = accepted.print(&written)?;
-        let end = Point::printed(accepted, &written, &files);
+        let end = Point::printed(accepted, &written, &files)?;
         if end.files == self.last.files {
             return Ok((Outcome::Wait(Status::default()), self.unchanged()));
         }
@@ -704,7 +709,15 @@ impl Changes {
     pub(super) fn end_files(&self) -> Result<BTreeMap<String, Vec<u8>>> {
         let written = written_value(&self.last.document.value).map_err(Error::unfit)?;
         let (files, _) = self.last.document.print(&written)?;
-        Ok(files.into_iter().map(|(path, content)| (path, content.bytes().to_vec())).collect())
+        files
+            .into_iter()
+            .map(|(path, content)| {
+                let bytes = content
+                    .bytes()
+                    .ok_or_else(|| Error::new("unreadable-file", "A package file has no available bytes."))?;
+                Ok((path, bytes.to_vec()))
+            })
+            .collect()
     }
 
     /// The accepted transactions no checkpoint holds yet.
@@ -729,7 +742,9 @@ fn replay(from: &Point, commands: &[&Json], to: &Point) -> Result<()> {
     let written = written_value(&replayed.value).map_err(Error::unfit)?;
     let (files, _) = replayed.print(&written)?;
     let same = files.len() == to.files.len()
-        && files.iter().all(|(path, content)| to.files.get(path) == Some(&Stamp::of(content)))
+        && files.iter().all(|(path, content)| {
+            Stamp::of(content).is_some_and(|stamp| to.files.get(path) == Some(&stamp))
+        })
         && replayed.page == to.document.page
         && replayed.selection == to.document.selection;
     if same {

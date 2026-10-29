@@ -3863,3 +3863,72 @@ fn an_engines_room_counts_its_thing_tables_from_below() {
     assert!(part <= freed, "the thing tables give {part} where they hold {freed}");
     assert!(2 * part >= freed, "{part} of {freed}: the thing tables are hardly counted");
 }
+
+#[test]
+fn source_ref_equal_canvas_payloads_still_have_distinct_language_identity() {
+    let document = texts(&[
+        (
+            "screens/home.dsn",
+            "thing home\n  data.binding: { $a = items(), $b = items() }\n  content.text.value: $a == $b ? \"same\" : \"distinct\"\n  accessibility.label: $a == $a ? \"self\" : \"different\"\n",
+        ),
+        ("contract.dsn", "data items(): list<number>\n"),
+        ("samples/items.dsn", "sample items\n  value: [1]\n"),
+    ]);
+    let root = expand(&document, "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    assert_eq!(
+        property(&root, "content.text.value"),
+        Some(text("distinct")),
+        "source equality is identity even when both field records hold the same sample"
+    );
+    assert_eq!(property(&root, "accessibility.label"), Some(text("self")));
+}
+
+#[test]
+fn source_ref_readonly_canvas_parameters_do_not_erase_distinct_source_identity() {
+    let document = texts(&[
+        (
+            "screens/home.dsn",
+            "thing home\n  data.binding: { $a = items(), $b = items() }\n\n  thing view\n    structure.instance: reader\n    first: $a\n    second: $b\n",
+        ),
+        (
+            "templates/reader.dsn",
+            "thing reader\n  structure.template: true\n  structure.parameters: { $first: source<list<number>>, $second: source<list<number>> }\n  content.text.value: $first == $second ? \"same\" : \"{count($first.value)}:{count($second.value)}\"\n",
+        ),
+        ("contract.dsn", "data items(): list<number>\n"),
+        ("samples/items.dsn", "sample items\n  value: [1]\n"),
+    ]);
+    let root = expand(&document, "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let view = node(&root, "pages/home.dsn#home/view");
+    assert_eq!(
+        property(&view, "content.text.value"),
+        Some(text("1:1")),
+        "readonly source parameters retain identity while field reads retain live values"
+    );
+}
+
+#[test]
+fn source_ref_canvas_cannot_serialize_the_live_capability_as_its_field_record() {
+    let document = texts(&[
+        (
+            "screens/home.dsn",
+            "thing home\n  data.binding: { $a = items() }\n  content.text.value: format-json($a)\n  accessibility.label: format-json($a.value)\n",
+        ),
+        ("contract.dsn", "data items(): list<number>\n"),
+        ("samples/items.dsn", "sample items\n  value: [1]\n"),
+    ]);
+    let root = expand(&document, "home", &scope());
+    let diagnostics = every_diagnostic(&root);
+    assert!(
+        diagnostics.iter().any(|message| message.contains("R7006:")
+            && message.contains("`content.text.value`:")
+            && message.contains("A source cannot be written as JSON.")),
+        "the live capability must not leak a serializable field snapshot: {diagnostics:?}"
+    );
+    assert_eq!(
+        property(&root, "accessibility.label"),
+        Some(text("[1]")),
+        "the actual source value remains serializable through ordinary field access"
+    );
+}

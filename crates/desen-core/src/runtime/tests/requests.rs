@@ -128,7 +128,7 @@ fn file_request_arguments_live_fields_and_terminal_delivery() {
     let Value::List(files) = h.state(s, "files") else { panic!() };
     let Value::File(file) = &files[0] else { panic!() };
     assert_eq!(file.name(), "one.dsn");
-    assert_eq!(file.bytes(), b"thing one\n");
+    assert_eq!(file.bytes(), Some(&b"thing one\n"[..]));
     reply(&mut h, 1, DataPart::Cancelled);
     assert_eq!(h.state(s, "responses"), Value::Number(1.0));
     assert!(h.diagnostics().is_empty());
@@ -715,7 +715,7 @@ fn contract_file_results_keep_binary_bytes_and_reject_bad_base64() {
     );
     http_reply(&mut h, 1, desen_frame::ResponsePart::End);
     let Value::File(file) = h.state(s, "received") else { panic!("a decoded immutable file") };
-    assert_eq!(file.bytes(), &[0, 255]);
+    assert_eq!(file.bytes(), Some(&[0, 255][..]));
     h.click(s);
     http_reply(&mut h, 2, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
     http_reply(
@@ -804,4 +804,430 @@ fn a_kept_drawing_does_not_keep_the_files_of_a_handle_the_page_let_go() {
     assert_eq!(read(&mut h), Value::text("none"));
     assert!(weak.iter().all(|w| w.upgrade().is_none()), "a file outlived the handle the page let go");
     assert!(h.diagnostics().is_empty(), "{:#?}", h.diagnostics());
+}
+
+#[test]
+fn multipart_http_body_reaches_host_and_typed_response_ignores_late_cancelled_parts() {
+    let source = "thing s\n  interaction.pointer.click: set $pick = invoke system.file.open()\n  network.response($pick): if event.status == success and event.result != none then set $h = invoke upload(content: event.result, copies: event.result, meta: { title: \"hello\" }, absent: none)\n  interaction.pointer.context: cancel $h\n  network.response($h): [set $seen = event.status, if event.status == success and event.result != none then set $ok = event.result.ok, increment $responses]\n  state.local: { $pick: handle<list<file>>?, $h: handle<{ ok: boolean }>?, $seen: symbol = pending, $ok = false, $responses = 0 }\n";
+    let contract = "action upload(content: list<file>, copies: list<file>, meta: { title: text }, absent: text?): { ok: boolean }\n";
+    let package = package("s", &[("screens/s.dsn", source), ("contract.dsn", contract)]);
+    let bindings = br#"{ "desen": 1, "package": "test/app", "api": "https://api.example.test", "actions": { "upload": { "post": "/files", "body": "multipart", "fields": { "meta.title": "label" } } } }"#;
+    let mut h = Harness::launch(&package);
+    h.rt.set_bindings(&package, Some(bindings));
+    let s = h.find("screens/s.dsn#s");
+    for (pick, upload, cancel) in [(1, 2, false), (3, 4, true)] {
+        h.click(s);
+        h.time += 16.0;
+        let task = h.rt.data_task(
+            &mut *h.host,
+            h.time,
+            &desen_frame::DataReply {
+                request: pick,
+                part: desen_frame::DataPart::End {
+                    value: desen_frame::ReplyValue::List(vec![desen_frame::ReplyValue::File(
+                        desen_frame::File {
+                            reference: pick,
+                            name: "a.bin".into(),
+                            mime_type: "application/octet-stream".into(),
+                            size: 3,
+                            bytes: Some(vec![0, 255, 7]),
+                        },
+                    )]),
+                },
+            },
+        );
+        let [Effect::Request(Request::Http(request))] = task.effects.as_slice() else {
+            panic!("multipart request missing: {:?}", task.effects)
+        };
+        assert_eq!(request.id, upload);
+        let Some(desen_frame::HttpBody::Multipart(parts)) = &request.body else {
+            panic!("not multipart: {:?}", request.body)
+        };
+        assert_eq!(parts.len(), 3);
+        assert_eq!(
+            parts.iter().map(|part| part.name.as_str()).collect::<Vec<_>>(),
+            ["content", "copies", "meta"]
+        );
+        for part in &parts[..2] {
+            assert_eq!(part.filename.as_deref(), Some("a.bin"));
+            assert_eq!(part.mime_type, "application/octet-stream");
+            assert_eq!(
+                part.content,
+                desen_frame::PartContent::File(desen_frame::File {
+                    reference: pick,
+                    name: "a.bin".into(),
+                    mime_type: "application/octet-stream".into(),
+                    size: 3,
+                    bytes: None,
+                })
+            );
+        }
+        assert_eq!(parts[2].filename, None);
+        assert_eq!(parts[2].mime_type, "application/json");
+        assert_eq!(parts[2].content, desen_frame::PartContent::Bytes(br#"{"label":"hello"}"#.to_vec()));
+        assert!(!request.headers.iter().any(|header| header.name.eq_ignore_ascii_case("content-type")));
+        if cancel {
+            let (_, task) = h.fire(s, "interaction.pointer.context", Payload::none());
+            assert_eq!(task.effects, [Effect::Request(Request::HttpCancel { id: upload })]);
+        }
+        http_reply(&mut h, upload, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+        http_reply(&mut h, upload, desen_frame::ResponsePart::Chunk { bytes: br#"{"ok":true}"#.to_vec() });
+        http_reply(&mut h, upload, desen_frame::ResponsePart::End);
+        assert_eq!(h.state(s, "seen"), Value::symbol(if cancel { "cancelled" } else { "success" }));
+        assert_eq!(h.state(s, "responses"), Value::Number(if cancel { 2.0 } else { 1.0 }));
+        assert_eq!(h.state(s, "ok"), Value::Boolean(true));
+    }
+    assert!(h.diagnostics().is_empty());
+}
+
+fn streaming(source: &str, format: &str) -> Harness {
+    let contract = "action read(): stream<{ text: text }>\n";
+    let package = package("s", &[("screens/s.dsn", source), ("contract.dsn", contract)]);
+    let unsupported = crate::compile::Program::unimplemented(&package);
+    assert!(unsupported.is_empty(), "stream capability admission: {unsupported:?}");
+    let mut rt = Runtime::new(&package).unwrap();
+    let bindings = format!(
+        r#"{{"desen":1,"package":"test/app","api":"https://api.example.test","actions":{{"read":{{"get":"/stream","stream":"{format}"}}}}}}"#
+    );
+    rt.set_bindings(&package, Some(bindings.as_bytes()));
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    Harness { rt, host, time: 1_000.0, launched }
+}
+const STREAM_SOURCE: &str = "thing s\n  state.local: { $h: handle<stream<{ text: text }>>?, $seen = \"\", $chunks = 0, $done = 0 }\n  interaction.pointer.click: set $h = invoke read()\n  interaction.pointer.context: cancel $h\n  network.stream($h): [set $seen = \"{$seen}{event.text}\", increment $chunks]\n  network.response($h): increment $done\n";
+#[test]
+fn stream_fragmented_sse_chunks_are_individual_tasks_and_terminal_once() {
+    let mut h = streaming(STREAM_SOURCE, "sse");
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Chunk { bytes: b"data: {\"text\":\"a\"}\r".to_vec() });
+    assert_eq!(h.state(s, "chunks"), Value::Number(0.0));
+    let task = http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk { bytes: b"\n\r\ndata: {\"text\":\"b\"}\n\n".to_vec() },
+    );
+    assert_eq!(h.state(s, "seen"), Value::text("ab"));
+    assert_eq!(h.state(s, "chunks"), Value::Number(2.0));
+    let terminal = http_reply(&mut h, 1, desen_frame::ResponsePart::End);
+    assert!(terminal.seq > task.seq + 1, "the two chunks each ran a native task");
+    assert_eq!(h.state(s, "done"), Value::Number(1.0));
+    http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk { bytes: b"data: {\"text\":\"late\"}\n\n".to_vec() },
+    );
+    assert_eq!(h.state(s, "seen"), Value::text("ab"));
+    assert!(h.diagnostics().is_empty());
+}
+#[test]
+fn stream_cancel_during_first_chunk_discards_remaining_queued_chunks() {
+    let design = STREAM_SOURCE.replace("increment $chunks]", "increment $chunks, cancel $h]");
+    let mut h = streaming(&design, "ndjson");
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    let task = http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk { bytes: b"{\"text\":\"a\"}\n{\"text\":\"b\"}\n".to_vec() },
+    );
+    assert!(task.effects.contains(&Effect::Request(Request::HttpCancel { id: 1 })));
+    assert_eq!(h.state(s, "seen"), Value::text("a"));
+    assert_eq!(h.state(s, "chunks"), Value::Number(1.0));
+    assert_eq!(h.state(s, "done"), Value::Number(1.0));
+    assert!(h.diagnostics().is_empty());
+}
+#[test]
+fn stream_sse_error_is_unknown_without_http_status_or_duplicate_terminal() {
+    let design = STREAM_SOURCE.replace("$done = 0", "$done = 0, $kind: symbol?, $code: number?").replace(
+        "network.response($h): increment $done",
+        "network.response($h): [increment $done, set $kind = event.error.kind, set $code = event.error.code]",
+    );
+    let mut h = streaming(&design, "sse");
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk {
+            bytes: b"event: error\ndata: {\"message\":\"stopped\"}\n\n".to_vec(),
+        },
+    );
+    http_reply(&mut h, 1, desen_frame::ResponsePart::End);
+    assert_eq!(h.state(s, "kind"), Value::symbol("unknown"));
+    assert_eq!(h.state(s, "code"), Value::None);
+    assert_eq!(h.state(s, "done"), Value::Number(1.0));
+    assert!(h.diagnostics().is_empty());
+}
+
+const CREDENTIAL_CONTRACT: &str =
+    "action login(): { name: text }\naction profile(): none\naction logout(): none\n";
+const CREDENTIAL_BINDINGS:&[u8]=br#"{"desen":1,"package":"test/app","api":"https://api.example.test","credentials":{"token":{"header":"Authorization","format":"Bearer {value}","persist":false}},"actions":{"login":{"post":"/login","result":"/user","store":{"token":"/token"}},"profile":{"get":"/profile"},"logout":{"post":"/logout","clear":["token"]}}}"#;
+const CREDENTIAL_SOURCE: &str = "thing s\n  state.local: { $h: handle<{ name: text }>?, $next: handle<none>?, $name = \"\", $kind: symbol? }\n  interaction.pointer.click: set $h = invoke login()\n  interaction.pointer.context: cancel $h\n  interaction.pointer.double-click: set $next = invoke logout()\n  network.response($h): [set $kind = event.error.kind, if event.status == success and event.result != none then [set $name = event.result.name, set $next = invoke profile()]]\n";
+fn credential_runtime() -> Harness {
+    let package =
+        package("s", &[("screens/s.dsn", CREDENTIAL_SOURCE), ("contract.dsn", CREDENTIAL_CONTRACT)]);
+    let mut rt = Runtime::new(&package).unwrap();
+    rt.set_bindings(&package, Some(CREDENTIAL_BINDINGS));
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    Harness { rt, host, time: 1_000.0, launched }
+}
+#[test]
+fn credential_2xx_updates_precede_subscriber_http_and_debug_redacts_secret() {
+    let mut h = credential_runtime();
+    let s = h.find("screens/s.dsn#s");
+    let (_, task) = h.click(s);
+    assert!(
+        matches!(task.effects.as_slice(), [Effect::Request(Request::Http(_))]),
+        "login must start through its actual binding"
+    );
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk {
+            bytes: br#"{"user":{"name":"Ada"},"token":"never-print-this-slot"}"#.to_vec(),
+        },
+    );
+    let task = http_reply(&mut h, 1, desen_frame::ResponsePart::End);
+    assert_eq!(task.effects.len(), 2);
+    let first = format!("{:?}", task.effects[0]);
+    assert!(first.contains("CredentialStore"));
+    assert!(first.contains("[redacted]"));
+    assert!(!format!("{:?}", task.effects).contains("never-print-this-slot"));
+    let Effect::Request(Request::Http(request)) = &task.effects[1] else { panic!("subscriber HTTP missing") };
+    assert_eq!(request.url, "https://api.example.test/profile");
+    assert_eq!(request.credentials[0].slot, "token");
+    assert!(!request.headers.iter().any(|header| header.name.eq_ignore_ascii_case("authorization")));
+    assert_eq!(h.state(s, "name"), Value::text("Ada"));
+    assert!(!format!("{:?}", h.state(s, "h")).contains("never-print-this-slot"));
+    let (_, task) = h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert!(matches!(task.effects.as_slice(), [Effect::Request(Request::Http(_))]));
+    http_reply(&mut h, 3, desen_frame::ResponsePart::Head { status: 204, headers: vec![] });
+    let task = http_reply(&mut h, 3, desen_frame::ResponsePart::End);
+    assert_eq!(task.effects.len(), 1);
+    assert!(format!("{:?}", task.effects[0]).contains("CredentialClear"));
+    assert!(h.diagnostics().is_empty());
+}
+#[test]
+fn credential_update_is_independent_from_typed_result_shape_failure() {
+    let mut h = credential_runtime();
+    let s = h.find("screens/s.dsn#s");
+    let (_, task) = h.click(s);
+    assert!(matches!(task.effects.as_slice(), [Effect::Request(Request::Http(_))]));
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk {
+            bytes: br#"{"user":{"name":3},"token":"never-print-this-slot"}"#.to_vec(),
+        },
+    );
+    let task = http_reply(&mut h, 1, desen_frame::ResponsePart::End);
+    assert_eq!(task.effects.len(), 1);
+    assert!(format!("{:?}", task.effects[0]).contains("CredentialStore"));
+    assert!(!format!("{:?}", task.effects).contains("never-print-this-slot"));
+    assert_eq!(h.state(s, "kind"), Value::symbol("shape"));
+    assert_eq!(h.state(s, "name"), Value::text(""));
+    assert!(h.diagnostics().iter().any(|d| d.starts_with("R7301")));
+}
+#[test]
+fn credential_cancelled_reply_cannot_store_and_missing_text_does_not_update_slot() {
+    let mut h = credential_runtime();
+    let s = h.find("screens/s.dsn#s");
+    let (_, task) = h.click(s);
+    assert!(matches!(task.effects.as_slice(), [Effect::Request(Request::Http(_))]));
+    h.fire(s, "interaction.pointer.context", Payload::none());
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk {
+            bytes: br#"{"user":{"name":"stale"},"token":"stale-secret"}"#.to_vec(),
+        },
+    );
+    let task = http_reply(&mut h, 1, desen_frame::ResponsePart::End);
+    assert!(task.effects.is_empty());
+    assert_eq!(h.state(s, "name"), Value::text(""));
+    h.click(s);
+    http_reply(&mut h, 2, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    http_reply(
+        &mut h,
+        2,
+        desen_frame::ResponsePart::Chunk { bytes: br#"{"user":{"name":"Ada"},"token":null}"#.to_vec() },
+    );
+    let task = http_reply(&mut h, 2, desen_frame::ResponsePart::End);
+    assert_eq!(task.effects.len(), 1);
+    assert!(matches!(task.effects[0], Effect::Request(Request::Http(_))));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn paginated_source_initial_reply_sets_more_and_reload_starts_at_first_cursor() {
+    let design =
+        "thing s\n  data.binding: { $items = numbers() }\n  interaction.pointer.click: reload $items\n";
+    let contract = "data numbers(): list<number>\n  paginated: true\n";
+    let package = package("s", &[("screens/s.dsn", design), ("contract.dsn", contract)]);
+    let unsupported = crate::compile::Program::unimplemented(&package);
+    assert!(unsupported.is_empty(), "source capability admission: {unsupported:?}");
+    let mut rt = Runtime::new(&package).unwrap();
+    let bindings=br#"{"desen":1,"package":"test/app","api":"https://api.example.test","data":{"numbers":{"get":"/numbers","page":{"kind":"cursor","param":"cursor","items":"/items","next":"/next"}}}}"#;
+    rt.set_bindings(&package, Some(bindings));
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    let mut h = Harness { rt, host, time: 1_000.0, launched };
+    let thing = h.find("screens/s.dsn#s");
+    let requests: Vec<_> = h
+        .launched
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Request(Request::Http(request)) => Some(request),
+            _ => None,
+        })
+        .collect();
+    let [request] = requests.as_slice() else {
+        panic!("exactly one first-page HTTP request: {:?}", h.launched.effects)
+    };
+    assert_eq!(request.id, 1);
+    assert_eq!(h.launched.effects.len(), 2, "one HTTP request plus initial navigation");
+    assert!(h.launched.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Request(Request::Navigation {
+            operation: desen_frame::NavigationOperation::Replace,
+            input: None,
+            ..
+        })
+    )));
+    assert_eq!(request.url, "https://api.example.test/numbers");
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk { bytes: br#"{"items":[1],"next":"cursor-2"}"#.to_vec() },
+    );
+    http_reply(&mut h, 1, desen_frame::ResponsePart::End);
+    let Value::Record(fields) = h.source_fields(thing, "items") else { panic!() };
+    assert_eq!(fields.get("more"), Some(&Value::Boolean(true)));
+    assert_eq!(fields.get("value"), Some(&Value::list(vec![Value::Number(1.0)])));
+    let (_, task) = h.click(thing);
+    let [Effect::Request(Request::Http(request))] = task.effects.as_slice() else { panic!() };
+    assert_eq!(request.url, "https://api.example.test/numbers");
+    assert!(h.diagnostics().is_empty());
+}
+
+/// This uses only pre-existing Runtime/DataReply/File/HttpBody APIs.
+/// BASE reaches the first state assertion: a metadata-only selected file
+/// is incorrectly rejected before the upload is invoked. Multipart/JSON
+/// branches below are downstream GREEN acceptance, not separate BASE RED.
+#[test]
+fn metadata_only_file_keeps_real_size_and_reference_for_multipart() {
+    let source = "thing s\n  state.local: { $pick: handle<list<file>>?, $files: list<file> = [], $picked: symbol = pending, $size = 0, $h: handle<none>?, $json: handle<none>?, $kind: symbol? }\n  interaction.pointer.click: set $pick = invoke system.file.open()\n  network.response($pick): if event.status == success and event.result != none then [set $files = event.result, set $picked = success, set $size = event.result[0].size]\n  interaction.pointer.double-click: set $h = invoke upload(content: $files)\n  interaction.pointer.context: set $json = invoke json(content: $files)\n  network.response($json): set $kind = event.error.kind\n";
+    let contract = "action upload(content: list<file>): none\naction json(content: list<file>): none\n";
+    let package = package("s", &[("screens/s.dsn", source), ("contract.dsn", contract)]);
+    let mut h = Harness::launch(&package);
+    h.rt.set_bindings(&package, Some(br#"{"desen":1,"package":"test/app","api":"https://api.example.test","actions":{"upload":{"post":"/upload","body":"multipart"},"json":{"post":"/json"}}}"#));
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    let size = crate::binding::RESPONSE_SIZE as u64 + 1;
+    reply(
+        &mut h,
+        1,
+        DataPart::End {
+            value: ReplyValue::List(vec![ReplyValue::File(File {
+                reference: 77,
+                name: "large.bin".into(),
+                mime_type: "application/octet-stream".into(),
+                size,
+                bytes: None,
+            })]),
+        },
+    );
+    assert_eq!(
+        h.state(s, "picked"),
+        Value::symbol("success"),
+        "a file reference without inline bytes is still a selected file"
+    );
+    assert_eq!(h.state(s, "size"), Value::Number(size as f64));
+    let Value::List(files) = h.state(s, "files") else { panic!("selected file list") };
+    let Value::File(file) = &files[0] else { panic!("selected file") };
+    assert_eq!(file.bytes(), None);
+    let (_, task) = h.fire(s, "interaction.pointer.double-click", Payload::none());
+    let [Effect::Request(Request::Http(request))] = task.effects.as_slice() else {
+        panic!("real multipart request missing: {:?}", task.effects)
+    };
+    let Some(desen_frame::HttpBody::Multipart(parts)) = &request.body else { panic!("multipart body") };
+    assert_eq!(parts.len(), 1);
+    assert_eq!(
+        parts[0].content,
+        desen_frame::PartContent::File(desen_frame::File {
+            reference: 77,
+            name: "large.bin".into(),
+            mime_type: "application/octet-stream".into(),
+            size,
+            bytes: None,
+        })
+    );
+    let (_, task) = h.fire(s, "interaction.pointer.context", Payload::none());
+    assert!(task.effects.is_empty(), "JSON cannot fabricate absent bytes");
+    assert_eq!(h.state(s, "kind"), Value::symbol("network"));
+    assert!(h.diagnostics().iter().any(|message| message.starts_with("R7303")));
+}
+
+/// BASE34 refuses stream admission; only an A4 pre-fix integration can
+/// independently reach the long-comment framing failure. Do not call
+/// later assertions BASE semantic proof before that real run exists.
+#[test]
+fn long_ignored_sse_lines_do_not_consume_the_data_chunk_budget() {
+    for prefix in [b":".as_slice(), b"id:".as_slice(), b"retry:".as_slice(), b"unknown:".as_slice()] {
+        let mut h = streaming(STREAM_SOURCE, "sse");
+        let s = h.find("screens/s.dsn#s");
+        h.click(s);
+        http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+        let mut bytes = prefix.to_vec();
+        bytes.resize(crate::binding::RESPONSE_SIZE + 32, b'x');
+        bytes.extend_from_slice(b"\n\ndata: {\"text\":\"ok\"}\n\n");
+        http_reply(&mut h, 1, desen_frame::ResponsePart::Chunk { bytes });
+        assert_eq!(h.state(s, "seen"), Value::text("ok"));
+        assert_eq!(h.state(s, "chunks"), Value::Number(1.0));
+        http_reply(&mut h, 1, desen_frame::ResponsePart::End);
+        assert_eq!(h.state(s, "done"), Value::Number(1.0));
+        assert!(h.diagnostics().is_empty());
+    }
+}
+
+#[test]
+fn stream_chunk_handle_followups_settle_before_the_next_chunk() {
+    let design = STREAM_SOURCE
+        .replace("$done = 0", "$done = 0, $bad: handle<none>?")
+        .replace("increment $chunks]", "increment $chunks, set $bad = invoke reject()]")
+        + "  network.response($bad): set $seen = \"{$seen}!\"\n";
+    let contract = "action read(): stream<{ text: text }>\naction reject(): none\n";
+    let package = package("s", &[("screens/s.dsn", &design), ("contract.dsn", contract)]);
+    let unsupported = crate::compile::Program::unimplemented(&package);
+    assert!(unsupported.is_empty(), "stream capability admission: {unsupported:?}");
+    let mut rt = Runtime::new(&package).unwrap();
+    rt.set_bindings(&package, Some(br#"{"desen":1,"package":"test/app","api":"https://api.example.test","actions":{"read":{"get":"/stream","stream":"ndjson"}}}"#));
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    let mut h = Harness { rt, host, time: 1_000.0, launched };
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    http_reply(&mut h, 1, desen_frame::ResponsePart::Head { status: 200, headers: vec![] });
+    http_reply(
+        &mut h,
+        1,
+        desen_frame::ResponsePart::Chunk { bytes: b"{\"text\":\"a\"}\n{\"text\":\"b\"}\n".to_vec() },
+    );
+    assert_eq!(
+        h.state(s, "seen"),
+        Value::text("a!b!"),
+        "each chunk's immediate failed handle delivery precedes the next chunk"
+    );
+    assert_eq!(h.state(s, "chunks"), Value::Number(2.0));
+    assert_eq!(h.diagnostics().iter().filter(|message| message.starts_with("R7302")).count(), 2);
 }

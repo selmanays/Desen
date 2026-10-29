@@ -344,7 +344,7 @@ fn package_bytes(name: &str, args: &[Arg<'_>], result: &Value) -> u64 {
         .filter(|(path, _)| !crate::syntax::folder::is_hidden(path))
         .map(|(_, content)| match content {
             Value::Text(text) => text.len() as u64,
-            Value::File(file) => file.bytes().len() as u64,
+            Value::File(file) => file.size(),
             _ => 0,
         })
         .sum()

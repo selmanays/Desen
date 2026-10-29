@@ -15,10 +15,12 @@
 //! - [`url`]: which external URLs a shell may open.
 
 pub mod block;
+pub mod credentials;
 pub mod ffi;
 pub mod foundation;
 pub mod frames;
 pub mod http;
+pub mod multipart;
 pub mod objc;
 pub mod quartz;
 pub mod release;

@@ -91,11 +91,23 @@ impl ViewState {
         clock: Clock,
         #[cfg(feature = "native-tests")] observed: super::observation::Observed,
     ) -> ViewState {
+        let mut http = HttpClient::default();
+        if let Err(error) = http.configure_cookies(session.data().root()) {
+            report(&format!("native cookies unavailable: {error}"));
+        }
+        match desen_shell_apple::platform::credentials::Namespace::for_data_root(session.data().root()) {
+            Ok(namespace) => {
+                if let Err(error) = http.configure_credentials(namespace) {
+                    report(&format!("native credentials unavailable: {error}"));
+                }
+            }
+            Err(error) => report(&error.to_string()),
+        }
         ViewState {
             driver: Driver::new(session, clock),
             frames: Frames::new(),
             touches: RefCell::new(TouchTracker::new()),
-            http: RefCell::new(HttpClient::default()),
+            http: RefCell::new(http),
             updates: Updates::default(),
             keyboard_overlap: Cell::new(0.0),
             active: Cell::new(false),
@@ -585,6 +597,9 @@ fn report_problems(state: &ViewState) {
 
 fn take_http_replies(state: &ViewState) {
     let responses = state.http.borrow_mut().take();
+    for error in state.http.borrow_mut().take_credential_errors() {
+        report(&error.to_string());
+    }
     for response in responses {
         state.deliver(Pending::Response(response));
     }
@@ -629,6 +644,16 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                 if !state.driver.is_closing() {
                     // SAFETY: as above.
                     unsafe { text::applied(view, state, &session, applied) };
+                }
+            }
+            ShellRequest::CredentialStore { slot, value, persist } => {
+                if let Err(error) = state.http.borrow_mut().store_credential(slot, value, persist) {
+                    report(&error.to_string());
+                }
+            }
+            ShellRequest::CredentialClear { slots } => {
+                if let Err(error) = state.http.borrow_mut().clear_credentials(&slots) {
+                    report(&error.to_string());
                 }
             }
             ShellRequest::Http(request) => {

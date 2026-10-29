@@ -6,6 +6,11 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, Read};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use desen_core::unicode::nfc;
 use std::path::{Path, PathBuf};
 
 use desen_frame::File;
@@ -27,6 +32,7 @@ pub use crate::platform::directory::Directory;
 pub struct Files {
     next: u64,
     paths: BTreeMap<u64, PathBuf>,
+    held: BTreeMap<u64, Grant>,
 }
 
 impl Default for Files {
@@ -37,45 +43,81 @@ impl Default for Files {
 
 impl Files {
     pub fn new() -> Self {
-        Files { next: 1, paths: BTreeMap::new() }
+        Files { next: 1, paths: BTreeMap::new(), held: BTreeMap::new() }
     }
 
     /// Immutable bytes from an owned file-store capability. Their new
     /// reference shares the registry with picker and clipboard files.
     pub fn content(&mut self, file: &File) -> File {
-        self.insert(Path::new(&file.name), Some(file.mime_type.clone()), file.size, file.bytes.clone())
+        self.insert(&file.name, None, Some(file.mime_type.clone()), file.size, file.bytes.clone(), None)
     }
 
     /// The `File` of the regular file at `path`, whose MIME type the
     /// platform says is `mime`; a new reference each time.
     pub fn record(&mut self, path: &Path, mime: Option<String>) -> Result<File, Problem> {
         let fail = |e: std::io::Error| Problem(format!("cannot read {}: {e}", path.display()));
-        let metadata = fs::metadata(path).map_err(fail)?;
+        let opened = fs::File::open(path).map_err(fail)?;
+        let metadata = opened.metadata().map_err(fail)?;
         if !metadata.is_file() {
             return Err(Problem(format!("{} is not a file", path.display())));
         }
         let size = metadata.len();
+        let modified = metadata.modified().map_err(fail)?;
         let bytes = if size <= RESPONSE_SIZE {
-            // A file that grew past the limit since it was measured keeps
-            // no bytes either.
-            Some(fs::read(path).map_err(fail)?).filter(|b| b.len() as u64 <= RESPONSE_SIZE)
+            let mut bytes = Vec::new();
+            (&opened).take(RESPONSE_SIZE + 1).read_to_end(&mut bytes).map_err(fail)?;
+            if bytes.len() as u64 != size || !same_file(&opened, size, modified).map_err(fail)? {
+                return Err(Problem("the selected file changed while it was read".into()));
+            }
+            Some(bytes)
         } else {
             None
         };
-        Ok(self.insert(path, mime, bytes.as_ref().map_or(size, |b| b.len() as u64), bytes))
+        let disk = bytes.is_none().then(|| Disk { file: Arc::new(opened), size, modified });
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(self.insert(&name, Some(path.to_path_buf()), mime, size, bytes, disk))
     }
 
-    fn insert(&mut self, path: &Path, mime: Option<String>, size: u64, bytes: Option<Vec<u8>>) -> File {
+    fn insert(
+        &mut self,
+        name: &str,
+        path: Option<PathBuf>,
+        mime: Option<String>,
+        size: u64,
+        bytes: Option<Vec<u8>>,
+        disk: Option<Disk>,
+    ) -> File {
         let reference = self.next;
         self.next += 1;
-        self.paths.insert(reference, path.to_path_buf());
-        File {
-            reference,
-            name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            mime_type: mime.filter(|m| !m.is_empty()).unwrap_or_else(|| UNKNOWN_TYPE.into()),
-            size,
-            bytes,
+        if let Some(path) = path {
+            self.paths.insert(reference, path);
         }
+        let name = nfc(name);
+        let mime_type = nfc(&mime.filter(|m| !m.is_empty()).unwrap_or_else(|| UNKNOWN_TYPE.into()));
+        let source = match &bytes {
+            Some(bytes) if bytes.len() as u64 == size => Source::Bytes(Arc::new(bytes.clone())),
+            _ => disk.map_or(Source::Unavailable, Source::Disk),
+        };
+        self.held.insert(reference, Grant { name: name.clone(), mime_type: mime_type.clone(), size, source });
+        File { reference, name, mime_type, size, bytes }
+    }
+
+    /// Resolves only a reference actually granted to this host. The
+    /// multipart frame cannot choose a path, change metadata or turn
+    /// missing bytes into an empty file. The reader owns its grant, so a
+    /// transport can outlive the current registry borrow.
+    pub fn reader(&self, file: &File) -> Result<GrantReader, Problem> {
+        let grant = self
+            .held
+            .get(&file.reference)
+            .ok_or_else(|| Problem("the file reference is not held by this host".into()))?;
+        if grant.name != file.name || grant.mime_type != file.mime_type || grant.size != file.size {
+            return Err(Problem("the file reference metadata does not match its grant".into()));
+        }
+        if matches!(grant.source, Source::Unavailable) {
+            return Err(Problem("the host has no bytes or open file for this reference".into()));
+        }
+        Ok(GrantReader { source: grant.source.clone(), offset: 0 })
     }
 
     /// The file a reference stands for.
@@ -100,11 +142,112 @@ impl Files {
             }
             let content = directory.read(path, RESPONSE_SIZE - bytes)?;
             bytes += content.len() as u64;
+            let original = directory.path().join(path);
+            let name =
+                original.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             let file =
-                self.insert(&directory.path().join(path), mime.clone(), content.len() as u64, Some(content));
+                self.insert(&name, Some(original), mime.clone(), content.len() as u64, Some(content), None);
             records.push((relative.clone(), file));
         }
         Ok(records)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Grant {
+    name: String,
+    mime_type: String,
+    size: u64,
+    source: Source,
+}
+
+#[derive(Clone)]
+struct Disk {
+    file: Arc<fs::File>,
+    size: u64,
+    modified: SystemTime,
+}
+impl std::fmt::Debug for Disk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiskGrant").field("size", &self.size).finish_non_exhaustive()
+    }
+}
+impl PartialEq for Disk {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.file, &other.file) && self.size == other.size && self.modified == other.modified
+    }
+}
+impl Eq for Disk {}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Source {
+    Bytes(Arc<Vec<u8>>),
+    Disk(Disk),
+    Unavailable,
+}
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bytes(bytes) => f.debug_struct("Bytes").field("size", &bytes.len()).finish(),
+            Self::Disk(disk) => std::fmt::Debug::fmt(disk, f),
+            Self::Unavailable => f.write_str("Unavailable"),
+        }
+    }
+}
+
+fn same_file(file: &fs::File, size: u64, modified: SystemTime) -> io::Result<bool> {
+    let metadata = file.metadata()?;
+    Ok(metadata.len() == size && metadata.modified()? == modified)
+}
+
+/// Independent positioned reads of the immutable granted source. Two
+/// concurrent uploads of one file never share a seek cursor.
+#[derive(Debug, Clone)]
+pub struct GrantReader {
+    source: Source,
+    offset: u64,
+}
+impl Read for GrantReader {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match &self.source {
+            Source::Bytes(bytes) => {
+                let start =
+                    usize::try_from(self.offset).map_err(|_| io::Error::other("file offset overflow"))?;
+                let available =
+                    bytes.get(start..).ok_or_else(|| io::Error::other("file offset beyond grant"))?;
+                let count = buffer.len().min(available.len());
+                buffer[..count].copy_from_slice(&available[..count]);
+                self.offset += count as u64;
+                Ok(count)
+            }
+            Source::Disk(disk) => {
+                if !same_file(&disk.file, disk.size, disk.modified)? {
+                    return Err(io::Error::other("the granted file changed"));
+                }
+                let count = usize::try_from(disk.size.saturating_sub(self.offset).min(buffer.len() as u64))
+                    .map_err(|_| io::Error::other("file read length overflow"))?;
+                if count == 0 {
+                    return Ok(0);
+                }
+                #[cfg(unix)]
+                let read =
+                    std::os::unix::fs::FileExt::read_at(&*disk.file, &mut buffer[..count], self.offset)?;
+                #[cfg(windows)]
+                let read =
+                    std::os::windows::fs::FileExt::seek_read(&*disk.file, &mut buffer[..count], self.offset)?;
+                #[cfg(not(any(unix, windows)))]
+                let read = return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "positioned file reads are unavailable",
+                ));
+                if read == 0 {
+                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the granted file ended early"));
+                }
+                self.offset += read as u64;
+                Ok(read)
+            }
+            Source::Unavailable => Err(io::Error::new(io::ErrorKind::NotFound, "file source unavailable")),
+        }
     }
 }
 
@@ -244,5 +387,23 @@ mod tests {
         let mut files = Files::new();
         assert!(files.directory_records(&directory, &paths).is_err());
         assert!(files.path(1).is_none(), "no outside file was given a reference");
+    }
+    #[test]
+    fn in_memory_file_content_never_grants_a_filesystem_path() {
+        let mut files = Files::new();
+        let source = File {
+            reference: 99,
+            name: "../not-a-file-grant".into(),
+            mime_type: "application/octet-stream".into(),
+            size: 3,
+            bytes: Some(vec![0, 255, 7]),
+        };
+        let given = files.content(&source);
+        assert_eq!(given.bytes, source.bytes);
+        assert_eq!(given.size, 3);
+        assert!(
+            files.path(given.reference).is_none(),
+            "content bytes must not fabricate a filesystem grant from their display name"
+        );
     }
 }

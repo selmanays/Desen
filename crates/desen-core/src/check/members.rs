@@ -422,6 +422,9 @@ impl Checker<'_> {
             self.repeat(member, site);
             return;
         }
+        if entry.path == "data.pagination.source" {
+            self.pagination_source(value, site);
+        }
         if is_declaration_value(value) {
             self.report(
                 "D2406",

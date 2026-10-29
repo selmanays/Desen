@@ -51,13 +51,21 @@ pub struct Running {
     /// The number the next `each` gets; numbers are never reused.
     next_group: u32,
     modality: Option<Modality>,
+    pagination: Vec<ThingRef>,
 }
 
 impl Running {
     /// Lowers a checked package.
     pub fn new(package: &Package) -> Result<Running, CompileError> {
-        let runtime = Runtime::new(package)?;
-        Ok(Running {
+        Ok(Self::from_runtime(Runtime::new(package)?))
+    }
+
+    pub fn for_samples(package: &Package, options: runtime::SampleOptions) -> Result<Running, CompileError> {
+        Ok(Self::from_runtime(Runtime::for_samples(package, options)?))
+    }
+
+    fn from_runtime(runtime: Runtime) -> Running {
+        Running {
             runtime,
             names: Names::default(),
             listed: Vec::new(),
@@ -69,7 +77,8 @@ impl Running {
             groups: WordMap::default(),
             next_group: 0,
             modality: None,
-        })
+            pagination: Vec::new(),
+        }
     }
 
     pub fn runtime(&self) -> &Runtime {
@@ -459,6 +468,7 @@ impl Scene for Running {
             self.listing_builds += 1;
         }
         self.listed.clear();
+        self.pagination.clear();
         let things = self.runtime.listing();
         self.refresh_names(&things);
         let mut used = WordMap::default();
@@ -488,6 +498,14 @@ impl Scene for Running {
                 }
                 _ => None,
             };
+            if self
+                .runtime
+                .program()
+                .def(info.def)
+                .is_some_and(|def| !def.leaves.of(crate::leaf!("data.pagination.source")).is_empty())
+            {
+                self.pagination.push(info.thing);
+            }
             self.listed.push(SceneThing { id: info.mount_seq, parent, each });
         }
         self.groups = used;
@@ -518,7 +536,7 @@ impl Scene for Running {
 
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
         let mut host = Readouts { geometry, names: &self.names };
-        self.runtime.mark_layout_changed(&mut host)
+        self.runtime.mark_layout_changed(&mut host) || !self.pagination.is_empty()
     }
 
     fn set_on_screen(&mut self, thing: ThingId, shown: bool) -> bool {
@@ -606,6 +624,37 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn data_pending(&self) -> bool {
+        self.runtime.data_pending()
+    }
+    fn begin_data_frame(&mut self) {
+        self.runtime.begin_sample_frame();
+    }
+    fn end_data_frame(&mut self) {
+        self.runtime.end_sample_frame();
+    }
+    fn data_frame_due(&self) -> Option<f64> {
+        self.runtime.sample_frame_due()
+    }
+    fn data_due(&self) -> Option<f64> {
+        self.runtime.sample_due()
+    }
+    fn data_animating(&self) -> bool {
+        self.runtime.sample_progressing()
+    }
+    fn data_tasks(&mut self, geometry: &Geometry<'_>, time: f64) -> Effects {
+        let previous = self.runtime.root();
+        let mut host = Readouts { geometry, names: &self.names };
+        let result = self.runtime.sample_tasks(&mut host, time);
+        self.complete(geometry, previous, result)
+    }
+    fn data_frame(&mut self, geometry: &Geometry<'_>, time: f64) -> Effects {
+        let previous = self.runtime.root();
+        let mut host = Readouts { geometry, names: &self.names };
+        let result = self.runtime.sample_progress(&mut host, time);
+        self.complete(geometry, previous, result)
+    }
+
     fn clock_timers(&mut self) -> Vec<runtime::ClockTimer> {
         self.runtime.clock_timers()
     }
@@ -724,6 +773,43 @@ impl Program for Running {
     fn layout_visibility(&mut self, geometry: &Geometry<'_>) {
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.layout_visibility(&mut host);
+        for &thing in &self.pagination {
+            let Some(id) = self.names.ids.get(&thing).copied() else { continue };
+            let Some(measured) = geometry.pagination(id) else { continue };
+            let start = self
+                .runtime
+                .leaf_symbol(&mut host, thing, crate::leaf!("data.pagination.edge"))
+                .is_some_and(|edge| &*edge == "start");
+            let size = if measured.horizontal { measured.visible.width } else { measured.visible.height };
+            let threshold =
+                match self.runtime.leaf(&mut host, thing, crate::leaf!("data.pagination.threshold")) {
+                    Value::Number(value) => value,
+                    Value::Length { px, pct } => px + pct * size / 100.0,
+                    _ => continue,
+                };
+            let (before, after, visible_before, visible_after) = if measured.horizontal {
+                (measured.bounds.x, measured.bounds.right(), measured.visible.x, measured.visible.right())
+            } else {
+                (measured.bounds.y, measured.bounds.bottom(), measured.visible.y, measured.visible.bottom())
+            };
+            let distance = if start { visible_before - before } else { after - visible_after };
+            if !threshold.is_finite() || distance.max(0.0) > threshold.max(0.0) {
+                continue;
+            }
+            let scroller = match measured.scroller {
+                Some(id) => {
+                    let Some(reference) = self.names.refs.get(&id).copied() else { continue };
+                    Some(reference)
+                }
+                None => None,
+            };
+            self.runtime.paginate(
+                &mut host,
+                thing,
+                start,
+                runtime::PaginationMeasurement { scroller, offset: measured.offset, size: measured.size },
+            );
+        }
     }
 
     fn layout_completion_pending(&self) -> bool {
@@ -872,5 +958,14 @@ impl Program for Running {
         let r = self.ref_of(thing)?;
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.state(&mut host, r, name)
+    }
+
+    fn source_fields(
+        &mut self,
+        geometry: &Geometry<'_>,
+        source: &crate::value::SourceRef,
+    ) -> crate::eval::env::EvalResult<Value> {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.source_fields(&mut host, source)
     }
 }

@@ -193,8 +193,11 @@ pub fn read_folder(files: Vec<(String, Content)>, not_regular: &[String]) -> Fol
                     .push((inner.to_string(), content)),
                 _ => diagnostics.push(unknown(&path)),
             }
+        } else if let Some(bytes) = content.bytes() {
+            read_dsn(&path, bytes, &mut names, &mut parsed, &mut diagnostics);
         } else {
-            read_dsn(&path, content.bytes(), &mut names, &mut parsed, &mut diagnostics);
+            // An opaque host file is not readable package source.
+            diagnostics.push(unknown(&path));
         }
     }
     let (mut dependencies, mut embedded) = (BTreeMap::new(), BTreeMap::new());
@@ -325,7 +328,10 @@ fn read_asset(
     if let Some(d) = names.claim(group, name, path, true) {
         return Err(Box::new(d));
     }
-    if content.bytes().len() > MAX_ASSET_BYTES {
+    let Some(bytes) = content.bytes() else {
+        return Err(Box::new(unknown(path)));
+    };
+    if bytes.len() > MAX_ASSET_BYTES {
         return Err(Box::new(Diagnostic::new("D6008", "An asset file is at most 16 MiB.").in_file(path)));
     }
     let data = match content {

@@ -42,6 +42,16 @@ pub struct Failure {
 }
 
 impl Failure {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        2 * std::mem::size_of::<usize>()
+            + self.kind.len()
+            + self.message.capacity()
+            + self
+                .diagnostic
+                .as_ref()
+                .map_or(0, |diagnostic| std::mem::size_of::<Diagnostic>() + diagnostic.heap_bytes())
+    }
+
     /// An error the engine produces: its kind's fixed sentence, no code.
     pub(crate) fn engine(kind: &str, code: &'static str, diagnostic: String) -> Failure {
         Failure {
@@ -67,6 +77,10 @@ impl Failure {
             code: None,
             diagnostic: None,
         }
+    }
+
+    pub(crate) fn stream_error(body: &[u8]) -> Failure {
+        Failure { kind: UNKNOWN.into(), message: body_message(body), code: None, diagnostic: None }
     }
 
     /// The `desen::Error` value: `{ kind: symbol, message: text, code: number? }`.
@@ -102,6 +116,10 @@ pub struct ResponseBody {
 }
 
 impl ResponseBody {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.bytes.capacity()
+    }
+
     pub fn new() -> ResponseBody {
         ResponseBody::default()
     }

@@ -41,7 +41,13 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
     let Some(txn) = cx.w.txn.take() else { return };
     let change = live_change(cx, g, &txn);
     let requests = super::requests::live_change(cx, g, &change.references);
-    let total = change.total.saturating_sub(requests.removed).saturating_add(requests.added);
+    let sources = super::sources::live_change(cx, g);
+    let total = change
+        .total
+        .saturating_sub(requests.removed)
+        .saturating_add(requests.added)
+        .saturating_sub(sources.removed)
+        .saturating_add(sources.added);
     if total <= LIVE_CELLS {
         g.commit_savepoint();
         let live = &mut cx.w.live;
@@ -67,14 +73,19 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         live.total = total;
         live.written.clear();
         super::requests::commit_live(cx.w, requests);
+        super::sources::commit_live(cx, sources);
         super::requests::commit(cx, g, txn.effects);
         super::navigation::commit(cx.w, txn.effects);
         commit(cx, g, txn);
         super::history::commit(cx.w);
     } else {
         let data = txn.data;
+        let source_data = txn.source_data;
         g.rollback_savepoint();
         rollback(cx, g, txn);
+        if let Some(cell) = source_data {
+            super::sources::rejected(cx, cell);
+        }
         if let Some(id) = data {
             super::requests::reject_result(cx, id);
         }
@@ -171,12 +182,25 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     }
     if let Some(task) = cx.w.task.as_mut() {
         task.effects.truncate(txn.effects);
+        task.effects.extend(txn.kept_requests.into_iter().map(super::world::Effect::Request));
     }
     cx.w.emits.truncate(txn.emits);
     cx.w.renames.truncate(txn.renames);
     super::history::rollback(cx.w, txn.history);
     cx.w.requests.rollback(g, txn.requests);
     cx.w.dirty_parents.full = true;
+}
+
+/// A credential update from a physical 2xx response survives rollback
+/// of the subscriber/payload, and precedes requests made by that subscriber.
+pub(crate) fn keep_request(w: &mut World, request: desen_frame::Request) {
+    w.requests.authorization.observe(&request);
+    if let Some(txn) = w.txn.as_mut() {
+        txn.kept_requests.push(request.clone());
+    }
+    if let Some(task) = w.task.as_mut() {
+        task.effects.push(super::world::Effect::Request(request));
+    }
 }
 
 /// Writes a value the engine stage or the shell reports (a readout, an

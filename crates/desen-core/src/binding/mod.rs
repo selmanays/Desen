@@ -23,8 +23,10 @@ mod adapter;
 mod codec;
 mod contract;
 mod file;
+mod page;
 mod pointer;
 mod response;
+pub(crate) mod stream;
 pub(crate) mod tree;
 mod url;
 
@@ -34,6 +36,7 @@ mod tests;
 pub use adapter::{Adapter, CredentialHeader, HttpRequest, Unbound};
 pub use contract::{Contract, ContractMember, MemberKind, Param};
 pub use file::{Credential, Method};
+pub use page::{PagePosition, PageReply};
 pub use pointer::Pointer;
 pub use response::{Failure, NETWORK, RESPONSE_SIZE, ResponseBody, SHAPE, UNBOUND, UNKNOWN};
 

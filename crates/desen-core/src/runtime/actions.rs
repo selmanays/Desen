@@ -362,7 +362,20 @@ impl Run<'_> {
                 };
                 super::navigation::request(cx, g, target, args, *replace)
             }
-            // `scroll`, `open`, `reload` and the timers.
+            Node::Reload { source: crate::syntax::node::NameOrHole::Name(name) } => {
+                let scope = super::scope::Scope {
+                    cx,
+                    g,
+                    site: self.site,
+                    event: self.event,
+                    tokens: Default::default(),
+                };
+                let cell = scope
+                    .find_var(name)
+                    .ok_or_else(|| EvalError::new("R7006", "Reload needs a data source."))?;
+                super::sources::reload(scope.cx, scope.g, cell)
+            }
+            // `scroll`, `open` and the timers.
             other => Err(not_implemented(other.op())),
         }
     }
@@ -442,6 +455,11 @@ impl Run<'_> {
             }
             steps.push(step);
         }
+        if cx.w.requests.sources.contains(cell)
+            && !matches!(steps.first(), Some(Step::Field(name)) if &**name == "value")
+        {
+            return Err(EvalError::new("D2706", "A source write must start at its value field."));
+        }
         Ok(Target { cell, ty, steps, path })
     }
 
@@ -461,6 +479,10 @@ impl Run<'_> {
         match found {
             Some(VarRef::Local { node, ty }) => Ok((node, Some(ty), Vec::new())),
             Some(VarRef::BindCell { node, ty }) => Ok((node, Some(ty), Vec::new())),
+            Some(VarRef::Derived(node)) if cx.w.requests.sources.contains(node) => {
+                let ty = super::sources::record_type(cx.w, node);
+                Ok((node, ty, Vec::new()))
+            }
             Some(VarRef::BindArgument { copy, argument, .. }) => {
                 let host = Run { site: Site::Copy(copy, super::world::LayerKind::Own), event: None };
                 let mut locals = Locals::new();
@@ -478,6 +500,7 @@ impl Run<'_> {
         let root = cx.read(g, target.cell)?;
         let leaf_type = target.ty.as_ref().and_then(|ty| type_along(&program, ty, &target.steps));
         let rename = rename_of(&program, &root, &target);
+        let mut source_rename = None;
         let mut written = Value::None;
         let new = evaluate::update(&root, &target.steps, &mut |current| {
             let value = f(current, leaf_type.as_ref())?;
@@ -494,6 +517,7 @@ impl Run<'_> {
                 {
                     return Err(EvalError::new("R7002", "The key rename names a key the list already has."));
                 }
+                source_rename = Some((from.clone(), to.clone()));
                 cx.w.rename_seq += 1;
                 let seq = cx.w.rename_seq;
                 cx.w.renames.push(Rename { seq, cell: target.cell, path: target.list_path(), from, to });
@@ -502,6 +526,16 @@ impl Run<'_> {
         // The next commit counts the state cell again by what changed since
         // it was last counted (07 §16): the first write since then keeps the
         // value it replaced.
+        if cx.w.requests.sources.contains(target.cell) {
+            let Value::Record(fields) = new else {
+                return Err(EvalError::new("D2706", "A source is a record."));
+            };
+            let value = fields
+                .get("value")
+                .cloned()
+                .ok_or_else(|| EvalError::new("R7006", "A data source has no value field."))?;
+            return super::sources::rewrite(cx, g, target.cell, value, source_rename);
+        }
         super::history::record(cx.w, g, target.cell, root.clone(), new.clone());
         cx.w.live.written.entry(target.cell).or_insert(root);
         g.write(target.cell, new);
@@ -513,16 +547,27 @@ impl Run<'_> {
 /// §9.2 item 2).
 pub(crate) fn is_lvalue(scope: &Scope<'_, '_>, value: &Value) -> bool {
     let mut at = value;
+    let mut first = None;
     loop {
         match at.as_node() {
             Some(Node::Var { name }) => {
-                return matches!(
-                    scope.find_decl(name),
-                    Some(VarRef::Local { .. } | VarRef::BindCell { .. } | VarRef::BindArgument { .. })
-                );
+                return match scope.find_decl(name) {
+                    Some(VarRef::Local { .. } | VarRef::BindCell { .. } | VarRef::BindArgument { .. }) => {
+                        true
+                    }
+                    Some(VarRef::Derived(node)) => {
+                        scope.cx.w.requests.sources.contains(node) && first == Some("value")
+                    }
+                    _ => false,
+                };
             }
-            Some(Node::Member { target, .. } | Node::Index { target, .. } | Node::Select { target, .. }) => {
-                at = target
+            Some(Node::Member { target, name }) => {
+                first = Some(&**name);
+                at = target;
+            }
+            Some(Node::Index { target, .. } | Node::Select { target, .. }) => {
+                first = None;
+                at = target;
             }
             _ => return false,
         }

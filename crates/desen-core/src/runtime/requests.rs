@@ -35,6 +35,7 @@ struct Handle {
     cells: u64,
     http: Option<Http>,
     updates_progress: bool,
+    member: Option<Rc<str>>,
 }
 
 #[derive(Debug)]
@@ -43,6 +44,9 @@ pub(crate) struct Delivery {
     fields: Option<Value>,
     kind: TaskKind,
     time: f64,
+    chunk: Option<Value>,
+    failure: Option<Failure>,
+    stream_pump: bool,
 }
 
 #[derive(Debug, Default)]
@@ -57,8 +61,12 @@ pub(crate) struct Requests {
     released_files: Rc<RefCell<BTreeSet<u64>>>,
     pub follow_ups: VecDeque<Delivery>,
     pub adapter: Option<Adapter>,
+    pub sources: super::sources::Sources,
     clipboard: Option<ClipboardEntry>,
     pending_copies: Vec<ClipboardEntry>,
+    pub invoked: Vec<u64>,
+    pub samples: Option<super::samples::Samples>,
+    pub authorization: super::authorization::Revisions,
 }
 
 #[derive(Debug)]
@@ -71,8 +79,10 @@ struct ClipboardEntry {
 
 #[derive(Debug)]
 struct Http {
+    authorization: super::authorization::Snapshot,
     member: Rc<str>,
     body: ResponseBody,
+    stream: Option<crate::binding::stream::StreamBody>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -81,9 +91,30 @@ pub(crate) struct Checkpoint {
     follow_ups: usize,
     cancelled: usize,
     pending_copies: usize,
+    invoked: usize,
+    samples: usize,
+    sources: usize,
 }
 
 impl Requests {
+    pub(crate) fn cursor(&self) -> u64 {
+        self.next_id
+    }
+    pub(crate) fn pending_id(&self, id: u64) -> bool {
+        self.active.contains(&id)
+    }
+    pub(crate) fn pending_ids(&self) -> BTreeSet<u64> {
+        self.active.clone()
+    }
+    pub(crate) fn continue_after(&mut self, cursor: u64) {
+        self.next_id = self.next_id.max(cursor);
+    }
+
+    pub(crate) fn allocate_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
     /// Whether the handle of request `id` is in the ledger and no state
     /// holds it as the last transaction committed.
     pub(crate) fn unheld(&self, id: u64) -> bool {
@@ -107,14 +138,38 @@ impl Requests {
             released_files,
             follow_ups,
             adapter: _,
+            sources,
             clipboard: _,
             pending_copies,
+            invoked,
+            samples,
+            authorization,
         } = self;
         let shared = |set: &Rc<RefCell<BTreeSet<u64>>>| {
             2 * size_of::<usize>()
                 + size_of::<RefCell<BTreeSet<u64>>>()
                 + Count::Most.set(set.borrow().len(), size_of::<u64>())
         };
+        let mut seen = crate::base::hash::WordSet::default();
+        let retained_http = handles
+            .values()
+            .map(|handle| {
+                handle.http.as_ref().map_or(0, |http| {
+                    Value::Text(http.member.clone()).heap_bytes(&mut seen)
+                        + http.authorization.heap_bytes(&mut seen)
+                        + http.body.heap_bytes()
+                        + http.stream.as_ref().map_or(0, |stream| stream.heap_bytes())
+                })
+            })
+            .sum::<usize>();
+        let queued_payloads = follow_ups
+            .iter()
+            .map(|delivery| {
+                delivery.fields.as_ref().map_or(0, |value| value.heap_bytes(&mut seen))
+                    + delivery.chunk.as_ref().map_or(0, |value| value.heap_bytes(&mut seen))
+                    + delivery.failure.as_ref().map_or(0, Failure::heap_bytes)
+            })
+            .sum::<usize>();
         Count::Most.map(handles.len(), size_of::<u64>(), size_of::<Handle>())
             + Count::Most.map(files.len(), size_of::<u64>(), size_of::<WeakFileRef>())
             + Count::Most.set(active.len(), size_of::<u64>())
@@ -124,6 +179,14 @@ impl Requests {
             + shared(released_files)
             + follow_ups.capacity() * size_of::<Delivery>()
             + pending_copies.capacity() * size_of::<ClipboardEntry>()
+            + invoked.capacity() * size_of::<u64>()
+            + samples
+                .as_ref()
+                .map_or(0, |samples| samples.heap_bytes(&mut crate::base::hash::WordSet::default()))
+            + authorization.heap_bytes(&mut seen)
+            + sources.heap_bytes()
+            + retained_http
+            + queued_payloads
     }
 
     /// Whether no request, file, delivery or clipboard entry is held.
@@ -135,8 +198,12 @@ impl Requests {
             && self.dirty_results.is_empty()
             && self.follow_ups.is_empty()
             && self.adapter.is_none()
+            && self.sources.is_empty()
             && self.clipboard.is_none()
             && self.pending_copies.is_empty()
+            && self.invoked.is_empty()
+            && self.samples.is_none()
+            && self.authorization.is_empty()
     }
 
     pub fn checkpoint(&self) -> Checkpoint {
@@ -145,6 +212,9 @@ impl Requests {
             follow_ups: self.follow_ups.len(),
             cancelled: self.cancelled.len(),
             pending_copies: self.pending_copies.len(),
+            invoked: self.invoked.len(),
+            samples: self.samples.as_ref().map_or(0, |samples| samples.checkpoint()),
+            sources: self.sources.checkpoint(),
         }
     }
 
@@ -161,6 +231,11 @@ impl Requests {
         }
         self.follow_ups.truncate(checkpoint.follow_ups);
         self.pending_copies.truncate(checkpoint.pending_copies);
+        self.invoked.truncate(checkpoint.invoked);
+        if let Some(samples) = self.samples.as_mut() {
+            samples.rollback(checkpoint.samples);
+        }
+        self.sources.rollback(checkpoint.sources);
     }
 }
 
@@ -264,7 +339,15 @@ pub(crate) fn activation(w: &World) -> bool {
 fn follow_up(w: &mut World, handle: HandleRef, fields: Option<Value>) {
     let time = w.task.as_ref().map_or(w.last_time, |t| t.time);
     let kind = TaskKind::FollowUp { activation: activation(w) };
-    w.requests.follow_ups.push_back(Delivery { handle, fields, kind, time });
+    w.requests.follow_ups.push_back(Delivery {
+        handle,
+        fields,
+        kind,
+        time,
+        chunk: None,
+        failure: None,
+        stream_pump: false,
+    });
 }
 
 fn text_argument(args: &Record, name: &str, required: bool) -> EvalResult<Option<String>> {
@@ -293,7 +376,9 @@ fn store_files(args: &Record) -> EvalResult<Vec<StoreFile>> {
         }
         let bytes = match value {
             Value::Text(text) => text.as_bytes(),
-            Value::File(file) => file.bytes(),
+            Value::File(file) => file
+                .bytes()
+                .ok_or_else(|| EvalError::new("R7303", "The store file has no available bytes."))?,
             _ => return Err(EvalError::new("R7005", "`files` must contain only text or files.")),
         };
         size = size.saturating_add(path.len()).saturating_add(bytes.len());
@@ -332,7 +417,7 @@ fn store_request(target: &str, args: &Record) -> EvalResult<(Request, bool)> {
     Ok((Request::Store { id: 0, operation, store, prefix, revision, label, files }, gesture))
 }
 
-fn http_request(id: u64, request: crate::binding::HttpRequest) -> Request {
+pub(crate) fn http_request(id: u64, request: crate::binding::HttpRequest) -> Request {
     Request::Http(HttpRequest {
         id,
         method: match request.method {
@@ -344,14 +429,14 @@ fn http_request(id: u64, request: crate::binding::HttpRequest) -> Request {
         },
         url: request.url,
         headers: request.headers.into_iter().map(|(name, value)| Header { name, value }).collect(),
-        body: request.body.map(HttpBody::Bytes),
+        body: request.multipart.map(HttpBody::Multipart).or_else(|| request.body.map(HttpBody::Bytes)),
         credentials: request
             .credentials
             .into_iter()
             .map(|c| CredentialHeader { slot: c.slot, header: c.header, format: c.format })
             .collect(),
         cookies: request.cookies,
-        stream: None,
+        stream: request.stream,
         timeout: request.timeout,
     })
 }
@@ -381,25 +466,42 @@ pub(crate) fn invoke(
     };
     let mut failure = None;
     let mut http = None;
+    let mut sample_member = None;
     let mut denial = None;
     let (result_type, request, gesture) = if !target.starts_with("system.") {
-        let adapter = cx.w.requests.adapter.as_ref();
-        let member = adapter.and_then(|a| a.contract().member(target));
-        let result_type = member.map_or(Type::Any, |member| member.result.clone());
-        let built = match (adapter, member) {
-            (Some(adapter), Some(member)) if member.kind == MemberKind::Action => {
-                adapter.request(target, args.entries())
-            }
-            _ => Err(Failure::engine("unbound", "R7302", format!("`{target}` has no action binding."))),
-        };
-        let request = match built {
-            Ok(request) => {
-                http = Some(Http { member: target.clone(), body: ResponseBody::new() });
-                Some(http_request(0, request))
-            }
-            Err(error) => {
-                failure = Some(error);
-                None
+        let member =
+            cx.w.requests.adapter.as_ref().and_then(|adapter| adapter.contract().member(target)).cloned();
+        let result_type = member.as_ref().map_or(Type::Any, |member| member.result.clone());
+        let request = if cx.w.requests.samples.is_some()
+            && member.as_ref().is_some_and(|member| member.kind == MemberKind::Action)
+        {
+            sample_member = member;
+            None
+        } else {
+            let built = match (cx.w.requests.adapter.as_ref(), member.as_ref()) {
+                (Some(adapter), Some(member)) if member.kind == MemberKind::Action => {
+                    adapter.request(target, args.entries())
+                }
+                _ => Err(Failure::engine("unbound", "R7302", format!("`{target}` has no action binding."))),
+            };
+            match built {
+                Ok(request) => {
+                    http = Some(Http {
+                        authorization: cx
+                            .w
+                            .requests
+                            .authorization
+                            .capture(request.credentials.iter().map(|header| header.slot.as_str())),
+                        member: target.clone(),
+                        body: ResponseBody::new(),
+                        stream: request.stream.map(crate::binding::stream::StreamBody::new),
+                    });
+                    Some(http_request(0, request))
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    None
+                }
             }
         };
         (result_type, request, false)
@@ -427,7 +529,10 @@ pub(crate) fn invoke(
         let content = match args.get("content") {
             None | Some(Value::None) => None,
             Some(Value::Text(text)) => Some(text.as_bytes()),
-            Some(Value::File(file)) => Some(file.bytes()),
+            Some(Value::File(file)) => Some(
+                file.bytes()
+                    .ok_or_else(|| EvalError::new("R7303", "The saved file has no available bytes."))?,
+            ),
             _ => return Err(EvalError::new("R7005", "`content` must be text or a file.")),
         };
         let url = text_argument(&args, "url", false)?;
@@ -452,7 +557,14 @@ pub(crate) fn invoke(
     let id = cx.w.requests.next_id;
     let reference = HandleRef::new(id, result_type, cx.w.requests.released.clone());
     let cell = g.cell(fields(id, "pending", Value::None, Value::None));
-    let updates_progress = matches!(&request, Some(Request::FileSave { url: Some(_), .. }));
+    let updates_progress = matches!(&request, Some(Request::FileSave { url: Some(_), .. }))
+        || cx
+            .w
+            .requests
+            .adapter
+            .as_ref()
+            .and_then(|adapter| adapter.contract().member(target))
+            .is_some_and(|member| member.progress);
     cx.w.requests.handles.insert(
         id,
         Handle {
@@ -461,11 +573,15 @@ pub(crate) fn invoke(
             sent: false,
             references: 0,
             cells: 0,
+            member: (!target.starts_with("system.")).then(|| target.clone()),
             http,
             updates_progress,
         },
     );
     cx.w.requests.active.insert(id);
+    if !target.starts_with("system.") {
+        cx.w.requests.invoked.push(id);
+    }
     if open >= OPEN_HANDLES {
         cx.w.report(
             "R7208",
@@ -481,6 +597,31 @@ pub(crate) fn invoke(
     {
         cx.w.report("R7102", message.to_string(), Some(cx.w.site_origin(site)));
         follow_up(cx.w, reference.clone(), Some(failed(id, "denied", message)));
+    } else if let Some(member) = sample_member {
+        match super::samples::prepare(cx, g, site, &member, &args, &crate::binding::PagePosition::Start) {
+            Ok(plan) => {
+                let progresses = plan.progresses();
+                if let Some(handle) = cx.w.requests.handles.get_mut(&id) {
+                    handle.updates_progress = progresses;
+                }
+                if progresses {
+                    let Value::Record(mut_fields) = fields(id, "pending", Value::None, Value::None) else {
+                        return Ok(Value::Handle(reference));
+                    };
+                    let mut initial = (*mut_fields).clone();
+                    initial.insert("progress".into(), Value::Number(0.0));
+                    g.write(cell, Value::record(initial));
+                }
+                if let Some(samples) = cx.w.requests.samples.as_mut() {
+                    samples.insert(id, plan);
+                }
+            }
+            Err(error) => {
+                let failure = Failure::engine("shape", error.code, error.message);
+                let value = failed_binding(cx, id, failure, Some(site));
+                follow_up(cx.w, reference.clone(), Some(value));
+            }
+        }
     } else if let Some(task) = cx.w.task.as_mut() {
         let request =
             request.ok_or_else(|| EvalError::new("R7301", "The request has no prepared operation."))?;
@@ -516,7 +657,18 @@ pub(crate) fn cancel(cx: &mut Cx<'_>, g: &mut G, value: Value) -> EvalResult<()>
     if terminal(&cx.read(g, cell)?) {
         return Ok(());
     }
-    g.write(cell, fields(reference.id(), "cancelled", Value::None, Value::None));
+    if let Some(samples) = cx.w.requests.samples.as_mut() {
+        samples.cancel(reference.id());
+    }
+    let mut cancelled = fields(reference.id(), "cancelled", Value::None, Value::None);
+    if matches!(cx.w.program.types.unfold(reference.result_type()), Type::Stream(_))
+        && let (Value::Record(out), Ok(Value::Record(before))) = (&cancelled, cx.read(g, cell))
+    {
+        let mut out = (**out).clone();
+        out.insert("last".into(), before.get("last").cloned().unwrap_or(Value::None));
+        cancelled = Value::record(out);
+    }
+    g.write(cell, cancelled);
     cx.w.requests.active.remove(&reference.id());
     cx.w.requests.cancelled.push(reference.id());
     if let Some(task) = cx.w.task.as_mut() {
@@ -550,6 +702,9 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
             }
             send
         }
+        Effect::Request(Request::Http(request)) if cx.w.requests.sources.owns(request.id) => {
+            cx.w.requests.sources.sent(request.id)
+        }
         Effect::Request(Request::Http(request)) => {
             let Some(handle) = cx.w.requests.handles.get(&request.id) else { return false };
             let cell = handle.cell;
@@ -560,7 +715,7 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
             send
         }
         Effect::Request(Request::RequestCancel { id } | Request::HttpCancel { id }) => {
-            cx.w.requests.handles.get(id).is_some_and(|h| h.sent)
+            cx.w.requests.sources.cancelled(*id) || cx.w.requests.handles.get(id).is_some_and(|h| h.sent)
         }
         _ => true,
     });
@@ -568,6 +723,10 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
     cx.w.task = Some(task);
     for entry in cx.w.requests.pending_copies.drain(..) {
         cx.w.requests.clipboard = Some(entry);
+    }
+    cx.w.requests.sources.commit();
+    if let Some(samples) = cx.w.requests.samples.as_mut() {
+        samples.commit();
     }
     for id in cx.w.requests.cancelled.drain(..) {
         if let Some(handle) = cx.w.requests.handles.get_mut(&id) {
@@ -606,27 +765,39 @@ fn reply_value(
             .ok_or_else(|| EvalError::new("R7303", "The reply contains a non-finite number."))?,
         ReplyValue::Text(value) => Value::text(value),
         ReplyValue::File(file) => {
-            let data = file
-                .bytes
-                .clone()
-                .ok_or_else(|| EvalError::new("R7303", "The selected file has no bytes."))?;
-            if data.len() as u64 != file.size {
+            if file.bytes.as_ref().is_some_and(|bytes| bytes.len() as u64 != file.size) {
                 return Err(EvalError::new("R7303", "The selected file size does not match its bytes."));
             }
             let reference = match files.get(&file.reference).and_then(WeakFileRef::upgrade) {
                 Some(reference) => {
-                    let same = FileRef::new(&file.name, &file.mime_type, data);
-                    if reference.name() != same.name()
-                        || reference.mime_type() != same.mime_type()
-                        || reference.bytes() != same.bytes()
+                    let same_name = crate::unicode::nfc(&file.name);
+                    let same_type = crate::unicode::nfc(&file.mime_type);
+                    if reference.name() != same_name
+                        || reference.mime_type() != same_type
+                        || reference.size() != file.size
+                        || reference.bytes() != file.bytes.as_deref()
                     {
                         return Err(EvalError::new("R7303", "The shell changed an existing file reference."));
                     }
                     reference
                 }
-                None => {
-                    FileRef::from_shell(&file.name, &file.mime_type, data, file.reference, released.clone())
-                }
+                None => match &file.bytes {
+                    Some(bytes) => FileRef::from_shell(
+                        &file.name,
+                        &file.mime_type,
+                        bytes.clone(),
+                        file.reference,
+                        released.clone(),
+                    ),
+                    None => FileRef::from_shell_metadata(
+                        &file.name,
+                        &file.mime_type,
+                        file.size,
+                        None,
+                        file.reference,
+                        released.clone(),
+                    ),
+                },
             };
             files.insert(file.reference, reference.downgrade());
             Value::File(reference)
@@ -733,10 +904,47 @@ fn terminal_delivery(cx: &mut Cx<'_>, g: &mut G, id: u64, cell: NodeId, referenc
 
 /// Applies one HTTP response part; ids are the shared request handle ids.
 pub(crate) fn response(cx: &mut Cx<'_>, g: &mut G, response: &Response) {
+    if super::sources::response(cx, g, response) {
+        return;
+    }
     let id = response.request;
     let Some(handle) = cx.w.requests.handles.get(&id) else { return };
     let (reference, cell, sent) = (handle.reference.clone(), handle.cell, handle.sent);
     if handle.http.is_none() || !sent || cx.read(g, cell).is_ok_and(|value| terminal(&value)) {
+        return;
+    }
+    let current =
+        cx.w.requests
+            .handles
+            .get(&id)
+            .and_then(|handle| handle.http.as_ref())
+            .is_some_and(|http| cx.w.requests.authorization.current(&http.authorization));
+    if !current {
+        if let Some(handle) = cx.w.requests.handles.get_mut(&id) {
+            handle.http.take();
+        }
+        if let Some(task) = cx.w.task.as_mut() {
+            task.effects.push(Effect::Request(Request::HttpCancel { id }));
+        }
+        let mut failure = fields(id, "error", Value::None, Failure::network().error_value());
+        if matches!(cx.w.program.types.unfold(reference.result_type()), Type::Stream(_))
+            && let (Value::Record(out), Ok(Value::Record(before))) = (&failure, cx.read(g, cell))
+        {
+            let mut out = (**out).clone();
+            out.insert("last".into(), before.get("last").cloned().unwrap_or(Value::None));
+            failure = Value::record(out);
+        }
+        terminal_delivery(cx, g, id, cell, reference, failure);
+        return;
+    }
+    let streaming =
+        cx.w.requests
+            .handles
+            .get(&id)
+            .and_then(|h| h.http.as_ref())
+            .is_some_and(|http| http.stream.is_some());
+    if streaming {
+        stream_response(cx, g, id, response);
         return;
     }
     let result = match &response.part {
@@ -767,6 +975,14 @@ pub(crate) fn response(cx: &mut Cx<'_>, g: &mut G, response: &Response) {
             let Some(http) = cx.w.requests.handles.get_mut(&id).and_then(|handle| handle.http.take()) else {
                 return;
             };
+            let credentials =
+                cx.w.requests
+                    .adapter
+                    .as_ref()
+                    .map_or_else(Vec::new, |adapter| adapter.credential_requests(&http.member, &http.body));
+            for request in credentials {
+                super::transaction::keep_request(cx.w, request);
+            }
             cx.w.requests
                 .adapter
                 .as_ref()
@@ -785,6 +1001,103 @@ pub(crate) fn response(cx: &mut Cx<'_>, g: &mut G, response: &Response) {
         Err(failure) => failed_binding(cx, id, failure, None),
     };
     terminal_delivery(cx, g, id, cell, reference, value);
+}
+
+/// Parsing happens on transport receipt; each logical chunk is delivered
+/// in its own native Data task before the next queued external message.
+fn stream_response(cx: &mut Cx<'_>, g: &mut G, id: u64, response: &Response) {
+    let Some(handle) = cx.w.requests.handles.get(&id) else { return };
+    let reference = handle.reference.clone();
+    let cell = handle.cell;
+    let Some(http) = handle.http.as_ref() else { return };
+    let member = http.member.clone();
+    let success = http.body.status().is_some_and(|status| {
+        cx.w.requests.adapter.as_ref().is_some_and(|adapter| adapter.stream_head(&member, status).is_ok())
+    });
+    let failure = match &response.part {
+        ResponsePart::Head { status, .. } => {
+            if let Some(http) = cx.w.requests.handles.get_mut(&id).and_then(|h| h.http.as_mut()) {
+                http.body.head(*status);
+            }
+            if *status == 101
+                && let Ok(Value::Record(fields)) = cx.read(g, cell)
+            {
+                let mut fields = (*fields).clone();
+                fields.insert("status".into(), Value::symbol("streaming"));
+                g.write(cell, Value::record(fields));
+            }
+            return;
+        }
+        ResponsePart::Chunk { bytes } => {
+            let Some(http) = cx.w.requests.handles.get_mut(&id).and_then(|h| h.http.as_mut()) else { return };
+            if success {
+                if let Some(stream) = http.stream.as_mut() {
+                    stream.push(bytes);
+                }
+                None
+            } else {
+                http.body.chunk(bytes);
+                return;
+            }
+        }
+        ResponsePart::Progress { .. } => return,
+        ResponsePart::Error { .. } => Some(Failure::network()),
+        ResponsePart::End if !success => Some(
+            cx.w.requests
+                .handles
+                .get(&id)
+                .and_then(|h| h.http.as_ref())
+                .and_then(|http| {
+                    cx.w.requests.adapter.as_ref().map(|adapter| adapter.finish(&member, &http.body))
+                })
+                .and_then(Result::err)
+                .unwrap_or_else(Failure::network),
+        ),
+        ResponsePart::End => {
+            if let Some(stream) =
+                cx.w.requests
+                    .handles
+                    .get_mut(&id)
+                    .and_then(|h| h.http.as_mut())
+                    .and_then(|http| http.stream.as_mut())
+            {
+                stream.end();
+            }
+            None
+        }
+    };
+    let time = cx.w.task.as_ref().map_or(cx.w.last_time, |task| task.time);
+    let stream_pump = failure.is_none();
+    cx.w.requests.follow_ups.push_back(Delivery {
+        handle: reference,
+        fields: None,
+        kind: TaskKind::Data,
+        time,
+        chunk: None,
+        failure,
+        stream_pump,
+    });
+}
+
+fn deliver_chunk(cx: &mut Cx<'_>, g: &mut G, reference: &HandleRef, value: Value) {
+    let payload = Payload::record(value);
+    for thing in cx.w.pre_order() {
+        let Some(t) = cx.w.thing(thing) else { continue };
+        let layers = [(LayerKind::Template, t.template), (LayerKind::Own, Some(t.def))];
+        for (layer, def) in layers {
+            let lines =
+                def.and_then(|d| cx.w.program.def(d)).map_or_else(Vec::new, |d| d.layer.handlers.clone());
+            for line in lines {
+                let HandlerKind::Handle { path: "network.stream", ref name } = line.kind else { continue };
+                let site = Site::Thing(thing, layer);
+                let mut scope = Scope { cx, g, site, event: None, tokens: Default::default() };
+                if scope.var(name).is_ok_and(|value| value == Value::Handle(reference.clone())) {
+                    dispatch::run_value(scope.cx, scope.g, site, &line.value, Some(&payload));
+                }
+            }
+        }
+    }
+    dispatch::drain(cx, g);
 }
 
 fn deliver(cx: &mut Cx<'_>, g: &mut G, reference: &HandleRef) {
@@ -812,19 +1125,129 @@ fn deliver(cx: &mut Cx<'_>, g: &mut G, reference: &HandleRef) {
         }
     }
     dispatch::drain(cx, g);
+    let members = cx
+        .w
+        .requests
+        .handles
+        .get(&reference.id())
+        .and_then(|h| h.member.as_ref())
+        .and_then(|member| cx.w.requests.adapter.as_ref().map(|adapter| adapter.refreshes(member).to_vec()))
+        .unwrap_or_default();
+    super::sources::refresh(cx, g, &members);
 }
 
 pub(crate) fn next(w: &mut World) -> Option<Delivery> {
-    w.requests.follow_ups.pop_front()
+    use crate::binding::stream::Framed;
+    loop {
+        // Immediate handle follow-ups caused by the preceding chunk
+        // settle before its next encoded stream chunk becomes a Data task.
+        let at = w.requests.follow_ups.iter().position(|delivery| !delivery.stream_pump).unwrap_or(0);
+        let mut delivery = w.requests.follow_ups.remove(at)?;
+        if !delivery.stream_pump {
+            return Some(delivery);
+        }
+        let id = delivery.handle.id();
+        if !w.requests.active.contains(&id) {
+            continue;
+        }
+        let Some(http) = w.requests.handles.get_mut(&id).and_then(|handle| handle.http.as_mut()) else {
+            continue;
+        };
+        let Some(stream) = http.stream.as_mut() else { continue };
+        let member = http.member.clone();
+        let frame = stream.next();
+        let complete = stream.complete();
+        match frame {
+            Some(frame) => {
+                let result = match frame {
+                    Ok(Framed::Chunk(bytes)) => w
+                        .requests
+                        .adapter
+                        .as_ref()
+                        .ok_or_else(Failure::network)
+                        .and_then(|adapter| adapter.stream_chunk(&member, &bytes)),
+                    Ok(Framed::Error(bytes)) => Err(Failure::stream_error(&bytes)),
+                    Err(failure) => Err(failure),
+                };
+                delivery.stream_pump = false;
+                match result {
+                    Ok(value) => {
+                        w.requests.follow_ups.push_front(Delivery {
+                            handle: delivery.handle.clone(),
+                            fields: None,
+                            kind: TaskKind::Data,
+                            time: delivery.time,
+                            chunk: None,
+                            failure: None,
+                            stream_pump: true,
+                        });
+                        delivery.chunk = Some(value);
+                    }
+                    Err(failure) => delivery.failure = Some(failure),
+                }
+                return Some(delivery);
+            }
+            None if complete => {
+                delivery.stream_pump = false;
+                delivery.fields = Some(fields(id, "success", Value::None, Value::None));
+                return Some(delivery);
+            }
+            None => {} // A fragmented event needs its next transport part.
+        }
+    }
 }
 
 pub(crate) fn begin_delivery(cx: &mut Cx<'_>, g: &mut G, delivery: Delivery) {
     super::task::begin(cx, g, delivery.kind, delivery.time);
     let Some(handle) = cx.w.requests.handles.get(&delivery.handle.id()) else { return };
-    if let Some(fields) = delivery.fields {
+    if let Some(chunk) = delivery.chunk {
         let cell = handle.cell;
         if terminal(&cx.read(g, cell).unwrap_or(Value::None)) {
             return;
+        }
+        if let Ok(Value::Record(fields)) = cx.read(g, cell) {
+            let mut fields = (*fields).clone();
+            fields.insert("status".into(), Value::symbol("streaming"));
+            fields.insert("last".into(), chunk.clone());
+            g.write(cell, Value::record(fields));
+            cx.w.requests.dirty_results.insert(delivery.handle.id());
+            if let Some(txn) = cx.w.txn.as_mut() {
+                txn.data = Some(delivery.handle.id());
+            }
+            deliver_chunk(cx, g, &delivery.handle, chunk);
+        }
+        return;
+    }
+    let cell = handle.cell;
+    if delivery.failure.is_some() && terminal(&cx.read(g, cell).unwrap_or(Value::None)) {
+        return;
+    }
+    let fields = delivery
+        .failure
+        .map(|failure| failed_binding(cx, delivery.handle.id(), failure, None))
+        .or(delivery.fields);
+    if let Some(mut fields) = fields {
+        if terminal(&cx.read(g, cell).unwrap_or(Value::None)) {
+            return;
+        }
+        if matches!(cx.w.program.types.unfold(delivery.handle.result_type()), Type::Stream(_))
+            && let (Value::Record(out), Ok(Value::Record(before))) = (&fields, cx.read(g, cell))
+        {
+            let mut out = (**out).clone();
+            out.insert("last".into(), before.get("last").cloned().unwrap_or(Value::None));
+            fields = Value::record(out);
+        }
+        if matches!(&fields, Value::Record(fields) if fields.get("status") == Some(&Value::symbol("error")))
+            && cx
+                .w
+                .requests
+                .handles
+                .get(&delivery.handle.id())
+                .and_then(|h| h.http.as_ref())
+                .is_some_and(|http| http.stream.is_some())
+            && let Some(task) = cx.w.task.as_mut()
+        {
+            task.effects.push(Effect::Request(Request::HttpCancel { id: delivery.handle.id() }));
         }
         // These follow-ups carry failures with no payload. Keep the
         // terminal fact even if a subscriber's writes roll back.
@@ -836,6 +1259,59 @@ pub(crate) fn begin_delivery(cx: &mut Cx<'_>, g: &mut G, delivery: Delivery) {
         }
     }
     deliver(cx, g, &delivery.handle);
+}
+
+pub(crate) fn sample_event(cx: &mut Cx<'_>, g: &mut G, request: u64, event: super::samples::Event) {
+    let Some(handle) = cx.w.requests.handles.get(&request) else { return };
+    let reference = handle.reference.clone();
+    let cell = handle.cell;
+    let progress = handle.updates_progress;
+    if terminal(&cx.read(g, cell).unwrap_or(Value::None)) {
+        return;
+    }
+    match event {
+        super::samples::Event::Chunk(value) => {
+            if let Ok(Value::Record(fields)) = cx.read(g, cell) {
+                let mut fields = (*fields).clone();
+                fields.insert("status".into(), Value::symbol("streaming"));
+                fields.insert("last".into(), value.clone());
+                g.write(cell, Value::record(fields));
+                cx.w.requests.dirty_results.insert(request);
+                if let Some(txn) = cx.w.txn.as_mut() {
+                    txn.data = Some(request);
+                }
+                deliver_chunk(cx, g, &reference, value);
+            }
+        }
+        super::samples::Event::Streaming => {
+            if let Ok(Value::Record(fields)) = cx.read(g, cell) {
+                let mut fields = (*fields).clone();
+                fields.insert("status".into(), Value::symbol("streaming"));
+                g.write(cell, Value::record(fields));
+            }
+        }
+        super::samples::Event::Progress(value) if progress => {
+            if let Ok(Value::Record(fields)) = cx.read(g, cell) {
+                let mut fields = (*fields).clone();
+                fields.insert("progress".into(), Value::Number(value));
+                super::transaction::write_kept(cx.w, g, cell, Value::record(fields));
+            }
+        }
+        super::samples::Event::Complete { status, result, error } => {
+            let Value::Record(out) = fields(request, status, result, error) else { return };
+            let mut out = (*out).clone();
+            if progress {
+                out.insert("progress".into(), Value::Number(1.0));
+            }
+            if matches!(cx.w.program.types.unfold(reference.result_type()), Type::Stream(_))
+                && let Ok(Value::Record(before)) = cx.read(g, cell)
+            {
+                out.insert("last".into(), before.get("last").cloned().unwrap_or(Value::None));
+            }
+            terminal_delivery(cx, g, request, cell, reference, Value::record(out));
+        }
+        _ => {}
+    }
 }
 
 /// Changes in handle payloads and references, examined with the final
@@ -856,7 +1332,8 @@ pub(crate) fn live_change(cx: &mut Cx<'_>, g: &mut G, refs: &BTreeMap<u64, i64>)
         let references =
             (i128::from(handle.references) + i128::from(refs.get(&id).copied().unwrap_or(0))).max(0) as u64;
         let unchanged = references > 0 && handle.references > 0 && !cx.w.requests.dirty_results.contains(&id);
-        let (cell, old, result_type) = (handle.cell, handle.cells, handle.reference.result_type().clone());
+        let (cell, old, result_type) =
+            (handle.cell, handle.cells, program.types.unfold(handle.reference.result_type()));
         let cells = if references == 0 {
             0
         } else if unchanged {
@@ -864,8 +1341,16 @@ pub(crate) fn live_change(cx: &mut Cx<'_>, g: &mut G, refs: &BTreeMap<u64, i64>)
         } else if let Ok(Value::Record(fields)) = cx.read(g, cell) {
             let result = fields.get("result").unwrap_or(&Value::None);
             let last = fields.get("last").unwrap_or(&Value::None);
-            super::transaction::count_value(&program.types, result, &result_type)
-                .saturating_add(super::transaction::count_value(&program.types, last, &Type::None))
+            super::transaction::count_value(&program.types, result, &result_type).saturating_add(
+                super::transaction::count_value(
+                    &program.types,
+                    last,
+                    match &result_type {
+                        Type::Stream(inner) => inner,
+                        _ => &Type::None,
+                    },
+                ),
+            )
         } else {
             0
         };

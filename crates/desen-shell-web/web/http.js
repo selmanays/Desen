@@ -1,3 +1,5 @@
+import { CredentialStore } from './credentials.js';
+
 // The web shell's HTTP transport (spec 09 §5.4, §4.6): it sends the core's
 // `http` requests and answers each with `response` parts. A request goes
 // out with fetch, or as a WebSocket when its stream is `websocket`.
@@ -42,7 +44,7 @@ export class HttpTransport {
   constructor({
     respond,
     files = new Map(),
-    credentials = new Map(),
+    credentials = new CredentialStore(),
     fetch = (url, init) => globalThis.fetch(url, init),
     WebSocket = globalThis.WebSocket,
     setTimeout = (callback, ms) => globalThis.setTimeout(callback, ms),
@@ -59,6 +61,16 @@ export class HttpTransport {
     this.random = random;
     // Request id → its entry while the request can still answer.
     this.active = new Map();
+  }
+
+  storeCredential(slot, value, persist) {
+    if (typeof this.credentials.store === 'function') this.credentials.store(slot, value, persist);
+    else this.credentials.set(slot, value);
+  }
+
+  clearCredentials(slots) {
+    if (typeof this.credentials.clearSlots === 'function') this.credentials.clearSlots(slots);
+    else for (const slot of slots) this.credentials.delete(slot);
   }
 
   /** Sends an `http` request (its wire shape, web/wire.js). */

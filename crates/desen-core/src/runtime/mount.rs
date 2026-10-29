@@ -635,14 +635,17 @@ fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
         let derived: Vec<_> = (0..derived_count)
             .map(|index| cx.derived(g, NodeKind::Derived { thing: r, layer: *layer, index }))
             .collect();
-        // Data sources exist on the canvas only (`compile::support`).
-        let source_count = if cx.w.canvas.is_some() {
-            program.def(*layer_def).map_or(0, |d| d.layer.sources.len())
-        } else {
-            0
-        };
+        let source_count = program.def(*layer_def).map_or(0, |d| d.layer.sources.len());
         let sources: Vec<_> = (0..source_count)
-            .map(|index| cx.derived(g, NodeKind::DataSource { thing: r, layer: *layer, index }))
+            .map(|index| {
+                let node = if cx.w.canvas.is_some() {
+                    cx.derived(g, NodeKind::DataSource { thing: r, layer: *layer, index })
+                } else {
+                    super::sources::install(cx, g, Site::Thing(r, *layer), index)
+                };
+                super::sources::register(cx, node, Site::Thing(r, *layer), index);
+                node
+            })
             .collect();
         if let Some(t) = cx.w.thing_mut(r) {
             let nodes = match layer {
@@ -965,9 +968,12 @@ fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
     let caches =
         t.leaves.values().chain(t.effective.values()).chain(t.lines.values()).chain(t.spreads.values());
     let holds = t.holds.values().map(|(id, _)| id);
-    let sources = t.own.sources.iter().chain(&t.template_decls.sources);
-    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(sources).chain(caches).chain(holds)
-    {
+    for id in t.own.sources.iter().chain(&t.template_decls.sources) {
+        if cx.w.canvas.is_none() {
+            super::sources::detach(cx, *id);
+        }
+    }
+    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(caches).chain(holds) {
         cx.remove_node(g, *id);
     }
     t.leaves.clear();
@@ -1006,6 +1012,14 @@ pub(crate) fn finish_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, t: ThingRec)
         super::history::Owner(r, LayerKind::Template),
         t.template_decls.history.as_ref(),
     );
+    for cell in t.own.sources.iter().chain(&t.template_decls.sources) {
+        if cx.w.canvas.is_some() {
+            cx.w.requests.sources.forget(*cell);
+            cx.remove_node(g, *cell);
+        } else {
+            super::sources::finish(cx, g, *cell);
+        }
+    }
     let locals = t.own.locals.iter().chain(&t.template_decls.locals);
     let cells = t.readouts.values().chain(t.binds.values()).chain(t.moved.values()).chain(&t.visibility);
     for id in locals.chain(cells) {
@@ -1073,9 +1087,6 @@ pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: Thi
     for (layer, nodes) in [(LayerKind::Own, &mut rec.own), (LayerKind::Template, &mut rec.template_decls)] {
         for (index, node) in nodes.derived.iter_mut().enumerate() {
             *node = cx.derived(g, NodeKind::Derived { thing: r, layer, index });
-        }
-        for (index, node) in nodes.sources.iter_mut().enumerate() {
-            *node = cx.derived(g, NodeKind::DataSource { thing: r, layer, index });
         }
         if !nodes.params.is_empty() {
             nodes.params = params.clone();

@@ -500,4 +500,27 @@ await test('response parts keep stream order behind a message that waits for asy
   shell.http.cancel(7n);
 });
 
+await test('credential requests store, persist, replace as memory-only and clear host slots', () => {
+  const values = new Map();
+  const storage = { get length() { return values.size; }, key(i) { return [...values.keys()][i] ?? null; }, getItem(key) { return values.get(key) ?? null; }, setItem(key, value) { values.set(key, value); }, removeItem(key) { values.delete(key); } };
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
+  try {
+    const http = new HttpTransport({ respond() {} });
+    const shell = { http };
+    WebShell.prototype.request.call(shell, { type: 'credential-store', slot: 'token', value: 'first', persist: true });
+    strictEqual(http.credentials.get('token'), 'first', 'the host must receive the credential update');
+    strictEqual(new HttpTransport({ respond() {} }).credentials.get('token'), 'first', 'persistent slot survives a new host store');
+    WebShell.prototype.request.call(shell, { type: 'credential-store', slot: 'token', value: 'second', persist: false });
+    strictEqual(http.credentials.get('token'), 'second');
+    strictEqual(new HttpTransport({ respond() {} }).credentials.get('token'), undefined, 'memory-only replacement removes the old persisted value');
+    WebShell.prototype.request.call(shell, { type: 'credential-clear', slots: ['token'] });
+    strictEqual(http.credentials.get('token'), undefined);
+    strictEqual(storage.length, 0);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else delete globalThis.localStorage;
+  }
+});
+
 console.log(`http: ${passed} passed`);

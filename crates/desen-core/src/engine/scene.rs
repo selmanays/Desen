@@ -265,7 +265,69 @@ impl GeometrySnapshot {
     }
 }
 
+/// Settled geometry for one authored pagination trigger. `visible` and
+/// `bounds` use the same local scroller space, including its child's zoom.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PaginationGeometry {
+    pub scroller: Option<ThingId>,
+    pub bounds: Rect,
+    pub visible: Rect,
+    pub offset: Point,
+    pub size: layout::Size,
+    pub horizontal: bool,
+}
+
 impl<'a> Geometry<'a> {
+    pub(crate) fn pagination(&self, thing: ThingId) -> Option<PaginationGeometry> {
+        let node = self.node(thing).ok()?;
+        if !self.layout.node(node).is_some_and(|laid| laid.seen) {
+            return None;
+        }
+        let mut ancestor = Some(node);
+        let mut scroller = None;
+        // Effective visibility follows every ancestor, including a fixed
+        // thing's logical ancestors; scroll selection includes the thing.
+        while let Some(at) = ancestor {
+            let style = self.tree.style(at)?;
+            if !style.visible {
+                return None;
+            }
+            if scroller.is_none() && style.scroll.is_some() {
+                scroller = Some(at);
+            }
+            ancestor = self.tree.parent(at);
+        }
+        if let Some(at) = scroller {
+            let laid = self.layout.node(at)?;
+            let state = laid.scroll?;
+            let mut id = thing;
+            while self.node(id).ok() != Some(at) {
+                id = *self.parents.get(&id)?;
+            }
+            let visible = Rect::new(0.0, 0.0, laid.frame.width, laid.frame.height);
+            let bounds = self.bounds(thing, Space::Thing(id)).ok()?;
+            let horizontal = self.tree.style(at)?.scroll?.axis == layout::ScrollAxis::Horizontal;
+            Some(PaginationGeometry {
+                scroller: Some(id),
+                bounds,
+                visible,
+                offset: state.offset,
+                size: layout::Size::new(visible.width / state.zoom, visible.height / state.zoom),
+                horizontal,
+            })
+        } else {
+            let viewport = self.layout.environment().viewport;
+            Some(PaginationGeometry {
+                scroller: None,
+                bounds: self.bounds(thing, Space::Viewport).ok()?,
+                visible: Rect::new(0.0, 0.0, viewport.width, viewport.height),
+                offset: Point::ZERO,
+                size: viewport,
+                horizontal: false,
+            })
+        }
+    }
+
     pub(crate) fn contains(&self, thing: ThingId) -> bool {
         self.nodes.contains_key(&thing) || self.parents.contains_key(&thing)
     }

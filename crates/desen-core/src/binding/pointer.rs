@@ -39,6 +39,10 @@ impl Pointer {
         Some(Pointer { tokens })
     }
 
+    pub(crate) fn overlaps(&self, other: &Pointer) -> bool {
+        self.tokens.starts_with(&other.tokens) || other.tokens.starts_with(&self.tokens)
+    }
+
     /// Whether the pointer shows the whole document.
     pub fn is_whole(&self) -> bool {
         self.tokens.is_empty()

@@ -140,6 +140,28 @@ pub struct Effects {
 
 /// The running package's side of the engine.
 pub trait Program: Scene {
+    /// Eligible deferred data maintenance still needs a task/frame.
+    fn data_pending(&self) -> bool {
+        false
+    }
+    fn begin_data_frame(&mut self) {}
+    fn end_data_frame(&mut self) {}
+    fn data_frame_due(&self) -> Option<f64> {
+        None
+    }
+    fn data_due(&self) -> Option<f64> {
+        None
+    }
+    fn data_animating(&self) -> bool {
+        false
+    }
+    fn data_tasks(&mut self, _geometry: &Geometry<'_>, _time: f64) -> Effects {
+        Effects::default()
+    }
+    fn data_frame(&mut self, _geometry: &Geometry<'_>, _time: f64) -> Effects {
+        Effects::default()
+    }
+
     /// Reactive clock timers present before this frame's tasks.
     fn clock_timers(&mut self) -> Vec<crate::runtime::ClockTimer> {
         Vec::new()
@@ -328,6 +350,15 @@ pub trait Program: Scene {
     /// program without state answers `None`.
     fn state(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _name: &str) -> Option<Value> {
         None
+    }
+
+    /// Explicit inspector access; a program without a runtime owns no source.
+    fn source_fields(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _source: &crate::value::SourceRef,
+    ) -> crate::eval::env::EvalResult<Value> {
+        Err(crate::eval::env::EvalError::new("R7006", "This program owns no source capability."))
     }
 }
 

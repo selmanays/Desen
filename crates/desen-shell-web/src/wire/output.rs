@@ -8,8 +8,8 @@
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    BodyPart, CredentialHeader, Cursor, EditCommand, EditMenuKind, HttpBody, HttpMethod, HttpRequest,
-    HttpStream, InputResult, LoadFailure, LoadResult, NavigationOperation, PartContent, Rect,
+    BodyPart, CredentialHeader, CredentialValue, Cursor, EditCommand, EditMenuKind, HttpBody, HttpMethod,
+    HttpRequest, HttpStream, InputResult, LoadFailure, LoadResult, NavigationOperation, PartContent, Rect,
     RuntimeDiagnostic, Schedule, Severity, StoreFile, StoreOperation, TextInputPhase, TextInputSession,
     TextInputType,
 };
@@ -311,6 +311,16 @@ fn write_request(w: &mut Writer, request: &ShellRequest) {
                 w.bytes(&file.bytes);
             });
         }
+        ShellRequest::CredentialStore { slot, value, persist } => {
+            w.u8(19);
+            w.str(slot);
+            w.str(value.expose());
+            w.bool(*persist);
+        }
+        ShellRequest::CredentialClear { slots } => {
+            w.u8(20);
+            w.list(slots, |w, slot| w.str(slot));
+        }
         ShellRequest::Navigation { operation, url, input } => {
             w.u8(18);
             w.code(*operation);
@@ -460,6 +470,12 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
             url: r.option(Reader::string)?,
             input: r.option(Reader::varint)?,
         },
+        19 => ShellRequest::CredentialStore {
+            slot: r.string()?,
+            value: CredentialValue::new(&r.string()?),
+            persist: r.bool()?,
+        },
+        20 => ShellRequest::CredentialClear { slots: r.list(Reader::string)? },
         tag => return Err(WireError::Tag { what: "request", tag }),
     })
 }

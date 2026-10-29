@@ -27,6 +27,8 @@ pub struct TaskResult {
 /// Opens a task and its initial transaction (07 §3.2 item 1).
 pub(crate) fn begin(cx: &mut Cx<'_>, g: &mut G, kind: TaskKind, time: f64) {
     cx.w.task_seq += 1;
+    cx.w.requests.invoked.clear();
+    cx.w.requests.sources.begin_task();
     let time = if !matches!(kind, TaskKind::Clock) && time < cx.w.last_time { cx.w.last_time } else { time };
     cx.w.last_time = cx.w.last_time.max(time);
     cx.w.builtin_depth = 0;
@@ -74,6 +76,7 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
             NodeKind::Mounted { .. } | NodeKind::Source { .. } => {
                 mount::input_changed(cx, g, kind);
             }
+            NodeKind::DataArguments { cell, .. } => cx.w.requests.sources.changed(cell),
             NodeKind::Test { watcher } => {
                 if let Some(w) = cx.w.watcher_mut(watcher) {
                     w.dirty = true;
@@ -84,7 +87,8 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
         }
     }
     super::props::end_moves(cx, g);
-    !cx.w.pending_navigation.is_empty()
+    cx.w.requests.sources.pending()
+        || !cx.w.pending_navigation.is_empty()
         || cx.w.slots.iter().flatten().any(|s| s.dirty)
         || cx.w.copies.iter().flatten().any(|c| c.dirty)
 }
@@ -124,6 +128,7 @@ pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
     transaction::open(cx, g);
     super::navigation::maintain(cx, g);
     mount::maintain(cx, g);
+    super::sources::maintain(cx, g);
     super::dispatch::drain(cx, g);
     transaction::close(cx, g);
 }
@@ -150,6 +155,16 @@ pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
 fn end_one(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     transaction::close(cx, g);
     settle(cx, g);
+    loop {
+        super::sources::bind_task(cx.w);
+        if !super::sources::loads_ready(cx.w) || !start_follow_up(cx) {
+            break;
+        }
+        transaction::open(cx, g);
+        super::sources::flush_loads(cx, g);
+        transaction::close(cx, g);
+        settle(cx, g);
+    }
     super::history::end(cx.w, g);
     commit_persistence(cx, g);
     cx.w.renames.clear();

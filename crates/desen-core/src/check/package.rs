@@ -1395,6 +1395,7 @@ impl<'a> Checker<'a> {
             }
             let ty = self.decl_type(root, *index);
             let cx = cx_for(site);
+            self.pagination_argument(root, *index, &member.value, &cx);
             if *bind {
                 self.bind_argument(name, &member.value, &ty, &cx);
                 if let Some(previous) = bind_paths.insert(&member.value, name, self.types, &self.statics) {

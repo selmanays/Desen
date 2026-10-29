@@ -51,6 +51,10 @@ fn source_bytes(document: &Written, bytes: &mut ByteWork<'_, '_>) -> EvalResult<
 fn diagnostics(found: &[Diagnostic]) -> EvalResult<Value> {
     limits::list(found.iter().map(diagnostic_value).collect())
 }
+fn granted_bytes(file: &crate::value::FileRef) -> EvalResult<&[u8]> {
+    file.bytes()
+        .ok_or_else(|| EvalError::new("R7005", "This file reference does not contain readable bytes."))
+}
 fn source_path<'c>(a: &Args<'c, '_>, index: usize) -> EvalResult<Option<&'c str>> {
     match a.optional(index)? {
         None => Ok(None),
@@ -86,7 +90,7 @@ fn import(a: &Args<'_, '_>, work: &mut ValueWork<'_>) -> EvalResult<Value> {
         for (_, value) in files.iter() {
             match value {
                 Value::Text(text) => bytes.write_bytes(text.as_bytes())?,
-                Value::File(file) => bytes.write_bytes(file.bytes())?,
+                Value::File(file) => bytes.write_bytes(granted_bytes(file)?)?,
                 _ => {
                     return Err(EvalError::new("R7006", "Token files are texts or granted file references."));
                 }
@@ -109,7 +113,7 @@ fn import(a: &Args<'_, '_>, work: &mut ValueWork<'_>) -> EvalResult<Value> {
         let bytes = match value {
             Value::Text(text) => text.as_bytes(),
             Value::File(file) => {
-                let bytes = file.bytes();
+                let bytes = granted_bytes(file)?;
                 if bytes.len() > crate::syntax::folder::MAX_ASSET_BYTES {
                     found.push(
                         Diagnostic::new("D6008", "A token source file is at most 16 MiB.")

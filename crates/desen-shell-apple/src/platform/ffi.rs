@@ -1,5 +1,5 @@
 //! Raw declarations every Apple platform has: libobjc, libSystem,
-//! Foundation, Core Foundation, Core Graphics, IOSurface and Quartz Core.
+//! Foundation, Core Foundation, Security, Core Graphics, IOSurface and Quartz Core.
 //! No other file of this crate declares `extern` items; a shell crate
 //! adds only its own UI framework's (AppKit, UIKit).
 
@@ -58,6 +58,14 @@ pub struct objc_super {
 pub struct objc_method_description {
     pub name: RawSel,
     pub types: *const c_char,
+}
+
+// The owner-built Objective-C translation unit references the real SDK
+// protocols. The returned objects have loaded-image lifetime; no retain occurs.
+unsafe extern "C" {
+    pub fn desen_url_session_data_protocol() -> *const Protocol;
+    pub fn desen_url_session_download_protocol() -> *const Protocol;
+    pub fn desen_url_session_websocket_protocol() -> *const Protocol;
 }
 
 #[link(name = "objc")]
@@ -144,6 +152,7 @@ pub struct CFDictionaryCallBacks {
 unsafe extern "C" {
     pub static kCFTypeDictionaryKeyCallBacks: CFDictionaryCallBacks;
     pub static kCFTypeDictionaryValueCallBacks: CFDictionaryCallBacks;
+    pub static kCFBooleanTrue: CFTypeRef;
     pub fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
     pub fn CFRelease(cf: CFTypeRef);
     pub fn CFGetTypeID(cf: CFTypeRef) -> usize;
@@ -157,8 +166,40 @@ unsafe extern "C" {
     ) -> CFTypeRef;
     pub fn CFNumberCreate(allocator: CFTypeRef, the_type: isize, value: *const c_void) -> CFTypeRef;
     pub fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> u8;
+    pub fn CFDataGetTypeID() -> usize;
+    pub fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: isize) -> CFTypeRef;
     pub fn CFDataGetLength(data: CFTypeRef) -> isize;
     pub fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
+    pub fn CFStreamCreateBoundPair(
+        allocator: CFTypeRef,
+        input: *mut *mut c_void,
+        output: *mut *mut c_void,
+        buffer: isize,
+    );
+    pub fn CFWriteStreamOpen(stream: *mut c_void) -> u8;
+    pub fn CFWriteStreamWrite(stream: *mut c_void, bytes: *const u8, length: isize) -> isize;
+    pub fn CFWriteStreamClose(stream: *mut c_void);
+    pub fn CFReadStreamClose(stream: *mut c_void);
+}
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    pub static kSecClass: CFTypeRef;
+    pub static kSecClassGenericPassword: CFTypeRef;
+    pub static kSecAttrService: CFTypeRef;
+    pub static kSecAttrAccount: CFTypeRef;
+    pub static kSecValueData: CFTypeRef;
+    pub static kSecReturnData: CFTypeRef;
+    pub static kSecMatchLimit: CFTypeRef;
+    pub static kSecMatchLimitOne: CFTypeRef;
+    pub static kSecUseAuthenticationUI: CFTypeRef;
+    pub static kSecUseAuthenticationUIFail: CFTypeRef;
+    pub static kSecAttrAccessible: CFTypeRef;
+    pub static kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly: CFTypeRef;
+    pub fn SecItemCopyMatching(query: CFTypeRef, result: *mut CFTypeRef) -> i32;
+    pub fn SecItemUpdate(query: CFTypeRef, attributes: CFTypeRef) -> i32;
+    pub fn SecItemAdd(attributes: CFTypeRef, result: *mut CFTypeRef) -> i32;
+    pub fn SecItemDelete(query: CFTypeRef) -> i32;
 }
 
 pub type CGDataProviderReleaseDataCallback =

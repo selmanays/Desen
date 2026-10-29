@@ -192,12 +192,14 @@ impl Scope<'_, '_> {
         self.cx.w.program.def(def).map(|d| &d.layer)
     }
 
-    /// `$name` along the lexical chain (05 §6.1 items 3–4). A data source
-    /// (`data.binding`) is a name on the canvas only: loading rejects a
-    /// package that declares one (`compile::support`).
+    /// `$name` along the lexical chain (05 §6.1 items 3–4). A source
+    /// declaration reads its capability; only field access reads its data.
     pub fn lookup(&mut self, name: &str) -> EvalResult<Value> {
         match self.find_var(name) {
-            Some(id) => self.read(id),
+            Some(id) => match self.cx.w.requests.sources.reference(id) {
+                Some(source) => Ok(Value::Source(source)),
+                None => self.read(id),
+            },
             None => Err(EvalError::new("D1006", format!("`${name}` is not declared here."))),
         }
     }
@@ -424,6 +426,10 @@ fn is_global(path: &str) -> bool {
 }
 
 impl Env for Scope<'_, '_> {
+    fn source_field(&mut self, source: &crate::value::SourceRef, field: &str) -> EvalResult<Value> {
+        super::sources::field(self.cx, self.g, source, field)
+    }
+
     fn handle_field(&mut self, handle: &crate::value::HandleRef, field: &str) -> EvalResult<Value> {
         super::requests::field(self.cx, self.g, handle, field)
     }
@@ -437,6 +443,9 @@ impl Env for Scope<'_, '_> {
             .resolve(name)
             .ok_or_else(|| EvalError::new("D1006", format!("`${name}` is not declared here.")))?;
         let node = found.node();
+        if let Some(source) = self.cx.w.requests.sources.reference(node) {
+            return Ok(VarRead::whole(Value::Source(source)));
+        }
         let (value, ticket) = self.g.read_deferred(node, self.cx).map_err(read_error)?;
         Ok(VarRead { value, ticket })
     }
@@ -664,7 +673,10 @@ impl Env for Scope<'_, '_> {
         let layer = self.layer_of(def).ok_or_else(detached)?;
         let id = decl_node(layer, nodes, name, true)
             .ok_or_else(|| EvalError::new("D1102", format!("The thing declares no `${name}` here.")))?;
-        self.read(id)
+        match self.cx.w.requests.sources.reference(id) {
+            Some(source) => Ok(Value::Source(source)),
+            None => self.read(id),
+        }
     }
 
     fn thing_parent(&mut self, thing: &Value) -> EvalResult<Value> {

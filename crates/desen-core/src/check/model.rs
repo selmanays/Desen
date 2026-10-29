@@ -136,6 +136,14 @@ pub(crate) struct Policy {
     pub covered: std::collections::BTreeSet<&'static str>,
 }
 
+/// The actual pagination interface read for one root parameter. Other
+/// body properties and unrelated declarations are not dependencies.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PaginationUse {
+    Direct,
+    Forward { template: Rc<str>, argument: String },
+}
+
 /// What a walk of one file's trees read of other files (08 §8.1 item 3):
 /// a name it looked up and the file that defines it (none when nothing
 /// does); of another file's root thing, by the file and the root's name,
@@ -148,6 +156,7 @@ pub(crate) enum Read {
     Screen(String, Option<String>),
     Collection(String, Option<String>),
     Params(String, String),
+    Pagination(String, String, usize, Vec<PaginationUse>),
     Events(String, String),
     Line(String, String, String),
     Has(String, String, String),
@@ -516,6 +525,17 @@ impl<'d> Model<'d> {
                         _ => false,
                     }
             }
+            Read::Pagination(file, name, parameter, recorded) => {
+                same(file) || {
+                    let mut named = self.trees.iter().filter(|tree| {
+                        tree.name == *name && self.files.get(tree.file).is_some_and(|doc| doc.path == *file)
+                    });
+                    named
+                        .next()
+                        .filter(|_| named.next().is_none())
+                        .is_some_and(|tree| pagination_uses(tree, *parameter) == *recorded)
+                }
+            }
             Read::Events(file, name) => {
                 same(file)
                     || match roots(file, name) {
@@ -589,6 +609,15 @@ impl<'d> Model<'d> {
         decls.get(..decls.iter().take_while(|d| d.kind == DeclKind::Parameter).count())
     }
 
+    /// The queried parameter's direct pagination and forwarding sites.
+    /// This is an interface read, never an untracked whole-tree lookup.
+    pub fn pagination_uses(&self, tree: usize, parameter: usize) -> Option<Vec<PaginationUse>> {
+        let doc = self.trees.get(tree)?;
+        let uses = pagination_uses(doc, parameter);
+        self.read_root(doc, |path, name| Read::Pagination(path, name, parameter, uses.clone()));
+        Some(uses)
+    }
+
     /// The custom events a tree's root thing declares.
     pub fn root_events(&self, tree: usize) -> Option<&[&'d EventDecl]> {
         let doc = self.trees.get(tree)?;
@@ -635,6 +664,39 @@ impl<'d> Model<'d> {
             reads.insert(read(file.path.clone(), doc.name.clone()));
         }
     }
+}
+
+/// Projects native syntax with the same lexical resolver used by the
+/// checker. Shadowing declarations and each aliases therefore change the
+/// interface; text/paint/handler values unrelated to these reads do not.
+fn pagination_uses(tree: &TreeDoc<'_>, parameter: usize) -> Vec<PaginationUse> {
+    use super::Site;
+    use super::names::{Binding, lookup_in_tree};
+
+    let mut uses = Vec::new();
+    for (index, info) in tree.things.iter().enumerate() {
+        let Ok(thing) = u32::try_from(index) else { continue };
+        let here = Site { tree: 0, thing };
+        let names_parameter = |value: &Value| {
+            let Some(Node::Var { name }) = value.as_node() else { return false };
+            matches!(lookup_in_tree(tree, here, name, None),
+                Some(Binding::Decl { site, index, kind: DeclKind::Parameter, bind: false })
+                    if site.thing == tree.root() && index == parameter)
+        };
+        if info.thing.property("data.pagination.source").is_some_and(|member| names_parameter(&member.value))
+        {
+            uses.push(PaginationUse::Direct);
+        }
+        let Some(template) = &info.instance else { continue };
+        for (argument, member) in &info.thing.arguments {
+            if names_parameter(&member.value) {
+                uses.push(PaginationUse::Forward { template: template.clone(), argument: argument.clone() });
+            }
+        }
+    }
+    uses.sort();
+    uses.dedup();
+    uses
 }
 
 /// The root thing named `name` of a file's trees, when it is the only one:

@@ -88,6 +88,7 @@ fn encode_value(value: &Value, depth: usize) -> Result<Json, Unstorable> {
         Value::Thing(_) => return Err(Unstorable { kind: "thing" }),
         Value::File(_) => return Err(Unstorable { kind: "file" }),
         Value::Handle(_) => return Err(Unstorable { kind: "handle" }),
+        Value::Source(_) => return Err(Unstorable { kind: "source" }),
     })
 }
 

@@ -68,7 +68,7 @@ fn a_running_package_reads_its_own_files() {
     assert_eq!(read.get("package.dsn"), Some(&Value::text(MANIFEST)));
     assert_eq!(read.get("pages/app.dsn"), Some(&Value::text(APP)));
     let Some(Value::File(dot)) = read.get("assets/vectors/dot.svg") else { panic!("{files:?}") };
-    assert_eq!((dot.name(), dot.mime_type(), dot.bytes()), ("dot.svg", "image/svg+xml", svg));
+    assert_eq!((dot.name(), dot.mime_type(), dot.bytes()), ("dot.svg", "image/svg+xml", Some(svg)));
     let seen = h.state(child, "seen");
     assert_eq!(seen, files, "every thing reads the same files");
     let Value::File(seen_dot) = record_of(&seen).get("assets/vectors/dot.svg").unwrap() else { panic!() };
@@ -112,7 +112,7 @@ fn a_dsn_file_is_a_text_only_when_its_bytes_are_one() {
         let Some(Value::File(file)) = read.get(path) else { panic!("{path}: {files:?}") };
         let expected: &[u8] =
             if path.ends_with("bad.dsn") { b"thing bad \xFF\n" } else { decomposed.as_bytes() };
-        assert_eq!(file.bytes(), expected, "{path}");
+        assert_eq!(file.bytes(), Some(expected), "{path}");
         assert_eq!(file.mime_type(), "");
     }
     assert!(matches!(read.get("package.dsn"), Some(Value::Text(_))));

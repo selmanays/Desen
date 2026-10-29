@@ -1625,7 +1625,9 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     {
         let data: &[u8] = match content {
             crate::syntax::document::Content::Text(text) => text.as_bytes(),
-            crate::syntax::document::Content::File(file) => file.bytes(),
+            crate::syntax::document::Content::File(file) => file
+                .bytes()
+                .ok_or_else(|| EvalError::new("R7303", "A vendored file has no available bytes."))?,
         };
         for part in [path.as_bytes(), &[1], data, &[0]] {
             hash.update(part);

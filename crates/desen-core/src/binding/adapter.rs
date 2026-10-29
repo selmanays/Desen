@@ -51,7 +51,7 @@ impl Unbound {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Binding {
-    Bound(Endpoint),
+    Bound(Box<Endpoint>),
     Unbound(Unbound),
 }
 
@@ -64,7 +64,7 @@ pub struct CredentialHeader {
 }
 
 /// An `http` request (09 §5.4) without its id, which the runtime gives.
-/// This adapter builds no streams and no multipart bodies.
+/// Multipart parts retain their order; the shell chooses the boundary.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpRequest {
     pub method: Method,
@@ -72,8 +72,12 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
     /// A JSON body.
     pub body: Option<Vec<u8>>,
+    /// Present for a multipart body, including an empty body. No JSON body
+    /// or Content-Type header accompanies it; the shell adds its boundary.
+    pub multipart: Option<Vec<desen_frame::BodyPart>>,
     pub credentials: Vec<CredentialHeader>,
     pub cookies: bool,
+    pub stream: Option<desen_frame::HttpStream>,
     /// Milliseconds until the response headers.
     pub timeout: u32,
 }
@@ -112,7 +116,7 @@ impl Adapter {
                     (_, None) => Binding::Unbound(Unbound::InvalidEntry),
                     (_, Some(endpoint)) => match endpoint.unsupported {
                         Some(what) => Binding::Unbound(Unbound::Unsupported(what)),
-                        None => Binding::Bound(endpoint),
+                        None => Binding::Bound(Box::new(endpoint)),
                     },
                 }
             })
@@ -173,6 +177,24 @@ impl Adapter {
     /// match its type or would change the URL's path, and with `network`
     /// (R7303) when it needs a `file`'s bytes.
     pub fn request(&self, member: &str, arguments: &[(Rc<str>, Value)]) -> Result<HttpRequest, Failure> {
+        self.request_at(member, arguments, &super::PagePosition::Start)
+    }
+
+    pub fn page_request(
+        &self,
+        member: &str,
+        arguments: &[(Rc<str>, Value)],
+        position: &super::PagePosition,
+    ) -> Result<HttpRequest, Failure> {
+        self.request_at(member, arguments, position)
+    }
+
+    fn request_at(
+        &self,
+        member: &str,
+        arguments: &[(Rc<str>, Value)],
+        position: &super::PagePosition,
+    ) -> Result<HttpRequest, Failure> {
         let (contract_member, endpoint) = self.endpoint(member)?;
         let codec = self.codec(endpoint);
         let argument =
@@ -182,6 +204,7 @@ impl Adapter {
         let mut body: Option<Vec<(String, Json)>> = None;
         let mut root: Option<Json> = None;
         let mut header_params = Vec::new();
+        let mut multipart = endpoint.multipart.then(Vec::new);
         for (index, (param, placement)) in contract_member.params.iter().zip(&endpoint.placements).enumerate()
         {
             let value = argument(&param.name);
@@ -226,6 +249,18 @@ impl Adapter {
                         query.push((param.name.to_string(), text));
                     }
                 }
+                Placement::Body if endpoint.multipart => {
+                    if !value.is_none() {
+                        multipart_parts(
+                            member,
+                            &param.name,
+                            value,
+                            &param.ty,
+                            &codec,
+                            multipart.get_or_insert_with(Vec::new),
+                        )?;
+                    }
+                }
                 Placement::Body => {
                     let fields = body.get_or_insert_with(Vec::new);
                     if !value.is_none() {
@@ -261,25 +296,35 @@ impl Adapter {
         if body.is_some() {
             headers.push(("Content-Type".to_string(), "application/json".to_string()));
         }
+        if endpoint.stream == Some(desen_frame::HttpStream::WebSocket) {
+            headers.clear();
+        }
         let credentials = self
             .file
             .credentials
             .iter()
+            .filter(|_| endpoint.stream != Some(desen_frame::HttpStream::WebSocket))
             .map(|c| CredentialHeader {
                 slot: c.slot.clone(),
                 header: c.header.clone(),
                 format: c.format.clone(),
             })
             .collect();
-        Ok(HttpRequest {
+        let mut request = HttpRequest {
             method: endpoint.method,
             url,
             headers,
             body,
+            multipart,
             credentials,
             cookies: self.file.cookies,
+            stream: endpoint.stream,
             timeout: self.file.timeout,
-        })
+        };
+        if let Some(page) = &endpoint.page {
+            self.page_parameters(member, endpoint, page, position, &mut request)?;
+        }
+        Ok(request)
     }
 
     /// The value of `member`'s call from its complete response: `status`
@@ -287,6 +332,16 @@ impl Adapter {
     /// kind the `errors` map names for its status, or with `unknown`; a
     /// 2xx body that does not match the result fails with `shape` (R7301).
     pub fn respond(&self, member: &str, status: u16, body: &[u8]) -> Result<Value, Failure> {
+        self.respond_at(member, status, body, &super::PagePosition::Start).map(|reply| reply.value)
+    }
+
+    fn respond_at(
+        &self,
+        member: &str,
+        status: u16,
+        body: &[u8],
+        position: &super::PagePosition,
+    ) -> Result<super::PageReply, Failure> {
         let (contract_member, endpoint) = self.endpoint(member)?;
         if body.len() > RESPONSE_SIZE {
             return Err(too_large(member));
@@ -299,7 +354,7 @@ impl Adapter {
         }
         let ty = &contract_member.result;
         if *ty == Type::None {
-            return Ok(Value::None);
+            return Ok(super::PageReply { value: Value::None, more: false, next: None });
         }
         let result_shape =
             |what: String| shape(format!("The result of `{member}` does not match `{ty}`: {what}."));
@@ -312,16 +367,217 @@ impl Adapter {
                 described.split(" at byte").next().unwrap_or_default()
             ))
         })?;
-        let Some(value) = endpoint.result.resolve(&json) else {
-            return Err(result_shape(format!("the body has no value at `{}`", endpoint.result.text())));
+        let pointer = endpoint.page.as_ref().map_or(&endpoint.result, |page| &page.items);
+        let Some(value) = pointer.resolve(&json) else {
+            return Err(result_shape(format!("the body has no value at `{}`", pointer.text())));
         };
-        self.codec(endpoint).decode(text, value, ty, Some("result")).map_err(|mismatch| {
-            let at = format!("{}{}", endpoint.result.text(), mismatch.pointer());
+        let value = self.codec(endpoint).decode(text, value, ty, Some("result")).map_err(|mismatch| {
+            let at = format!("{}{}", pointer.text(), mismatch.pointer());
             match at.is_empty() {
                 true => result_shape(format!("the body is not {}", mismatch.expected)),
                 false => result_shape(format!("`{at}` is not {}", mismatch.expected)),
             }
-        })
+        })?;
+        let (more, next) = match &endpoint.page {
+            None => (false, None),
+            Some(page) => {
+                let Value::List(items) = &value else {
+                    return Err(result_shape("page items are not a list".into()));
+                };
+                let count = items.len() as u64;
+                use super::page::{PageKind, PagePosition};
+                match page.kind {
+                    PageKind::Cursor => {
+                        let next = page.next.as_ref().and_then(|pointer| pointer.resolve(&json));
+                        let next = next
+                            .map(|next| self.codec(endpoint).decode(text, next, &Type::Any, None))
+                            .transpose()
+                            .map_err(|_| result_shape("the next cursor is invalid".into()))?;
+                        let next = next.filter(|value| !value.is_none()).map(PagePosition::Cursor);
+                        (next.is_some(), next)
+                    }
+                    PageKind::Offset => {
+                        let offset = match position {
+                            PagePosition::Offset(offset) => *offset,
+                            _ => 0,
+                        };
+                        (page.size == Some(count), Some(PagePosition::Offset(offset.saturating_add(count))))
+                    }
+                    PageKind::Number => {
+                        let number = match position {
+                            PagePosition::Number(number) => *number,
+                            _ => 1,
+                        };
+                        (page.size == Some(count), Some(PagePosition::Number(number.saturating_add(1))))
+                    }
+                }
+            }
+        };
+        Ok(super::PageReply { value, more, next })
+    }
+
+    fn page_parameters(
+        &self,
+        member: &str,
+        endpoint: &Endpoint,
+        page: &super::page::Page,
+        position: &super::PagePosition,
+        request: &mut HttpRequest,
+    ) -> Result<(), Failure> {
+        use super::page::{PageKind, PagePosition};
+        let cursor = match (page.kind, position) {
+            (PageKind::Cursor, PagePosition::Cursor(value)) => Some(
+                self.codec(endpoint)
+                    .encode(value, &Type::Any, None)
+                    .map_err(|error| unwritable(member, &page.param, error))?,
+            ),
+            (PageKind::Cursor, _) => None,
+            (PageKind::Offset, PagePosition::Offset(value))
+            | (PageKind::Number, PagePosition::Number(value)) => Some(Json::Number(*value as f64)),
+            (PageKind::Offset, _) => Some(Json::Number(0.0)),
+            (PageKind::Number, _) => Some(Json::Number(1.0)),
+        };
+        let mut parameters = Vec::new();
+        if let Some(value) = cursor {
+            parameters.push((page.param.clone(), value));
+        }
+        if let (Some(name), Some(size)) = (&page.size_param, page.size) {
+            parameters.push((name.clone(), Json::Number(size as f64)));
+        }
+        if parameters.is_empty() {
+            return Ok(());
+        }
+        if matches!(request.method, Method::Get | Method::Delete) {
+            for (name, value) in parameters {
+                let value = scalar_text(&value).ok_or_else(|| {
+                    shape(format!("The page argument `{name}` of `{member}` is not a scalar."))
+                })?;
+                request.url.push(if request.url.contains('?') { '&' } else { '?' });
+                url::encode_component(&name, &mut request.url);
+                request.url.push('=');
+                url::encode_component(&value, &mut request.url);
+            }
+        } else if let Some(parts) = request.multipart.as_mut() {
+            for (name, value) in parameters {
+                parts.push(desen_frame::BodyPart {
+                    name,
+                    filename: None,
+                    mime_type: "application/json".to_string(),
+                    content: desen_frame::PartContent::Bytes(value.to_text().into_bytes()),
+                });
+            }
+        } else {
+            if endpoint.placements.contains(&Placement::Root) {
+                return Err(shape(format!(
+                    "The paginated member `{member}` cannot add body page parameters beside a root argument."
+                )));
+            }
+            let mut fields = match request.body.as_ref() {
+                Some(bytes) => match crate::base::json::parse(
+                    std::str::from_utf8(bytes).map_err(|_| Failure::network())?,
+                )
+                .map_err(|_| Failure::network())?
+                {
+                    Json::Object(fields) => fields,
+                    _ => return Err(Failure::network()),
+                },
+                None => Vec::new(),
+            };
+            fields.extend(parameters);
+            request.body = Some(Json::Object(fields).to_text().into_bytes());
+            if !request.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+                request.headers.push(("Content-Type".into(), "application/json".into()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Secret values leave in host requests, never as runtime Values.
+    /// The response body is transient; missing/non-text pointers do not
+    /// alter the slot or the typed action result (04 §12.2 items 6–7).
+    pub(crate) fn credential_requests(
+        &self,
+        member: &str,
+        response: &ResponseBody,
+    ) -> Vec<desen_frame::Request> {
+        let Ok((_, endpoint)) = self.endpoint(member) else {
+            return Vec::new();
+        };
+        if response.too_large() || !response.status().is_some_and(|status| (200..300).contains(&status)) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if !endpoint.store.is_empty()
+            && let Ok(text) = std::str::from_utf8(response.bytes())
+            && let Ok(json) = tree::parse(text, MAX_DEPTH)
+        {
+            for (slot, pointer) in &endpoint.store {
+                let Some(value) = pointer.resolve(&json).and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let Some(credential) =
+                    self.file.credentials.iter().find(|credential| &credential.slot == slot)
+                else {
+                    continue;
+                };
+                out.push(desen_frame::Request::CredentialStore {
+                    slot: slot.clone(),
+                    value: desen_frame::CredentialValue::new(value),
+                    persist: credential.persist,
+                });
+            }
+        }
+        if !endpoint.clear.is_empty() {
+            out.push(desen_frame::Request::CredentialClear { slots: endpoint.clear.clone() });
+        }
+        out
+    }
+
+    pub fn finish_page(
+        &self,
+        member: &str,
+        response: &ResponseBody,
+        position: &super::PagePosition,
+    ) -> Result<super::PageReply, Failure> {
+        self.endpoint(member)?;
+        if response.too_large() {
+            return Err(too_large(member));
+        }
+        self.respond_at(member, response.status().ok_or_else(Failure::network)?, response.bytes(), position)
+    }
+
+    /// Decodes one complete stream chunk through the ordinary contract
+    /// codec; stream framing has no second JSON/type implementation.
+    pub(crate) fn stream_chunk(&self, member: &str, body: &[u8]) -> Result<Value, Failure> {
+        let (contract_member, endpoint) = self.endpoint(member)?;
+        let Type::Stream(inner) = super::expand(&contract_member.result, self.contract.types()) else {
+            return Err(shape(format!("`{member}` does not stream its result.")));
+        };
+        if body.len() > RESPONSE_SIZE {
+            return Err(too_large(member));
+        }
+        let text =
+            std::str::from_utf8(body).map_err(|_| shape(format!("The chunk of `{member}` is not UTF-8.")))?;
+        let json = tree::parse(text, MAX_DEPTH)
+            .map_err(|_| shape(format!("The chunk of `{member}` is not JSON.")))?;
+        let value = endpoint
+            .result
+            .resolve(&json)
+            .ok_or_else(|| shape(format!("The chunk of `{member}` has no result.")))?;
+        self.codec(endpoint)
+            .decode(text, value, &inner, Some("result"))
+            .map_err(|_| shape(format!("The chunk of `{member}` does not match its contract.")))
+    }
+
+    pub(crate) fn stream_head(&self, member: &str, status: u16) -> Result<(), Failure> {
+        let (_, endpoint) = self.endpoint(member)?;
+        if endpoint.errors.iter().any(|(code, _)| *code == status)
+            || !((200..300).contains(&status)
+                || endpoint.stream == Some(desen_frame::HttpStream::WebSocket) && status == 101)
+        {
+            return Err(Failure::network());
+        }
+        Ok(())
     }
 
     /// The value of `member`'s call from the parts of its response, at its
@@ -370,6 +626,83 @@ fn unwritable(member: &str, param: &str, error: Unwritable) -> Failure {
             ),
         ),
     }
+}
+
+/// Only a declared file or list of files makes binary parts. Other body
+/// parameters use the ordinary typed codec, including entry field renames.
+fn multipart_parts(
+    member: &str,
+    name: &str,
+    value: &Value,
+    ty: &Type,
+    codec: &Codec<'_>,
+    parts: &mut Vec<desen_frame::BodyPart>,
+) -> Result<(), Failure> {
+    use desen_frame::{BodyPart, PartContent};
+    let mut ty = super::expand(ty, codec.types);
+    let mut seen = Vec::new();
+    while let Type::Optional(inner) = ty {
+        if seen.contains(&inner) {
+            return Err(shape(format!("The argument `{name}` of `{member}` has no concrete file type.")));
+        }
+        seen.push(inner.clone());
+        ty = super::expand(&inner, codec.types);
+    }
+    let files = match (&ty, value) {
+        (Type::File, Value::File(file)) => Some(vec![file]),
+        (Type::List(inner), Value::List(files)) if super::expand(inner, codec.types) == Type::File => Some(
+            files
+                .iter()
+                .map(|file| match file {
+                    Value::File(file) => Ok(file),
+                    _ => Err(shape(format!("The argument `{name}` of `{member}` is not a list of files."))),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        _ => None,
+    };
+    if let Some(files) = files {
+        for file in files {
+            if file.mime_type().contains(['\r', '\n', '\0']) {
+                return Err(shape(format!("The file argument `{name}` of `{member}` is not a usable file.")));
+            }
+            let content = match file.shell_reference() {
+                Some(reference) => PartContent::File(desen_frame::File {
+                    reference,
+                    name: file.name().to_string(),
+                    mime_type: file.mime_type().to_string(),
+                    size: file.size(),
+                    bytes: None,
+                }),
+                None => PartContent::Bytes(
+                    file.bytes()
+                        .ok_or_else(|| {
+                            Failure::engine(
+                                "network",
+                                "R7303",
+                                format!("The file argument `{name}` of `{member}` has no available bytes."),
+                            )
+                        })?
+                        .to_vec(),
+                ),
+            };
+            parts.push(BodyPart {
+                name: name.to_string(),
+                filename: Some(file.name().to_string()),
+                mime_type: file.mime_type().to_string(),
+                content,
+            });
+        }
+    } else {
+        let json = codec.encode(value, &ty, Some(name)).map_err(|e| unwritable(member, name, e))?;
+        parts.push(BodyPart {
+            name: name.to_string(),
+            filename: None,
+            mime_type: "application/json".to_string(),
+            content: PartContent::Bytes(json.to_text().into_bytes()),
+        });
+    }
+    Ok(())
 }
 
 /// The text form of a JSON scalar (04 §12.1 item 1): a text as it is, a

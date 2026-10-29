@@ -163,6 +163,18 @@ impl ViewState {
     /// The state of a view whose `session` was opened at a time `clock`
     /// read, so the messages that follow never go back from it.
     pub fn new(session: Session, clock: Clock, trace: Option<Rc<Trace>>) -> ViewState {
+        let mut http = super::http::HttpClient::default();
+        if let Err(error) = http.configure_cookies(session.data().root()) {
+            report(&format!("native cookies unavailable: {error}"));
+        }
+        match desen_shell_apple::platform::credentials::Namespace::for_data_root(session.data().root()) {
+            Ok(namespace) => {
+                if let Err(error) = http.configure_credentials(namespace) {
+                    report(&format!("native credentials unavailable: {error}"));
+                }
+            }
+            Err(error) => report(&error.to_string()),
+        }
         ViewState {
             driver: Driver::new(session, clock),
             pointer: RefCell::new(PointerTracker::new()),
@@ -179,7 +191,7 @@ impl ViewState {
             save_destinations: RefCell::new(BTreeMap::new()),
             save_picker: Cell::new(None),
             downloads: RefCell::new(super::http::HttpClient::default()),
-            http: RefCell::new(super::http::HttpClient::default()),
+            http: RefCell::new(http),
             updates: Updates::default(),
             cursor: RefCell::new(PointerCursor::default()),
             edit_menu: RefCell::new(EditMenu::default()),
@@ -644,8 +656,38 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                     StoreJob { id, operation, token: store, path: None, prefix, revision, label, files },
                 );
             }
-            ShellRequest::Http(request) => {
-                if let Err(error) = state.http.borrow_mut().send(request) {
+            ShellRequest::CredentialStore { slot, value, persist } => {
+                if let Err(error) = state.http.borrow_mut().store_credential(slot, value, persist) {
+                    report(&error.to_string());
+                }
+            }
+            ShellRequest::CredentialClear { slots } => {
+                if let Err(error) = state.http.borrow_mut().clear_credentials(&slots) {
+                    report(&error.to_string());
+                }
+            }
+            ShellRequest::Http(mut request) => {
+                let body = match request.body.take() {
+                    Some(desen_frame::HttpBody::Multipart(parts)) => {
+                        let prepared = {
+                            let files = state.files.borrow();
+                            desen_shell_apple::platform::multipart::Plan::new(parts, &files)
+                        };
+                        match prepared {
+                            Ok(body) => Some(body),
+                            Err(error) => {
+                                state.http.borrow_mut().reject(request.id);
+                                report(&format!("HTTP multipart request failed: {error}"));
+                                return;
+                            }
+                        }
+                    }
+                    body => {
+                        request.body = body;
+                        None
+                    }
+                };
+                if let Err(error) = state.http.borrow_mut().send_prepared(request, body) {
                     report(&format!("HTTP request failed: {error}"));
                 }
             }
@@ -657,6 +699,9 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
 
 fn take_http_replies(state: &ViewState) {
     let responses = state.http.borrow_mut().take();
+    for error in state.http.borrow_mut().take_credential_errors() {
+        report(&error.to_string());
+    }
     for response in responses {
         state.deliver(Pending::Response(response));
     }

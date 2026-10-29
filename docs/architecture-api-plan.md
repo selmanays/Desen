@@ -91,6 +91,9 @@ Güncel oturum kimliği, sahiplik, bağımlılık ve paket durumu [koordinasyon 
 
 **A3 native core/CLI dilimi doğrulandı; App aynı-owner teslimi açık.** Identity temelli üç yönlü merge, görünür native fragment/kararlar, saf `merge-package`, gerçek kaynaktan `engine` gereksinimi ve token/revision/sequence/disk korumalı host kabulü uygulandı. Mevcut writer'ın dayanıklılık kontrolleri ile scope/policy ve authored source seçimi korundu. [Dar ve tam core/CLI kanıtı](authoring-api-tests.md#28-ekim--a3-native-merge-ve-kayıt) son framework/App kapısı değildir. A3'ün canlı App aynı belge sahibi/tek Undo arayüzü, A1/A2 App teslimi ve A4–A9 kapsamı sürer.
 
+
+**A4 native temel dilimi; bütün A4 açık.** Data/source identity ve readonly aktarım, tuple/reload/cancel/stale yanıt koruması, optimistic overlay, pagination, açık sample backend, tipli stream/multipart ve credential nedenselliği ortak native sahiplerle uygulanmıştır. [29 Ekim son temel koşuları](tests.md#29-ekim--son-native-temel-koşusu) 2335 pass/0 fail/5 mevcut ignored, aynı koşuda önceki 76 kontrol ve core 1924 pass/0 fail/4 mevcut ignored verdi; fmt, strict Clippy ve gerçek native HTTP/protocol kontrolleri geçti. Beş tekrar test modülü kaydının kaldırılması özgün testleri veya assertion’ları azaltmadı. Cookie uygulama ömrü kalıcılık/gizlilik üçlüsü, interface sonrası 21 semantik BASE, App/yeni SDK teslimi ve bütün A4 kabulü açık kalır. A5–A9 veya insan kabul kutuları bu temel nedeniyle kapanmaz.
+
 ## Pilot sonrası genel sıra
 
 1. Data binding/source yaşam döngüsü; sonra pagination, stream ve credential sözleşmeleri. İptal, stale yanıt, hata ve retry gerçek veriyle sınanır; sırlar belgeye girmez.

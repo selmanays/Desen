@@ -389,8 +389,7 @@ fn authoring_framing_limits_and_invalid_utf8_have_structured_errors() {
 #[test]
 fn authoring_check_distinguishes_language_validity_from_compiler_support() {
     let mut session = Session::new();
-    let page =
-        "page home\nthing home\n  data.binding: { $messages = messages() }\n  structure.screen: true\n";
+    let page = "page home\nthing home\n  state.local: { $value = \"a\" }\n  content.text.value: \"{upper($value)}\"\n  structure.screen: true\n";
     let response = call(
         &mut session,
         "open",
@@ -3061,9 +3060,8 @@ fn authoring_changes_close_no_checkpoint_while_an_opened_error_remains() {
 
 #[test]
 fn authoring_changes_close_no_checkpoint_while_an_opened_unsupported_use_remains() {
-    let binding = "pages/home.dsn#home@data.binding";
-    let page =
-        "page home\nthing home\n  data.binding: { $messages = messages() }\n  structure.screen: true\n";
+    let unsupported = "pages/home.dsn#home@content.text.value";
+    let page = "page home\nthing home\n  state.local: { $value = \"a\" }\n  content.text.value: \"{upper($value)}\"\n  structure.screen: true\n";
     let files = object(vec![
         ("package.dsn", text(MANIFEST)),
         ("pages/home.dsn", text(page)),
@@ -3084,9 +3082,9 @@ fn authoring_changes_close_no_checkpoint_while_an_opened_unsupported_use_remains
     let why = refusal(&waiting);
     assert_eq!(why.get("code"), Some(&text("not-runnable")), "{}", waiting.to_text());
     assert_eq!(fields_of(list(why, "diagnostics"), "code"), ["R7403"]);
-    assert_eq!(fields_of(list(why, "diagnostics"), "identity"), [binding]);
+    assert_eq!(fields_of(list(why, "diagnostics"), "identity"), [unsupported]);
 
-    let remove = object(vec![("op", text("remove")), ("target", text(binding))]);
+    let remove = object(vec![("op", text("remove")), ("target", text(unsupported))]);
     let removed = result(&edit(&mut session, "apply", vec![remove])).clone();
     let checked = result(&call(&mut session, "check", Vec::new())).clone();
     assert_eq!(checked.get("runnable"), Some(&Json::Bool(true)), "{}", checked.to_text());
@@ -3095,7 +3093,7 @@ fn authoring_changes_close_no_checkpoint_while_an_opened_unsupported_use_remains
     assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(2.0)));
     assert_eq!(refusal(&closed), &Json::Null);
     let gone: Vec<String> = list(checkpoint, "removed").iter().map(|identity| word(Some(identity))).collect();
-    assert!(gone.contains(&binding.to_string()), "{gone:?}");
+    assert!(gone.contains(&unsupported.to_string()), "{gone:?}");
 
     let mut replayed = Session::new();
     result(&call(&mut replayed, "open", vec![("files", files)]));

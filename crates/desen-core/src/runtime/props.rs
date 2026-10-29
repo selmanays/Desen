@@ -61,6 +61,7 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
             NodeKind::DataSource { thing, layer, index } => {
                 super::canvas::source(self, g, Site::Thing(thing, layer), index)
             }
+            NodeKind::DataArguments { site, index, .. } => super::sources::arguments(self, g, site, index),
             NodeKind::Param { copy, index } => param(self, g, copy, index),
             NodeKind::Line { thing, layer, index } => line(self, g, thing, layer, index),
             NodeKind::Spread { thing, layer } => spread(self, g, thing, layer),

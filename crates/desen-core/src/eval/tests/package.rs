@@ -44,7 +44,7 @@ fn format_package(document: &Value) -> Value {
 fn bytes(value: &Value) -> &[u8] {
     match value {
         Value::Text(text) => text.as_bytes(),
-        Value::File(file) => file.bytes(),
+        Value::File(file) => file.bytes().expect("package fixture file has actual bytes"),
         other => panic!("not a text or a file: {other:?}"),
     }
 }
@@ -932,7 +932,10 @@ fn a_text_given_for_an_asset_is_the_file_of_its_bytes() {
     let files = text_files(&[("assets/vectors/dot.svg", "<svg/>"), ("package.dsn", MANIFEST)]);
     let dot = eval(&[("f", files)], "parse-package($f).document.vectors[0].data");
     let Ok(Value::File(dot)) = dot else { panic!("{dot:?}") };
-    assert_eq!((dot.name(), dot.mime_type(), dot.bytes()), ("dot.svg", "image/svg+xml", &b"<svg/>"[..]));
+    assert_eq!(
+        (dot.name(), dot.mime_type(), dot.bytes()),
+        ("dot.svg", "image/svg+xml", Some(&b"<svg/>"[..]))
+    );
 }
 
 #[test]

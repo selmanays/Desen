@@ -704,10 +704,9 @@ fn open_request(files: &Files, scope: Option<&WorkScope>) -> Json {
         .map(|(path, bytes)| {
             let content = match Content::from_bytes(path, bytes.clone()) {
                 Content::Text(source) => text(&source),
-                Content::File(file) => object(vec![
-                    ("base64", text(&base64::encode(file.bytes()))),
-                    ("mime", text(file.mime_type())),
-                ]),
+                Content::File(file) => {
+                    object(vec![("base64", text(&base64::encode(bytes))), ("mime", text(file.mime_type()))])
+                }
             };
             (path.clone(), content)
         })

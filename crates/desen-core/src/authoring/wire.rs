@@ -350,22 +350,26 @@ pub(super) fn read_files(value: &Json) -> Result<Vec<(String, Content)>> {
         .collect()
 }
 
-pub(super) fn files_json(files: &BTreeMap<String, Content>) -> Json {
-    Json::Object(
-        files
-            .iter()
-            .map(|(path, content)| {
-                let content = match content {
-                    Content::Text(source) => text(source),
-                    Content::File(file) => object(vec![
-                        ("base64", text(&base64::encode(file.bytes()))),
-                        ("mime", text(file.mime_type())),
-                    ]),
-                };
-                (path.clone(), content)
-            })
-            .collect(),
-    )
+pub(super) fn files_json(files: &BTreeMap<String, Content>) -> Result<Json> {
+    let files = files
+        .iter()
+        .map(|(path, content)| {
+            let content = match content {
+                Content::Text(source) => text(source),
+                Content::File(file) => object(vec![
+                    (
+                        "base64",
+                        text(&base64::encode(file.bytes().ok_or_else(|| {
+                            Error::new("unreadable-file", "A package file has no available bytes.")
+                        })?)),
+                    ),
+                    ("mime", text(file.mime_type())),
+                ]),
+            };
+            Ok((path.clone(), content))
+        })
+        .collect::<Result<_>>()?;
+    Ok(Json::Object(files))
 }
 
 pub(super) fn diagnostics_json(diagnostics: &[Diagnostic]) -> Json {
@@ -393,9 +397,16 @@ pub(super) fn value_json(value: &Value) -> Result<Json> {
                 .map(|(key, value)| Ok((key.to_string(), value_json(value)?)))
                 .collect::<Result<_>>()?,
         ),
-        Value::File(file) => {
-            object(vec![("base64", text(&base64::encode(file.bytes()))), ("mime", text(file.mime_type()))])
-        }
+        Value::File(file) => object(vec![
+            (
+                "base64",
+                text(&base64::encode(
+                    file.bytes()
+                        .ok_or_else(|| Error::new("unreadable-file", "The file has no available bytes."))?,
+                )),
+            ),
+            ("mime", text(file.mime_type())),
+        ]),
         value => {
             let source = syntax::format_value("", value, true)
                 .ok_or_else(|| Error::new("unprintable-value", "The value has no source form."))?;

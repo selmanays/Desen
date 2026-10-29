@@ -282,9 +282,13 @@ fn functions_keys_and_dependencies_this_build_lacks_stop_the_program() {
         ]
     );
     let screen = "thing s\n  data.binding: { $m = messages() }\n";
-    assert_eq!(
-        refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
-        [refusal("pages/s.dsn", Some((4, 3)), &format!("{s}@data.binding"), "The key `data.binding`")]
+    assert!(
+        refused(&[
+            ("package.dsn", APP),
+            ("screens/s.dsn", screen),
+            ("contract.dsn", "data messages(): list<text>\n"),
+        ])
+        .is_empty()
     );
     // A zone that is not written as `utc` may be `local` when it runs.
     let screen = "thing s\n  content.text.value: \"{time-parts($t, $z).year}\"\n  \

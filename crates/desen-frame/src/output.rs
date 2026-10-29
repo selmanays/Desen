@@ -106,6 +106,24 @@ pub enum HttpStream {
     WebSocket,
 }
 
+/// A transient credential on its way to the host. Debug output never
+/// prints its value; only a host transport/store should call `expose`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CredentialValue(std::sync::Arc<str>);
+impl CredentialValue {
+    pub fn new(value: &str) -> Self {
+        Self(std::sync::Arc::from(value))
+    }
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+impl std::fmt::Debug for CredentialValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CredentialValue([redacted])")
+    }
+}
+
 /// A credential slot the shell fills from its own store: `format` with
 /// `{value}` replaced by the slot's value, sent under `header` (spec 09
 /// §5.4 item 3). The core never holds the value.
@@ -268,6 +286,14 @@ pub enum Request {
         operation: NavigationOperation,
         url: Option<String>,
         input: Option<u64>,
+    },
+    CredentialStore {
+        slot: String,
+        value: CredentialValue,
+        persist: bool,
+    },
+    CredentialClear {
+        slots: Vec<String>,
     },
 }
 

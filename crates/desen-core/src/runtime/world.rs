@@ -407,6 +407,11 @@ pub(crate) enum NodeKind {
         index: usize,
     },
     /// A `data.binding` source on the canvas (08 §9.1 item 3).
+    DataArguments {
+        cell: NodeId,
+        site: Site,
+        index: usize,
+    },
     DataSource {
         thing: ThingRef,
         layer: LayerKind,
@@ -550,6 +555,8 @@ pub(crate) struct Mark {
 pub(crate) struct Txn {
     /// The shell result being committed in a data transaction.
     pub data: Option<u64>,
+    pub source_data: Option<NodeId>,
+    pub kept_requests: Vec<desen_frame::Request>,
     pub effects: usize,
     pub emits: usize,
     pub renames: usize,

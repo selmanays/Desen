@@ -63,6 +63,7 @@ const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
   'http-cancel', 'image-fetch', 'http', 'directory-open', 'store', 'navigation',
+  'credential-store', 'credential-clear',
 ];
 const NAVIGATION_OPERATION = ['push', 'replace', 'back'];
 const STORE_OPERATION = ['create', 'open', 'read', 'write', 'history', 'export'];
@@ -1011,6 +1012,10 @@ function writeSession(w, s) {
 function readRequest(r) {
   const type = r.code(REQUEST);
   switch (type) {
+    case 'credential-store':
+      return { type, slot: r.str(), value: r.str(), persist: r.bool() };
+    case 'credential-clear':
+      return { type, slots: r.list(r.str) };
     case 'storage-write':
       return { type, key: r.raw32(), value: r.bytesField() };
     case 'storage-delete':
@@ -1145,6 +1150,10 @@ function writePart(w, part) {
 function writeRequest(w, q) {
   w.code(REQUEST, q.type);
   switch (q.type) {
+    case 'credential-store':
+      w.str(q.slot); w.str(q.value); w.bool(q.persist); break;
+    case 'credential-clear':
+      w.list(q.slots, (slot) => w.str(slot)); break;
     case 'storage-write':
       w.raw32(q.key);
       w.bytes(q.value);
