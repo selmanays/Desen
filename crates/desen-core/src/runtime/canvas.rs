@@ -85,7 +85,7 @@ struct Cached {
 /// `expand` evaluated on a canvas opens one canvas more, as a sub-engine
 /// nests; past this the nested `expand` fails with R7213 and its canvas
 /// shows nothing.
-pub(crate) const EMBED_DEPTH: usize = 4;
+pub(crate) use super::EMBED_DEPTH;
 
 thread_local! {
     static CACHE: RefCell<Vec<Cached>> = const { RefCell::new(Vec::new()) };
@@ -469,7 +469,12 @@ impl Drawing {
         );
         part(
             "graph",
-            g.slot_bytes() + g.footprint(|value| value.heap_bytes(&mut seen)) + g.projection_keys(key_bytes),
+            g.slot_bytes()
+                + g.footprint_results(|result| match result {
+                    Ok(value) => value.heap_bytes(&mut seen),
+                    Err(EvalError { code: _, message }) => message.capacity(),
+                })
+                + g.projection_keys(key_bytes),
         );
         w.weigh_parts(&mut seen, &mut *part);
         // `read_owner` is an `Rc<()>`: its allocation holds the counts alone.
@@ -1652,12 +1657,12 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
         }
     };
     let diagnostics = checked.diagnostics.clone();
-    let dependencies = dependencies(document);
+    let dependencies = dependencies(&written.files);
     let program = Rc::new(if diagnostics.iter().all(|d| d.severity != crate::diag::Severity::Error) {
-        Program::for_checked_canvas(&checked, &dependencies)
+        Program::for_checked_canvas(&checked, &dependencies, &context)
     } else {
         let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
-        Program::for_canvas(&sanitized, &dependencies)
+        Program::for_canvas_in(&sanitized, &dependencies, &context)
     });
     let compiled = Rc::new(Compiled { program, diagnostics, bytes: std::cell::OnceCell::new() });
     CACHE.with(|cache| {
@@ -1676,31 +1681,18 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     Ok((compiled, bytes))
 }
 
-/// The documents of the document's dependencies and of theirs, by alias
-/// path (`ui`, `ui/icons`; 08 §1.2 `Vendored.document`), at most 8 levels
-/// deep (02 §6.2 item 4). One that does not read as a document gives no
-/// templates: its instances are not found (08 §11.1 item 5).
-fn dependencies(document: &Value) -> Vec<(String, crate::syntax::document::Package)> {
-    let mut out = Vec::new();
-    let mut stack: Vec<(Option<String>, Value, usize)> = vec![(None, document.clone(), 0)];
-    while let Some((scope, document, depth)) = stack.pop() {
-        if depth >= 8 {
-            continue;
-        }
-        let Some(vendored) = as_record(&field(&document, "dependencies")).cloned() else { continue };
-        for (alias, v) in vendored.iter() {
-            let inner = field(v, "document");
-            let Ok(written) = written_value(&inner) else { continue };
-            let path = match &scope {
-                Some(scope) => format!("{scope}/{alias}"),
-                None => alias.to_string(),
-            };
-            out.push((path.clone(), written.package));
-            stack.push((Some(path), inner, depth + 1));
-        }
-    }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+/// Immutable vendored bytes are authoritative on a cold and warm compile.
+/// A Vendored.document is derived editor data and never feeds lowering.
+fn dependencies(
+    files: &[(String, crate::syntax::document::Content)],
+) -> Vec<(String, crate::syntax::document::Package)> {
+    let files = files
+        .iter()
+        .filter(|(path, _)| path.starts_with("packages/") || path.starts_with("embedded/"))
+        .cloned()
+        .collect();
+    let folder = crate::syntax::read_folder(files, &[]);
+    crate::runtime::library_sources::dependency_packages(&folder)
 }
 
 /// A node of the opened tree before it is a value.

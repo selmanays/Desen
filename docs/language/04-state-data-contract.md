@@ -151,9 +151,10 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 | duration | `{"d":milliseconds}` |
 | angle | `{"a":degrees}` |
 | time | `{"t":"YYYY-MM-DDTHH:MM:SS.sssZ"}` |
-| image, vector, font | `{"img":ref}`, `{"vec":ref}`, `{"font":ref}`; ref `"stem"` ya da `"alias::stem"` |
+| image, vector, font | `{"img":ref}`, `{"vec":ref}`, `{"font":ref}`; ref aşağıdaki paket referansıdır |
 | `expr` | `{"e":E(m)}`; m node'un map'idir: önce `op`, sonra alanlar op tablosunun sırasıyla ([08](08-document-editor.md)) |
 
+- **Paket asset referansı.** Değerin gerçek sahibi alıcı package’ın kendisi veya direct dependency’siyle adlandırılabiliyorsa ref eski `"stem"` ya da `"alias::stem"` metnidir; bu kodlama byte olarak korunur. Yüklü transitive sahibi bu iki biçimle adlandırılamıyorsa ref `{"package":"owner/name@x.y.z","stem":"name"}` olur; alan sırası `package`, sonra `stem`’dir. Decoder bu metni bağlı bir runtime sahibi saymaz. Alıcı engine’in yüklediği gerçek paket envanteri, exact version ve asset türü/stem’i doğrular; ağdan kaynak getirmez veya alias uydurmaz. Hedef yoksa §3.3’teki R7009/default yolu uygulanır. Asset kimliği gerçek package/version, tür ve stem’i korur; aynı adlı sıradan symbol asset olmaz. Dosyadan türeyen görüntü için özgün PNG/JPEG baytlarını koruyan genel değişmez değer ve içerik eşitliği 29 Ekim’de onaylandı; paket referansı uydurulmaz. Uygulama ve tam kodlama ayrıntısının izlenen kararı [kurucu sorularındadır](../founder-questions.md#2026-10-29--dosyadan-görüntünün-kimliği-ve-kalıcılığı).
 - Percent kısmı 0 olan bir length bir number'dır ([01](01-syntax.md)).
 - Array her zaman bir list'tir, object her zaman etiketlidir. Bu yüzden çözmek type gerektirmez. Çözülen değer sonra declared type'a karşı denetlenir (§3.3).
 - Sayılar en kısa round-trip biçiminde, ECMAScript `Number::toString` gibi yazılır. String'ler ECMAScript `JSON.stringify`'ın kaçışlarını kullanır.

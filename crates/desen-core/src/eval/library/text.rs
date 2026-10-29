@@ -216,7 +216,8 @@ fn to_json(value: &Value, depth: usize) -> EvalResult<Json> {
         | Value::Thing(_)
         | Value::File(_)
         | Value::Handle(_)
-        | Value::Source(_) => {
+        | Value::Source(_)
+        | Value::Asset(_) => {
             return Err(fail());
         }
     })

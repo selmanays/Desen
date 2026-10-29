@@ -58,12 +58,35 @@ fn pattern(program: &Program, screen: DefId) -> Option<&str> {
 fn arguments(cx: &mut Cx<'_>, g: &mut G, screen: DefId, given: &Record) -> EvalResult<Record> {
     let program = cx.w.program.clone();
     let def = program.def(screen).ok_or_else(|| EvalError::new("R7101", "No such screen."))?;
+    let template = program.file(def.file).is_some_and(|file| file.kind == crate::compile::FileKind::Template);
+    let example = if template {
+        match def.examples.first().and_then(|example| example.arguments.as_ref()) {
+            Some(arguments) => match super::props::eval_at(cx, g, Site::Definition(screen), arguments)? {
+                Value::Record(arguments) => Some(arguments),
+                _ => {
+                    return Err(EvalError::new(
+                        "R7006",
+                        "A template main example must contain argument fields.",
+                    ));
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
+    if given.iter().any(|(name, _)| !def.layer.params.iter().any(|parameter| parameter.name == *name)) {
+        return Err(EvalError::new("R7005", "The entry received an unknown parameter."));
+    }
     let mut out = Record::new();
     for param in &def.layer.params {
-        let value = match given.get(&param.name).filter(|v| !v.is_none()) {
+        let value = match given.get(&param.name).filter(|v| !v.is_none()).or_else(|| {
+            example.as_ref().and_then(|example| example.get(&param.name)).filter(|value| !value.is_none())
+        }) {
             Some(value) => value.clone(),
             None => match &param.default {
                 Some(value) => super::props::eval_at(cx, g, Site::Definition(screen), value)?,
+                None if template => super::props::zero_of(cx, &param.ty).unwrap_or(Value::None),
                 None => Value::None,
             },
         };
@@ -76,6 +99,57 @@ fn arguments(cx: &mut Cx<'_>, g: &mut G, screen: DefId, given: &Record) -> EvalR
         out.insert(param.name.clone(), super::props::param_value(param, value, &program.types)?);
     }
     Ok(out)
+}
+
+/// An entry's changing host arguments update the same mounted copy.
+/// Native parameter conversion, ranges and fallback are shared with launch.
+pub(crate) fn source_arguments(cx: &mut Cx<'_>, g: &mut G, given: Record) -> EvalResult<()> {
+    if cx.w.source_pending_entry {
+        let entry = cx.w.program.entry.ok_or_else(|| EvalError::new("R7101", "The source has no entry."))?;
+        let args = arguments(cx, g, entry, &given)?;
+        // Retry only the entry mount. The launched world's RNG, clock,
+        // memory store and request ledger are not reinitialized.
+        if push(cx, g, entry, args, false) {
+            cx.w.source_entry = cx.w.root;
+            cx.w.source_pending_entry = false;
+            address(cx, g, NavigationOperation::Replace);
+        }
+        return Ok(());
+    }
+    let Some(root) = cx.w.source_entry.filter(|root| cx.w.is_mounted(*root)) else { return Ok(()) };
+    let Some((def, copy)) = cx.w.thing(root).map(|thing| (thing.def, thing.copy)) else { return Ok(()) };
+    let Some((slot, params)) = cx.w.copy(copy).map(|copy| (copy.slot, copy.params.clone())) else {
+        return Ok(());
+    };
+    let next = arguments(cx, g, def, &given)?;
+    let before = cx.w.slot(slot).and_then(|slot| slot.arguments.clone()).unwrap_or_default();
+    if before == next {
+        return Ok(());
+    }
+    if let Some(slot) = cx.w.slot_mut(slot) {
+        slot.arguments = Some(next.clone());
+    }
+    let program = cx.w.program.clone();
+    for (param, node) in mount::declared_params(&program, def, true).iter().zip(params) {
+        if before.get(&param.name) == next.get(&param.name) {
+            continue;
+        }
+        if mount::own_bind_cell(&program, def, param) {
+            if let Some(value) = next.get(&param.name) {
+                super::transaction::write_kept(cx.w, g, node, value.clone());
+            }
+        } else {
+            g.invalidate(node);
+        }
+    }
+    if let Some(destination) = cx.w.destinations.iter_mut().find(|destination| destination.root == root) {
+        destination.arguments = next;
+    }
+    if let Some(&cell) = cx.w.globals.get("navigation.history") {
+        let value = history(cx.w);
+        super::transaction::write_kept(cx.w, g, cell, value);
+    }
+    Ok(())
 }
 
 /// Queue only effects of a successful action savepoint. Mount changes run
@@ -151,6 +225,9 @@ pub(crate) fn current(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> EvalResult
     let mut root = thing;
     while let Some(parent) = cx.w.thing(root).and_then(|t| t.parent) {
         root = parent;
+    }
+    if let Some(&cell) = cx.w.globals.get("navigation.history") {
+        cx.read(g, cell)?;
     }
     if let Some(dest) = cx.w.destinations.iter().find(|d| d.root == root) {
         return Ok(descriptor(&cx.w.program, dest.screen, &dest.arguments, true));
@@ -259,30 +336,41 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
                 sync(cx, g);
                 address(cx, g, NavigationOperation::Back);
             }
-            None => {}
+            None => {
+                super::requests::observe(cx, "navigation.back", &Record::new());
+            }
         }
     }
 }
 
-pub(crate) fn launch(cx: &mut Cx<'_>, g: &mut G, link: Option<&str>) {
+pub(crate) fn launch(cx: &mut Cx<'_>, g: &mut G, link: Option<&str>, given: Record) -> bool {
     let cell = g.cell(Value::list(Vec::new()));
     cx.w.globals.insert("navigation.history", cell);
-    let Some(entry) = cx.w.program.entry else { return };
+    let Some(entry) = cx.w.program.entry else { return false };
     let matched = link.and_then(|link| matched(cx, g, link));
-    let entry_args = matched
+    let mut entry_args = matched
         .as_ref()
         .filter(|(screen, _)| *screen == entry)
         .map(|(_, args)| args.clone())
         .unwrap_or_default();
-    if let Ok(args) = arguments(cx, g, entry, &entry_args) {
-        push(cx, g, entry, args, false);
+    for (name, value) in given.iter() {
+        entry_args.insert(name.clone(), value.clone());
     }
+    let mounted = match arguments(cx, g, entry, &entry_args) {
+        Ok(args) => push(cx, g, entry, args, false),
+        Err(error) => {
+            let origin = cx.w.site_origin(Site::Definition(entry));
+            cx.w.report(error.code, error.message, Some(origin));
+            false
+        }
+    };
     if let Some((screen, args)) = matched.filter(|(screen, _)| *screen != entry) {
         push(cx, g, screen, args, false);
     }
     if !cx.w.destinations.is_empty() {
         address(cx, g, NavigationOperation::Replace);
     }
+    mounted
 }
 
 pub(crate) fn deep_link(cx: &mut Cx<'_>, g: &mut G, link: &str) -> bool {
@@ -315,7 +403,7 @@ pub(crate) fn history_back(cx: &mut Cx<'_>, g: &mut G, link: &str) -> bool {
 
 pub(crate) fn back(cx: &mut Cx<'_>, g: &mut G) -> bool {
     if cx.w.destinations.len() <= 1 {
-        return false;
+        return super::requests::observe(cx, "navigation.back", &Record::new());
     }
     request(cx, g, None, Record::new(), false).is_ok()
 }

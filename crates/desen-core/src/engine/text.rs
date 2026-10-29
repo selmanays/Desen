@@ -17,6 +17,12 @@ use super::style::{Leaves, color, length, solid_paint};
 fn symbol(value: &Value) -> Option<&str> {
     match value {
         Value::Symbol(name) => Some(name),
+        Value::Asset(asset)
+            if asset.kind() == crate::value::AssetKind::Font
+                && asset.package().is_some_and(|package| package.starts_with("desen@")) =>
+        {
+            Some(asset.stem())
+        }
         _ => None,
     }
 }

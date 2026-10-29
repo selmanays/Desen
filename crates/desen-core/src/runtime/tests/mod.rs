@@ -5,6 +5,7 @@ mod canvas;
 mod history;
 mod id_index;
 mod leaves;
+mod library_asset_identity;
 mod lists;
 mod lookup;
 mod ordering;
@@ -160,6 +161,8 @@ impl Host for BoxHost {
 pub(crate) fn texts(items: &[&str]) -> Value {
     Value::list(items.iter().map(|t| Value::text(t)).collect())
 }
+
+mod library_sharing;
 
 mod sources;
 

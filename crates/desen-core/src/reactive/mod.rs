@@ -30,6 +30,17 @@ use crate::base::hash::WordMap;
 
 #[cfg(test)]
 std::thread_local! {
+    static DEPENDENCY_SNAPSHOT_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Actual dependency-element bytes copied for validation snapshots.
+#[cfg(test)]
+pub(crate) fn take_dependency_snapshot_bytes() -> usize {
+    DEPENDENCY_SNAPSHOT_BYTES.with(|bytes| bytes.replace(0))
+}
+
+#[cfg(test)]
+std::thread_local! {
     static PROJECTION_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -120,14 +131,31 @@ struct Slot<V, E> {
     /// weighed them; 0 until then.
     sole: u32,
     /// The last result; `None` before the first computation.
-    result: Option<Result<V, E>>,
+    result: Option<Box<Result<V, E>>>,
     /// Global counter value of the last change of `result`.
     version: u64,
     /// Nodes read by the last computation, each once, in the order read.
-    deps: Vec<Dep>,
+    deps: Dependencies,
     /// Nodes whose last computation read this one, in the order they came
     /// to depend on it; a reader that stopped leaves a hole.
     readers: Vec<Reader>,
+}
+
+impl<V, E> Slot<V, E> {
+    /// Reuse a warm payload's allocation. Returning the old result preserves
+    /// the native replacement/drop order and never clones its allocation.
+    fn replace_result(&mut self, next: Option<Result<V, E>>) -> Option<Result<V, E>> {
+        match next {
+            Some(next) => match self.result.as_deref_mut() {
+                Some(current) => Some(std::mem::replace(current, next)),
+                None => {
+                    self.result = Some(Box::new(next));
+                    None
+                }
+            },
+            None => self.result.take().map(|old| *old),
+        }
+    }
 }
 
 /// A slot's bookkeeping marks, at the slot's index in `Graph::marks`.
@@ -158,6 +186,50 @@ struct Dep {
     node: NodeId,
     version: u64,
     at: u32,
+}
+
+/// Immutable dependency snapshots share their real allocation. A source
+/// update copies only when an in-progress validation still holds a snapshot.
+/// Cells with no dependencies hold no dependency allocation.
+#[derive(Debug, Clone, Default)]
+struct Dependencies(Option<Rc<[Dep]>>);
+
+impl std::ops::Deref for Dependencies {
+    type Target = [Dep];
+
+    fn deref(&self) -> &[Dep] {
+        self.0.as_deref().unwrap_or(&[])
+    }
+}
+
+impl From<Vec<Dep>> for Dependencies {
+    fn from(deps: Vec<Dep>) -> Self {
+        Dependencies((!deps.is_empty()).then(|| Rc::from(deps)))
+    }
+}
+
+impl Dependencies {
+    fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    fn get_mut(&mut self, at: usize) -> Option<&mut Dep> {
+        self.0.as_mut().and_then(|deps| Rc::make_mut(deps).get_mut(at))
+    }
+
+    fn iter_mut(&mut self) -> std::slice::IterMut<'_, Dep> {
+        let deps = match self.0.as_mut() {
+            Some(deps) => Rc::make_mut(deps),
+            None => &mut [],
+        };
+        deps.iter_mut()
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.0
+            .as_ref()
+            .map_or(0, |deps| 2 * std::mem::size_of::<usize>() + deps.len() * std::mem::size_of::<Dep>())
+    }
 }
 
 /// The nodes some roots depend on (`Graph::reached`).
@@ -301,6 +373,8 @@ pub struct Graph<V, E, P = ()> {
     changes: u64,
     /// How many nodes are live.
     live: usize,
+    /// Allocated result bodies, independent of uncomputed live nodes.
+    result_payloads: usize,
     /// Owners of nodes that may read differently since the last
     /// `take_touched`, each once.
     touched: Vec<u32>,
@@ -347,6 +421,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             stale_eager: Vec::new(),
             changes: 0,
             live: 0,
+            result_payloads: 0,
             touched: Vec::new(),
             touched_bits: Vec::new(),
             tracks_sole: false,
@@ -372,6 +447,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.clock += 1;
         self.changes += 1;
         self.live += 1;
+        self.result_payloads += usize::from(result.is_some());
         let version = self.clock;
         if let Some(index) = self.free.pop()
             && let Some(slot) = self.slots.get_mut(index as usize)
@@ -382,7 +458,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             slot.state = state;
             slot.eager = false;
             slot.owned = false;
-            slot.result = result;
+            drop(slot.replace_result(result));
             slot.version = version;
             slot.deps.clear();
             slot.readers.clear();
@@ -401,9 +477,9 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             owned: false,
             unweighed: false,
             sole: 0,
-            result,
+            result: result.map(Box::new),
             version,
-            deps: Vec::new(),
+            deps: Dependencies::default(),
             readers: Vec::new(),
         });
         self.marks.push(Marks::default());
@@ -447,7 +523,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             if !std::mem::take(&mut slot.unweighed) || !slot.live {
                 continue;
             }
-            if let Some(Ok(value)) = &slot.result {
+            if let Some(Ok(value)) = slot.result.as_deref() {
                 slot.sole = u32::try_from(weigh(value)).unwrap_or(u32::MAX);
                 self.sole += slot.sole as usize;
             }
@@ -480,6 +556,16 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
 
     fn marks_mut(&mut self, id: NodeId) -> Option<&mut Marks> {
         self.parts_mut(id).map(|(_, marks)| marks)
+    }
+
+    /// Borrow a live cell's stored value without pulling any derived node.
+    /// The arena generation and actual Cell kind must both match.
+    pub(crate) fn stored_cell(&self, id: NodeId) -> Option<&V> {
+        let slot = self.slot(id)?;
+        if slot.kind != Kind::Cell {
+            return None;
+        }
+        slot.result.as_deref()?.as_ref().ok()
     }
 
     /// A source cell holding `value`.
@@ -573,7 +659,8 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         if slot.kind == Kind::Cell {
             return None;
         }
-        let old = slot.result.take();
+        let old = slot.replace_result(None);
+        self.result_payloads -= usize::from(old.is_some());
         self.changed_result(id);
         if let Some(marks) = self.marks_mut(id) {
             marks.retrying = false;
@@ -606,6 +693,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     pub fn slot_bytes(&self) -> usize {
         self.slots.capacity() * std::mem::size_of::<Slot<V, E>>()
             + self.marks.capacity() * std::mem::size_of::<Marks>()
+            + self.result_payloads * std::mem::size_of::<Result<V, E>>()
     }
 
     /// About how many bytes the graph's tables hold beside its slots: the
@@ -631,6 +719,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             stale_eager,
             changes: _,
             live: _,
+            result_payloads: _,
             touched,
             touched_bits,
             tracks_sole: _,
@@ -640,26 +729,26 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         let links: usize = slots
             .iter()
             .filter(|slot| slot.live)
-            .map(|slot| {
-                slot.deps.capacity() * size_of::<Dep>() + slot.readers.capacity() * size_of::<Reader>()
-            })
+            .map(|slot| slot.deps.heap_bytes() + slot.readers.capacity() * size_of::<Reader>())
             .sum();
-        let observed: usize = projections
-            .values()
-            .map(|list| {
-                list.capacity() * size_of::<Observed<V, P>>()
-                    + list
-                        .iter()
-                        .map(|observed| match &observed.fields {
-                            Fields::Many { entries, index } => {
-                                entries.capacity() * size_of::<(P, V)>()
-                                    + Count::Most.table(index.capacity(), size_of::<(P, usize)>())
-                            }
-                            _ => 0,
-                        })
-                        .sum::<usize>()
-            })
-            .sum();
+        let observed_list = |list: &Vec<Observed<V, P>>| {
+            list.capacity() * size_of::<Observed<V, P>>()
+                + list
+                    .iter()
+                    .map(|observed| match &observed.fields {
+                        Fields::Many { entries, index } => {
+                            entries.capacity() * size_of::<(P, V)>()
+                                + Count::Most.table(index.capacity(), size_of::<(P, usize)>())
+                        }
+                        Fields::Empty | Fields::One(_, _) => 0,
+                    })
+                    .sum::<usize>()
+        };
+        let observed: usize = projections.values().map(&observed_list).sum::<usize>()
+            + frames
+                .iter()
+                .map(|frame| frame.reads.capacity() * size_of::<Read>() + observed_list(&frame.projections))
+                .sum::<usize>();
         // `owner` is an `Rc<()>`: its allocation holds the counts alone.
         links
             + observed
@@ -681,43 +770,64 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             + unweighed.capacity() * size_of::<NodeId>()
     }
 
-    /// The keys of the fields read from the nodes' results, as `weigh`
-    /// counts them.
+    /// Projected values can be owned by an active frame or a settled node.
+    fn observed_values(&self) -> impl Iterator<Item = &Observed<V, P>> {
+        self.projections
+            .values()
+            .flatten()
+            .chain(self.frames.iter().flat_map(|frame| frame.projections.iter()))
+    }
+
+    /// Heap children of every projection key owner, including index keys.
+    /// A caller with shared keys may deduplicate them in its real weigher.
     pub fn projection_keys(&self, mut weigh: impl FnMut(&P) -> usize) -> usize {
         let mut total = 0;
-        for observed in self.projections.values().flatten() {
+        for observed in self.observed_values() {
             match &observed.fields {
                 Fields::Empty => {}
                 Fields::One(key, _) => total += weigh(key),
-                Fields::Many { entries, .. } => {
-                    total += entries.iter().map(|(key, _)| weigh(key)).sum::<usize>()
+                Fields::Many { entries, index } => {
+                    total += entries.iter().map(|(key, _)| weigh(key)).sum::<usize>();
+                    total += index.keys().map(&mut weigh).sum::<usize>();
                 }
             }
         }
         total
     }
 
-    /// About how many bytes the graph holds beside its slots: its tables
-    /// and the values of its results, of the fields read from them and of
-    /// the writes its savepoints can undo, as `weigh` counts them.
+    /// The graph's table upper estimate and successful value heap children.
+    /// This compatibility API does not weigh generic error payloads; a full
+    /// result owner supplies their real weigher to `footprint_results`.
     pub fn footprint(&self, mut weigh: impl FnMut(&V) -> usize) -> usize {
+        self.footprint_results(|result| match result {
+            Ok(value) => weigh(value),
+            Err(_) => 0,
+        })
+    }
+
+    /// Table storage plus each retained result's caller-weighed heap children.
+    /// The callback borrows successes and failures without cloning/pulling;
+    /// projected values are successes. Slot/result inline bodies are already
+    /// `slot_bytes`, undo bodies and projection bodies already table storage.
+    /// No generic V/E heap size or overall bound is inferred from `size_of`.
+    pub fn footprint_results(&self, mut weigh: impl FnMut(Result<&V, &E>) -> usize) -> usize {
         let mut total = self.table_bytes();
         for entry in self.savepoints.iter().flatten() {
-            if let Some(Ok(value)) = &entry.previous {
-                total += weigh(value);
+            if let Some(result) = &entry.previous {
+                total += weigh(result.as_ref());
             }
         }
         for slot in self.slots.iter().filter(|slot| slot.live) {
-            if let Some(Ok(value)) = &slot.result {
-                total += weigh(value);
+            if let Some(result) = slot.result.as_deref() {
+                total += weigh(result.as_ref());
             }
         }
-        for observed in self.projections.values().flatten() {
+        for observed in self.observed_values() {
             match &observed.fields {
                 Fields::Empty => {}
-                Fields::One(_, value) => total += weigh(value),
+                Fields::One(_, value) => total += weigh(Ok(value)),
                 Fields::Many { entries, .. } => {
-                    total += entries.iter().map(|(_, value)| weigh(value)).sum::<usize>()
+                    total += entries.iter().map(|(_, value)| weigh(Ok(value))).sum::<usize>();
                 }
             }
         }
@@ -730,7 +840,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.slots
             .iter()
             .filter(|slot| slot.live && slot.version > since)
-            .map(|slot| match &slot.result {
+            .map(|slot| match slot.result.as_deref() {
                 Some(Ok(value)) => weigh(value),
                 _ => 0,
             })
@@ -806,13 +916,14 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         slot.live = false;
         slot.owned = false;
         slot.generation = slot.generation.wrapping_add(1);
-        slot.result = None;
+        let materialized = slot.result.take().is_some();
         let sole = std::mem::take(&mut slot.sole) as usize;
         self.sole -= sole;
+        self.result_payloads -= usize::from(materialized);
         let Some(slot) = self.slots.get_mut(id.index as usize) else { return };
         let deps = std::mem::take(&mut slot.deps);
         let readers = std::mem::take(&mut slot.readers);
-        for dep in deps {
+        for dep in deps.iter().copied() {
             self.unlink(dep.node, dep.at, id);
         }
         self.mark_dependents(live_readers(&readers).collect());
@@ -880,7 +991,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.ensure(id, compute)?;
         let slot = self.slot(id).ok_or(ReadError::Removed)?;
         let version = slot.version;
-        let result = slot.result.clone();
+        let result = slot.result.as_deref().cloned();
         let mut ticket = None;
         if let Some(frame) = self.frames.last_mut()
             && let Some(marks) = self.marks.get_mut(id.index as usize)
@@ -1004,8 +1115,13 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             slot.state = State::Computing;
         }
         let deps = self.slot(id).map(|slot| slot.deps.clone()).unwrap_or_default();
+        #[cfg(test)]
+        if self.slot(id).is_some_and(|slot| deps.as_ptr() != slot.deps.as_ptr()) {
+            DEPENDENCY_SNAPSHOT_BYTES
+                .with(|bytes| bytes.set(bytes.get() + deps.len() * std::mem::size_of::<Dep>()));
+        }
         let mut changed = false;
-        for (at, Dep { node: dep, version: seen, .. }) in deps.into_iter().enumerate() {
+        for (at, Dep { node: dep, version: seen, .. }) in deps.iter().copied().enumerate() {
             match self.ensure(dep, compute) {
                 Ok(()) => {}
                 Err(ReadError::Removed) => {
@@ -1030,7 +1146,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
                     .flatten()
                     .and_then(|observed| observed.iter().find(|observed| observed.at == at))
                     .is_some_and(|observed| {
-                        self.slot(dep).and_then(|slot| slot.result.as_ref()).is_some_and(
+                        self.slot(dep).and_then(|slot| slot.result.as_deref()).is_some_and(
                             |result| matches!(result, Ok(value) if observed.fields.unchanged(value, compute, self.equivalent)),
                         )
                     });
@@ -1060,7 +1176,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         }
         self.tokens += 1;
         let reads = self.spare.pop().unwrap_or_default();
-        let warm = self.slot(id).is_some_and(|slot| matches!(slot.result, Some(Ok(_))))
+        let warm = self.slot(id).is_some_and(|slot| matches!(slot.result.as_deref(), Some(Ok(_))))
             && self.marks_mut(id).is_some_and(|marks| !marks.retrying);
         // Most nodes never project a read: they skip the side table.
         let projected = self.marks_mut(id).is_some_and(|marks| std::mem::take(&mut marks.projected));
@@ -1124,19 +1240,22 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.clock += 1;
         let clock = self.clock;
         let mut replaced = None;
+        let mut materialized = false;
         let equivalent = self.equivalent;
         if let Some(slot) = self.slot_mut(id) {
-            let same = match (slot.result.as_ref(), &result) {
+            let same = match (slot.result.as_deref(), &result) {
                 (Some(Ok(kept)), Ok(new)) => equivalent(kept, new),
                 (kept, new) => kept == Some(new),
             };
             if !same {
-                replaced = Some(slot.result.replace(result));
+                materialized = slot.result.is_none();
+                replaced = Some(slot.replace_result(Some(result)));
                 slot.version = clock;
             }
             slot.deps = deps;
             slot.state = State::Clean;
         }
+        self.result_payloads += usize::from(materialized);
         if let Some(old) = replaced {
             self.changed_result(id);
             if let Some(Ok(old)) = old {
@@ -1150,7 +1269,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     /// live. `id` keeps its place among the readers of a node it read
     /// again, joins the end of the readers of a node it read first now, and
     /// leaves those of a node it no longer reads.
-    fn relink(&mut self, id: NodeId, reads: &[Read]) -> Vec<Dep> {
+    fn relink(&mut self, id: NodeId, reads: &[Read]) -> Dependencies {
         let old = self.slot_mut(id).map(|slot| std::mem::take(&mut slot.deps)).unwrap_or_default();
         if old.len() == reads.len() && old.iter().zip(reads).all(|(dep, read)| dep.node == read.node) {
             // The same reads in the same order: every place stays.
@@ -1188,14 +1307,14 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             };
             deps.push(Dep { node: read.node, version: read.version, at });
         }
-        for dep in &old {
+        for dep in old.iter() {
             let dropped =
                 self.marks_mut(dep.node).is_some_and(|marks| std::mem::take(&mut marks.linking) != 0);
             if dropped {
                 self.unlink(dep.node, dep.at, id);
             }
         }
-        deps
+        deps.into()
     }
 
     /// Writes a cell. Returns whether the value changed according to this
@@ -1205,10 +1324,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         if slot.kind != Kind::Cell {
             return false;
         }
-        if matches!(&slot.result, Some(Ok(current)) if (self.equivalent)(current, &value)) {
+        if matches!(slot.result.as_deref(), Some(Ok(current)) if (self.equivalent)(current, &value)) {
             return false;
         }
-        let previous = slot.result.clone();
+        let previous = slot.result.as_deref().cloned();
         if let Some(savepoint) = self.savepoints.last_mut() {
             savepoint.push(UndoEntry { node: id, previous });
         }
@@ -1220,15 +1339,22 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.clock += 1;
         self.changes += 1;
         let clock = self.clock;
-        let (dependents, owned) = match self.slot_mut(id) {
+        let (dependents, owned, before, after) = match self.slot_mut(id) {
             Some(slot) => {
-                slot.result = result;
+                let before = usize::from(slot.result.is_some());
+                drop(slot.replace_result(result));
                 slot.version = clock;
                 slot.state = State::Clean;
-                (live_readers(&slot.readers).collect(), slot.owned)
+                (
+                    live_readers(&slot.readers).collect(),
+                    slot.owned,
+                    before,
+                    usize::from(slot.result.is_some()),
+                )
             }
             None => return,
         };
+        self.result_payloads = self.result_payloads - before + after;
         self.changed_result(id);
         if owned {
             self.touch(id.index);
@@ -1305,6 +1431,200 @@ mod tests {
 
     type G = Graph<i64, String>;
     type Rule = Box<dyn Fn(&mut G, &mut Formulas) -> Result<i64, ReadError<String>>>;
+
+    #[test]
+    fn unchanged_dependency_validation_shares_its_snapshot() {
+        for width in [32, 256, 2_048] {
+            let mut graph = G::new();
+            let mut formulas = Formulas::default();
+            let source = graph.cell(0);
+            let stable = rule(&mut formulas, &mut graph, move |g, f| {
+                let _ = g.read(source, f)?;
+                Ok(0)
+            });
+            let cells: Vec<_> = (0..width).map(|_| graph.cell(1)).collect();
+            let parent = rule(&mut formulas, &mut graph, move |g, f| {
+                let mut sum = g.read(stable, f)?;
+                for &cell in &cells {
+                    sum += g.read(cell, f)?;
+                }
+                Ok(sum)
+            });
+            assert_eq!(Runner(&mut formulas).read(&mut graph, parent), Ok(width));
+            graph.write(source, 1);
+            take_dependency_snapshot_bytes();
+            assert_eq!(Runner(&mut formulas).read(&mut graph, parent), Ok(width));
+            let copied = take_dependency_snapshot_bytes();
+            assert_eq!(formulas.runs[&parent], 1, "the unchanged parent must not recompute");
+            assert_eq!(copied, 0, "validation copied a dependency snapshot of width {width}");
+        }
+    }
+
+    #[test]
+    fn cold_graph_cells_do_not_embed_a_dependency_vector_header() {
+        for count in [32, 256, 2_048] {
+            let mut graph = G::new();
+            let mut last = graph.cell(0);
+            for _ in 1..count {
+                last = graph.cell(0);
+            }
+            let slot = graph.slot(last).unwrap();
+            assert!(slot.deps.is_empty());
+            // This compares actual native in-slot storage, not a new
+            // renderer/component budget or an invented memory estimate.
+            assert_eq!(
+                std::mem::size_of_val(&slot.deps),
+                std::mem::size_of::<Option<Rc<[Dep]>>>(),
+                "cold cells carry a Vec dependency header at scale {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn cold_graph_slot_memory_is_independent_of_result_payload_size() {
+        use desen_counting_allocator::held;
+        struct Fill<const N: usize>;
+        impl<const N: usize> Compute<[u8; N], String> for Fill<N> {
+            fn compute(
+                &mut self,
+                _graph: &mut Graph<[u8; N], String>,
+                _node: NodeId,
+            ) -> Result<[u8; N], ReadError<String>> {
+                Ok([7; N])
+            }
+        }
+        for nodes in [32_usize, 256, 2_048] {
+            let mut small = Graph::<[u8; 1], String>::new();
+            for _ in 0..nodes {
+                small.derived();
+            }
+            let before = held();
+            let mut large = Graph::<[u8; 512], String>::new();
+            let first = large.derived();
+            for _ in 1..nodes {
+                large.derived();
+            }
+            let cold = usize::try_from(held() - before).unwrap();
+            // BASE's untouched cold slots embed their entire Result body.
+            assert_eq!(
+                large.slot_bytes(),
+                small.slot_bytes(),
+                "cold metadata scales with an uncomputed payload"
+            );
+            assert!(large.slot_bytes() <= cold && cold <= large.slot_bytes() + large.footprint(|_| 0));
+            assert_eq!(large.read(first, &mut Fill::<512>), Ok([7; 512]));
+            let warm = usize::try_from(held() - before).unwrap();
+            assert!(
+                warm <= large.slot_bytes() + large.footprint(|_| 0),
+                "a materialized result body was omitted"
+            );
+            let cached = held();
+            for _ in 0..8 {
+                assert_eq!(large.read(first, &mut Fill::<512>), Ok([7; 512]));
+            }
+            assert_eq!(held(), cached, "quiet reads retained another result allocation");
+            let cell = large.cell([3; 512]);
+            let at = large.stored_cell(cell).unwrap() as *const [u8; 512];
+            let cached = held();
+            for byte in 4..12 {
+                assert!(large.write(cell, [byte; 512]));
+                assert_eq!(
+                    large.stored_cell(cell).unwrap() as *const [u8; 512],
+                    at,
+                    "warm writes replaced the result box"
+                );
+            }
+            assert_eq!(held(), cached, "warm cell writes retained new allocation");
+            large.savepoint();
+            large.write(cell, [99; 512]);
+            large.rollback_savepoint();
+            assert_eq!(large.read(cell, &mut Fill::<512>), Ok([11; 512]));
+            assert_eq!(large.stored_cell(cell).unwrap() as *const [u8; 512], at);
+            let slots = large.slot_bytes();
+            assert_eq!(large.invalidate(first), Some(Ok([7; 512])));
+            assert_eq!(
+                slots - large.slot_bytes(),
+                std::mem::size_of::<Result<[u8; 512], String>>(),
+                "invalidation retained an unused result body"
+            );
+            assert_eq!(large.read(first, &mut Fill::<512>), Ok([7; 512]));
+        }
+    }
+
+    #[test]
+    fn active_projection_owners_are_weighed_before_computation_finishes() {
+        use desen_counting_allocator::held;
+        struct Projector {
+            data: NodeId,
+            inspected: bool,
+        }
+        impl Compute<String, String, String> for Projector {
+            fn project<'v>(&self, value: &'v String, key: &String) -> Option<&'v String> {
+                (!key.is_empty()).then_some(value)
+            }
+            fn compute(
+                &mut self,
+                graph: &mut Graph<String, String, String>,
+                _node: NodeId,
+            ) -> Result<String, ReadError<String>> {
+                let (value, ticket) = graph.read_deferred(self.data, self)?;
+                if let Some(ticket) = ticket {
+                    let before = graph.footprint(String::capacity) + graph.projection_keys(String::capacity);
+                    let left = "left".repeat(value.len());
+                    let left_bytes = left.capacity();
+                    graph.refine(ticket, &value, Some(left), self);
+                    // BASE omits the real active frame's projection key.
+                    assert!(
+                        graph.projection_keys(String::capacity) >= left_bytes,
+                        "an active projection key disappeared from its owner"
+                    );
+                    let after = graph.footprint(String::capacity) + graph.projection_keys(String::capacity);
+                    assert!(
+                        after - before >= left_bytes + value.capacity(),
+                        "an active projected result disappeared from its owner"
+                    );
+                    let (value, ticket) = graph.read_deferred(self.data, self)?;
+                    let right = "right".repeat(value.len());
+                    let right_bytes = right.capacity();
+                    graph.refine(ticket.expect("a second warm projection"), &value, Some(right), self);
+                    let mut owners = 0;
+                    let keys = graph.projection_keys(|key| {
+                        owners += 1;
+                        key.capacity()
+                    });
+                    assert_eq!(owners, 4, "entry and index each own both String keys");
+                    assert!(keys >= 2 * (left_bytes + right_bytes));
+                    self.inspected = true;
+                }
+                Ok("ready".to_string())
+            }
+        }
+        for len in [32_usize, 256, 2_048] {
+            let before = held();
+            let mut graph = Graph::<String, String, String>::new();
+            let data = graph.cell("a".repeat(len));
+            let node = graph.derived();
+            let mut projector = Projector { data, inspected: false };
+            assert_eq!(graph.read(node, &mut projector), Ok("ready".to_string()));
+            graph.write(data, "b".repeat(len));
+            assert_eq!(graph.read(node, &mut projector), Ok("ready".to_string()));
+            assert!(projector.inspected, "the native warm projection path did not run");
+            let allocated = usize::try_from(held() - before).unwrap();
+            let upper = graph.slot_bytes()
+                + graph.footprint(String::capacity)
+                + graph.projection_keys(String::capacity);
+            assert!(
+                upper >= allocated,
+                "graph upper {upper} omitted native owners from {allocated} allocated bytes"
+            );
+            let mut owners = 0;
+            graph.projection_keys(|key| {
+                owners += 1;
+                key.capacity()
+            });
+            assert_eq!(owners, 4, "settled projection ownership differs from active ownership");
+        }
+    }
 
     /// Formulas over other nodes; counts computations per node and logs
     /// them in the order they end.

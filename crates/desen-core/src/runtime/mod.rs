@@ -81,6 +81,16 @@ pub(crate) mod clocks;
 mod dispatch;
 mod evaluate;
 mod history;
+pub(crate) mod library;
+pub mod library_assets;
+pub mod library_instance;
+pub mod library_live;
+pub(crate) mod library_program;
+pub(crate) mod library_sources;
+pub use samples::{SampleInvocation, SourceNotification, SourceRequest};
+
+/// The existing native embedding/canvas depth bound (07 §16).
+pub const EMBED_DEPTH: usize = 4;
 mod mount;
 mod names;
 mod navigation;
@@ -90,12 +100,18 @@ mod props;
 pub(crate) mod requests;
 mod samples;
 mod scope;
+mod source_snapshot;
 mod sources;
 pub use samples::SampleOptions;
 mod task;
 mod transaction;
 mod watch;
 mod world;
+
+#[cfg(test)]
+mod oracle;
+#[cfg(test)]
+pub use oracle::{OracleObservation, OracleValue};
 
 #[cfg(test)]
 thread_local! {
@@ -106,6 +122,7 @@ thread_local! {
     static INFO_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+use crate::leaf;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::{Rc, Weak};
@@ -118,12 +135,13 @@ use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
 use crate::schema::Leaf;
 use crate::syntax::document::Package;
-use crate::value::{ThingRef, Value};
+use crate::value::{Record, ThingRef, Value};
 
 pub use clocks::ClockTimer;
 pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
 pub use history::HistoryInput;
 pub use mount::THING_DEPTH;
+pub use source_snapshot::{SourceIdentity, SourcePayload, SourceSnapshot, SourceSnapshotError};
 pub use task::TaskResult;
 pub use world::{Effect, FocusRequest, LayerKind, Payload, PayloadCall, TaskKind};
 
@@ -280,6 +298,26 @@ pub struct ResolvedReads {
     nodes: Vec<crate::reactive::NodeId>,
 }
 
+impl ResolvedReads {
+    #[cfg(test)]
+    pub(crate) fn retained_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        let Self { owner, thing: _, presence: _, nodes } = self;
+        nodes.capacity() * std::mem::size_of::<crate::reactive::NodeId>()
+            + count
+                .shared(
+                    Rc::as_ptr(owner) as usize,
+                    Rc::strong_count(owner),
+                    2 * std::mem::size_of::<usize>(),
+                    seen,
+                )
+                .unwrap_or(0)
+    }
+}
+
 /// The touched reports (`Scene::take_touched`) of one retainer of
 /// resolved reads (`Scene::resolve_read_leaves`). The runtime holds only a weak
 /// handle to it, so a dropped retainer leaves nothing behind.
@@ -287,6 +325,26 @@ pub struct ResolvedReads {
 pub struct Reports(Rc<RefCell<Places>>);
 
 impl Reports {
+    #[cfg(test)]
+    pub(crate) fn retained_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        use std::mem::size_of;
+        let Self(report) = self;
+        let Some(header) = count.shared(
+            Rc::as_ptr(report) as usize,
+            Rc::strong_count(report),
+            2 * size_of::<usize>() + size_of::<RefCell<Places>>(),
+            seen,
+        ) else {
+            return 0;
+        };
+        let Places { list, bits } = &*report.borrow();
+        header + list.capacity() * size_of::<u32>() + bits.capacity() * size_of::<u64>()
+    }
+
     pub fn new() -> Reports {
         Reports::default()
     }
@@ -303,6 +361,43 @@ impl Reports {
 
     pub fn take(&self) -> Vec<u32> {
         self.0.borrow_mut().take()
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn assert_read_buffer_byte_bounds() {
+    use crate::base::bytes::Count;
+    use crate::base::hash::WordSet;
+    use desen_counting_allocator::held;
+    for len in [0_usize, 1, 32, 256] {
+        let mut graph = G::with_same(Value::same);
+        let ids: Vec<_> = (0..len).map(|_| graph.cell(Value::None)).collect();
+        let before = held();
+        let report = Reports::new();
+        for index in 0..len {
+            report.0.borrow_mut().insert(index as u32);
+        }
+        let alias = Reports(report.0.clone());
+        let resolved = ResolvedReads {
+            owner: Rc::new(()),
+            thing: ThingRef { index: 0, generation: 0 },
+            presence: ids.first().copied(),
+            nodes: ids.clone(),
+        };
+        let resolved_alias = resolved.clone();
+        let allocated = usize::try_from(held() - before).unwrap();
+        let bytes = |count| {
+            let mut seen = WordSet::default();
+            report.retained_heap_bytes(count, &mut seen)
+                + alias.retained_heap_bytes(count, &mut seen)
+                + resolved.retained_heap_bytes(count, &mut seen)
+                + resolved_alias.retained_heap_bytes(count, &mut seen)
+        };
+        let least = bytes(Count::Least);
+        let most = bytes(Count::Most);
+        assert!(least <= allocated && allocated <= most, "{len}: {least} <= {allocated} <= {most}");
+        drop((resolved, resolved_alias, report, alias));
+        assert_eq!(held(), before, "the native read fixture leaked");
     }
 }
 
@@ -351,12 +446,111 @@ pub struct Runtime {
 impl Runtime {
     /// Lowers a package that passed `check` into a runtime ready to launch.
     pub fn new(package: &Package) -> Result<Runtime, CompileError> {
-        let mut runtime = Runtime::with_program(Rc::new(Program::new(package)?));
+        let program = library_program::acquire(package, &[], None, None, || Program::new(package))?;
+        let mut runtime = Runtime::with_program(program);
         // An engine fits the drawings it keeps to what its own results hold
         // alone, among the rest of its memory.
         runtime.g.track_sole();
         runtime.set_bindings(package, None);
         Ok(runtime)
+    }
+
+    pub(crate) fn with_dependencies(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: &crate::check::Context,
+        source_hash: crate::base::sha256::Digest,
+    ) -> Result<Runtime, CompileError> {
+        let program = library_program::acquire(package, dependencies, Some(source_hash), None, || {
+            Program::with_dependencies(package, dependencies, context)
+        })?;
+        let mut runtime = Runtime::with_program(program);
+        runtime.g.track_sole();
+        runtime.set_bindings(package, None);
+        Ok(runtime)
+    }
+
+    pub(crate) fn with_source_entry(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: &crate::check::Context,
+        hash: crate::base::sha256::Digest,
+        entry: Option<&str>,
+        arguments: Record,
+    ) -> Result<Self, CompileError> {
+        let program = library_program::acquire(package, dependencies, Some(hash), entry, || {
+            Program::with_source_entry(package, dependencies, context, entry)
+        })?;
+        let mut runtime = Self::with_program(program);
+        runtime.g.track_sole();
+        runtime.w.entry_arguments = Some(arguments);
+        runtime.w.requests.system_allowed = Some(false);
+        runtime.set_bindings(package, None);
+        Ok(runtime)
+    }
+
+    pub(crate) fn with_document_entry(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: &crate::check::Context,
+        hash: crate::base::sha256::Digest,
+        entry: Option<&str>,
+        arguments: Record,
+        diagnostics: &[Diagnostic],
+    ) -> Result<Self, CompileError> {
+        let program = library_program::acquire(package, dependencies, Some(hash), entry, || {
+            Program::for_document_source(package, dependencies, context, entry, diagnostics)
+        })?;
+        let mut runtime = Self::with_program(program);
+        runtime.g.track_sole();
+        runtime.w.entry_arguments = Some(arguments);
+        runtime.w.requests.system_allowed = Some(false);
+        runtime.set_bindings(package, None);
+        Ok(runtime)
+    }
+
+    pub(crate) fn take_source_notifications(&mut self) -> Vec<SourceNotification> {
+        self.w
+            .requests
+            .samples
+            .as_mut()
+            .map(|samples| std::mem::take(&mut samples.notices))
+            .unwrap_or_default()
+    }
+
+    /// Queue actual external source options for one native configuration
+    /// task. Request-time facts and existing request identities stay intact.
+    pub(crate) fn sample_configuration_pending(&self) -> bool {
+        self.w.requests.samples.as_ref().is_some_and(|samples| samples.pending_options.is_some())
+    }
+
+    pub(crate) fn sample_configuration(&mut self, host: &mut dyn Host, time: f64) -> TaskResult {
+        let Some(options) =
+            self.w.requests.samples.as_mut().and_then(|samples| samples.pending_options.take())
+        else {
+            return TaskResult::default();
+        };
+        self.begin_task(host, TaskKind::Environment, time);
+        let mut cx = Self::cx(&mut self.w, host);
+        let program = cx.w.program.clone();
+        if let Some(samples) = cx.w.requests.samples.as_mut()
+            && let Err(error) = samples.reconfigure(options, &program.types, time)
+        {
+            cx.w.report(error.code, error.message, None);
+        }
+        task::end(&mut cx, &mut self.g)
+    }
+
+    pub(crate) fn configure_source_samples(&mut self, options: SampleOptions) {
+        if let Some(samples) = self.w.requests.samples.as_mut() {
+            samples.pending_options = Some(options);
+        } else {
+            self.w.requests.samples = Some(samples::Samples::new(options));
+        }
+    }
+
+    pub(crate) fn set_package_contents(&mut self, files: &[(String, crate::syntax::document::Content)]) {
+        self.w.package_files = world::PackageFiles::Contents(files.to_vec());
     }
 
     /// Installs only this running package's binding adapter. Canvas
@@ -402,6 +596,10 @@ impl Runtime {
             dirty_parents: world::DirtyParents::default(),
             visibility_events: Vec::new(),
             layout_handlers: Vec::new(),
+            package_owners: Vec::new(),
+            root_modes: None,
+            source_entry: None,
+            source_pending_entry: false,
             structure,
             id_structure,
             layout_epoch,
@@ -409,6 +607,7 @@ impl Runtime {
             id_index,
             globals: BTreeMap::new(),
             package_files: world::PackageFiles::None,
+            entry_arguments: None,
             store: BTreeMap::new(),
             stored_bytes: 0,
             persisted: Vec::new(),
@@ -538,6 +737,86 @@ impl Runtime {
         self.w.package_files = world::PackageFiles::Entries(files);
     }
 
+    pub(crate) fn set_root_modes(&mut self, modes: Record) {
+        let value = Value::record(modes);
+        if let Some(cell) = self.w.root_modes {
+            transaction::write_kept(&mut self.w, &mut self.g, cell, value);
+        } else {
+            self.w.root_modes = Some(self.g.cell(value));
+        }
+    }
+
+    pub(crate) fn source_options(
+        &mut self,
+        host: &mut dyn Host,
+        parameters: Record,
+        modes: Record,
+        time: f64,
+    ) -> TaskResult {
+        self.begin_task(host, TaskKind::Environment, time);
+        self.set_root_modes(modes);
+        let mut cx = Self::cx(&mut self.w, host);
+        if let Err(error) = navigation::source_arguments(&mut cx, &mut self.g, parameters) {
+            let origin = cx.w.source_entry.and_then(|root| cx.w.thing_origin(root)).or_else(|| {
+                cx.w.source_pending_entry
+                    .then(|| cx.w.program.entry.map(|entry| cx.w.site_origin(Site::Definition(entry))))
+                    .flatten()
+            });
+            cx.w.report(error.code, error.message, origin);
+        }
+        task::end(&mut cx, &mut self.g)
+    }
+    pub(crate) fn child_seed(&mut self) -> u64 {
+        self.w.rng.next_u64()
+    }
+
+    pub(crate) fn package_sites(&mut self, host: &mut dyn Host) -> Vec<library_live::SourceSite> {
+        let owners = self.w.package_owners();
+        let mut sites = Vec::with_capacity(owners.len());
+        for thing in owners {
+            let mut values = Record::new();
+            for (name, leaf) in [
+                ("source", leaf!("structure.package.source")),
+                ("entry", leaf!("structure.package.entry")),
+                ("parameters", leaf!("structure.package.parameters")),
+                ("environment", leaf!("structure.package.environment")),
+                ("modes", leaf!("structure.package.modes")),
+                ("data", leaf!("structure.package.data")),
+                ("statuses", leaf!("structure.package.statuses")),
+                ("system", leaf!("structure.package.system")),
+            ] {
+                values.insert(Rc::from(name), self.scene_leaf(host, thing, leaf));
+            }
+            if values.get("source").is_none_or(Value::is_none) {
+                continue;
+            }
+            let mut cx = Self::cx(&mut self.w, host);
+            let Some((layer, _)) =
+                props::winning_line(&mut cx, &mut self.g, thing, leaf!("structure.package.source"))
+            else {
+                continue;
+            };
+            let Some(file) =
+                cx.w.site_def(Site::Thing(thing, layer))
+                    .and_then(|def| cx.w.program.def(def))
+                    .and_then(|def| cx.w.program.file(def.file))
+            else {
+                continue;
+            };
+            let scope = file.package.as_deref().unwrap_or("").to_string();
+            if let Some(owner) = cx.w.thing(thing) {
+                sites.push(library_live::SourceSite {
+                    thing: owner.mount_seq,
+                    identity: owner.identity.clone(),
+                    scope,
+                    values,
+                    viewport: None,
+                });
+            }
+        }
+        sites
+    }
+
     fn cx<'a>(w: &'a mut World, host: &'a mut dyn Host) -> Cx<'a> {
         Cx { w, host }
     }
@@ -559,7 +838,13 @@ impl Runtime {
             cx.w.store.insert(address, blob);
         }
         // The initial maintenance is not a follow-up transaction (07 §3.4).
-        navigation::launch(&mut cx, g, options.deep_link.as_deref());
+        let source_entry = cx.w.entry_arguments.is_some();
+        let arguments = cx.w.entry_arguments.take().unwrap_or_default();
+        let mounted = navigation::launch(&mut cx, g, options.deep_link.as_deref(), arguments);
+        if source_entry {
+            cx.w.source_entry = cx.w.root;
+            cx.w.source_pending_entry = !mounted;
+        }
         dispatch::drain(&mut cx, g);
         task::end(&mut cx, g)
     }

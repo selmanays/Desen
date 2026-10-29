@@ -1,7 +1,7 @@
 //! The type environment of a package: its `types.dsn` and contract types
 //! and every `desen::` engine type (spec 05 §3.3, §4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::types::engine::EngineTypes;
@@ -241,6 +241,8 @@ fn repeated_engine_type_environments_share_fixed_schema_work() {
 pub struct PackageTypes {
     engine: EngineTypes,
     local: BTreeMap<Rc<str>, NamedType>,
+    vendored: BTreeMap<(Rc<str>, Rc<str>), NamedType>,
+    dependency_aliases: BTreeSet<Rc<str>>,
 }
 
 impl Default for PackageTypes {
@@ -252,7 +254,38 @@ impl Default for PackageTypes {
 impl PackageTypes {
     /// The engine types only.
     pub fn new() -> Self {
-        PackageTypes { engine: engine_types(), local: BTreeMap::new() }
+        PackageTypes {
+            engine: engine_types(),
+            local: BTreeMap::new(),
+            vendored: BTreeMap::new(),
+            dependency_aliases: BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn include_dependencies(&mut self, context: &super::Context) {
+        self.include_sources(context, "");
+    }
+
+    fn include_sources(&mut self, context: &super::Context, prefix: &str) {
+        for (alias, source) in context.sources() {
+            let path: Rc<str> =
+                Rc::from(if prefix.is_empty() { alias.to_string() } else { format!("{prefix}/{alias}") });
+            if source.types_known {
+                self.dependency_aliases.insert(path.clone());
+            }
+            for declaration in source.package.types.iter().flat_map(|file| &file.types) {
+                if let Some(mut named) = crate::compile::dependency_named_type(declaration) {
+                    named.name.package = Some(path.clone());
+                    named.definition = crate::compile::qualify_type(&named.definition, &path);
+                    self.vendored.insert((path.clone(), named.name.name.clone()), named);
+                }
+            }
+            self.include_sources(&source.context, &path);
+        }
+    }
+
+    pub(super) fn dependency_known(&self, alias: &str) -> bool {
+        self.dependency_aliases.contains(alias)
     }
 
     /// Adds or replaces a package type.
@@ -279,7 +312,7 @@ impl TypeEnv for PackageTypes {
     fn named(&self, name: &TypeName) -> Option<&NamedType> {
         match name.package.as_deref() {
             Some("desen") => self.engine.named(name),
-            Some(_) => None,
+            Some(alias) => self.vendored.get(&(Rc::from(alias), name.name.clone())),
             None => self.local.get(&name.name),
         }
     }

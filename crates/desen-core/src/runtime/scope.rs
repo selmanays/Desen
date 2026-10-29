@@ -565,7 +565,26 @@ impl Env for Scope<'_, '_> {
         self.tokens.resolving.push((Rc::from(collection), Rc::from(entry)));
         let result = super::evaluate::value(&value, &mut locals, self);
         self.tokens.resolving.pop();
-        result
+        let value = result?;
+        match super::props::variable_type(self.cx, self.site, collection) {
+            Some(ty) => super::props::convert_at(self.cx, self.site, value, &ty),
+            None => Ok(value),
+        }
+    }
+
+    fn qualified_asset(&mut self, package: &str, name: &str) -> EvalResult<Value> {
+        let reference = format!("{package}::{name}");
+        self.cx
+            .w
+            .program
+            .qualified_asset(self.cx.w.site_def(self.site), &reference)
+            .map(Value::Asset)
+            .ok_or_else(|| {
+                EvalError::new(
+                    "R7006",
+                    format!("`{reference}` is not an unambiguous asset in this lexical package."),
+                )
+            })
     }
 
     fn capability(&mut self, thing: &Value, segments: &[Rc<str>]) -> EvalResult<(Value, usize)> {
@@ -685,7 +704,18 @@ impl Env for Scope<'_, '_> {
     }
 
     fn types(&self) -> &dyn TypeEnv {
-        &self.cx.w.program.types
+        let program = &self.cx.w.program;
+        match self.cx.w.site_def(self.site) {
+            Some(definition) => program.expression_types(definition),
+            None => &program.types,
+        }
+    }
+
+    fn convert(&self, value: Value, ty: &crate::types::Type) -> EvalResult<Value> {
+        let program = &self.cx.w.program;
+        let mut types = program.asset_types(self.cx.w.site_def(self.site));
+        types.types = self.types();
+        super::evaluate::convert(value, ty, &types)
     }
 
     fn statics(&self, node: &Node) -> Option<&NodeStatics> {

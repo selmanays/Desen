@@ -2228,6 +2228,8 @@ fn contract_types() {
         ("package.dsn", manifest),
         ("contract.dsn", &with("data sizes(): list<ui::Size>\n")),
         ("screens/home.dsn", &home("")),
+        ("packages/ui/package.dsn", "desen 1\n\npackage acme/ui\n  version: \"1.0.0\"\n  engine: \"1.0\"\n"),
+        ("packages/ui/types.dsn", "type Size = sm | md\n"),
     ]);
     assert_eq!(dependency.iter().map(|d| d.code).collect::<Vec<_>>(), ["D4006"], "{}", show(&dependency));
 }
@@ -3702,6 +3704,63 @@ fn named_assignability_discards_failed_union_assumptions() {
     );
     assert!(!assignable(&named("Input"), &named("Target"), &env));
     assert!(!equivalent(&named("Input"), &named("Target"), &env));
+}
+
+#[test]
+fn a_parse_error_does_not_hide_a_manifest_missing_vendor_boundary() {
+    let manifest = "desen 1\n\npackage test/recovery\n  version: \"0.1.0\"\n  engine: \"1.0\"\n  entry: app\n  uses\n    ui: \"acme/ui@0.1.0\"\n";
+    let files = [
+        ("package.dsn".to_string(), manifest.as_bytes().to_vec()),
+        ("pages/app.dsn".to_string(), b"page app\n\nthing app\n  structure.screen: true\n".to_vec()),
+        ("pages/broken.dsn".to_string(), b"page broken\n\nthing broken\n  geometry.size: (((\n".to_vec()),
+    ];
+    let (_, diagnostics) = crate::check::check_files(&files);
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.file == "pages/broken.dsn" && diagnostic.is_error()),
+        "actual parse evidence is retained: {diagnostics:#?}"
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.code == "D6111" && diagnostic.file == "package.dsn"),
+        "the independently valid manifest still requires its vendor: {diagnostics:#?}"
+    );
+    // Later GREEN obligation: an unreadable manifest supplies no invented
+    // owner/name/version for a mismatch or unused-alias diagnostic.
+    let unknown = [
+        ("package.dsn".to_string(), b"desen 1\n\npackage (((\n".to_vec()),
+        (
+            "packages/ui/package.dsn".to_string(),
+            b"desen 1\n\npackage acme/ui\n  version: \"0.1.0\"\n  engine: \"1.0\"\n".to_vec(),
+        ),
+    ];
+    let (_, unknown) = crate::check::check_files(&unknown);
+    assert!(
+        !unknown.iter().any(|diagnostic| diagnostic.code == "D6111"),
+        "unknown manifest metadata cannot establish a pin mismatch: {unknown:#?}"
+    );
+}
+
+#[test]
+fn a_parse_error_does_not_hide_an_actual_vendor_pin_mismatch() {
+    let manifest = "desen 1\n\npackage test/recovery\n  version: \"0.1.0\"\n  engine: \"1.0\"\n  entry: app\n  uses\n    ui: \"acme/ui@0.1.0\"\n";
+    let files = [
+        ("package.dsn".to_string(), manifest.as_bytes().to_vec()),
+        ("pages/app.dsn".to_string(), b"page app\n\nthing app\n  structure.screen: true\n".to_vec()),
+        ("pages/broken.dsn".to_string(), b"page broken\n\nthing broken\n  geometry.size: (((\n".to_vec()),
+        (
+            "packages/ui/package.dsn".to_string(),
+            b"desen 1\n\npackage acme/ui\n  version: \"0.2.0\"\n  engine: \"1.0\"\n".to_vec(),
+        ),
+    ];
+    let (_, diagnostics) = crate::check::check_files(&files);
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.file == "pages/broken.dsn" && diagnostic.is_error())
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "D6111" && diagnostic.file == "packages/ui/package.dsn"),
+        "actual pin metadata is still checked despite an unrelated parse failure: {diagnostics:#?}"
+    );
 }
 
 mod pagination;

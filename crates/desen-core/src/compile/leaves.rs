@@ -30,8 +30,9 @@ pub enum Source {
 /// even without a source, as the engine may hold its value (schema/00
 /// §9.2). Every other leaf reads its schema default for as long as the
 /// thing stays mounted.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Eq)]
 pub struct LeafSources {
+    shared: Option<std::rc::Rc<LeafSources>>,
     /// The leaves, in ontology order.
     leaves: Vec<Leaf>,
     /// The first schema-index block in `slots`; each block maps its set
@@ -53,9 +54,37 @@ struct LeafSlots {
 }
 
 impl LeafSources {
+    pub(super) fn shared(tables: std::rc::Rc<Self>) -> Self {
+        Self { shared: Some(tables), ..Self::default() }
+    }
+    pub(super) fn shared_bytes(
+        shared: &std::rc::Rc<Self>,
+        seen: &mut crate::base::hash::WordSet<usize>,
+        count: crate::base::bytes::Count,
+    ) -> usize {
+        count
+            .shared(
+                std::rc::Rc::as_ptr(shared) as usize,
+                std::rc::Rc::strong_count(shared),
+                2 * std::mem::size_of::<usize>() + std::mem::size_of::<LeafSources>(),
+                seen,
+            )
+            .map_or(0, |bytes| bytes + shared.heap_bytes(seen, count))
+    }
+    fn tables(&self) -> &Self {
+        self.shared.as_deref().map_or(self, Self::tables)
+    }
+
     /// About how many heap bytes its tables hold.
-    pub(crate) fn heap_bytes(&self) -> usize {
-        let LeafSources { leaves, first_block: _, slots, ends, sources, assigned_binds } = self;
+    pub(crate) fn heap_bytes(
+        &self,
+        seen: &mut crate::base::hash::WordSet<usize>,
+        count: crate::base::bytes::Count,
+    ) -> usize {
+        if let Some(shared) = &self.shared {
+            return Self::shared_bytes(shared, seen, count);
+        }
+        let LeafSources { shared: _, leaves, first_block: _, slots, ends, sources, assigned_binds } = self;
         leaves.capacity() * std::mem::size_of::<Leaf>()
             + slots.capacity() * std::mem::size_of::<LeafSlots>()
             + ends.capacity() * std::mem::size_of::<u32>()
@@ -121,6 +150,9 @@ impl LeafSources {
     /// The leaf's place among these leaves: `None` for a leaf that reads
     /// its schema default.
     pub fn slot(&self, leaf: Leaf) -> Option<usize> {
+        if let Some(shared) = &self.shared {
+            return shared.slot(leaf);
+        }
         let index = leaf.index();
         let block = (index / u64::BITS as usize).checked_sub(self.first_block)?;
         let slots = self.slots.get(block)?;
@@ -131,6 +163,9 @@ impl LeafSources {
 
     /// The sources of the leaf in `slot`, strongest first.
     pub fn sources(&self, slot: usize) -> &[Source] {
+        if let Some(shared) = &self.shared {
+            return shared.sources(slot);
+        }
         let start = slot.checked_sub(1).and_then(|previous| self.ends.get(previous)).copied().unwrap_or(0);
         let end = self.ends.get(slot).copied().unwrap_or(start);
         self.sources.get(start as usize..end as usize).unwrap_or_default()
@@ -144,21 +179,45 @@ impl LeafSources {
 
     /// The number of leaves.
     pub fn len(&self) -> usize {
+        if let Some(shared) = &self.shared {
+            return shared.len();
+        }
         self.leaves.len()
     }
 
     pub fn is_empty(&self) -> bool {
+        if let Some(shared) = &self.shared {
+            return shared.is_empty();
+        }
         self.leaves.is_empty()
     }
 
     /// The leaves, in ontology order.
     pub fn leaves(&self) -> &[Leaf] {
+        if let Some(shared) = &self.shared {
+            return shared.leaves();
+        }
         &self.leaves
     }
 
     /// The bind leaves some source can assign, in ontology order.
     pub fn assigned_binds(&self) -> &[Leaf] {
+        if let Some(shared) = &self.shared {
+            return shared.assigned_binds();
+        }
         &self.assigned_binds
+    }
+}
+
+impl PartialEq for LeafSources {
+    fn eq(&self, other: &Self) -> bool {
+        let (a, b) = (self.tables(), other.tables());
+        a.leaves == b.leaves
+            && a.first_block == b.first_block
+            && a.slots == b.slots
+            && a.ends == b.ends
+            && a.sources == b.sources
+            && a.assigned_binds == b.assigned_binds
     }
 }
 

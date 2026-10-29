@@ -6,7 +6,7 @@ scope: core
 
 # Performans mimarisi
 
-Son güncelleme: 2026-10-16
+Son güncelleme: 2026-10-29
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
@@ -76,6 +76,10 @@ Hepsi genel motor mekanizmasıdır. Kaynak denetiminde (16 Ekim) ürün kodunda 
   - parçalı hasar için hazırlık bir kez yapılır;
   - Worker'da sunum;
   - değişmez web runtime'ı.
+
+## 29 Ekim — Yeni native doğrulama dilimi
+
+Genel kirli layout senkronizasyonu, görünmeyen çizim payload’ının bırakılması ve focus/capture/text-selection retention’ı; tembel memo payload’ı, sibling bucket hazırlığı, paylaşılan dependency snapshot ve soğuk graph slotları son native kaynakta uygulanmıştır. Özgün Git tabanındaki 19 gerçek iş/bellek/geometri assertion’ı ve son tüm core koşusu [test makbuzunda](tests.md#29-ekim--native-library-ve-artımlı-çizim-entegrasyonu) kayıtlıdır. Eşik veya ürün bütçesi büyütülmedi. Bu dilim tüm mount/maddeleşme yol haritasını, web/telefon/App teslimini veya insan kabulünü kapatmaz; aşağıdaki kalan model ve planlar ayrıca sürer.
 
 ## Emekliye ayrılan App ölçümleri
 

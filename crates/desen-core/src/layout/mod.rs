@@ -12,6 +12,7 @@ mod engine;
 mod flow;
 mod geom;
 mod grid;
+mod index;
 mod measure;
 mod memo;
 mod space;

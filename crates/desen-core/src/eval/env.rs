@@ -200,8 +200,18 @@ pub trait Env {
         Err(EvalError::new("R7011", "The source has no owning runtime in this environment."))
     }
 
+    /// A qualified value name is an asset, never a symbol (05 §5.3).
+    fn qualified_asset(&mut self, package: &str, name: &str) -> EvalResult<Value> {
+        Err(EvalError::not_implemented(&format!("The dependency name `{package}::{name}`")))
+    }
+
     /// Named types for casts and type tests.
     fn types(&self) -> &dyn TypeEnv;
+
+    /// A cast may need the owning lexical package for an asset symbol.
+    fn convert(&self, value: Value, ty: &crate::types::Type) -> EvalResult<Value> {
+        super::cast::convert(value, ty, self.types())
+    }
 
     /// What the checker's static types say about `node` (`statics`). The
     /// running package has its checker's table; a value no checker typed

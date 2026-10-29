@@ -277,10 +277,22 @@ impl<'a> Checker<'a> {
     /// tokens of `c` (D2406), a ranged one a constant in its range in every
     /// mode (D3016).
     pub(super) fn parameter_value(&mut self, decl: &DeclEntry, value: &Value, site: Option<super::Site>) {
+        self.parameter_value_scoped(decl, value, site, None);
+    }
+
+    pub(super) fn parameter_value_scoped(
+        &mut self,
+        decl: &DeclEntry,
+        value: &Value,
+        site: Option<super::Site>,
+        source: Option<&str>,
+    ) {
         // An unknown collection is D1104 at the type, and causes nothing more.
         if let Some(collection) = decl.ty.as_ref().and_then(super::tokens::limit)
-            && self.model.is_some_and(|model| model.collection(collection).is_some())
+            && (source.is_some() || self.model.is_some_and(|model| model.collection(collection).is_some()))
         {
+            let scoped = source.map(|source| format!("{source}/{collection}"));
+            let collection = scoped.as_deref().unwrap_or(collection);
             let limited = |name: &str| self.declared_limit(site, name) == Some(collection);
             if !super::tokens::sourced(value, &|c| c == collection, &limited) {
                 self.report(

@@ -61,6 +61,7 @@ pub(crate) struct Requests {
     released_files: Rc<RefCell<BTreeSet<u64>>>,
     pub follow_ups: VecDeque<Delivery>,
     pub adapter: Option<Adapter>,
+    pub system_allowed: Option<bool>,
     pub sources: super::sources::Sources,
     clipboard: Option<ClipboardEntry>,
     pending_copies: Vec<ClipboardEntry>,
@@ -138,6 +139,7 @@ impl Requests {
             released_files,
             follow_ups,
             adapter: _,
+            system_allowed: _,
             sources,
             clipboard: _,
             pending_copies,
@@ -242,6 +244,10 @@ impl Requests {
 /// Immediate copy is a transaction effect; neither a failed handler nor a
 /// rolled-back transaction can replace the private clipboard entry.
 pub(crate) fn copy(cx: &mut Cx<'_>, site: Site, value: Value) -> EvalResult<()> {
+    if cx.w.requests.system_allowed == Some(false) {
+        cx.w.report("R7102", "The embedded package denies copy.".into(), Some(cx.w.site_origin(site)));
+        return Ok(());
+    }
     if matches!(value, Value::Handle(_)) {
         return Err(EvalError::not_implemented("The action `copy` with a handle operand"));
     }
@@ -450,6 +456,21 @@ fn failed_binding(cx: &mut Cx<'_>, id: u64, failure: Failure, site: Option<Site>
     value
 }
 
+/// The source backend records the actual prepared operation in its task journal.
+pub(crate) fn observe(cx: &mut Cx<'_>, target: &str, arguments: &Record) -> bool {
+    if cx.w.requests.system_allowed.is_none() {
+        return false;
+    }
+    let activation = activation(cx.w);
+    let Some(samples) = cx.w.requests.samples.as_mut() else { return false };
+    samples.requested(super::SourceRequest {
+        request: Value::path(target),
+        arguments: arguments.clone(),
+        activation,
+    });
+    true
+}
+
 /// The arguments have already been evaluated left to right by the action.
 pub(crate) fn invoke(
     cx: &mut Cx<'_>,
@@ -552,6 +573,12 @@ pub(crate) fn invoke(
         let (request, gesture) = store_request(target, &args)?;
         (Type::Any, Some(request), gesture)
     };
+    if target.starts_with("system.") {
+        observe(cx, target, &args);
+    }
+    if target.starts_with("system.") && cx.w.requests.system_allowed == Some(false) {
+        denial = Some("The embedded package denies system requests.");
+    }
     let open = cx.w.requests.active.len();
     cx.w.requests.next_id += 1;
     let id = cx.w.requests.next_id;
@@ -601,9 +628,6 @@ pub(crate) fn invoke(
         match super::samples::prepare(cx, g, site, &member, &args, &crate::binding::PagePosition::Start) {
             Ok(plan) => {
                 let progresses = plan.progresses();
-                if let Some(handle) = cx.w.requests.handles.get_mut(&id) {
-                    handle.updates_progress = progresses;
-                }
                 if progresses {
                     let Value::Record(mut_fields) = fields(id, "pending", Value::None, Value::None) else {
                         return Ok(Value::Handle(reference));

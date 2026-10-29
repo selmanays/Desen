@@ -14,8 +14,8 @@ use std::time::Duration;
 use desen_core::base::archive::{Archive, Entry};
 use desen_core::base::json::Json;
 use desen_core::base::sha256::sha256;
-use desen_core::check::check_folder;
-use desen_core::compile::{Program, ProgramTypes};
+use desen_core::check::check_runtime_folder;
+use desen_core::compile::ProgramTypes;
 use desen_core::diag::sort_and_dedup;
 use desen_core::syntax::document::Thing;
 use desen_core::syntax::node::Node;
@@ -574,10 +574,7 @@ fn package_source(directory: &Path) -> Result<PackageSource, String> {
 fn checked_package(source: PackageSource) -> Result<SelectedPackage, String> {
     #[cfg(test)]
     PACKAGE_CHECKS.with(|checks| checks.set(checks.get() + 1));
-    let (checked, mut diagnostics) = check_folder(&source.files, &source.not_regular);
-    if let Some(checked) = &checked {
-        diagnostics.extend(Program::unimplemented(checked));
-    }
+    let (checked, mut diagnostics) = check_runtime_folder(&source.files, &source.not_regular);
     sort_and_dedup(&mut diagnostics);
     let errors: Vec<_> =
         diagnostics.iter().filter(|d| d.is_error()).map(|d| package::text_line(d, "")).collect();
@@ -1199,5 +1196,29 @@ mod tests {
         });
         assert!(Arc::ptr_eq(&first.bytes, &second.bytes));
         assert!(Arc::ptr_eq(&first.bytes, &head.bytes));
+    }
+    #[test]
+    fn run_startup_validation_accepts_a_real_vendored_library() {
+        let files = [
+            (
+                "package.dsn",
+                "desen 1\n\npackage test/library-run\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@0.1.0\"\n",
+            ),
+            (
+                "pages/home.dsn",
+                "page home\n\nthing home\n  structure.screen: true\n\n  thing item\n    structure.instance: ui::badge\n",
+            ),
+            (
+                "packages/ui/package.dsn",
+                "desen 1\n\npackage acme/ui\n  version: \"0.1.0\"\n  engine: \"1.0\"\n",
+            ),
+            ("packages/ui/templates/badge.dsn", "thing badge\n  structure.template: true\n"),
+        ];
+        let source = PackageSource {
+            files: files.into_iter().map(|(p, t)| (p.to_string(), t.as_bytes().to_vec())).collect(),
+            not_regular: Vec::new(),
+        };
+        let result = checked_package(source);
+        assert!(result.is_ok(), "{}", result.err().unwrap_or_default());
     }
 }

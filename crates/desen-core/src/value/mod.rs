@@ -239,8 +239,8 @@ pub struct Record {
     index: Option<WordMap<Rc<str>, usize>>,
     /// How deep the record nests, once known; see `Value::nesting`.
     depth: Cell<Option<usize>>,
-    /// Whether a child contains a runtime reference, once observed.
-    references: Cell<Option<bool>>,
+    /// Cached runtime-reference and unresolved-asset facts.
+    references: Cell<Option<References>>,
 }
 
 /// Up to this many entries a scan is cheaper than an index.
@@ -396,7 +396,7 @@ pub struct Expr(Rc<Nested<Node>>);
 struct Nested<T> {
     value: T,
     depth: usize,
-    references: Cell<Option<bool>>,
+    references: Cell<Option<References>>,
 }
 
 #[cfg(test)]
@@ -406,7 +406,38 @@ thread_local! {
     pub(crate) static RECORD_LOOKUPS: Cell<usize> = const { Cell::new(0) };
 }
 
-fn cached_references(cache: &Cell<Option<bool>>, find: impl FnOnce() -> bool) -> bool {
+/// An unresolved asset is also runtime-dependent until its lexical owner
+/// binds it. Three states retain both facts in the old one-byte cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum References {
+    None,
+    Runtime,
+    PendingAsset,
+}
+impl References {
+    fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::PendingAsset, _) | (_, Self::PendingAsset) => Self::PendingAsset,
+            (Self::Runtime, _) | (_, Self::Runtime) => Self::Runtime,
+            _ => Self::None,
+        }
+    }
+}
+const _: () = assert!(std::mem::size_of::<Option<References>>() == std::mem::size_of::<Option<bool>>());
+
+fn joined_references<'a>(values: impl IntoIterator<Item = &'a Value>) -> References {
+    let mut found = References::None;
+    for value in values {
+        found = found.join(value.reference_facts());
+        if found == References::PendingAsset {
+            break;
+        }
+    }
+    found
+}
+
+fn cached_references(cache: &Cell<Option<References>>, find: impl FnOnce() -> References) -> References {
     if let Some(found) = cache.get() {
         return found;
     }
@@ -473,6 +504,120 @@ impl std::fmt::Debug for Expr {
     }
 }
 
+/// Runtime asset kind; symbols remain a different value kind (05 §5.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AssetKind {
+    Image,
+    Vector,
+    Font,
+}
+impl AssetKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Vector => "vector",
+            Self::Font => "font",
+        }
+    }
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Image => Type::Image,
+            Self::Vector => Type::Vector,
+            Self::Font => Type::Font,
+        }
+    }
+}
+
+/// A persistence reference: legacy source spelling when it identifies the
+/// owner, otherwise the already-loaded exact package pin and stem.
+#[derive(Debug, Clone)]
+pub(crate) enum AssetReference {
+    Name(String),
+    Exact { package: String, stem: String },
+}
+
+/// Immutable package+stem provenance. A decoded persistence reference is
+/// explicitly unbound until its actual receiving lexical package resolves it.
+#[derive(Debug, Clone)]
+pub struct AssetRef(Rc<AssetData>);
+#[derive(Debug)]
+struct AssetData {
+    kind: AssetKind,
+    bound: bool,
+    package: Option<Rc<str>>,
+    stem: Rc<str>,
+    reference: Rc<str>,
+}
+impl AssetRef {
+    pub(crate) fn bound(kind: AssetKind, package: Rc<str>, stem: &str, reference: &str) -> Self {
+        Self(Rc::new(AssetData {
+            kind,
+            bound: true,
+            package: Some(package),
+            stem: Rc::from(stem),
+            reference: Rc::from(reference),
+        }))
+    }
+    pub(crate) fn pending(kind: AssetKind, reference: &str) -> Self {
+        let stem = reference.split_once("::").map_or(reference, |(_, stem)| stem);
+        Self(Rc::new(AssetData {
+            kind,
+            bound: false,
+            package: None,
+            stem: Rc::from(stem),
+            reference: Rc::from(reference),
+        }))
+    }
+    pub(crate) fn pending_exact(kind: AssetKind, package: &str, stem: &str) -> Self {
+        Self(Rc::new(AssetData {
+            kind,
+            bound: false,
+            package: Some(Rc::from(package)),
+            stem: Rc::from(stem),
+            reference: Rc::from(""),
+        }))
+    }
+    pub fn is_bound(&self) -> bool {
+        self.0.bound
+    }
+    pub fn kind(&self) -> AssetKind {
+        self.0.kind
+    }
+    pub fn package(&self) -> Option<&str> {
+        self.0.package.as_deref()
+    }
+    pub fn stem(&self) -> &str {
+        &self.0.stem
+    }
+    pub fn reference(&self) -> &str {
+        &self.0.reference
+    }
+    pub(crate) fn bytes(&self, seen: &mut crate::base::hash::WordSet<usize>, count: Count) -> usize {
+        let Some(head) = count.shared(
+            Rc::as_ptr(&self.0) as usize,
+            Rc::strong_count(&self.0),
+            2 * std::mem::size_of::<usize>() + std::mem::size_of::<AssetData>(),
+            seen,
+        ) else {
+            return 0;
+        };
+        head + self.0.package.as_ref().map_or(0, |p| count.text(p, seen))
+            + count.text(&self.0.stem, seen)
+            + count.text(&self.0.reference, seen)
+    }
+}
+impl PartialEq for AssetRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind() == other.kind()
+            && self.is_bound() == other.is_bound()
+            && match (self.package(), other.package()) {
+                (Some(a), Some(b)) => a == b && self.stem() == other.stem(),
+                (None, None) => self.reference() == other.reference(),
+                _ => false,
+            }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Value {
     None,
@@ -494,6 +639,8 @@ pub enum Value {
     /// NFC text.
     Text(Rc<str>),
     Symbol(Rc<str>),
+    /// A real asset reference, never a package-carrying symbol.
+    Asset(AssetRef),
     /// Two or more dot-joined segments.
     Path(Rc<str>),
     List(List),
@@ -582,22 +729,36 @@ impl Value {
     }
 
     /// Whether retaining this value can retain a runtime reference. Each
-    /// immutable aggregate is inspected only on its first such observation.
+    /// immutable aggregate shares the observation with pending-asset casts.
     pub(crate) fn has_runtime_references(&self) -> bool {
+        self.reference_facts() != References::None
+    }
+
+    /// Only an unresolved asset needs lexical binding during an `any`
+    /// conversion. Files, things, sources and handles retain their custody
+    /// without repeatedly visiting all of an otherwise unchanged aggregate.
+    pub(crate) fn has_pending_assets(&self) -> bool {
+        self.reference_facts() == References::PendingAsset
+    }
+
+    fn reference_facts(&self) -> References {
         match self {
-            Value::Thing(_) | Value::File(_) | Value::Handle(_) | Value::Source(_) => true,
+            Value::Thing(_) | Value::File(_) | Value::Handle(_) | Value::Source(_) => References::Runtime,
+            Value::Asset(asset) if !asset.is_bound() => References::PendingAsset,
             Value::Record(record) => cached_references(&record.references, || {
-                record.iter().any(|(_, value)| value.has_runtime_references())
+                joined_references(record.iter().map(|(_, value)| value))
             }),
-            Value::List(list) => {
-                cached_references(&list.0.references, || list.iter().any(Value::has_runtime_references))
-            }
+            Value::List(list) => cached_references(&list.0.references, || joined_references(list.iter())),
             Value::Expr(expr) => cached_references(&expr.0.references, || {
-                let mut found = false;
-                for_each_child(expr, &mut |child| found = found || child.has_runtime_references());
+                let mut found = References::None;
+                for_each_child(expr, &mut |child| {
+                    if found != References::PendingAsset {
+                        found = found.join(child.reference_facts());
+                    }
+                });
                 found
             }),
-            _ => false,
+            _ => References::None,
         }
     }
 
@@ -723,6 +884,13 @@ impl Value {
                         }
                     }
                 }
+                Value::Asset(asset) => {
+                    if seen.insert(Rc::as_ptr(&asset.0) as usize) {
+                        total += RC + std::mem::size_of::<AssetData>();
+                        total += asset.0.package.as_ref().map_or(0, |p| text(p, seen));
+                        total += text(&asset.0.stem, seen) + text(&asset.0.reference, seen);
+                    }
+                }
                 Value::File(file) => {
                     if seen.insert(Rc::as_ptr(&file.0) as *const u8 as usize) {
                         total += RC
@@ -774,6 +942,11 @@ impl Value {
                         total += RC;
                     }
                 }
+                Value::Asset(asset) if Rc::strong_count(&asset.0) == 1 => {
+                    total += RC + std::mem::size_of::<AssetData>();
+                    total += asset.0.package.as_ref().map_or(0, text);
+                    total += text(&asset.0.stem) + text(&asset.0.reference);
+                }
                 Value::File(file) if Rc::strong_count(&file.0) == 1 => {
                     total +=
                         RC + std::mem::size_of::<FileData>() + file.0.bytes.as_ref().map_or(0, Vec::capacity);
@@ -793,6 +966,7 @@ impl Value {
             Value::List(list) => Some(Rc::as_ptr(&list.0) as *const u8 as usize),
             Value::Record(record) => Some(Rc::as_ptr(record) as *const u8 as usize),
             Value::Expr(expr) => Some(Rc::as_ptr(&expr.0) as *const u8 as usize),
+            Value::Asset(asset) => Some(Rc::as_ptr(&asset.0) as usize),
             Value::File(file) => Some(Rc::as_ptr(&file.0) as *const u8 as usize),
             Value::Source(source) => Some(Rc::as_ptr(&source.0) as usize),
             _ => None,
@@ -806,6 +980,7 @@ impl Value {
             Value::List(list) => Rc::strong_count(&list.0),
             Value::Record(record) => Rc::strong_count(record),
             Value::Expr(expr) => Rc::strong_count(&expr.0),
+            Value::Asset(asset) => Rc::strong_count(&asset.0),
             Value::File(file) => Rc::strong_count(&file.0),
             Value::Source(source) => Rc::strong_count(&source.0),
             _ => 1,
@@ -819,6 +994,7 @@ impl Value {
             Value::List(list) => Rc::strong_count(&list.0) == 1,
             Value::Record(record) => Rc::strong_count(record) == 1,
             Value::Expr(expr) => Rc::strong_count(&expr.0) == 1,
+            Value::Asset(asset) => Rc::strong_count(&asset.0) == 1,
             Value::File(file) => Rc::strong_count(&file.0) == 1,
             Value::Source(source) => Rc::strong_count(&source.0) == 1,
             _ => true,
@@ -917,6 +1093,22 @@ impl Value {
             Value::Symbol(name) => {
                 state.write_u8(8);
                 name.hash(state);
+            }
+            Value::Asset(asset) => {
+                state.write_u8(19);
+                asset.kind().hash(state);
+                asset.is_bound().hash(state);
+                match asset.package() {
+                    Some(package) => {
+                        state.write_u8(1);
+                        package.hash(state);
+                        asset.stem().hash(state);
+                    }
+                    None => {
+                        state.write_u8(0);
+                        asset.reference().hash(state);
+                    }
+                }
             }
             Value::Path(path) => {
                 state.write_u8(9);
@@ -1082,6 +1274,7 @@ impl PartialEq for Value {
             (Value::Color(a), Value::Color(b)) => a == b,
             (Value::Text(a), Value::Text(b)) => Rc::ptr_eq(a, b) || a == b,
             (Value::Symbol(a), Value::Symbol(b)) => a == b,
+            (Value::Asset(a), Value::Asset(b)) => a == b,
             (Value::Path(a), Value::Path(b)) => a == b,
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Record(a), Value::Record(b)) => Rc::ptr_eq(a, b) || a == b,
@@ -1486,5 +1679,75 @@ mod tests {
             assert_eq!(map.get(&equal_pairs()[i].0), Some(&i));
         }
         assert_eq!(map.get(&Value::text("absent")), None);
+    }
+    #[test]
+    fn any_conversion_does_not_rewalk_unchanged_file_aggregates() {
+        use crate::types::{NamedType, Type, TypeEnv, TypeName};
+        use crate::value::{FileRef, List, Record, Value};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct Types {
+            queries: Cell<usize>,
+        }
+        impl TypeEnv for Types {
+            fn named(&self, _: &TypeName) -> Option<&NamedType> {
+                None
+            }
+            fn has_asset_context(&self) -> bool {
+                self.queries.set(self.queries.get() + 1);
+                true
+            }
+        }
+        let types = Types { queries: Cell::new(0) };
+        let file = FileRef::new("source.txt", "text/plain", b"actual immutable source".to_vec());
+        let mut measurements = Vec::new();
+        for count in [1, 64, 4096] {
+            let original = Value::list(
+                (0..count)
+                    .map(|index| {
+                        Value::record(
+                            [
+                                (Rc::from("file"), Value::File(file.clone())),
+                                (Rc::from("index"), Value::Number(index as f64)),
+                            ]
+                            .into_iter()
+                            .collect::<Record>(),
+                        )
+                    })
+                    .collect(),
+            );
+            // Warm the actual immutable aggregate metadata once. The later
+            // query count observes the real public boundary method, not a
+            // producer counter, time limit or guessed work estimate.
+            let warmed = crate::eval::convert(original.clone(), &Type::Any, &types).unwrap();
+            let Value::List(items) = &original else { panic!("actual list") };
+            let Value::List(warm) = warmed else { panic!("same native list") };
+            assert!(List::ptr_eq(items, &warm));
+            types.queries.set(0);
+            for _ in 0..4 {
+                let converted = crate::eval::convert(original.clone(), &Type::Any, &types).unwrap();
+                let Value::List(converted) = converted else { panic!("same native list") };
+                assert!(
+                    List::ptr_eq(items, &converted),
+                    "an identity conversion must retain the immutable list"
+                );
+                for index in [0, count - 1] {
+                    let (Value::Record(original), Value::Record(after)) = (&items[index], &converted[index])
+                    else {
+                        panic!("actual records")
+                    };
+                    assert!(Rc::ptr_eq(original, after), "records must retain their native allocation");
+                    let Some(Value::File(held)) = after.get("file") else { panic!("actual file reference") };
+                    assert!(FileRef::ptr_eq(&file, held), "conversion must retain file custody");
+                }
+            }
+            measurements.push((count, types.queries.get()));
+        }
+        assert!(
+            measurements.iter().all(|(_, queries)| *queries <= 4),
+            "after warmup ordinary file aggregates may query lexical context at most once per conversion, independent of member count: {measurements:?}"
+        );
+        assert_eq!(file.bytes(), Some(&b"actual immutable source"[..]));
     }
 }

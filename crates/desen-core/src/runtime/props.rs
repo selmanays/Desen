@@ -80,6 +80,21 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
     }
 }
 
+/// Native root configuration is a tracked cell only in worlds that use
+/// it. Ordinary worlds allocate no additional mode node.
+fn root_modes(cx: &mut Cx<'_>, g: &mut G) -> EvalResult<Record> {
+    if let Some(canvas) = &cx.w.canvas {
+        return Ok(canvas.modes.clone());
+    }
+    match cx.w.root_modes {
+        Some(cell) => match cx.read(g, cell)? {
+            Value::Record(modes) => Ok((*modes).clone()),
+            _ => Ok(Record::new()),
+        },
+        None => Ok(Record::new()),
+    }
+}
+
 /// Evaluates a value at a site outside any action.
 pub(crate) fn eval_at(cx: &mut Cx<'_>, g: &mut G, site: Site, value: &Value) -> EvalResult<Value> {
     if !matches!(value, Value::Expr(_)) {
@@ -88,6 +103,11 @@ pub(crate) fn eval_at(cx: &mut Cx<'_>, g: &mut G, site: Site, value: &Value) -> 
     let mut locals = Locals::new();
     let mut scope = Scope { cx, g, site, event: None, tokens: Default::default() };
     evaluate::value(value, &mut locals, &mut scope)
+}
+
+pub(super) fn convert_at(cx: &Cx<'_>, site: Site, value: Value, ty: &Type) -> EvalResult<Value> {
+    let types = cx.w.program.asset_types(cx.w.site_def(site));
+    evaluate::convert(value, ty, &types)
 }
 
 fn layer_def<'p>(program: &'p crate::compile::Program, cx: &Cx<'_>, site: Site) -> Option<&'p Layer> {
@@ -104,7 +124,7 @@ fn derived(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index:
     let decl = layer_def(&program, cx, site).and_then(|l| l.derived.get(index)).ok_or_else(missing)?;
     let value = eval_at(cx, g, site, &decl.value)?;
     match &decl.ty {
-        Some(ty) => evaluate::convert(value, ty, &program.types),
+        Some(ty) => convert_at(cx, site, value, ty),
         None => Ok(value),
     }
 }
@@ -129,14 +149,22 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
             .cloned()
             .or_else(|| def.arguments.iter().find(|(name, _)| *name == decl.name).map(|(_, v)| v.clone()));
     let value = match argument {
-        Some(argument) => eval_at(cx, g, Site::Copy(copy, LayerKind::Own), &argument)?,
+        Some(argument) => {
+            let site = Site::Copy(copy, LayerKind::Own);
+            let value = eval_at(cx, g, site, &argument)?;
+            if value.is_none() { value } else { convert_at(cx, site, value, &decl.ty)? }
+        }
         None => Value::None,
     };
     // A default is a constant of the declaring layer: the template's, or a
     // screen root's own.
     let declaring = if template.is_some() { LayerKind::Template } else { LayerKind::Own };
     let value = match (value, &decl.default) {
-        (Value::None, Some(default)) => eval_at(cx, g, Site::Copy(copy, declaring), default)?,
+        (Value::None, Some(default)) => {
+            let site = Site::Copy(copy, declaring);
+            let value = eval_at(cx, g, site, default)?;
+            if value.is_none() { value } else { convert_at(cx, site, value, &decl.ty)? }
+        }
         (value, _) => value,
     };
     // On the canvas a missing required argument takes its type's zero value
@@ -186,7 +214,30 @@ fn line(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index: us
         let mut scope = Scope { cx, g, site, event: None, tokens };
         return evaluate::value(&line.value, &mut locals, &mut scope);
     }
-    eval_at(cx, g, site, &line.value)
+    let value = eval_at(cx, g, site, &line.value)?;
+    let ty = schema::entry(&line.key)
+        .and_then(|entry| entry.ty)
+        .and_then(|ty| lower_text(ty, NameContext::Schema).ok());
+    match ty.filter(|ty| asset_type(ty, &program.types, 0)) {
+        Some(ty) => convert_at(cx, site, value, &ty),
+        None => Ok(value),
+    }
+}
+
+fn asset_type(ty: &Type, types: &dyn crate::types::TypeEnv, depth: usize) -> bool {
+    if depth >= 64 {
+        return false;
+    }
+    match ty {
+        Type::Image | Type::Vector | Type::Font => true,
+        Type::Optional(inner) | Type::List(inner) | Type::Map(inner) => asset_type(inner, types, depth + 1),
+        Type::Record(fields) => fields.iter().any(|field| asset_type(&field.ty, types, depth + 1)),
+        Type::Union(members) => members.iter().any(|ty| asset_type(ty, types, depth + 1)),
+        Type::Named(name) => {
+            types.named(name).is_some_and(|named| asset_type(&named.definition, types, depth + 1))
+        }
+        _ => false,
+    }
 }
 
 thread_local! {
@@ -276,7 +327,7 @@ fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Eval
             let info = leaf_info(cx, leaf);
             let screen_type = screen_leaf_type(cx, thing, leaf);
             let converted = match screen_type.as_ref().or(info.ty.as_ref()) {
-                Some(ty) => evaluate::convert(value.clone(), ty, &program.types),
+                Some(ty) => convert_at(cx, site, value.clone(), ty),
                 None => Ok(value.clone()),
             };
             let Ok(converted) = converted else {
@@ -863,7 +914,7 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
             let mut merged = match inherited(cx, g)? {
                 Some(Value::Record(r)) => (*r).clone(),
                 Some(_) => Record::new(),
-                None => cx.w.canvas.as_ref().map(|c| c.modes.clone()).unwrap_or_default(),
+                None => root_modes(cx, g)?,
             };
             if let Value::Record(own) = &own {
                 for (axis, mode) in own.iter() {
@@ -1158,6 +1209,12 @@ fn move_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Option<
 /// `var(c.e)` (04 §7.2): the entry's value in the effective mode of the
 /// site's thing for the collection's axis; with `parent_modes`, of its
 /// parent's (item 7), a root's being the canvas scope's.
+pub(super) fn variable_type(cx: &Cx<'_>, site: Site, collection: &str) -> Option<Type> {
+    let program = &cx.w.program;
+    let collections = cx.w.site_def(site).map_or(&program.variables, |def| program.variables_of(def));
+    collections.get(collection).map(|collection| collection.ty.clone())
+}
+
 pub(crate) fn variable_value(
     cx: &mut Cx<'_>,
     g: &mut G,
@@ -1192,9 +1249,7 @@ pub(crate) fn variable_value(
                     Value::Record(map) => map.get(axis).cloned(),
                     _ => None,
                 },
-                (None, Some((axis, _))) if parent_modes => {
-                    cx.w.canvas.as_ref().and_then(|canvas| canvas.modes.get(axis).cloned())
-                }
+                (None, Some((axis, _))) if parent_modes => root_modes(cx, g)?.get(axis).cloned(),
                 _ => None,
             };
             let chosen = mode

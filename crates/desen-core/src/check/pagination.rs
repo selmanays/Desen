@@ -67,7 +67,7 @@ impl Checker<'_> {
     /// Follow only the queried parameter's real pagination interface.
     /// Template names and nested parameter declarations remain ordinary
     /// tracked native interface reads, including missing names.
-    fn parameter_paginates(&self, root: Site, index: usize) -> bool {
+    pub(super) fn parameter_paginates(&self, root: Site, index: usize) -> bool {
         let Some(model) = self.model else { return false };
         let mut pending = vec![(root.tree, index)];
         let mut visited = BTreeSet::new();
@@ -80,7 +80,16 @@ impl Checker<'_> {
                 match usage {
                     PaginationUse::Direct => return true,
                     PaginationUse::Forward { template, argument } => {
-                        let Some(nested) = model.template(&template) else { continue };
+                        let Some(nested) = model.template(&template) else {
+                            if model.context.parameters(&template).is_some_and(|(_, parameters)| {
+                                parameters.iter().any(|(entry, _, paginates)| {
+                                    entry.name.as_ref() == argument && *paginates
+                                })
+                            }) {
+                                return true;
+                            }
+                            continue;
+                        };
                         let Some(parameters) = model.root_params(nested) else { continue };
                         if let Some((index, _)) = parameters.iter().enumerate().find(|(_, parameter)| {
                             &*parameter.name == argument.as_str() && parameter.kind == DeclKind::Parameter
@@ -94,8 +103,8 @@ impl Checker<'_> {
         false
     }
 
-    pub(super) fn pagination_argument(&mut self, root: Site, index: usize, value: &Value, cx: &Cx) {
-        if self.parameter_paginates(root, index) && self.pagination_reference(value, cx) == Some(false) {
+    pub(super) fn pagination_argument(&mut self, required: bool, value: &Value, cx: &Cx) {
+        if required && self.pagination_reference(value, cx) == Some(false) {
             self.report(
                 "D3501",
                 "This source parameter feeds pagination and needs a static paginated data source.",

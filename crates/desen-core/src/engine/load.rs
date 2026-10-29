@@ -9,8 +9,9 @@ use desen_frame::{Load, LoadFailure};
 use crate::base::archive::Archive;
 use crate::base::sha256::{Digest, sha256};
 use crate::diag::{Diagnostic, Location};
-use crate::syntax::document::Package;
-use crate::syntax::parse_package;
+use crate::syntax::document::{Content, Package};
+use crate::syntax::folder::Folder;
+use crate::syntax::read_folder;
 use crate::value::Value;
 
 /// Language/runtime compatibility (09 §8.3), independent of the product release.
@@ -29,6 +30,8 @@ pub struct LoadedDocument {
     /// The archive's entries by path (09 §7.1), which the running package
     /// reads as `data.package.files`. The engine moves them into it.
     pub files: Vec<(String, Vec<u8>)>,
+    /// The native reader retains vendor boundaries for compilation.
+    pub(crate) folder: Option<Folder>,
 }
 
 /// Why a load failed (09 §7.3): the reason and the diagnostics that
@@ -105,10 +108,18 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     }
     let files: Vec<(String, Vec<u8>)> =
         archive.entries().iter().map(|entry| (entry.path.clone(), entry.bytes.clone())).collect();
-    let (package, diagnostics) = parse_package(&files);
-    let Some(package) = package else {
+    let nesting = super::package::vendor_depth_diagnostics(&files);
+    if !nesting.is_empty() {
+        return fail(LoadFailure::Check, "its vendored sources exceed the nesting limit", nesting);
+    }
+    let contents =
+        files.iter().map(|(path, bytes)| (path.clone(), Content::from_bytes(path, bytes.clone()))).collect();
+    let folder = read_folder(contents, &[]);
+    let diagnostics = folder.diagnostics.clone();
+    if !folder.has_manifest {
         return fail(LoadFailure::Check, DOES_NOT_PARSE, diagnostics);
-    };
+    }
+    let package = folder.package.clone();
     if let Some(required) = required_engine(&package)
         && !satisfies(ENGINE_VERSION, required)
     {
@@ -125,7 +136,7 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     if diagnostics.iter().any(Diagnostic::is_error) {
         return fail(LoadFailure::Check, DOES_NOT_PARSE, diagnostics);
     }
-    Ok(LoadedDocument { hash, package, diagnostics, files })
+    Ok(LoadedDocument { hash, package, diagnostics, files, folder: Some(folder) })
 }
 
 const DOES_NOT_PARSE: &str = "some of its files do not parse";

@@ -50,7 +50,30 @@ pub struct Unstorable {
 
 /// Encodes a value as a blob.
 pub fn encode(value: &Value) -> Result<String, Unstorable> {
-    let v = encode_value(value, 0)?;
+    encode_with_assets(value, &|asset| {
+        let reference = asset.reference();
+        let nameable = match reference.split_once("::") {
+            Some((alias, stem)) => {
+                crate::syntax::lexer::is_name(alias) && crate::syntax::lexer::is_name(stem)
+            }
+            None => crate::syntax::lexer::is_name(reference),
+        };
+        if nameable {
+            Some(crate::value::AssetReference::Name(reference.to_string()))
+        } else {
+            Some(crate::value::AssetReference::Exact {
+                package: asset.package()?.to_string(),
+                stem: asset.stem().to_string(),
+            })
+        }
+    })
+}
+
+pub(crate) fn encode_with_assets(
+    value: &Value,
+    reference: &dyn Fn(&crate::value::AssetRef) -> Option<crate::value::AssetReference>,
+) -> Result<String, Unstorable> {
+    let v = encode_value(value, 0, reference)?;
     let blob = Json::Object(vec![("desen".to_string(), Json::Number(1.0)), ("v".to_string(), v)]);
     Ok(blob.to_text())
 }
@@ -63,7 +86,11 @@ fn color_text(c: Color) -> String {
     format!("#{:02X}{:02X}{:02X}{:02X}", c.r, c.g, c.b, c.a)
 }
 
-fn encode_value(value: &Value, depth: usize) -> Result<Json, Unstorable> {
+fn encode_value(
+    value: &Value,
+    depth: usize,
+    reference: &dyn Fn(&crate::value::AssetRef) -> Option<crate::value::AssetReference>,
+) -> Result<Json, Unstorable> {
     if depth > MAX_DEPTH {
         return Err(Unstorable { kind: "too deeply nested" });
     }
@@ -72,10 +99,10 @@ fn encode_value(value: &Value, depth: usize) -> Result<Json, Unstorable> {
         Value::Boolean(b) => Json::Bool(*b),
         Value::Number(x) => Json::Number(*x),
         Value::Text(t) => Json::String(t.to_string()),
-        Value::List(items) => {
-            Json::Array(items.iter().map(|v| encode_value(v, depth + 1)).collect::<Result<_, _>>()?)
-        }
-        Value::Record(record) => tagged("m", encode_entries(record, depth)?),
+        Value::List(items) => Json::Array(
+            items.iter().map(|v| encode_value(v, depth + 1, reference)).collect::<Result<_, _>>()?,
+        ),
+        Value::Record(record) => tagged("m", encode_entries(record, depth, reference)?),
         Value::Symbol(s) => tagged("s", Json::String(s.to_string())),
         Value::Path(p) => tagged("p", Json::String(p.to_string())),
         Value::Color(c) => tagged("c", Json::String(color_text(*c))),
@@ -84,11 +111,44 @@ fn encode_value(value: &Value, depth: usize) -> Result<Json, Unstorable> {
         Value::Duration(ms) => tagged("d", Json::Number(*ms)),
         Value::Angle(deg) => tagged("a", Json::Number(*deg)),
         Value::Time(ms) => tagged("t", Json::String(time_text(*ms))),
-        Value::Expr(node) => tagged("e", tagged("m", encode_entries(&node_fields(node), depth)?)),
+        Value::Expr(node) => tagged("e", tagged("m", encode_entries(&node_fields(node), depth, reference)?)),
         Value::Thing(_) => return Err(Unstorable { kind: "thing" }),
         Value::File(_) => return Err(Unstorable { kind: "file" }),
         Value::Handle(_) => return Err(Unstorable { kind: "handle" }),
         Value::Source(_) => return Err(Unstorable { kind: "source" }),
+        Value::Asset(asset) => {
+            let reference =
+                reference(asset).ok_or(Unstorable { kind: "an asset whose owner is not loaded" })?;
+            let payload = match reference {
+                crate::value::AssetReference::Name(reference) => {
+                    let valid = match reference.split_once("::") {
+                        Some((alias, stem)) => {
+                            crate::syntax::lexer::is_name(alias) && crate::syntax::lexer::is_name(stem)
+                        }
+                        None => crate::syntax::lexer::is_name(&reference),
+                    };
+                    if !valid {
+                        return Err(Unstorable { kind: "an invalid asset reference" });
+                    }
+                    Json::String(reference)
+                }
+                crate::value::AssetReference::Exact { package, stem } => {
+                    if !crate::syntax::lexer::is_pin(&package) || !crate::syntax::lexer::is_name(&stem) {
+                        return Err(Unstorable { kind: "an invalid exact asset reference" });
+                    }
+                    Json::Object(vec![
+                        ("package".to_string(), Json::String(package)),
+                        ("stem".to_string(), Json::String(stem)),
+                    ])
+                }
+            };
+            let tag = match asset.kind() {
+                crate::value::AssetKind::Image => "img",
+                crate::value::AssetKind::Vector => "vec",
+                crate::value::AssetKind::Font => "font",
+            };
+            tagged(tag, payload)
+        }
     })
 }
 
@@ -181,10 +241,17 @@ fn parse_time(text: &str) -> Option<f64> {
     (text_again == text).then_some(ms as f64)
 }
 
-fn encode_entries(record: &Record, depth: usize) -> Result<Json, Unstorable> {
+fn encode_entries(
+    record: &Record,
+    depth: usize,
+    reference: &dyn Fn(&crate::value::AssetRef) -> Option<crate::value::AssetReference>,
+) -> Result<Json, Unstorable> {
     let mut pairs = Vec::with_capacity(record.len());
     for (key, value) in record.iter() {
-        pairs.push(Json::Array(vec![Json::String(key.to_string()), encode_value(value, depth + 1)?]));
+        pairs.push(Json::Array(vec![
+            Json::String(key.to_string()),
+            encode_value(value, depth + 1, reference)?,
+        ]));
     }
     Ok(Json::Array(pairs))
 }
@@ -237,6 +304,36 @@ fn decode_tagged(tag: &str, inner: &Json, depth: usize) -> Option<Value> {
         "m" => Value::record(decode_entries(inner, depth)?),
         "s" => Value::symbol(string(inner)?),
         "p" => Value::path(string(inner)?),
+        "img" | "vec" | "font" => {
+            let kind = match tag {
+                "img" => crate::value::AssetKind::Image,
+                "vec" => crate::value::AssetKind::Vector,
+                _ => crate::value::AssetKind::Font,
+            };
+            match inner {
+                Json::String(reference) => {
+                    let valid = match reference.split_once("::") {
+                        Some((alias, stem)) => {
+                            crate::syntax::lexer::is_name(alias) && crate::syntax::lexer::is_name(stem)
+                        }
+                        None => crate::syntax::lexer::is_name(reference),
+                    };
+                    if !valid {
+                        return None;
+                    }
+                    Value::Asset(crate::value::AssetRef::pending(kind, reference))
+                }
+                Json::Object(fields) if fields.len() == 2 => {
+                    let package = string(inner.get("package")?)?;
+                    let stem = string(inner.get("stem")?)?;
+                    if !crate::syntax::lexer::is_pin(package) || !crate::syntax::lexer::is_name(stem) {
+                        return None;
+                    }
+                    Value::Asset(crate::value::AssetRef::pending_exact(kind, package, stem))
+                }
+                _ => return None,
+            }
+        }
         "c" => Value::Color(parse_color(string(inner)?)?),
         "l" => match inner {
             Json::Array(parts) => match parts.as_slice() {

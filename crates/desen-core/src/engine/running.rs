@@ -60,11 +60,20 @@ impl Running {
         Ok(Self::from_runtime(Runtime::new(package)?))
     }
 
+    pub(crate) fn with_dependencies(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: &crate::check::Context,
+        source_hash: crate::base::sha256::Digest,
+    ) -> Result<Running, CompileError> {
+        Ok(Self::from_runtime(Runtime::with_dependencies(package, dependencies, context, source_hash)?))
+    }
+
     pub fn for_samples(package: &Package, options: runtime::SampleOptions) -> Result<Running, CompileError> {
         Ok(Self::from_runtime(Runtime::for_samples(package, options)?))
     }
 
-    fn from_runtime(runtime: Runtime) -> Running {
+    pub(crate) fn from_runtime(runtime: Runtime) -> Running {
         Running {
             runtime,
             names: Names::default(),
@@ -624,6 +633,52 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn source_modes(&mut self, modes: crate::value::Record) {
+        self.runtime.set_root_modes(modes);
+    }
+    fn source_samples(&mut self, options: runtime::SampleOptions) {
+        self.runtime.configure_source_samples(options);
+    }
+    fn sample_configuration_pending(&self) -> bool {
+        self.runtime.sample_configuration_pending()
+    }
+    fn sample_configuration(&mut self, geometry: &Geometry<'_>, time: f64) -> Effects {
+        let previous = self.runtime.root();
+        let mut host = Readouts { geometry, names: &self.names };
+        let result = self.runtime.sample_configuration(&mut host, time);
+        self.complete(geometry, previous, result)
+    }
+    fn take_source_notifications(&mut self) -> Vec<runtime::SourceNotification> {
+        self.runtime.take_source_notifications()
+    }
+    fn source_options(
+        &mut self,
+        geometry: &Geometry<'_>,
+        parameters: crate::value::Record,
+        modes: crate::value::Record,
+        time: f64,
+    ) -> Effects {
+        let previous = self.runtime.root();
+        let mut host = Readouts { geometry, names: &self.names };
+        let result = self.runtime.source_options(&mut host, parameters, modes, time);
+        self.complete(geometry, previous, result)
+    }
+    fn child_seed(&mut self) -> Option<u64> {
+        Some(self.runtime.child_seed())
+    }
+    fn source_sites(&mut self, geometry: &Geometry<'_>) -> Vec<crate::runtime::library_live::SourceSite> {
+        let mut host = Readouts { geometry, names: &self.names };
+        let mut sites = self.runtime.package_sites(&mut host);
+        for site in &mut sites {
+            let local = host.geometry(Some(site.thing));
+            if local.laid_out(site.thing) {
+                site.viewport =
+                    local.content(site.thing, Space::Local).ok().map(|rect| (rect.width, rect.height));
+            }
+        }
+        sites
+    }
+
     fn data_pending(&self) -> bool {
         self.runtime.data_pending()
     }
@@ -944,6 +999,11 @@ impl Program for Running {
 
     fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
         self.runtime.take_diagnostics()
+    }
+
+    #[cfg(test)]
+    fn oracle_observation(&self) -> Option<crate::runtime::OracleObservation> {
+        Some(self.runtime.oracle_observation())
     }
 
     fn identity(&self, thing: ThingId) -> Option<Rc<str>> {

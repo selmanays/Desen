@@ -2,6 +2,9 @@
 //! ids (the runtime uses its thing indices), so per-node layout state
 //! survives from one layout to the next.
 
+use std::sync::Arc;
+
+use super::index::RevisionIndex;
 use super::style::Style;
 
 pub type NodeId = u32;
@@ -47,15 +50,66 @@ struct NodeData {
 /// Insertion only ever attaches a new id, never deeper than [`MAX_DEPTH`],
 /// so the structure is always a forest without cycles whose depth is
 /// bounded.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct LayoutTree {
     slots: Vec<Option<NodeData>>,
     roots: Vec<NodeId>,
     next_generation: u32,
     revision: u64,
+    /// A real ownership token: independent trees and diverging clones
+    /// cannot reuse another tree's synchronization mark.
+    identity: Arc<()>,
+    changes: RevisionIndex,
+}
+
+impl Clone for LayoutTree {
+    fn clone(&self) -> Self {
+        LayoutTree {
+            slots: self.slots.clone(),
+            roots: self.roots.clone(),
+            next_generation: self.next_generation,
+            revision: self.revision,
+            identity: Arc::new(()),
+            changes: self.changes.clone(),
+        }
+    }
 }
 
 impl LayoutTree {
+    /// Heap capacities owned by the layout input tree. Shared tracking
+    /// tokens use native Count bounds with the caller's deduplication set.
+    #[cfg(test)]
+    pub(crate) fn retained_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        let LayoutTree { slots, roots, next_generation: _, revision: _, identity, changes } = self;
+        let nodes = slots
+            .iter()
+            .flatten()
+            .map(|node| {
+                let NodeData { parent: _, children, style, depth: _, generation: _, revision: _ } = node;
+                children.capacity() * std::mem::size_of::<NodeId>() + style.retained_heap_bytes()
+            })
+            .sum::<usize>();
+        // BASE has no shared tracking token; the parameters are genuine
+        // observer inputs and unused there, rather than fabricated bytes.
+        let _ = (count, &seen);
+        slots.capacity() * std::mem::size_of::<Option<NodeData>>()
+            + roots.capacity() * std::mem::size_of::<NodeId>()
+            + nodes
+            + changes.retained_heap_bytes()
+            + count
+                .shared(
+                    std::sync::Arc::as_ptr(identity) as usize,
+                    std::sync::Arc::strong_count(identity),
+                    2 * std::mem::size_of::<usize>(),
+                    seen,
+                )
+                .unwrap_or(0)
+    }
+
     pub fn new() -> Self {
         LayoutTree::default()
     }
@@ -100,6 +154,7 @@ impl LayoutTree {
         if self.slots.len() <= index {
             self.slots.resize_with(index + 1, || None);
         }
+        self.changes.reserve(self.slots.len());
         self.next_generation = self.next_generation.wrapping_add(1);
         if let Some(slot) = self.slots.get_mut(index) {
             *slot = Some(NodeData {
@@ -128,13 +183,17 @@ impl LayoutTree {
         }
         if let Some(parent) = parent {
             self.invalidate_measurement(parent);
+        } else {
+            self.advance_revision();
         }
+        let revision = self.revision;
         let mut stack = vec![id];
         while let Some(next) = stack.pop() {
             if let Some(slot) = self.slots.get_mut(next as usize)
                 && let Some(data) = slot.take()
             {
                 stack.extend(data.children);
+                self.changes.set(next, revision);
             }
         }
         Ok(())
@@ -194,13 +253,41 @@ impl LayoutTree {
 
     /// Content measurement changed independently of the node's style.
     pub fn invalidate_measurement(&mut self, id: NodeId) {
-        self.revision = self.revision.wrapping_add(1).max(1);
+        self.advance_revision();
         let mut at = Some(id);
         while let Some(node) = at {
             let Some(Some(data)) = self.slots.get_mut(node as usize) else { break };
             data.revision = self.revision;
             at = data.parent;
+            self.changes.set(node, self.revision);
         }
+    }
+
+    fn advance_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        if self.revision != 0 {
+            return;
+        }
+        // A wrapped clock starts a new tracking epoch. Every old reader
+        // must see every allocated slot, including removed ones.
+        self.identity = Arc::new(());
+        self.revision = 1;
+        self.changes.clear();
+        for index in 0..self.slots.len() {
+            self.changes.set(index as NodeId, self.revision);
+        }
+    }
+
+    pub(super) fn identity(&self) -> &Arc<()> {
+        &self.identity
+    }
+
+    pub(super) fn change_mark(&self) -> u64 {
+        self.revision
+    }
+
+    pub(super) fn changed_after(&self, mark: u64, visit: impl FnMut(NodeId)) {
+        self.changes.after(mark, visit);
     }
 
     pub(crate) fn revision(&self, id: NodeId) -> u64 {

@@ -8,7 +8,8 @@
 //! has one adds nothing to the document and is listed in
 //! [`Folder::unparsed`]. This build reads assets by their paths: it neither
 //! decodes nor checks their contents, and it applies to font families and
-//! faces only the limits every file name has (D6003 and D6301–D6306 are not
+//! faces only the limits every file name has. Engine-reserved family
+//! names are rejected (D6003); content/face checks D6301–D6306 are not
 //! in this build, docs/mvp-subset.md).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -157,6 +158,10 @@ fn manifest_zero() -> Manifest {
 /// (02 §2.2); a non-regular `package.dsn` is not also reported missing
 /// (10 §2.5 item 4). Hidden entries are ignored (02 §2.1).
 pub fn read_folder(files: Vec<(String, Content)>, not_regular: &[String]) -> Folder {
+    read_folder_at(files, not_regular, 0)
+}
+
+fn read_folder_at(files: Vec<(String, Content)>, not_regular: &[String], depth: usize) -> Folder {
     let mut diagnostics: Vec<Diagnostic> =
         not_regular.iter().filter(|path| !is_hidden(path)).map(|path| not_regular_entry(path)).collect();
     let mut files: Vec<(String, Content)> = files.into_iter().filter(|(path, _)| !is_hidden(path)).collect();
@@ -219,7 +224,13 @@ pub fn read_folder(files: Vec<(String, Content)>, not_regular: &[String]) -> Fol
             diagnostics.push(d);
             continue;
         }
-        let read = read_folder(inner.clone(), &[]);
+        if depth >= 8 {
+            diagnostics.push(
+                Diagnostic::new("D6108", "Vendored packages nest deeper than 8 levels.").in_file(&folder),
+            );
+            continue;
+        }
+        let read = read_folder_at(inner.clone(), &[], depth + 1);
         diagnostics.extend(read.diagnostics.iter().map(|d| within(d, &folder)));
         let vendored = Vendored { folder: read, files: inner };
         match kind {
@@ -318,6 +329,12 @@ fn read_asset(
             let Some((face, "ttf")) = face_file.rsplit_once('.') else {
                 return Err(Box::new(other_format(path, "a TrueType font", "`.ttf`")));
             };
+            if matches!(family, "sans" | "mono" | "emoji") {
+                return Err(Box::new(
+                    Diagnostic::new("D6003", "An engine font family cannot be declared by a package.")
+                        .in_file(path),
+                ));
+            }
             if let Some(d) = name_limits(path, family) {
                 return Err(Box::new(d));
             }

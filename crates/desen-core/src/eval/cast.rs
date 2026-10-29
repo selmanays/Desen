@@ -9,7 +9,7 @@ use super::ops::kind_name;
 use crate::syntax::node::Node;
 use crate::types::lower::{NameContext, lower};
 use crate::types::{Type, TypeEnv, Zero};
-use crate::value::{Color, Expr, List, Record, Value};
+use crate::value::{AssetKind, Color, Expr, List, Record, Value};
 
 #[cfg(test)]
 thread_local! {
@@ -53,8 +53,8 @@ fn same_value(a: &Value, b: &Value) -> bool {
 /// not fit is R7006.
 ///
 /// The literal `0` accepted as `0ms` (05 §5.2) arrives as the number 0 and
-/// converts to a duration here. Asset types take symbols unchanged: the
-/// running package resolves the stem (05 §5.3 item 5).
+/// converts to a duration here. The owning runtime resolves asset symbols
+/// through its lexical package; already-bound assets retain their owner.
 pub fn convert(value: Value, ty: &Type, types: &dyn TypeEnv) -> EvalResult<Value> {
     let caster = Caster { types, mode: Mode::Convert };
     caster
@@ -103,6 +103,16 @@ impl Caster<'_> {
         let keep = |ok: bool| ok.then(|| value.clone());
         let fits_only = self.mode == Mode::Fits;
         match ty {
+            Type::Any if !fits_only && value.has_pending_assets() && self.types.has_asset_context() => {
+                match value {
+                    Value::Asset(asset) if !asset.is_bound() => {
+                        self.types.bind_asset(asset).map(Value::Asset)
+                    }
+                    Value::List(items) => self.each_item(value, items, &Type::Any, depth),
+                    Value::Record(_) => self.cast(value, &Type::map(Type::Any), depth + 1),
+                    _ => same(),
+                }
+            }
             Type::Any => same(),
             Type::Never => None,
             Type::None => value.is_none().then(|| value.clone()),
@@ -139,7 +149,29 @@ impl Caster<'_> {
             Type::Path => keep(matches!(value, Value::Path(_) | Value::Symbol(_))),
             Type::Thing => keep(matches!(value, Value::Thing(_))),
             Type::Expr => keep(matches!(value, Value::Expr(_))),
-            Type::Image | Type::Vector | Type::Font => keep(matches!(value, Value::Symbol(_))),
+            Type::Image | Type::Vector | Type::Font => {
+                let kind = match ty {
+                    Type::Image => AssetKind::Image,
+                    Type::Vector => AssetKind::Vector,
+                    _ => AssetKind::Font,
+                };
+                match value {
+                    Value::Asset(asset) if asset.kind() == kind => {
+                        if asset.is_bound() || fits_only {
+                            same()
+                        } else {
+                            self.types.bind_asset(asset).map(Value::Asset)
+                        }
+                    }
+                    Value::Symbol(name) if self.types.has_asset_context() => self
+                        .types
+                        .asset(kind, name)
+                        .map(|asset| if fits_only { value.clone() } else { Value::Asset(asset) }),
+                    // Static/constant environments have no runtime package.
+                    Value::Symbol(_) => same(),
+                    _ => None,
+                }
+            }
             Type::File => keep(matches!(value, Value::File(_))),
             // A source is a live capability, never a forged field record.
             Type::Source(inner) => match value {

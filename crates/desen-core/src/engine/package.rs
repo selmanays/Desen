@@ -80,3 +80,14 @@ pub fn check_publication(archive: &[u8], bindings: &[u8], expected: Publication<
     }
     Ok(())
 }
+
+/// The loader and native file checker use the same source resolver.
+pub(crate) fn resolve_sources(
+    folder: &crate::syntax::folder::Folder,
+) -> crate::runtime::library_sources::ResolvedSources {
+    crate::runtime::library_sources::resolve_sources(folder)
+}
+
+pub(crate) fn vendor_depth_diagnostics(files: &[(String, Vec<u8>)]) -> Vec<Diagnostic> {
+    crate::runtime::library_sources::vendor_depth_diagnostics(files)
+}

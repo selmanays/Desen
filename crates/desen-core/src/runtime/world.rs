@@ -740,6 +740,7 @@ pub(crate) enum PackageFiles {
     #[default]
     None,
     Entries(Vec<(String, Vec<u8>)>),
+    Contents(Vec<(String, crate::syntax::document::Content)>),
     Value(Value),
 }
 
@@ -773,6 +774,10 @@ pub(crate) struct World {
     /// no longer mounted: `layout_handled` finds the mounted ones. Kept
     /// only where completion uses them (`add_thing`).
     pub layout_handlers: Vec<ThingRef>,
+    pub package_owners: Vec<ThingRef>,
+    pub root_modes: Option<NodeId>,
+    pub source_entry: Option<ThingRef>,
+    pub source_pending_entry: bool,
     /// Bumped whenever a thing mounts or unmounts.
     pub structure: NodeId,
     /// Bumped with `structure` when the thing may carry an id, and when an
@@ -789,6 +794,7 @@ pub(crate) struct World {
     /// `data.package.files`: the archive's entries until first read, then
     /// their value.
     pub package_files: PackageFiles,
+    pub entry_arguments: Option<Record>,
     pub store: BTreeMap<[u8; 32], Vec<u8>>,
     pub stored_bytes: usize,
     pub persisted: Vec<Persisted>,
@@ -1131,6 +1137,10 @@ impl World {
             dirty_parents,
             visibility_events,
             layout_handlers,
+            package_owners,
+            root_modes: _,
+            source_entry: _,
+            source_pending_entry: _,
             structure: _,
             id_structure: _,
             layout_epoch: _,
@@ -1138,6 +1148,7 @@ impl World {
             id_index: _,
             globals,
             package_files,
+            entry_arguments,
             store,
             stored_bytes: _,
             persisted,
@@ -1285,6 +1296,9 @@ impl World {
         part("canvas", canvas.as_ref().map_or(0, |canvas| size_of::<Canvas>() + canvas.heap_bytes(seen)));
         part("environment", environment_values.as_ref().map_or(0, environment_bytes));
         part("layout handlers", layout_handlers.capacity() * size_of::<ThingRef>());
+        part("package owners", package_owners.capacity() * size_of::<ThingRef>());
+        // Root modes live in their native graph cell and are weighed there.
+        part("entry arguments", entry_arguments.as_ref().map_or(0, |arguments| arguments.heap_bytes(seen)));
         part(
             "diagnostics",
             diagnostics.capacity() * size_of::<Diagnostic>()
@@ -1331,6 +1345,23 @@ impl World {
                         + entries
                             .iter()
                             .map(|(name, bytes)| name.capacity() + bytes.capacity())
+                            .sum::<usize>()
+                }
+                PackageFiles::Contents(contents) => {
+                    contents.capacity() * size_of::<(String, crate::syntax::document::Content)>()
+                        + contents
+                            .iter()
+                            .map(|(name, content)| {
+                                name.capacity()
+                                    + match content {
+                                        crate::syntax::document::Content::Text(text) => {
+                                            Value::Text(text.clone()).heap_bytes(seen)
+                                        }
+                                        crate::syntax::document::Content::File(file) => {
+                                            Value::File(file.clone()).heap_bytes(seen)
+                                        }
+                                    }
+                            })
                             .sum::<usize>()
                 }
                 PackageFiles::Value(value) => value.heap_bytes(seen),
@@ -1386,6 +1417,8 @@ impl World {
             "canvas" => let_go(&mut self.canvas, None),
             "environment" => let_go(&mut self.environment_values, None),
             "layout handlers" => let_go(&mut self.layout_handlers, Vec::new()),
+            "package owners" => let_go(&mut self.package_owners, Vec::new()),
+            "entry arguments" => let_go(&mut self.entry_arguments, None),
             "diagnostics" => let_go(&mut self.diagnostics, Vec::new()),
             "reported" => let_go(&mut self.reported, BTreeSet::new()),
             "persisted" => let_go(&mut self.persisted, Vec::new()),
@@ -1523,6 +1556,11 @@ impl World {
 
     /// Adds a thing; the open transaction records it as created.
     pub fn add_thing(&mut self, rec: ThingRec) -> ThingRef {
+        let package_owner = self.canvas.is_none()
+            && self
+                .program
+                .def(rec.def)
+                .is_some_and(|def| def.leaves.slot(crate::leaf!("structure.package.source")).is_some());
         // Only a world whose completion uses them keeps candidates: a
         // canvas has no completion, and `events.listen` keys walk the tree.
         let handles_layout = self.canvas.is_none()
@@ -1552,12 +1590,30 @@ impl World {
         if handles_layout {
             self.layout_handlers.push(r);
         }
+        if package_owner {
+            self.package_owners.push(r);
+        }
         r
     }
 
     /// The mounted things whose lines handle `lifecycle.layout`, in tree
     /// pre-order: the things of `pre_order` that one such line could run
     /// on. Forgets the ones whose place was freed.
+    /// Candidates are registered at mount, kept in native tree order and
+    /// validated against the arena generation. Covered destinations remain.
+    pub fn package_owners(&mut self) -> Vec<ThingRef> {
+        let things = &self.things;
+        self.package_owners.retain(|r| {
+            things
+                .get(r.index as usize)
+                .is_some_and(|entry| entry.generation == r.generation && entry.rec.is_some())
+        });
+        let mut keyed: Vec<_> =
+            self.package_owners.iter().filter_map(|&r| Some((self.tree_key(r)?, r))).collect();
+        keyed.sort();
+        keyed.into_iter().map(|(_, r)| r).collect()
+    }
+
     pub fn layout_handled(&mut self) -> Vec<ThingRef> {
         let things = &self.things;
         self.layout_handlers

@@ -605,6 +605,7 @@ impl Codec<'_> {
             Value::File(_) => return Err(Unwritable::File),
             Value::Handle(_) => return Err(unwritable("a handle")),
             Value::Source(_) => return Err(unwritable("a source")),
+            Value::Asset(asset) => return Err(unwritable(asset.kind().name())),
         })
     }
 }

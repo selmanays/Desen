@@ -14,6 +14,12 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-29 — Dosyadan görüntünün kimliği ve kalıcılığı
+
+**Kurucu onayı — 29 Ekim 2026.** `file.image` gerçek PNG/JPEG görüntüsü verir; image storable’dır. Mevcut kalıcılık biçimi yalnız gerçek paket asset referansını (`stem` / `alias::stem`) adlandırır. Seçilen dosyadan üretilen görüntü için sahte asset adı veya paket üretilemez.
+
+**Öneri ve soru.** Genel değişmez görüntü kaynağı özgün PNG/JPEG baytlarını taşır; kayıt/yeniden açma aynı decoder ve ortak sınırlardan geçer. Dosya nesnesi yerine gerçek içerik eşitliği kullanılır. Paket asset’lerinin mevcut kimlik/kodlaması korunur. Kurucu “Evet, bu genel görüntü değerini ekle” cevabıyla bu genel anlam/biçim eklemesini onayladı. Üretim entegrasyonu ve gerçek kayıt/yeniden açma doğrulaması henüz tamamlanmadı. Bağımsız renderer, native medya ve diğer kapsam sürer. [Somut karar paketi](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/a7-rendering/packet-17/decision-package.md), [değer kuralı](language/05-expressions-types-functions.md#36-file-thing-expr-any-action) ve [kalıcılık](language/04-state-data-contract.md#35-kodlama).
+
 ## 2026-10-28 — Kalan işleri ayrı oturumlarda paralel geliştirme
 
 **İstek.** Kurucu A1–A9 kalanlarının ayrı oturumlarla hızlandırılmasını istedi.

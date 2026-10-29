@@ -245,10 +245,47 @@ pub(crate) fn package_files(files: &mut PackageFiles) -> Value {
             .collect();
         *files = PackageFiles::Value(files_value(&contents));
     }
+    if let PackageFiles::Contents(contents) = files {
+        *files = PackageFiles::Value(files_value(contents));
+    }
     match files {
         PackageFiles::Value(value) => value.clone(),
         _ => Value::record(Record::new()),
     }
+}
+
+/// Exact host environment snapshot used when an embedded box changes.
+/// This does not derive fields from a second default environment.
+pub(crate) fn full_environment_update(env: &EnvironmentValues) -> EnvironmentUpdate {
+    macro_rules! fields { ($($field:ident),*) => { EnvironmentUpdate { $($field: Some(env.$field.clone()),)* } }; }
+    fields!(
+        viewport,
+        density,
+        pointer,
+        touch,
+        hover,
+        keyboard,
+        modality,
+        os,
+        shell,
+        color_scheme,
+        locale,
+        direction,
+        time_zone,
+        reduced_motion,
+        reduced_transparency,
+        contrast,
+        text_scale,
+        window_focused,
+        fullscreen,
+        multi_click,
+        key_repeat,
+        caret_blink,
+        scroll_line,
+        suspended,
+        clipboard_formats,
+        permissions
+    )
 }
 
 /// DEFAULT_ENVIRONMENT (07 §17): the environment of headless runs.

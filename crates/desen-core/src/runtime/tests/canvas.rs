@@ -3932,3 +3932,74 @@ fn source_ref_canvas_cannot_serialize_the_live_capability_as_its_field_record() 
         "the actual source value remains serializable through ordinary field access"
     );
 }
+
+/// The graph's existing drawing upper-bound consumer must include a real
+/// cached EvalError's String capacity, after the same native frame is warm.
+#[test]
+fn a_cached_graph_failure_is_included_in_a_drawing_weight() {
+    use crate::eval::EvalError;
+    use crate::reactive::{Compute, Graph, NodeId, ReadError};
+    use desen_counting_allocator::held;
+    struct Probe {
+        bytes: usize,
+        fail: bool,
+        capacity: usize,
+    }
+    impl Compute<Value, EvalError, Rc<str>> for Probe {
+        fn compute(
+            &mut self,
+            _graph: &mut Graph<Value, EvalError, Rc<str>>,
+            _node: NodeId,
+        ) -> Result<Value, ReadError<EvalError>> {
+            if !self.fail {
+                return Ok(Value::None);
+            }
+            let mut message = format!("The evaluation failed: {}.", "x".repeat(self.bytes));
+            message.reserve(self.bytes);
+            self.capacity = message.capacity();
+            Err(ReadError::Failed(EvalError::new("R7004", message)))
+        }
+    }
+    for bytes in [32_usize, 256, 2_048] {
+        let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"home\"\n")]);
+        let mut drawings = crate::runtime::canvas::Drawings::default();
+        crate::runtime::canvas::expand(
+            &document,
+            &target(&document, "home"),
+            &scope().value(),
+            None,
+            Some(&mut drawings),
+        )
+        .unwrap();
+        assert!(drawings.held() > 0, "the ordinary fixture was not retained");
+        let mut probe = Probe { bytes, fail: false, capacity: 0 };
+        let node = {
+            let graph = &mut drawings.newest_runtime().g;
+            let node = graph.derived();
+            assert_eq!(graph.read(node, &mut probe), Ok(Value::None));
+            assert_eq!(graph.invalidate(node), Some(Ok(Value::None)));
+            node
+        };
+        let weighed_before = drawings.newest_part("graph");
+        let allocated_before = held();
+        probe.fail = true;
+        let outcome = drawings.newest_runtime().g.read(node, &mut probe);
+        assert!(matches!(&outcome, Err(ReadError::Failed(error)) if error.code == "R7004"));
+        drop(outcome);
+        let growth = usize::try_from(held() - allocated_before).unwrap();
+        assert!(growth >= probe.capacity && probe.capacity > 0, "the cache does not own the fixture failure");
+        let weighed_after = drawings.newest_part("graph");
+        // All source APIs above exist on raw BASE. Its legacy consumer
+        // counts no error payload, so it misses this actual heap growth.
+        assert_eq!(
+            weighed_after - weighed_before,
+            growth,
+            "cached error heap growth is absent from the drawing's graph upper weight"
+        );
+        for (part, counted, freed) in drawings.let_parts_go() {
+            if part == "graph" {
+                assert!(counted >= freed, "graph weighs {counted} and releases {freed}");
+            }
+        }
+    }
+}

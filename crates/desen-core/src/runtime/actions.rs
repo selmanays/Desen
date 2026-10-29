@@ -229,8 +229,9 @@ impl Run<'_> {
                 let target = self.lvalue(cx, g, locals, target)?;
                 let value = self.eval(cx, g, locals, value)?;
                 let program = cx.w.program.clone();
+                let types = program.asset_types(cx.w.site_def(self.site));
                 self.write(cx, g, target, &mut |_, ty| match ty {
-                    Some(ty) => evaluate::convert(value.clone(), ty, &program.types),
+                    Some(ty) => evaluate::convert(value.clone(), ty, &types),
                     None => Ok(value.clone()),
                 })
             }
@@ -329,7 +330,13 @@ impl Run<'_> {
                 let allowed = url.split_once(':').is_some_and(|(scheme, _)| {
                     ["https", "mailto", "tel"].iter().any(|s| scheme.eq_ignore_ascii_case(s))
                 });
-                if !allowed || !super::requests::activation(cx.w) {
+                if cx.w.requests.system_allowed == Some(false) {
+                    cx.w.report(
+                        "R7102",
+                        "The embedded package denies opening external URLs.".into(),
+                        Some(cx.w.site_origin(self.site)),
+                    );
+                } else if !allowed || !super::requests::activation(cx.w) {
                     cx.w.report(
                         "R7102",
                         "Opening this URL requires an allowed scheme and a gesture chain.".into(),
@@ -588,8 +595,9 @@ pub(crate) fn write_lvalue(
     let target = run.lvalue(cx, g, &mut locals, lvalue)?;
     let program = cx.w.program.clone();
     let before = cx.read(g, target.cell)?;
+    let types = program.asset_types(cx.w.site_def(site));
     run.write(cx, g, target.clone(), &mut |_, ty| match ty {
-        Some(ty) => evaluate::convert(value.clone(), ty, &program.types),
+        Some(ty) => evaluate::convert(value.clone(), ty, &types),
         None => Ok(value.clone()),
     })?;
     let after = cx.read(g, target.cell)?;

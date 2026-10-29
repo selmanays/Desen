@@ -118,6 +118,10 @@ impl Scene for Nothing {
 /// One engine instance: a running package behind the message stream.
 pub struct Engine {
     phase: Phase,
+    embedded_depth: usize,
+    embedded_sources: crate::runtime::library_sources::EmbeddedSources,
+    embedded: crate::runtime::library_live::Instances,
+    source_update: Option<(crate::value::Record, crate::value::Record)>,
     stream: Stream,
     /// The document of the last successful `load`.
     document: Option<LoadedDocument>,
@@ -153,6 +157,10 @@ impl Engine {
         let environment = default_environment();
         Engine {
             phase: Phase::Empty,
+            embedded_depth: 0,
+            embedded_sources: Default::default(),
+            embedded: Default::default(),
+            source_update: None,
             stream: Stream::new(),
             document: None,
             program: Box::new(Inert(Nothing)),
@@ -168,6 +176,40 @@ impl Engine {
             dropped: Vec::new(),
             diagnostics: Vec::new(),
         }
+    }
+
+    pub(crate) fn set_embedded_sources(&mut self, sources: crate::runtime::library_sources::EmbeddedSources) {
+        self.embedded_sources = sources;
+    }
+    pub(crate) fn set_source_modes(&mut self, modes: crate::value::Record) {
+        self.program.source_modes(modes);
+    }
+    pub(crate) fn set_source_samples(&mut self, options: crate::runtime::SampleOptions) {
+        self.program.source_samples(options);
+    }
+    pub(crate) fn take_source_notifications(&mut self) -> Vec<crate::runtime::SourceNotification> {
+        self.program.take_source_notifications()
+    }
+    pub(crate) fn set_source_options(
+        &mut self,
+        parameters: crate::value::Record,
+        modes: crate::value::Record,
+    ) {
+        self.source_update = Some((parameters, modes));
+    }
+    pub(crate) fn tick_source(&mut self, t: f64) -> (TickOutput, Vec<Diagnostic>) {
+        let t = self.stream.clamp_time(t);
+        self.tick_core(t)
+    }
+    /// Native child frames for the compositor, keyed by the real host mount serial.
+    pub fn embedded_frames(&self) -> impl Iterator<Item = (ThingId, &std::rc::Rc<desen_frame::Frame>)> {
+        self.embedded.frames()
+    }
+    pub fn embedded_depth(&self) -> usize {
+        self.embedded_depth
+    }
+    pub(crate) fn set_embedded_depth(&mut self, depth: usize) {
+        self.embedded_depth = depth;
     }
 
     /// An engine that runs `program` instead of a loaded package: it takes
@@ -288,11 +330,38 @@ impl Engine {
             Err(error) => return failed(error),
         };
         let mut found = document.diagnostics.clone();
-        found.extend(crate::check::check_package(&document.package));
+        let Some(folder) = document.folder.take() else {
+            return failed(LoadError::new(
+                document.hash,
+                LoadFailure::Engine,
+                "its parsed source folder is unavailable",
+                found,
+            ));
+        };
+        let (dependencies, source_diagnostics) = match package::resolve_sources(&folder) {
+            Ok(sources) => sources,
+            Err(diagnostics) => {
+                found.extend(diagnostics);
+                return failed(LoadError::new(
+                    document.hash,
+                    LoadFailure::Check,
+                    "its vendored sources do not check",
+                    found,
+                ));
+            }
+        };
+        found.extend(source_diagnostics);
+        crate::diag::sort_and_dedup(&mut found);
         if found.iter().any(Diagnostic::is_error) {
             return failed(LoadError::new(document.hash, LoadFailure::Check, "it has check errors", found));
         }
-        let mut running = match running::Running::new(&document.package) {
+        let context = crate::check::Context::from_folder(&folder);
+        let mut running = match running::Running::with_dependencies(
+            &document.package,
+            &dependencies,
+            &context,
+            document.hash,
+        ) {
             Ok(running) => running,
             // D6106 of the check rules this out.
             Err(CompileError::NoEntry) => {
@@ -312,7 +381,10 @@ impl Engine {
             diagnostics: found.iter().map(load_diagnostic).collect(),
         };
         running.runtime_mut().set_bindings(&document.package, load.bindings.as_deref());
-        running.runtime_mut().set_package_files(std::mem::take(&mut document.files));
+        let contents =
+            crate::runtime::library_sources::source_contents(&folder, std::mem::take(&mut document.files));
+        running.runtime_mut().set_package_contents(&contents);
+        self.embedded_sources = crate::runtime::library_sources::embedded_sources(&folder);
         self.program = Box::new(running);
         self.document = Some(document);
         self.phase = Phase::Loaded;
@@ -321,8 +393,15 @@ impl Engine {
 
     /// One frame (07 §2.2) at time `t`.
     fn tick(&mut self, t: f64) -> TickOutput {
+        let (mut out, diagnostics) = self.tick_core(t);
+        out.diagnostics = diagnostics.iter().map(runtime_diagnostic).collect();
+        out
+    }
+
+    fn tick_core(&mut self, t: f64) -> (TickOutput, Vec<Diagnostic>) {
         let mut out = TickOutput::default();
         self.program.begin_data_frame();
+        self.embedded_notifications(t, &mut out);
         let mut clocks = self.program.clock_timers();
         let mut long_press = self.input.long_press_timer();
         for queued in self.stream.take() {
@@ -336,6 +415,34 @@ impl Engine {
             text_input: false,
         }));
         if self.phase == Phase::Launched {
+            if self.program.sample_configuration_pending() || self.source_update.is_some() {
+                // Existing deadlines before this configuration keep their
+                // old request-time meaning; same-time work follows it.
+                self.clock_tasks(&mut clocks, &mut long_press, t, false, &mut out);
+                if self.program.sample_configuration_pending() {
+                    let effects = self.program.sample_configuration(&self.pipeline.geometry(), t);
+                    let task = TaskOut {
+                        requests: effects.requests,
+                        focus: effects.focus,
+                        diagnostics: self.program.take_diagnostics(),
+                        ..TaskOut::default()
+                    };
+                    self.finish_task(task, t, &mut out);
+                    self.dirty = true;
+                }
+                if let Some((parameters, modes)) = self.source_update.take() {
+                    let effects =
+                        self.program.source_options(&self.pipeline.geometry(), parameters, modes, t);
+                    let task = TaskOut {
+                        requests: effects.requests,
+                        focus: effects.focus,
+                        diagnostics: self.program.take_diagnostics(),
+                        ..TaskOut::default()
+                    };
+                    self.finish_task(task, t, &mut out);
+                    self.dirty = true;
+                }
+            }
             self.clock_tasks(&mut clocks, &mut long_press, t, true, &mut out);
             self.frame(t, &mut out);
         }
@@ -346,9 +453,79 @@ impl Engine {
             out.schedule.due = Some(out.schedule.due.map_or(due, |other| other.min(due)));
         }
         coalesce_storage(&mut out.requests);
-        out.diagnostics = self.take_diagnostics();
+        let diagnostics = self.take_core_diagnostics();
         self.program.end_data_frame();
-        out
+        (out, diagnostics)
+    }
+
+    fn embedded_notifications(&mut self, time: f64, out: &mut TickOutput) {
+        for pending in self.embedded.take_pending() {
+            // A mount serial is never reused; a removed source has no task.
+            if self.program.identity(pending.thing).is_none() {
+                continue;
+            }
+            let geometry = self.pipeline.geometry();
+            let activation = matches!(&pending.value, crate::runtime::library_live::Notification::Requested(request) if request.activation);
+            self.program.begin_task(&geometry, program::TaskKind::FollowUp { activation }, time);
+            let changed = match pending.value {
+                crate::runtime::library_live::Notification::Diagnostics(value) => {
+                    self.program.set_readout(&geometry, pending.thing, "structure.package.diagnostics", value)
+                }
+                crate::runtime::library_live::Notification::Invoked(invocation) => {
+                    let payload = program::Payload::none()
+                        .field("member", crate::value::Value::Text(invocation.member))
+                        .field("arguments", crate::value::Value::record(invocation.arguments))
+                        .thing("target", Some(pending.thing));
+                    self.program.dispatch(
+                        &geometry,
+                        pending.thing,
+                        &program::Event::new("structure.package.invoked"),
+                        &payload,
+                    );
+                    true
+                }
+                crate::runtime::library_live::Notification::Requested(request) => {
+                    let payload = program::Payload::none()
+                        .field("request", request.request)
+                        .field("arguments", crate::value::Value::record(request.arguments))
+                        .thing("target", Some(pending.thing));
+                    self.program.dispatch(
+                        &geometry,
+                        pending.thing,
+                        &program::Event::new("structure.package.requested"),
+                        &payload,
+                    );
+                    true
+                }
+            };
+            let effects = self.program.end_task(&geometry);
+            let task = TaskOut {
+                requests: effects.requests,
+                focus: effects.focus,
+                diagnostics: self.program.take_diagnostics(),
+                ..TaskOut::default()
+            };
+            self.finish_task(task, time, out);
+            self.dirty |= changed;
+        }
+    }
+
+    fn embedded_frame(&mut self, time: f64, out: &mut TickOutput) {
+        let sites = self.program.source_sites(&self.pipeline.geometry());
+        let program = &mut self.program;
+        let schedule = self.embedded.advance(
+            sites,
+            &self.embedded_sources,
+            &self.environment,
+            time,
+            self.embedded_depth + 1,
+            || program.child_seed(),
+        );
+        out.schedule.vsync |= schedule.vsync;
+        if let Some(due) = schedule.due {
+            out.schedule.due = Some(out.schedule.due.map_or(due, |other| other.min(due)));
+        }
+        self.diagnostics.extend(self.program.take_diagnostics());
     }
 
     /// Coalesces unobserved clock buckets between messages, preserving
@@ -524,6 +701,9 @@ impl Engine {
         let view = view_of(&self.environment);
         let blink = self.environment.caret_blink;
         let editing = self.input.editing(&self.pipeline, t, blink);
+        // Active text selection/composition belongs to the focus owner;
+        // a live pointer/selection/manipulation claim belongs to capture.
+        self.pipeline.retain_layout(&[self.input.focus.focused_thing(), self.input.capture_target()]);
         // A focus move shows its thing (06 §7.8): the first layout of the
         // phase lays it out and computes the reveal from its own positions.
         if let Some(thing) = self.input.take_reveal() {
@@ -548,6 +728,7 @@ impl Engine {
         }
         out.schedule.vsync |= self.pipeline.needs_layout();
         out.schedule.vsync |= self.program.layout_completion_pending() || self.program.data_pending();
+        self.embedded_frame(t, out);
         self.input.forget_unmounted(&self.pipeline, &*self.program);
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);
@@ -662,6 +843,7 @@ impl Engine {
                     if let Some(thing) = self.input.take_reveal() {
                         pipeline.reveal_focus(thing, t);
                     }
+                    pipeline.retain_layout(&[self.input.focus.focused_thing(), self.input.capture_target()]);
                 };
             self.pipeline.layout_phase_with_completion(&mut *self.program, view, editing, &mut layout_task)
         };
@@ -927,15 +1109,11 @@ impl Engine {
 
     /// This frame's runtime diagnostics, at most DIAGNOSTICS_PER_FRAME with
     /// R7211 last when more occurred (10 §5.3).
-    fn take_diagnostics(&mut self) -> Vec<RuntimeDiagnostic> {
-        let mut all: Vec<RuntimeDiagnostic> =
-            self.diagnostics.drain(..).map(|d| runtime_diagnostic(&d)).collect();
+    fn take_core_diagnostics(&mut self) -> Vec<Diagnostic> {
+        let mut all: Vec<Diagnostic> = self.diagnostics.drain(..).collect();
         if all.len() > DIAGNOSTICS_PER_FRAME {
             all.truncate(DIAGNOSTICS_PER_FRAME - 1);
-            all.push(runtime_diagnostic(&Diagnostic::new(
-                "R7211",
-                "Further runtime diagnostics in this frame were suppressed.",
-            )));
+            all.push(Diagnostic::new("R7211", "Further runtime diagnostics in this frame were suppressed."));
         }
         all
     }
@@ -1030,7 +1208,7 @@ fn load_diagnostic(d: &Diagnostic) -> RuntimeDiagnostic {
 }
 
 /// Writes the fields an `environment` message carries (09 §4.5 item 1).
-fn apply_update(env: &mut EnvironmentValues, update: &EnvironmentUpdate) {
+pub(crate) fn apply_update(env: &mut EnvironmentValues, update: &EnvironmentUpdate) {
     macro_rules! set {
         ($($field:ident),*) => {
             $(if let Some(value) = &update.$field { env.$field = value.clone(); })*

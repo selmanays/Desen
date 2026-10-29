@@ -109,6 +109,7 @@ pub fn kind_name(value: &Value) -> &'static str {
         Value::Color(_) => "color",
         Value::Text(_) => "text",
         Value::Symbol(_) => "symbol",
+        Value::Asset(asset) => asset.kind().name(),
         Value::Path(_) => "path",
         Value::List(_) => "list",
         Value::Record(_) => "record",
@@ -425,6 +426,21 @@ fn key_into(value: &Value, strict: bool, out: &mut Vec<u8>) {
         Value::File(_) => out.push(16),
         Value::Handle(_) => out.push(17),
         Value::Source(_) => out.push(18),
+        Value::Asset(asset) => {
+            text(19, asset.kind().name(), out);
+            out.push(u8::from(asset.is_bound()));
+            match asset.package() {
+                Some(package) => {
+                    out.push(1);
+                    text(19, package, out);
+                    text(19, asset.stem(), out);
+                }
+                None => {
+                    out.push(0);
+                    text(19, asset.reference(), out);
+                }
+            }
+        }
     }
 }
 

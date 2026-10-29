@@ -56,6 +56,20 @@ impl ProgramTypes {
         ProgramTypes { package: types, vendored: BTreeMap::new(), engine }
     }
 
+    /// The actual lexical type environment of one source package. The
+    /// dependency list contains real bound alias paths; strip only this
+    /// source's ancestor path and retain each descendant's own aliases.
+    pub(super) fn for_source(package: &Package, dependencies: &[(String, Package)], scope: &str) -> Self {
+        let mut types = Self::new(package);
+        let prefix = format!("{scope}/");
+        for (path, dependency) in dependencies {
+            if let Some(relative) = path.strip_prefix(&prefix) {
+                types.add_dependency(&Rc::from(relative), dependency);
+            }
+        }
+        types
+    }
+
     /// Adds a dependency's `types.dsn` and `contract.dsn` types as
     /// `alias::Name`; the names inside them are the dependency's own.
     pub fn add_dependency(&mut self, alias: &Rc<str>, package: &Package) {
@@ -116,7 +130,7 @@ impl TypeEnv for ProgramTypes {
 /// A dependency's type as the program names it, by the dependency's alias
 /// path: its own bare names become `ui::Name`, and its own dependency's
 /// `icons::Name` becomes `ui/icons::Name`.
-pub(super) fn qualify(ty: &Type, alias: &Rc<str>) -> Type {
+pub(crate) fn qualify(ty: &Type, alias: &Rc<str>) -> Type {
     let inner = |t: &Type| Box::new(qualify(t, alias));
     match ty {
         Type::Named(TypeName { package: None, name }) => {
@@ -156,7 +170,7 @@ pub(super) fn qualify_layer(layer: &mut super::Layer, alias: &Rc<str>) {
     }
 }
 
-fn named_type(decl: &TypeDecl) -> Option<NamedType> {
+pub(crate) fn named_type(decl: &TypeDecl) -> Option<NamedType> {
     let definition = match &decl.alias {
         Some(alias) => lower(alias, NameContext::Package).ok()?,
         None => {

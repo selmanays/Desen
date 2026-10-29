@@ -68,6 +68,41 @@ pub(crate) struct Sources {
 }
 
 impl Sources {
+    /// Borrow the registered capability; inspection creates no reference owner.
+    #[cfg(test)]
+    pub(crate) fn borrowed_reference(&self, node: NodeId) -> Option<&SourceRef> {
+        self.references.get(&node)
+    }
+
+    pub(crate) fn is_foreign(&self, source: &SourceRef) -> bool {
+        !source.belongs_to(&self.owner)
+    }
+
+    /// The same owner/generation registration test used by language reads.
+    pub(crate) fn checked_node(&self, source: &SourceRef) -> EvalResult<NodeId> {
+        let node = source.node();
+        if self.is_foreign(source) || !self.references.get(&node).is_some_and(|actual| actual == source) {
+            return Err(EvalError::new("R7011", "The source belongs to another runtime or is detached."));
+        }
+        Ok(node)
+    }
+
+    /// Native declaration provenance, never a guessed name or transport id.
+    pub(crate) fn declaration(&self, world: &super::world::World, node: NodeId) -> Option<(Site, usize)> {
+        if let Some(source) = self.entries.get(&node) {
+            if let Some(NodeKind::DataArguments { cell, site, index }) = world.nodes.get(&source.arguments)
+                && *cell == node
+                && *site == source.site
+            {
+                return Some((*site, *index));
+            }
+            return None;
+        }
+        match world.nodes.get(&node) {
+            Some(NodeKind::DataSource { thing, layer, index }) => Some((Site::Thing(*thing, *layer), *index)),
+            _ => None,
+        }
+    }
     pub(crate) fn reference(&self, node: NodeId) -> Option<SourceRef> {
         self.references.get(&node).cloned()
     }
@@ -289,14 +324,7 @@ pub(crate) fn register(cx: &mut Cx<'_>, node: NodeId, site: Site, index: usize) 
 }
 
 fn checked_node(cx: &Cx<'_>, source: &SourceRef) -> EvalResult<NodeId> {
-    let sources = &cx.w.requests.sources;
-    let node = source.node();
-    if !source.belongs_to(&sources.owner)
-        || !sources.references.get(&node).is_some_and(|actual| actual == source)
-    {
-        return Err(EvalError::new("R7011", "The source belongs to another runtime or is detached."));
-    }
-    Ok(node)
+    cx.w.requests.sources.checked_node(source)
 }
 
 pub(crate) fn fields(cx: &mut Cx<'_>, g: &mut G, source: &SourceRef) -> EvalResult<Value> {

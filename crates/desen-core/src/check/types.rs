@@ -312,11 +312,23 @@ impl Checker<'_> {
                 Type::Named(type_name)
             }
             Some(alias) => {
-                // Dependency types are not part of this front end's document.
-                if !self.uses_alias(alias) {
+                if (self.model.is_some() && !self.uses_alias(alias))
+                    || (self.model.is_none() && !self.types.dependency_known(alias))
+                {
                     self.report(
                         "D1106",
                         format!("`{alias}::` names no dependency in `uses`."),
+                        At::Value(at),
+                    );
+                }
+                let type_name = TypeName { package: Some(Rc::from(alias)), name: Rc::from(name) };
+                if self.types.named(&type_name).is_some() {
+                    return Type::Named(type_name);
+                }
+                if self.types.dependency_known(alias) {
+                    self.report(
+                        "D2405",
+                        format!("`{alias}::{name}` is not a type of that dependency."),
                         At::Value(at),
                     );
                 }

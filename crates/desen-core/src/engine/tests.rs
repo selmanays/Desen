@@ -20,6 +20,7 @@ use crate::schema::Leaf;
 use crate::value::{Color, Value};
 
 mod clocks;
+mod dependencies;
 mod depth;
 mod editing;
 mod fixed_consumer;
@@ -27,6 +28,14 @@ mod focus;
 mod geometry;
 mod history;
 mod layout_completion;
+mod libraries;
+mod libraries_assets;
+mod libraries_authority;
+mod libraries_cache;
+mod libraries_check;
+mod libraries_embedding;
+mod libraries_typing;
+mod library_live;
 mod listing;
 mod metrics;
 mod movable;
@@ -907,9 +916,9 @@ fn diagnostics_are_capped_per_frame() {
     for _ in 0..150 {
         engine.diagnostics.push(Diagnostic::new("R7004", "A test failure."));
     }
-    let all = engine.take_diagnostics();
+    let all = engine.take_core_diagnostics();
     assert_eq!(all.len(), DIAGNOSTICS_PER_FRAME);
-    assert_eq!(all.last().map(|d| d.code.as_str()), Some("R7211"));
+    assert_eq!(all.last().map(|d| d.code), Some("R7211"));
     assert_eq!(all[0].code, "R7004");
 }
 

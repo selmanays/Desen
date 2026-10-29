@@ -115,6 +115,26 @@ pub fn check_folder(
     files: &[(String, Vec<u8>)],
     not_regular: &[String],
 ) -> (Option<Package>, Vec<Diagnostic>) {
+    check_folder_mode(files, not_regular, false)
+}
+
+/// The same native folder check plus this build's located runtime support.
+pub fn check_runtime_folder(
+    files: &[(String, Vec<u8>)],
+    not_regular: &[String],
+) -> (Option<Package>, Vec<Diagnostic>) {
+    check_folder_mode(files, not_regular, true)
+}
+
+fn check_folder_mode(
+    files: &[(String, Vec<u8>)],
+    not_regular: &[String],
+    runtime: bool,
+) -> (Option<Package>, Vec<Diagnostic>) {
+    let depth = crate::runtime::library_sources::vendor_depth_diagnostics(files);
+    if !depth.is_empty() {
+        return (None, depth);
+    }
     let contents = files
         .iter()
         .map(|(path, bytes)| {
@@ -122,14 +142,30 @@ pub fn check_folder(
         })
         .collect();
     let folder = crate::syntax::read_folder(contents, not_regular);
+    let unsupported =
+        if runtime { crate::compile::Program::unimplemented_folder(&folder) } else { Vec::new() };
     let context = super::Context::from_folder(&folder);
+    let source_checks = (!folder.diagnostics.iter().any(Diagnostic::is_error)).then(|| {
+        match crate::runtime::library_sources::resolve_sources(&folder) {
+            Ok((_, diagnostics)) | Err(diagnostics) => diagnostics,
+        }
+    });
+    let source_diagnostics = source_checks.clone().unwrap_or_else(|| {
+        let mut found = crate::runtime::library_sources::boundary_diagnostics(&folder);
+        found.extend(crate::runtime::library::folder_diagnostics(&folder));
+        found
+    });
     let package = folder.has_manifest.then_some(folder.package);
     let mut diagnostics = folder.diagnostics;
-    if let Some(package) = &package {
+    if let Some(package) = &package
+        && source_checks.is_none()
+    {
         let unparsed: Vec<String> =
             diagnostics.iter().filter(|d| !d.file.is_empty()).map(|d| d.file.clone()).collect();
         diagnostics.extend(check_prepared(package, &unparsed, false, None, &context, false).0.0.0);
     }
+    diagnostics.extend(source_diagnostics);
+    diagnostics.extend(unsupported);
     sort_and_dedup(&mut diagnostics);
     (package, diagnostics)
 }
@@ -156,9 +192,13 @@ pub fn package_types(package: &Package) -> PackageTypes {
 /// The static types the runtime needs (`Typing`): the walk of `check` over
 /// the package's trees, recording instead of reporting.
 pub fn type_package(package: &Package) -> Typing {
+    type_package_in(package, &super::Context::default())
+}
+
+pub(crate) fn type_package_in(package: &Package, context: &super::Context) -> Typing {
     let docs = unprinted_file_docs(package.clone());
-    let types = build_types(&docs, &mut Vec::new());
-    let model = Model::new(&docs);
+    let types = build_types_in(&docs, &mut Vec::new(), context);
+    let model = Model::new(&docs).with_context(context);
     let empty = TextMap::empty();
     let mut checker = Checker::new(Some(&model), &types, &empty);
     checker.typing = Some(Typing::default());
@@ -166,6 +206,40 @@ pub fn type_package(package: &Package) -> Typing {
         checker.tree(index);
     }
     checker.take_typing()
+}
+
+/// A focused query over each actual source template's native declaration
+/// scope. No host validation package or transformed source is constructed.
+pub(super) fn template_parameters(
+    package: &Package,
+    context: &super::Context,
+) -> BTreeMap<String, super::context::Parameters> {
+    let docs = unprinted_file_docs(package.clone());
+    let types = build_types_in(&docs, &mut Vec::new(), context);
+    let model = Model::new(&docs).with_context(context);
+    let empty = TextMap::empty();
+    let mut checker = Checker::new(Some(&model), &types, &empty);
+    model
+        .templates
+        .iter()
+        .filter_map(|(name, &tree)| {
+            let root = Site { tree, thing: model.root(tree)? };
+            let parameters = model
+                .root_params(tree)
+                .unwrap_or(&[])
+                .iter()
+                .enumerate()
+                .map(|(index, declaration)| {
+                    (
+                        declaration.entry.clone(),
+                        checker.decl_type(root, index),
+                        checker.parameter_paginates(root, index),
+                    )
+                })
+                .collect();
+            Some((name.clone(), parameters))
+        })
+        .collect()
 }
 
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).
@@ -255,7 +329,7 @@ fn check_prepared(
         )
     });
     let mut out = Vec::new();
-    let types = build_types(&docs, &mut out);
+    let types = build_types_in(&docs, &mut out, context);
     let mut model = Model::new(&docs);
     model.context = context.clone();
     model.types_unparsed = unparsed.iter().any(|f| f == "types.dsn" || f == "contract.dsn");
@@ -681,8 +755,13 @@ fn type_identity(file: &str, name: &str) -> String {
 /// Lowers `types.dsn` and `contract.dsn` types into the package's type
 /// environment, reporting what is wrong with the written types.
 fn build_types(docs: &[Rc<FileDoc>], out: &mut Vec<Diagnostic>) -> PackageTypes {
+    build_types_in(docs, out, &super::Context::default())
+}
+
+fn build_types_in(docs: &[Rc<FileDoc>], out: &mut Vec<Diagnostic>, context: &super::Context) -> PackageTypes {
     let decls = type_decls(docs);
     let mut placeholders = PackageTypes::new();
+    placeholders.include_dependencies(context);
     for (_, decl) in &decls {
         placeholders.insert_local(&decl.name, decl.key.as_deref().map(Rc::from), Type::Any);
     }
@@ -720,6 +799,7 @@ fn build_types(docs: &[Rc<FileDoc>], out: &mut Vec<Diagnostic>) -> PackageTypes 
         out.append(&mut checker.out);
     }
     let mut types = PackageTypes::new();
+    types.include_dependencies(context);
     for (name, key, def) in defs {
         types.insert_local(&name, key.as_deref().map(Rc::from), def);
     }
@@ -1340,7 +1420,25 @@ impl<'a> Checker<'a> {
             .instance
             .as_ref()
             .and_then(|name| self.model.and_then(|m| m.template(name).and_then(|i| Some((i, m.root(i)?)))));
-        let Some((t_index, t_root)) = template else {
+        let foreign = info
+            .instance
+            .as_deref()
+            .and_then(|name| self.model.and_then(|model| model.context.parameters(name)));
+        if template.is_none() && foreign.is_none() {
+            if let Some(qualified) = info.instance.as_deref()
+                && let Some((alias, name)) = qualified.split_once("::")
+                && self
+                    .model
+                    .and_then(|model| model.context.source(alias))
+                    .is_some_and(|source| source.interface_known)
+            {
+                self.report_line(
+                    "D2406",
+                    format!("The dependency `{alias}` has no template `{name}`."),
+                    info,
+                    "structure.instance",
+                );
+            }
             for (name, member) in &thing.arguments {
                 self.identity = Some(member_identity(&info.identity, name));
                 if info.instance.is_none() {
@@ -1357,23 +1455,26 @@ impl<'a> Checker<'a> {
             }
             return;
         };
-        let root = Site { tree: t_index, thing: t_root };
-        let params: Vec<(usize, Rc<str>, bool, bool)> = self
-            .model
-            .and_then(|m| m.root_params(t_index))
-            .map(|decls| {
-                decls
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, d)| d.kind == DeclKind::Parameter)
-                    .map(|(i, d)| {
-                        let bind =
-                            matches!(d.entry.ty.as_ref().and_then(Value::as_node), Some(Node::TBind { .. }));
-                        (i, d.name.clone(), bind, d.entry.value.is_some())
-                    })
-                    .collect()
+        let root = template.map(|(tree, thing)| Site { tree, thing });
+        let declarations: Vec<&crate::syntax::node::DeclEntry> = match (root, foreign.as_ref()) {
+            (Some(root), _) => self
+                .model
+                .and_then(|model| model.root_params(root.tree))
+                .unwrap_or(&[])
+                .iter()
+                .map(|declaration| declaration.entry)
+                .collect(),
+            (_, Some((_, parameters))) => parameters.iter().map(|(entry, _, _)| entry).collect(),
+            _ => Vec::new(),
+        };
+        let params: Vec<(usize, Rc<str>, bool, bool)> = declarations
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let bind = matches!(entry.ty.as_ref().and_then(Value::as_node), Some(Node::TBind { .. }));
+                (index, entry.name.clone(), bind, entry.value.is_some())
             })
-            .unwrap_or_default();
+            .collect();
         let mut bind_paths = super::lvalues::BindPaths::default();
         for (name, member) in &thing.arguments {
             self.identity = Some(member_identity(&info.identity, name));
@@ -1393,9 +1494,18 @@ impl<'a> Checker<'a> {
             if self.whole_none(&member.value, "argument") {
                 continue;
             }
-            let ty = self.decl_type(root, *index);
+            let ty = match (root, foreign.as_ref()) {
+                (Some(root), _) => self.decl_type(root, *index),
+                (_, Some((scope, parameters))) => crate::compile::qualify_type(&parameters[*index].1, scope),
+                _ => unreachable!("an instance interface was resolved"),
+            };
             let cx = cx_for(site);
-            self.pagination_argument(root, *index, &member.value, &cx);
+            let paginates = match (root, foreign.as_ref()) {
+                (Some(root), _) => self.parameter_paginates(root, *index),
+                (_, Some((_, parameters))) => parameters[*index].2,
+                _ => false,
+            };
+            self.pagination_argument(paginates, &member.value, &cx);
             if *bind {
                 self.bind_argument(name, &member.value, &ty, &cx);
                 if let Some(previous) = bind_paths.insert(&member.value, name, self.types, &self.statics) {
@@ -1414,8 +1524,13 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.expr(&member.value, Some(&expected), &cx);
-            if let Some(decl) = self.model.and_then(|m| m.root_params(t_index)).and_then(|d| d.get(*index)) {
-                self.parameter_value(decl.entry, &member.value, Some(site));
+            if let Some(declaration) = declarations.get(*index) {
+                self.parameter_value_scoped(
+                    declaration,
+                    &member.value,
+                    Some(site),
+                    foreign.as_ref().map(|(scope, _)| scope.as_ref()),
+                );
             }
         }
         self.identity = Some(info.identity.clone());
@@ -1424,7 +1539,11 @@ impl<'a> Checker<'a> {
             if *has_default || thing.arguments.contains_key(&**name) {
                 continue;
             }
-            let ty = self.decl_type(root, *index);
+            let ty = match (root, foreign.as_ref()) {
+                (Some(root), _) => self.decl_type(root, *index),
+                (_, Some((scope, parameters))) => crate::compile::qualify_type(&parameters[*index].1, scope),
+                _ => unreachable!("an instance interface was resolved"),
+            };
             if !ty.is_optional() {
                 self.report(
                     "D3001",

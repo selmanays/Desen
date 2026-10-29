@@ -140,6 +140,33 @@ pub struct Effects {
 
 /// The running package's side of the engine.
 pub trait Program: Scene {
+    fn source_sites(&mut self, _geometry: &Geometry<'_>) -> Vec<crate::runtime::library_live::SourceSite> {
+        Vec::new()
+    }
+    fn child_seed(&mut self) -> Option<u64> {
+        None
+    }
+    fn source_modes(&mut self, _modes: crate::value::Record) {}
+    fn source_samples(&mut self, _options: crate::runtime::SampleOptions) {}
+    fn sample_configuration_pending(&self) -> bool {
+        false
+    }
+    fn sample_configuration(&mut self, _geometry: &Geometry<'_>, _time: f64) -> Effects {
+        Effects::default()
+    }
+    fn take_source_notifications(&mut self) -> Vec<crate::runtime::SourceNotification> {
+        Vec::new()
+    }
+    fn source_options(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _parameters: crate::value::Record,
+        _modes: crate::value::Record,
+        _time: f64,
+    ) -> Effects {
+        Effects::default()
+    }
+
     /// Eligible deferred data maintenance still needs a task/frame.
     fn data_pending(&self) -> bool {
         false
@@ -160,6 +187,12 @@ pub trait Program: Scene {
     }
     fn data_frame(&mut self, _geometry: &Geometry<'_>, _time: f64) -> Effects {
         Effects::default()
+    }
+
+    /// Existing semantic source cells, without evaluating or retaining values.
+    #[cfg(test)]
+    fn oracle_observation(&self) -> Option<crate::runtime::OracleObservation> {
+        None
     }
 
     /// Reactive clock timers present before this frame's tasks.

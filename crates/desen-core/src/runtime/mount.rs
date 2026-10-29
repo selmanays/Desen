@@ -330,10 +330,16 @@ fn add_copy(
         } else if def.is_some_and(|d| own_bind_cell(&program, d, param)) {
             // A `bind` parameter without an argument is the instance's own
             // cell, starting at its default (03 §4.3 item 7).
-            let start = match &param.default {
-                Some(Value::Expr(_)) | None => Value::None,
-                Some(plain) => plain.clone(),
-            };
+            let start =
+                cx.w.slot(slot)
+                    .filter(|slot| slot.parent.is_none())
+                    .and_then(|slot| slot.arguments.as_ref())
+                    .and_then(|arguments| arguments.get(&param.name))
+                    .cloned()
+                    .unwrap_or_else(|| match &param.default {
+                        Some(Value::Expr(_)) | None => Value::None,
+                        Some(plain) => plain.clone(),
+                    });
             g.cell(start)
         } else {
             cx.derived(g, NodeKind::Param { copy, index })
@@ -750,7 +756,7 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
                 .cloned()
         });
         if let Some(given) = given {
-            match evaluate::convert(given, &local.ty, &program.types) {
+            match props::convert_at(cx, site, given, &local.ty) {
                 Ok(v) => value = Some(v),
                 Err(error) => cx.w.report(
                     error.code,
@@ -768,7 +774,7 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
             address = Some(at);
             if let Some(blob) = cx.w.store.get(&at) {
                 let decoded = persist::decode(blob).filter(|v| evaluate::fits(v, &local.ty, &program.types));
-                match decoded.map(|v| evaluate::convert(v, &local.ty, &program.types)) {
+                match decoded.map(|v| props::convert_at(cx, site, v, &local.ty)) {
                     Some(Ok(v)) => value = Some(v),
                     _ => cx.w.report(
                         "R7009",
@@ -785,8 +791,8 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
                 Some(default) => {
                     // A default has its own evaluation budget (07 §4.4).
                     cx.w.budgets.push(Budget::Evaluation(EVALUATION_STEPS));
-                    let result = eval_at(cx, g, site, default)
-                        .and_then(|v| evaluate::convert(v, &local.ty, &program.types));
+                    let result =
+                        eval_at(cx, g, site, default).and_then(|v| props::convert_at(cx, site, v, &local.ty));
                     cx.w.budgets.pop();
                     match result {
                         Ok(v) => v,

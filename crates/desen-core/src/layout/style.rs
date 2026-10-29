@@ -445,6 +445,57 @@ impl Default for Style {
 }
 
 impl Style {
+    /// Heap buffers held by this style; its inline fields belong to its owner.
+    #[cfg(test)]
+    pub(crate) fn retained_heap_bytes(&self) -> usize {
+        let Style {
+            visible: _,
+            exiting: _,
+            position: _,
+            x: _,
+            y: _,
+            alignment: _,
+            sticky_edges: _,
+            sticky_offset: _,
+            width: _,
+            height: _,
+            min_width: _,
+            min_height: _,
+            max_width: _,
+            max_height: _,
+            aspect_ratio: _,
+            transform: _,
+            flow,
+            direction: _,
+            padding: _,
+            gap: _,
+            align_children: _,
+            justification: _,
+            distribution: _,
+            grow: _,
+            shrink: _,
+            basis: _,
+            span_columns: _,
+            span_rows: _,
+            order: _,
+            clipping: _,
+            scroll: _,
+            text_input: _,
+            content: _,
+            each_group: _,
+        } = self;
+        match flow {
+            Flow::Grid { columns, rows, row_gap: _ } => {
+                (columns.capacity() + rows.capacity()) * std::mem::size_of::<Track>()
+            }
+            Flow::Horizontal
+            | Flow::Vertical
+            | Flow::Wrap { line_gap: _, line_alignment: _ }
+            | Flow::Overlay
+            | Flow::Free => 0,
+        }
+    }
+
     /// The spec's defaults for every layout row.
     pub const DEFAULT: Style = Style {
         visible: true,

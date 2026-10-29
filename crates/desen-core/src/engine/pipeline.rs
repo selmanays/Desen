@@ -29,6 +29,17 @@ use super::scene::{Geometry, Live, Reports, Scene, SceneThing, ThingId, same_tra
 use super::style::{Leaves, ScrollState, layout_style};
 use super::text::{paragraph_kind, text_spans, text_style};
 
+#[cfg(test)]
+std::thread_local! {
+    static PAINT_ORDER_WORK: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+
+/// Entry scans, parent buckets, child references and order comparisons.
+#[cfg(test)]
+pub(super) fn take_paint_order_work() -> [usize; 4] {
+    PAINT_ORDER_WORK.with(|work| work.replace([0; 4]))
+}
+
 /// LAYOUT_PASSES (07 §17): layout passes per frame.
 pub const LAYOUT_PASSES: usize = 3;
 
@@ -430,6 +441,20 @@ pub struct Pipeline {
     volatile: Vec<usize>,
     /// By layout node: the leaf values of each thing's last paint.
     pub(super) draws: Vec<Option<Box<super::draw::DrawRead>>>,
+    /// The nodes with materialized paint records; independent of the
+    /// number of mounted things.
+    pub(super) draw_nodes: Vec<NodeId>,
+    /// Ordinary roots, then fixed overlays in z and mount order.
+    pub(super) paint_starts: Vec<usize>,
+    /// Non-fixed children grouped by parent, in stable paint order.
+    paint_children: Vec<usize>,
+    paint_ranges: Vec<(u32, u32)>,
+    paint_order_dirty: bool,
+    /// Local z changes leave other parents' retained order untouched.
+    paint_resort: BTreeSet<usize>,
+    paint_overlays_dirty: bool,
+    /// Ordinary roots precede the fixed overlay suffix.
+    paint_overlay_start: usize,
     /// The paint's touched reports and the handles they are about.
     pub(super) draw_reports: Reports,
     pub(super) draw_tracker: Option<Rc<()>>,
@@ -464,6 +489,8 @@ pub struct Pipeline {
     reveal: Option<Reveal>,
     /// Scrollers whose camera a direct manipulation keeps for this phase.
     anchoring_skips: BTreeSet<ThingId>,
+    /// Live interaction owners whose geometry is needed outside a window.
+    retained_layout: BTreeSet<ThingId>,
     seen: Vec<Option<Seen>>,
     on_screen: Vec<ThingId>,
     next_on_screen: Vec<ThingId>,
@@ -489,6 +516,48 @@ pub struct Pipeline {
     pub(super) painted: Vec<Painted>,
 }
 
+#[cfg(test)]
+fn facts_heap_bytes(
+    value: &Facts,
+    count: crate::base::bytes::Count,
+    seen: &mut crate::base::hash::WordSet<usize>,
+) -> usize {
+    let Facts {
+        enabled: _,
+        focusable: _,
+        focus_order: _,
+        autofocus: _,
+        focused: _,
+        focus_scope: _,
+        selectable: _,
+        input,
+        scroll: _,
+        movable: _,
+        resizable: _,
+        resize_hit_size: _,
+        rotatable: _,
+        rotate_hit_size: _,
+        rotate_hit_offset: _,
+        shown: _,
+        active: _,
+        editable_subtree: _,
+    } = value;
+    let Some(input) = input else { return 0 };
+    let facts::InputFacts {
+        kind: _,
+        editable: _,
+        readonly: _,
+        manipulation_editable: _,
+        secure: _,
+        case: _,
+        max_length: _,
+        keyboard_type,
+        autocomplete,
+        caret_width: _,
+    } = input;
+    count.text(keyboard_type, seen) + autocomplete.as_ref().map_or(0, |text| count.text(text, seen))
+}
+
 impl Default for Pipeline {
     fn default() -> Self {
         Pipeline::new()
@@ -496,6 +565,197 @@ impl Default for Pipeline {
 }
 
 impl Pipeline {
+    /// Intermediate tables and retained reads only. Text/font, paint tree,
+    /// frame builder, layout tree and layout are separate owners/subtotals.
+    #[cfg(test)]
+    pub(super) fn intermediate_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        use std::mem::size_of;
+        let Pipeline {
+            measurer: _,
+            tree: _,
+            layout: _,
+            nodes,
+            parents,
+            links,
+            live: _,
+            slots,
+            free,
+            pass: _,
+            list,
+            listed,
+            listing,
+            listed_mark: _,
+            complete: _,
+            read_view: _,
+            volatile,
+            draws,
+            draw_nodes,
+            paint_starts,
+            paint_children,
+            paint_ranges,
+            paint_order_dirty: _,
+            paint_resort,
+            paint_overlays_dirty: _,
+            paint_overlay_start: _,
+            draw_reports,
+            draw_tracker,
+            draw_tracked: _,
+            draw_era: _,
+            reports,
+            tracker,
+            touched,
+            entries,
+            styles,
+            children,
+            kids,
+            kid_range,
+            scroll,
+            too_deep,
+            refused,
+            sync,
+            reveal: _,
+            anchoring_skips,
+            retained_layout,
+            seen: geometry_seen,
+            on_screen,
+            next_on_screen,
+            visibility,
+            viewport,
+            visibility_updates: _,
+            pending: _,
+            version: _,
+            layout_editing: _,
+            focus_revision: _,
+            paint: _,
+            builder: _,
+            hits,
+            painted,
+        } = self;
+        let mut bytes = slots.capacity() * size_of::<Slot>()
+            + free.capacity() * size_of::<NodeId>()
+            + list.capacity() * size_of::<SceneThing>()
+            + listed.capacity() * size_of::<SceneThing>()
+            + volatile.capacity() * size_of::<usize>()
+            + draws.capacity() * size_of::<Option<Box<super::draw::DrawRead>>>()
+            + draw_nodes.capacity() * size_of::<NodeId>()
+            + paint_starts.capacity() * size_of::<usize>()
+            + paint_children.capacity() * size_of::<usize>()
+            + paint_ranges.capacity() * size_of::<(u32, u32)>()
+            + touched.capacity() * size_of::<ThingId>()
+            + entries.capacity() * size_of::<Entry>()
+            + styles.capacity() * size_of::<(usize, Style)>()
+            + children.capacity() * size_of::<(usize, NodeId)>()
+            + kids.capacity() * size_of::<usize>()
+            + kid_range.capacity() * size_of::<(u32, u32)>()
+            + refused.capacity() * size_of::<ThingId>()
+            + sync.capacity() * size_of::<(ThingId, Leaf, Value)>()
+            + geometry_seen.capacity() * size_of::<Option<Seen>>()
+            + on_screen.capacity() * size_of::<ThingId>()
+            + next_on_screen.capacity() * size_of::<ThingId>()
+            + visibility.capacity() * size_of::<Visibility>()
+            + viewport.capacity() * size_of::<(u64, Rect)>()
+            + hits.capacity() * size_of::<HitNode<ThingId>>()
+            + painted.capacity() * size_of::<Painted>()
+            + count.map(nodes.len(), size_of::<ThingId>(), size_of::<NodeId>())
+            + count.map(parents.len(), size_of::<ThingId>(), size_of::<ThingId>())
+            + count.map(links.len(), size_of::<ThingId>(), size_of::<Vec<super::links::Link>>())
+            + count.map(scroll.len(), size_of::<ThingId>(), size_of::<ScrollHold>())
+            + count.set(too_deep.len(), size_of::<ThingId>())
+            + count.set(anchoring_skips.len(), size_of::<ThingId>())
+            + count.set(retained_layout.len(), size_of::<ThingId>())
+            + count.set(paint_resort.len(), size_of::<usize>())
+            + listing.as_ref().map_or(0, |list| list.capacity() * size_of::<Listed>())
+            + draw_reports.retained_heap_bytes(count, seen)
+            + reports.retained_heap_bytes(count, seen);
+        for tracker in [tracker, draw_tracker].into_iter().flatten() {
+            bytes += count
+                .shared(Rc::as_ptr(tracker) as usize, Rc::strong_count(tracker), 2 * size_of::<usize>(), seen)
+                .unwrap_or(0);
+        }
+        for links in links.values() {
+            bytes += links.capacity() * size_of::<super::links::Link>();
+            for link in links {
+                let super::links::Link { index: _, start: _, end: _, url } = link;
+                bytes += count.text(url, seen);
+            }
+        }
+        for entry in entries {
+            let Entry {
+                thing: _,
+                parent: _,
+                depth: _,
+                node: _,
+                visible: _,
+                position: _,
+                direction: _,
+                scroller: _,
+                z: _,
+                text: _,
+                facts,
+            } = entry;
+            bytes += facts_heap_bytes(facts, count, seen);
+        }
+        for slot in slots {
+            let Slot { thing: _, read, pass: _, index: _, text: _, written: _, touched: _ } = slot;
+            if let Some(read) = read {
+                let Read {
+                    _copies: _,
+                    mark: _,
+                    leaves,
+                    resolved,
+                    inherited: _,
+                    visual_deferred: _,
+                    visible: _,
+                    position: _,
+                    direction: _,
+                    scroller: _,
+                    z: _,
+                    text: _,
+                    facts,
+                    style,
+                } = &**read;
+                bytes += size_of::<Read>()
+                    + leaves.capacity() * size_of::<Leaf>()
+                    + style.retained_heap_bytes()
+                    + facts_heap_bytes(facts, count, seen)
+                    + resolved.as_ref().map_or(0, |read| read.retained_heap_bytes(count, seen));
+            }
+        }
+        bytes += styles.iter().map(|(_, style)| style.retained_heap_bytes()).sum::<usize>();
+        bytes += draws.iter().flatten().map(|read| read.retained_heap_bytes(count, seen)).sum::<usize>();
+        for hold in scroll.values() {
+            let ScrollHold {
+                offset: _,
+                zoom: _,
+                fade: _,
+                strip: _,
+                seen_offset,
+                seen_zoom,
+                sources: _,
+                effective: _,
+            } = hold;
+            for value in [seen_offset, seen_zoom].into_iter().flatten() {
+                bytes += value.bytes(seen, count);
+            }
+        }
+        bytes += sync.iter().map(|(_, _, value)| value.bytes(seen, count)).sum::<usize>();
+        bytes
+    }
+
+    /// Sparse paint payloads only; the dense pointer index is not this total.
+    #[cfg(test)]
+    pub(super) fn paint_record_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        self.draws.iter().flatten().map(|read| read.retained_heap_bytes(count, seen)).sum()
+    }
+
     pub fn new() -> Self {
         // BUNDLED_FONTS is compiled in; without it the pipeline still lays
         // out and paints everything but text.
@@ -519,6 +779,14 @@ impl Pipeline {
             read_view: None,
             volatile: Vec::new(),
             draws: Vec::new(),
+            draw_nodes: Vec::new(),
+            paint_starts: Vec::new(),
+            paint_children: Vec::new(),
+            paint_ranges: Vec::new(),
+            paint_order_dirty: true,
+            paint_resort: BTreeSet::new(),
+            paint_overlays_dirty: false,
+            paint_overlay_start: 0,
             draw_reports: Reports::new(),
             draw_tracker: None,
             draw_tracked: false,
@@ -537,6 +805,7 @@ impl Pipeline {
             sync: Vec::new(),
             reveal: None,
             anchoring_skips: BTreeSet::new(),
+            retained_layout: BTreeSet::new(),
             seen: Vec::new(),
             on_screen: Vec::new(),
             next_on_screen: Vec::new(),
@@ -628,6 +897,11 @@ impl Pipeline {
         self.kids.get(start as usize..(start + len) as usize).unwrap_or_default()
     }
 
+    pub(super) fn paint_children_of(&self, index: usize) -> &[usize] {
+        let (start, len) = self.paint_ranges.get(index).copied().unwrap_or((0, 0));
+        self.paint_children.get(start as usize..(start + len) as usize).unwrap_or_default()
+    }
+
     /// Applies a task's built-in scroll to the scroller's engine-held
     /// state. The user's scroll of a one-way offset is dropped (S4); the
     /// correction a zoom makes to it still applies (S6).
@@ -675,6 +949,20 @@ impl Pipeline {
                 at = self.parents.get(&current).copied();
             }
         }
+    }
+
+    /// Replaces the current interaction-owned layout holds. None values
+    /// are genuine absent owners, and unchanged/duplicate holds allocate
+    /// nothing and do not invalidate the quiet-frame path.
+    pub(super) fn retain_layout(&mut self, holds: &[Option<ThingId>]) {
+        let changed = self.retained_layout.iter().any(|&old| !holds.contains(&Some(old)))
+            || holds.iter().flatten().any(|thing| !self.retained_layout.contains(thing));
+        if !changed {
+            return;
+        }
+        self.retained_layout.clear();
+        self.retained_layout.extend(holds.iter().flatten().copied());
+        self.invalidate();
     }
 
     /// Shows `thing`, which a focus move went to, in the first layout of
@@ -1227,6 +1515,18 @@ impl Pipeline {
             text: shown,
             facts,
         };
+        match self.entries.get(index) {
+            None => self.paint_order_dirty = true,
+            Some(old) if old.position != entry.position => self.paint_order_dirty = true,
+            Some(old) if old.z.to_bits() != entry.z.to_bits() => {
+                if entry.position == PositionMode::Fixed {
+                    self.paint_overlays_dirty = true;
+                } else if let Some(parent) = entry.parent {
+                    self.paint_resort.insert(parent);
+                }
+            }
+            Some(_) => {}
+        }
         self.styles.push((index, style));
         flags.structure_changed |=
             self.entries.get(index).is_none_or(|old| old.thing != entry.thing || old.parent != entry.parent)
@@ -1314,6 +1614,11 @@ impl Pipeline {
             }
         }
         if !structure_changed {
+            if self.paint_order_dirty {
+                self.prepare_paint_order();
+            } else {
+                self.resort_paint_order();
+            }
             return changed;
         }
         self.children.clear();
@@ -1353,7 +1658,164 @@ impl Pipeline {
             }
             start = end;
         }
+        self.prepare_paint_order();
         changed
+    }
+
+    /// Retains the native paint traversal order across draws. This reads
+    /// no properties and leaves layout/child order untouched.
+    fn prepare_paint_order(&mut self) {
+        self.paint_order_dirty = false;
+        self.paint_resort.clear();
+        self.paint_overlays_dirty = false;
+        self.paint_starts.clear();
+        let mut overlays = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            #[cfg(test)]
+            PAINT_ORDER_WORK.with(|work| {
+                let mut counts = work.get();
+                counts[0] += 1;
+                work.set(counts);
+            });
+            match (entry.position == PositionMode::Fixed, entry.parent) {
+                (true, _) => overlays.push((entry.z, entry.thing, index)),
+                (false, None) => self.paint_starts.push(index),
+                (false, Some(_)) => {}
+            }
+        }
+        overlays.sort_by(|a, b| {
+            #[cfg(test)]
+            PAINT_ORDER_WORK.with(|work| {
+                let mut counts = work.get();
+                counts[3] += 1;
+                work.set(counts);
+            });
+            a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
+        });
+        self.paint_overlay_start = self.paint_starts.len();
+        self.paint_starts.extend(overlays.into_iter().map(|(_, _, index)| index));
+        self.paint_children.clear();
+        self.paint_ranges.clear();
+        self.paint_ranges.resize(self.entries.len(), (0, 0));
+        for parent in 0..self.entries.len() {
+            #[cfg(test)]
+            PAINT_ORDER_WORK.with(|work| {
+                let mut counts = work.get();
+                counts[1] += 1;
+                work.set(counts);
+            });
+            let start = self.paint_children.len();
+            let (at, len) = self.kid_range.get(parent).copied().unwrap_or((0, 0));
+            let children = self.kids.get(at as usize..(at + len) as usize).unwrap_or_default();
+            self.paint_children.extend(children.iter().copied().filter(|&child| {
+                #[cfg(test)]
+                PAINT_ORDER_WORK.with(|work| {
+                    let mut counts = work.get();
+                    counts[2] += 1;
+                    work.set(counts);
+                });
+                self.entries.get(child).is_some_and(|e| e.position != PositionMode::Fixed)
+            }));
+            let children = &mut self.paint_children[start..];
+            let entries = &self.entries;
+            let z = |child: usize| entries.get(child).map_or(0.0, |e| e.z);
+            // Keep exactly the native equal-z rule, including signed zero.
+            if children.windows(2).any(|pair| {
+                #[cfg(test)]
+                PAINT_ORDER_WORK.with(|work| {
+                    let mut counts = work.get();
+                    counts[3] += 1;
+                    work.set(counts);
+                });
+                z(pair[0]) != z(pair[1])
+            }) {
+                children.sort_by(|a, b| {
+                    #[cfg(test)]
+                    PAINT_ORDER_WORK.with(|work| {
+                        let mut counts = work.get();
+                        counts[3] += 1;
+                        work.set(counts);
+                    });
+                    z(*a).total_cmp(&z(*b))
+                });
+            }
+            if let Some(range) = self.paint_ranges.get_mut(parent) {
+                *range = (start as u32, children.len() as u32);
+            }
+        }
+    }
+
+    /// A z-only edit cannot move a child between parents or into an overlay.
+    /// Restore that bucket's native child order before its stable z sort:
+    /// when every z is equal, including signed zero, native order is kept.
+    fn resort_paint_order(&mut self) {
+        let entries = &self.entries;
+        if self.paint_overlays_dirty {
+            self.paint_overlays_dirty = false;
+            let overlays = &mut self.paint_starts[self.paint_overlay_start..];
+            #[cfg(test)]
+            PAINT_ORDER_WORK.with(|work| {
+                let mut counts = work.get();
+                counts[0] += overlays.len();
+                work.set(counts);
+            });
+            overlays.sort_by(|a, b| {
+                #[cfg(test)]
+                PAINT_ORDER_WORK.with(|work| {
+                    let mut counts = work.get();
+                    counts[3] += 1;
+                    work.set(counts);
+                });
+                let a = &entries[*a];
+                let b = &entries[*b];
+                a.z.total_cmp(&b.z).then(a.thing.cmp(&b.thing))
+            });
+        }
+        while let Some(parent) = self.paint_resort.pop_first() {
+            #[cfg(test)]
+            PAINT_ORDER_WORK.with(|work| {
+                let mut counts = work.get();
+                counts[1] += 1;
+                work.set(counts);
+            });
+            let (start, count) = self.paint_ranges[parent];
+            let children = &mut self.paint_children[start as usize..(start + count) as usize];
+            let (at, len) = self.kid_range[parent];
+            let mut next = 0;
+            for &child in &self.kids[at as usize..(at + len) as usize] {
+                #[cfg(test)]
+                PAINT_ORDER_WORK.with(|work| {
+                    let mut counts = work.get();
+                    counts[2] += 1;
+                    work.set(counts);
+                });
+                if entries[child].position != PositionMode::Fixed {
+                    children[next] = child;
+                    next += 1;
+                }
+            }
+            debug_assert_eq!(next, children.len());
+            let z = |child: usize| entries[child].z;
+            if children.windows(2).any(|pair| {
+                #[cfg(test)]
+                PAINT_ORDER_WORK.with(|work| {
+                    let mut counts = work.get();
+                    counts[3] += 1;
+                    work.set(counts);
+                });
+                z(pair[0]) != z(pair[1])
+            }) {
+                children.sort_by(|a, b| {
+                    #[cfg(test)]
+                    PAINT_ORDER_WORK.with(|work| {
+                        let mut counts = work.get();
+                        counts[3] += 1;
+                        work.set(counts);
+                    });
+                    z(*a).total_cmp(&z(*b))
+                });
+            }
+        }
     }
 
     /// Runs layout once and writes the layout readouts. Returns whether
@@ -1370,6 +1832,14 @@ impl Pipeline {
                 || self.anchoring_skips.contains(&entry.thing)
             {
                 self.layout.skip_anchoring(entry.node);
+            }
+        }
+        // Existing lay_out marks keep every virtual ancestor without
+        // changing the camera. They last one compute, so renew live holds
+        // on each pass; releasing a hold permits normal culling again.
+        for thing in &self.retained_layout {
+            if let Some(&node) = self.nodes.get(thing) {
+                self.layout.lay_out(node);
             }
         }
         let reveal = self.reveal.take();

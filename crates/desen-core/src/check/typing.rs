@@ -66,6 +66,7 @@ pub(crate) enum Fact {
 #[derive(Debug, Clone, Default)]
 pub struct Typing {
     each: BTreeMap<String, EachKey>,
+    parameters: BTreeMap<(String, Rc<str>), Type>,
     /// The conditions of `logic.when` keys: source identity and key.
     conditions: BTreeMap<(String, String), Value>,
     statics: Statics,
@@ -75,6 +76,53 @@ pub struct Typing {
 }
 
 impl Typing {
+    pub(crate) fn heap_bytes(
+        &self,
+        seen: &mut crate::base::hash::WordSet<usize>,
+        count: crate::base::bytes::Count,
+    ) -> usize {
+        use std::mem::size_of;
+        let Self { each, parameters, conditions, statics, bindings, keys, example_states } = self;
+        let mut total = statics.heap_bytes(seen, count)
+            + count.map(each.len(), size_of::<String>(), size_of::<EachKey>())
+            + count.map(parameters.len(), size_of::<(String, Rc<str>)>(), size_of::<Type>())
+            + count.map(conditions.len(), size_of::<(String, String)>(), size_of::<Value>())
+            + count.map(bindings.len(), size_of::<usize>(), size_of::<(Value, BTreeSet<Option<String>>)>())
+            + count.map(keys.len(), size_of::<(String, String)>(), size_of::<Vec<Value>>())
+            + count.map(example_states.len(), size_of::<(String, String)>(), size_of::<Option<String>>());
+        for (name, key) in each {
+            total += name.capacity();
+            if let EachKey::Field(field) = key {
+                total += count.text(field, seen);
+            }
+        }
+        for ((identity, name), ty) in parameters {
+            total += identity.capacity() + count.text(name, seen) + ty.heap_bytes(seen, count);
+        }
+        for ((identity, key), value) in conditions {
+            total += identity.capacity() + key.capacity() + value.bytes(seen, count);
+        }
+        for (value, owners) in bindings.values() {
+            total += value.bytes(seen, count)
+                + count.set(owners.len(), size_of::<Option<String>>())
+                + owners.iter().flatten().map(String::capacity).sum::<usize>();
+        }
+        for ((identity, key), values) in keys {
+            total += identity.capacity()
+                + key.capacity()
+                + values.capacity() * size_of::<Value>()
+                + values.iter().map(|value| value.bytes(seen, count)).sum::<usize>();
+        }
+        for ((identity, key), target) in example_states {
+            total += identity.capacity() + key.capacity() + target.as_ref().map_or(0, String::capacity);
+        }
+        total
+    }
+
+    pub(crate) fn parameter_type(&self, identity: &str, name: &Rc<str>) -> Option<&Type> {
+        self.parameters.get(&(identity.to_string(), name.clone()))
+    }
+
     /// The native checker's target for an example's local-state override.
     pub(crate) fn example_state_target(&self, owner: &str, key: &str) -> Option<&str> {
         self.example_states.get(&(owner.to_string(), key.to_string())).and_then(Option::as_deref)
@@ -350,7 +398,38 @@ impl Checker<'_> {
 
     /// The typing of a finished walk, with the facts it recorded.
     pub(crate) fn take_typing(&mut self) -> Typing {
+        let tracked = self.typing.is_some();
         let mut typing = self.typing.take().unwrap_or_default();
+        if tracked {
+            let parameters = self
+                .model
+                .map(|model| {
+                    model
+                        .trees
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(tree, doc)| {
+                            let root = super::Site { tree, thing: doc.root() };
+                            model.root_params(tree).unwrap_or(&[]).iter().enumerate().map(
+                                move |(index, declaration)| {
+                                    (
+                                        root,
+                                        index,
+                                        declaration.name.clone(),
+                                        doc.info(doc.root()).map(|info| info.identity.clone()),
+                                    )
+                                },
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            for (site, index, name, identity) in parameters {
+                if let Some(identity) = identity {
+                    typing.parameters.insert((identity, name), self.decl_type(site, index));
+                }
+            }
+        }
         typing.statics = std::mem::take(&mut self.statics);
         typing
     }

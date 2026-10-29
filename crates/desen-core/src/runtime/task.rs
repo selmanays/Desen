@@ -191,7 +191,9 @@ fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
             entry.stored = value.clone();
         }
         let identity = cx.w.thing_origin(p.thing);
-        let blob = match persist::encode(&value) {
+        let blob = match persist::encode_with_assets(&value, &|asset| {
+            cx.w.program.persistent_asset_reference(asset)
+        }) {
             Ok(blob) => blob.into_bytes(),
             Err(unstorable) => {
                 cx.w.report(

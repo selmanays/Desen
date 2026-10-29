@@ -189,6 +189,22 @@ pub struct NamedType {
 /// Resolves named types.
 pub trait TypeEnv {
     fn named(&self, name: &TypeName) -> Option<&NamedType>;
+    /// Lexical asset lookup is supplied only by an owning runtime.
+    fn asset(&self, _kind: crate::value::AssetKind, _reference: &str) -> Option<crate::value::AssetRef> {
+        None
+    }
+    fn has_asset_context(&self) -> bool {
+        false
+    }
+    fn bind_asset(&self, asset: &crate::value::AssetRef) -> Option<crate::value::AssetRef> {
+        if asset.is_bound() {
+            Some(asset.clone())
+        } else if asset.package().is_none() {
+            self.asset(asset.kind(), asset.reference())
+        } else {
+            None
+        }
+    }
 }
 
 /// The kind classes of 05 §3.2 item 2. Values of different classes are

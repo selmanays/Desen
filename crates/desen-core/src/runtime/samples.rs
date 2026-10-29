@@ -14,11 +14,50 @@ use crate::types::Type;
 use crate::value::{Record, Value};
 
 /// Values already evaluated by the embedding/preview host. They apply to
-/// each subsequently created sample request; no URL or credential is read.
+/// native requests. Live changes reconfigure existing plans without
+/// evaluating request-time expressions again. No URL or credential is read.
 #[derive(Debug, Clone, Default)]
 pub struct SampleOptions {
     pub data: Record,
     pub statuses: Record,
+}
+
+/// The actual sampled action invocation, retained until its first answer.
+#[derive(Debug, Clone)]
+pub struct SampleInvocation {
+    pub member: Rc<str>,
+    pub arguments: Record,
+}
+impl SampleInvocation {
+    fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        crate::base::bytes::Count::Most.text(&self.member, seen) + self.arguments.heap_bytes(seen)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceRequest {
+    pub request: Value,
+    pub arguments: Record,
+    pub activation: bool,
+}
+#[derive(Debug, Clone)]
+pub enum SourceNotification {
+    Invoked(SampleInvocation),
+    Requested(SourceRequest),
+}
+impl SourceNotification {
+    fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        match self {
+            Self::Invoked(invocation) => invocation.heap_bytes(seen),
+            Self::Requested(request) => request.request.heap_bytes(seen) + request.arguments.heap_bytes(seen),
+        }
+    }
+}
+#[derive(Debug)]
+enum Undo {
+    Job(u64, Option<Plan>),
+    Notice,
+    Options(SampleOptions),
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +77,120 @@ enum Mode {
 }
 
 #[derive(Debug, Clone)]
+struct Recipe {
+    member: Rc<str>,
+    result: Type,
+    is_data: bool,
+    is_stream: bool,
+    progress: bool,
+    missing: bool,
+    evaluated: Record,
+    position: PagePosition,
+}
+impl Recipe {
+    fn mode(
+        &self,
+        options: &SampleOptions,
+        types: &crate::compile::ProgramTypes,
+        due: f64,
+        delivered: usize,
+    ) -> EvalResult<Mode> {
+        let interval = duration(self.evaluated.get("interval"), 100.0)?;
+        let forced = match options.statuses.get(&self.member) {
+            Some(Value::Symbol(status)) => Some(&**status),
+            _ => None,
+        };
+        let result = types.unfold(&self.result);
+        let is_data = self.is_data;
+        let held = matches!((is_data, forced), (true, Some("loading")) | (false, Some("pending")));
+        let failure = evaluate::convert(
+            self.evaluated.get("error").cloned().unwrap_or_else(|| error("unknown", "")),
+            &Type::Named(crate::types::TypeName::engine("Error")),
+            types,
+        )?;
+        let mode = if held {
+            Mode::Held
+        } else if forced == Some("error") {
+            if is_data {
+                Mode::Once(Event::Data(Err(failure)))
+            } else {
+                Mode::Once(Event::Complete { status: "error", result: Value::None, error: failure })
+            }
+        } else if !is_data && forced == Some("cancelled") {
+            Mode::Once(Event::Complete { status: "cancelled", result: Value::None, error: Value::None })
+        } else if is_data {
+            let value_type = match &result {
+                Type::List(_) | Type::Map(_) | Type::Optional(_) => result.clone(),
+                other => Type::optional(other.clone()),
+            };
+            let (value, more, next) = if forced == Some("empty") {
+                (empty(&result), false, None)
+            } else if let Some(value) = options.data.get(&self.member) {
+                (value.clone(), false, None)
+            } else if let Some(Value::List(pages)) = self.evaluated.get("pages") {
+                let index = match &self.position {
+                    PagePosition::Start => 0,
+                    PagePosition::Number(number) => usize::try_from(number.saturating_sub(1))
+                        .map_err(|_| EvalError::new("R7301", "The sampled page index is out of range."))?,
+                    _ => return Err(EvalError::new("R7011", "A sampled page has no numeric position.")),
+                };
+                let value = pages.get(index).cloned().unwrap_or_else(|| empty(&result));
+                let more = index.saturating_add(1) < pages.len();
+                (value, more, more.then_some(PagePosition::Number(index as u64 + 2)))
+            } else {
+                (self.evaluated.get("value").cloned().unwrap_or_else(|| empty(&result)), false, None)
+            };
+            let value = evaluate::convert(value, &value_type, types)?;
+            Mode::Once(Event::Data(Ok(PageReply { value, more, next })))
+        } else if self.missing {
+            if result == Type::None {
+                Mode::Once(Event::Complete { status: "success", result: Value::None, error: Value::None })
+            } else {
+                Mode::Once(Event::Complete {
+                    status: "error",
+                    result: Value::None,
+                    error: error("unbound", "No sample"),
+                })
+            }
+        } else if let Type::Stream(chunk_type) = &result {
+            let chunks = self.evaluated.get("chunks").cloned().unwrap_or_else(|| Value::list(Vec::new()));
+            let chunks = evaluate::convert(chunks, &Type::List(chunk_type.clone()), types)?;
+            // The last deadline is checked before any job is inserted.
+            if let Value::List(chunks) = &chunks
+                && !(due + chunks.len().saturating_sub(delivered).saturating_sub(1) as f64 * interval)
+                    .is_finite()
+            {
+                return Err(EvalError::new("R7004", "The sample stream deadline is not finite."));
+            }
+            Mode::Stream { chunks, index: delivered, interval, keep_open: forced == Some("streaming") }
+        } else {
+            let result = evaluate::convert(
+                self.evaluated.get("result").cloned().unwrap_or(Value::None),
+                &self.result,
+                types,
+            )?;
+            Mode::Once(Event::Complete { status: "success", result, error: Value::None })
+        };
+        Ok(mode)
+    }
+    fn heap_bytes(recipe: &Rc<Self>, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        use std::mem::size_of;
+        if !seen.insert(Rc::as_ptr(recipe) as usize) {
+            return 0;
+        }
+        2 * size_of::<usize>()
+            + size_of::<Self>()
+            + crate::base::bytes::Count::Most.text(&recipe.member, seen)
+            + recipe.result.heap_bytes(seen, crate::base::bytes::Count::Most)
+            + recipe.evaluated.heap_bytes(seen)
+            + match &recipe.position {
+                PagePosition::Cursor(value) => value.heap_bytes(seen),
+                _ => 0,
+            }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct Plan {
     mode: Mode,
     due: Option<f64>,
@@ -45,6 +198,10 @@ pub(crate) struct Plan {
     delay: f64,
     progress: bool,
     last_progress: Option<f64>,
+    invocation: Option<SampleInvocation>,
+    recipe: Rc<Recipe>,
+    next_answer: f64,
+    delivered: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -82,11 +239,13 @@ pub(crate) struct Delivery {
 #[derive(Debug)]
 pub(crate) struct Samples {
     pub options: SampleOptions,
+    pub pending_options: Option<SampleOptions>,
+    pub notices: Vec<SourceNotification>,
     jobs: BTreeMap<u64, Plan>,
     due: BTreeSet<Due>,
     frame_due: Option<BTreeSet<Due>>,
     frame_jobs: BTreeSet<u64>,
-    undo: Vec<(u64, Option<Plan>)>,
+    undo: Vec<Undo>,
 }
 
 impl Plan {
@@ -99,6 +258,8 @@ impl Samples {
     pub(crate) fn new(options: SampleOptions) -> Self {
         Self {
             options,
+            pending_options: None,
+            notices: Vec::new(),
             jobs: BTreeMap::new(),
             due: BTreeSet::new(),
             frame_due: None,
@@ -136,22 +297,65 @@ impl Samples {
         }
     }
     pub(crate) fn insert(&mut self, id: u64, plan: Plan) {
-        self.undo.push((id, self.jobs.get(&id).cloned()));
+        self.undo.push(Undo::Job(id, self.jobs.get(&id).cloned()));
         self.replace(id, Some(plan));
     }
     pub(crate) fn cancel(&mut self, id: u64) -> bool {
         if !self.jobs.contains_key(&id) {
             return false;
         }
-        self.undo.push((id, self.jobs.get(&id).cloned()));
+        self.undo.push(Undo::Job(id, self.jobs.get(&id).cloned()));
         self.replace(id, None);
         true
     }
     pub(crate) fn rollback(&mut self, at: usize) {
         while self.undo.len() > at {
-            let Some((id, plan)) = self.undo.pop() else { break };
-            self.replace(id, plan);
+            match self.undo.pop() {
+                Some(Undo::Job(id, plan)) => self.replace(id, plan),
+                Some(Undo::Notice) => {
+                    self.notices.pop();
+                }
+                Some(Undo::Options(options)) => self.options = options,
+                None => break,
+            }
         }
+    }
+    pub(crate) fn reconfigure(
+        &mut self,
+        options: SampleOptions,
+        types: &crate::compile::ProgramTypes,
+        time: f64,
+    ) -> EvalResult<()> {
+        let mut replacements = Vec::new();
+        for (request, plan) in &self.jobs {
+            let member = &plan.recipe.member;
+            if self.options.data.get(member) == options.data.get(member)
+                && self.options.statuses.get(member) == options.statuses.get(member)
+            {
+                continue;
+            }
+            let mut changed = plan.clone();
+            let due = plan.next_answer.max(time);
+            changed.mode = plan.recipe.mode(&options, types, due, plan.delivered)?;
+            changed.due = (!matches!(changed.mode, Mode::Held)).then_some(due);
+            changed.next_answer = due;
+            changed.progress = plan.recipe.progress
+                && !plan.recipe.is_data
+                && !plan.recipe.is_stream
+                && changed.due.is_some();
+            replacements.push((*request, changed));
+        }
+        // Validate all typed modes before changing any queue/configuration.
+        self.undo.push(Undo::Options(std::mem::replace(&mut self.options, options)));
+        for (request, plan) in replacements {
+            self.insert(request, plan);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn requested(&mut self, request: SourceRequest) {
+        self.undo.push(Undo::Notice);
+        self.notices.push(SourceNotification::Requested(request));
     }
     /// A real queue snapshot, like the engine's frame input list. Jobs
     /// created by its Data handlers enter the following frame; no invented
@@ -160,7 +364,7 @@ impl Samples {
         if self.frame_due.is_some() {
             return false;
         }
-        self.frame_jobs = self.due.iter().map(|due| due.request).collect();
+        self.frame_jobs = self.jobs.keys().copied().collect();
         self.frame_due = Some(self.due.clone());
         true
     }
@@ -188,13 +392,27 @@ impl Samples {
             frame.remove(&due);
         }
         let mut plan = self.jobs.remove(&due.request)?;
+        // The answer precedes its subscriber transaction and survives rollback.
+        if let Some(invocation) = plan.invocation.take() {
+            self.notices.push(SourceNotification::Invoked(invocation));
+        }
         let event = match std::mem::replace(&mut plan.mode, Mode::Held) {
             Mode::Once(event) => event,
             Mode::Stream { chunks: Value::List(chunks), mut index, interval, keep_open } => {
                 if let Some(value) = chunks.get(index) {
                     let value = value.clone();
                     index += 1;
+                    plan.delivered = index;
                     if index == chunks.len() {
+                        // No option can replay an already consumed chunk.
+                        // Retain the cursor/facts, release the exhausted data.
+                        let recipe = Rc::make_mut(&mut plan.recipe);
+                        recipe.evaluated = recipe
+                            .evaluated
+                            .iter()
+                            .filter(|(name, _)| name.as_ref() != "chunks")
+                            .map(|(name, value)| (name.clone(), value.clone()))
+                            .collect();
                         plan.mode = if keep_open {
                             Mode::Once(Event::Streaming)
                         } else {
@@ -204,8 +422,10 @@ impl Samples {
                                 error: Value::None,
                             })
                         };
+                        plan.next_answer = due.time;
                         plan.due = Some(due.time);
                     } else {
+                        plan.next_answer = due.time + interval;
                         plan.due = Some(due.time + interval);
                         plan.mode = Mode::Stream { chunks: Value::List(chunks), index, interval, keep_open };
                     }
@@ -263,10 +483,14 @@ impl Samples {
                 _ => 0,
             }
         }
-        let retained = |plan: &Plan, seen: &mut crate::base::hash::WordSet<usize>| match &plan.mode {
-            Mode::Once(value) => event(value, seen),
-            Mode::Stream { chunks, .. } => chunks.heap_bytes(seen),
-            Mode::Held => 0,
+        let retained = |plan: &Plan, seen: &mut crate::base::hash::WordSet<usize>| {
+            Recipe::heap_bytes(&plan.recipe, seen)
+                + plan.invocation.as_ref().map_or(0, |invocation| invocation.heap_bytes(seen))
+                + match &plan.mode {
+                    Mode::Once(value) => event(value, seen),
+                    Mode::Stream { chunks, .. } => chunks.heap_bytes(seen),
+                    Mode::Held => 0,
+                }
         };
         let mut bytes =
             crate::base::bytes::Count::Most.map(self.jobs.len(), size_of::<u64>(), size_of::<Plan>())
@@ -276,15 +500,25 @@ impl Samples {
                     .as_ref()
                     .map_or(0, |frame| crate::base::bytes::Count::Most.set(frame.len(), size_of::<Due>()))
                 + crate::base::bytes::Count::Most.set(self.frame_jobs.len(), size_of::<u64>())
-                + self.undo.capacity() * size_of::<(u64, Option<Plan>)>()
+                + self.undo.capacity() * size_of::<Undo>()
                 + self.options.data.heap_bytes(seen)
-                + self.options.statuses.heap_bytes(seen);
+                + self.options.statuses.heap_bytes(seen)
+                + self
+                    .pending_options
+                    .as_ref()
+                    .map_or(0, |options| options.data.heap_bytes(seen) + options.statuses.heap_bytes(seen))
+                + self.notices.capacity() * size_of::<SourceNotification>()
+                + self.notices.iter().map(|notice| notice.heap_bytes(seen)).sum::<usize>();
         for job in self.jobs.values() {
             bytes += retained(job, seen);
         }
-        for (_, job) in &self.undo {
-            if let Some(job) = job {
-                bytes += retained(job, seen);
+        for undo in &self.undo {
+            match undo {
+                Undo::Job(_, Some(job)) => bytes += retained(job, seen),
+                Undo::Options(options) => {
+                    bytes += options.data.heap_bytes(seen) + options.statuses.heap_bytes(seen)
+                }
+                _ => {}
             }
         }
         bytes
@@ -338,6 +572,8 @@ pub(crate) fn prepare(
         let value = arguments.get(&parameter.name).cloned().unwrap_or(Value::None);
         given.insert(parameter.name.clone(), evaluate::convert(value, &parameter.ty, &program.types)?);
     }
+    let invocation = (member.kind != MemberKind::Data)
+        .then(|| SampleInvocation { member: member.name.clone(), arguments: given.clone() });
     let arguments = Value::record(given);
     let mut locals = Locals::new();
     locals.bind(Rc::from("arguments"), arguments);
@@ -349,87 +585,24 @@ pub(crate) fn prepare(
         evaluated.insert(name.clone(), evaluate::value(value, &mut locals, &mut scope)?);
     }
     let delay = duration(evaluated.get("delay"), 0.0)?;
-    let interval = duration(evaluated.get("interval"), 100.0)?;
     let began = cx.w.now();
     let due = began + delay;
     if !due.is_finite() {
         return Err(EvalError::new("R7004", "The sample deadline is not finite."));
     }
-    let forced = match options.statuses.get(&member.name) {
-        Some(Value::Symbol(status)) => Some(&**status),
-        _ => None,
-    };
-    let result = program.types.unfold(&member.result);
     let is_data = member.kind == MemberKind::Data;
-    let stream = matches!(result, Type::Stream(_));
-    let held = matches!((is_data, forced), (true, Some("loading")) | (false, Some("pending")));
-    let failure = evaluate::convert(
-        evaluated.get("error").cloned().unwrap_or_else(|| error("unknown", "")),
-        &Type::Named(crate::types::TypeName::engine("Error")),
-        &program.types,
-    )?;
-    let mode = if held {
-        Mode::Held
-    } else if forced == Some("error") {
-        if is_data {
-            Mode::Once(Event::Data(Err(failure)))
-        } else {
-            Mode::Once(Event::Complete { status: "error", result: Value::None, error: failure })
-        }
-    } else if !is_data && forced == Some("cancelled") {
-        Mode::Once(Event::Complete { status: "cancelled", result: Value::None, error: Value::None })
-    } else if is_data {
-        let value_type = match &result {
-            Type::List(_) | Type::Map(_) | Type::Optional(_) => result.clone(),
-            other => Type::optional(other.clone()),
-        };
-        let (value, more, next) = if forced == Some("empty") {
-            (empty(&result), false, None)
-        } else if let Some(value) = options.data.get(&member.name) {
-            (value.clone(), false, None)
-        } else if let Some(Value::List(pages)) = evaluated.get("pages") {
-            let index = match position {
-                PagePosition::Start => 0,
-                PagePosition::Number(number) => usize::try_from(number.saturating_sub(1))
-                    .map_err(|_| EvalError::new("R7301", "The sampled page index is out of range."))?,
-                _ => return Err(EvalError::new("R7011", "A sampled page has no numeric position.")),
-            };
-            let value = pages.get(index).cloned().unwrap_or_else(|| empty(&result));
-            let more = index.saturating_add(1) < pages.len();
-            (value, more, more.then_some(PagePosition::Number(index as u64 + 2)))
-        } else {
-            (evaluated.get("value").cloned().unwrap_or_else(|| empty(&result)), false, None)
-        };
-        let value = evaluate::convert(value, &value_type, &program.types)?;
-        Mode::Once(Event::Data(Ok(PageReply { value, more, next })))
-    } else if sample.is_none() {
-        if result == Type::None {
-            Mode::Once(Event::Complete { status: "success", result: Value::None, error: Value::None })
-        } else {
-            Mode::Once(Event::Complete {
-                status: "error",
-                result: Value::None,
-                error: error("unbound", "No sample"),
-            })
-        }
-    } else if let Type::Stream(chunk_type) = &result {
-        let chunks = evaluated.get("chunks").cloned().unwrap_or_else(|| Value::list(Vec::new()));
-        let chunks = evaluate::convert(chunks, &Type::List(chunk_type.clone()), &program.types)?;
-        // The last deadline is checked before any job is inserted.
-        if let Value::List(chunks) = &chunks
-            && !(due + chunks.len().saturating_sub(1) as f64 * interval).is_finite()
-        {
-            return Err(EvalError::new("R7004", "The sample stream deadline is not finite."));
-        }
-        Mode::Stream { chunks, index: 0, interval, keep_open: forced == Some("streaming") }
-    } else {
-        let result = evaluate::convert(
-            evaluated.get("result").cloned().unwrap_or(Value::None),
-            &member.result,
-            &program.types,
-        )?;
-        Mode::Once(Event::Complete { status: "success", result, error: Value::None })
-    };
+    let stream = matches!(program.types.unfold(&member.result), Type::Stream(_));
+    let recipe = Rc::new(Recipe {
+        member: member.name.clone(),
+        result: member.result.clone(),
+        is_data,
+        is_stream: stream,
+        progress: member.progress,
+        missing: sample.is_none(),
+        evaluated,
+        position: position.clone(),
+    });
+    let mode = recipe.mode(&options, &program.types, due, 0)?;
     let due = (!matches!(mode, Mode::Held)).then_some(due);
     Ok(Plan {
         mode,
@@ -438,6 +611,10 @@ pub(crate) fn prepare(
         delay,
         progress: member.progress && !is_data && !stream && due.is_some(),
         last_progress: None,
+        invocation,
+        recipe,
+        next_answer: began + delay,
+        delivered: 0,
     })
 }
 

@@ -2,15 +2,38 @@
 //! state, and the top-down arrangement (L11) with scrollers (S2–S7, S13)
 //! and sticky offsets (G9).
 
+use std::sync::Arc;
+
 use super::geom::{Axis, Matrix, Point, Rect, Size};
 use super::measure::Measure;
 use super::memo::Memo;
 use super::style::{Direction, PanBounds, PositionMode, Scroll, Style, Transform, finite};
 use super::tree::{LayoutTree, NodeId};
 
+#[cfg(test)]
+std::thread_local! {
+    static SYNC_WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+/// Generation and revision slots examined by layout synchronization.
+#[cfg(test)]
+pub(super) fn take_sync_work() -> [usize; 2] {
+    SYNC_WORK.with(|work| work.replace([0; 2]))
+}
+
 /// Sizes that differ by less than this count as equal when deciding whether
 /// a virtual item's measurement moved its siblings.
 const MEASURE_EPSILON: f64 = 1e-9;
+
+#[cfg(test)]
+std::thread_local! {
+    static GROUP_SIBLING_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_group_sibling_visits() -> usize {
+    GROUP_SIBLING_VISITS.with(|visits| visits.replace(0))
+}
 
 /// What layout needs from the environment (spec 07 §17 DEFAULT_ENVIRONMENT).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -143,6 +166,12 @@ pub struct Layout {
     pub(super) env: Environment,
     pass: u64,
     scratch: Scratch,
+    generation_sync: Option<(Arc<()>, u64)>,
+    revision_sync: Option<(Arc<()>, u64)>,
+    /// Only nodes whose one-pass remeasurement flag needs clearing.
+    remeasured: Vec<NodeId>,
+    #[cfg(test)]
+    full_sync: bool,
     /// Scrollers whose offset the next layout applies without anchoring.
     skip_anchoring: Vec<NodeId>,
     /// Things the next layout lays out even inside a culled virtual item.
@@ -339,6 +368,8 @@ pub(super) struct Scratch {
     pub work: Vec<Item>,
     pub placed: Vec<Placed>,
     groups: Vec<GroupAvg>,
+    /// Parent measurements have been folded once in canonical child order.
+    group_parents: crate::base::hash::WordSet<Option<NodeId>>,
     sticky: Vec<NodeId>,
     order: Vec<(f64, u32, NodeId)>,
     stack: Vec<NodeId>,
@@ -394,6 +425,74 @@ pub(super) struct Solver<'a> {
 }
 
 impl Layout {
+    /// The same native reference solver, reused by message-trace tests.
+    #[cfg(test)]
+    pub(crate) fn oracle_reference(uncached: bool) -> Self {
+        Self::reference(if uncached { Reference::Plain } else { Reference::Eager })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_synchronization_work() -> [usize; 2] {
+        take_sync_work()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_group_average_visits() -> usize {
+        take_group_sibling_visits()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn memo_materialization(&self) -> [usize; 3] {
+        [
+            self.scratch.sizes.materialized_slots(),
+            self.scratch.fit_widths.materialized_slots(),
+            self.scratch.baselines.materialized_slots(),
+        ]
+    }
+
+    /// Retained heap capacities, excluding inline/stack headers and
+    /// allocator overhead. Memo hash storage uses native lower/upper bounds.
+    #[cfg(test)]
+    pub(crate) fn retained_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        let Layout {
+            nodes,
+            env: _,
+            pass: _,
+            scratch,
+            full_sync: _,
+            generation_sync,
+            revision_sync,
+            remeasured,
+            skip_anchoring,
+            lay_out,
+            reveal: _,
+            reveal_range: _,
+        } = self;
+        let tracking = [generation_sync, revision_sync]
+            .into_iter()
+            .flatten()
+            .map(|(owner, _)| {
+                count
+                    .shared(
+                        std::sync::Arc::as_ptr(owner) as usize,
+                        std::sync::Arc::strong_count(owner),
+                        2 * std::mem::size_of::<usize>(),
+                        seen,
+                    )
+                    .unwrap_or(0)
+            })
+            .sum::<usize>();
+        nodes.capacity() * std::mem::size_of::<NodeLayout>()
+            + scratch.retained_heap_bytes(count)
+            + (skip_anchoring.capacity() + lay_out.capacity()) * std::mem::size_of::<NodeId>()
+            + remeasured.capacity() * std::mem::size_of::<NodeId>()
+            + tracking
+    }
+
     /// Only the settled values used by geometry readouts, without layout
     /// work queues or measurement scratch.
     pub(crate) fn readout_snapshot(&self) -> Self {
@@ -429,14 +528,7 @@ impl Layout {
         self.env = env.sanitized();
         self.pass = self.pass.wrapping_add(1);
         self.sync_generations(tree);
-        for (index, node) in self.nodes.iter_mut().enumerate() {
-            let revision = tree.revision(index as NodeId);
-            node.remeasure = node.revision != 0 && node.revision != revision;
-            if node.remeasure {
-                node.measured = None;
-            }
-            node.revision = revision;
-        }
+        self.sync_revisions(tree);
         self.skip_anchoring.sort_unstable();
         self.skip_anchoring.dedup();
         self.scratch.revealed.clear();
@@ -464,6 +556,9 @@ impl Layout {
         }
         solver.apply_sticky();
         report.unsettled = solver.unsettled;
+        self.scratch.sizes.finish();
+        self.scratch.fit_widths.finish();
+        self.scratch.baselines.finish();
         self.skip_anchoring.clear();
         self.lay_out.clear();
         self.reveal = None;
@@ -541,11 +636,16 @@ impl Layout {
             reveal_range: None,
         };
         solver.prepare();
-        if !solver.info(id).participates {
-            return Size::ZERO;
-        }
-        let unbounded = ChildCtx { avail: [None; 2], reference: [None; 2] };
-        solver.size_node(id, AxisIn::Fit(None), AxisIn::Fit(None), unbounded)
+        let size = if solver.info(id).participates {
+            let unbounded = ChildCtx { avail: [None; 2], reference: [None; 2] };
+            solver.size_node(id, AxisIn::Fit(None), AxisIn::Fit(None), unbounded)
+        } else {
+            Size::ZERO
+        };
+        self.scratch.sizes.finish();
+        self.scratch.fit_widths.finish();
+        self.scratch.baselines.finish();
+        size
     }
 
     /// The settled layout of `id`, or `None` when the id is not in the tree
@@ -562,18 +662,82 @@ impl Layout {
         self.pass
     }
 
-    /// Resets the state of ids whose slot now holds a different thing.
+    /// Resets changed slot generations. Another tree/clone uses the
+    /// complete scan, preserving the existing per-generation semantics.
     fn sync_generations(&mut self, tree: &LayoutTree) {
         let capacity = tree.capacity();
         if self.nodes.len() < capacity {
             self.nodes.resize_with(capacity, || NodeLayout::fresh(0));
         }
-        for (index, node) in self.nodes.iter_mut().enumerate() {
-            let generation = tree.generation(index as NodeId).unwrap_or(0);
+        let same =
+            self.generation_sync.as_ref().is_some_and(|(owner, _)| Arc::ptr_eq(owner, tree.identity()));
+        let full = !same;
+        #[cfg(test)]
+        let full = full || self.full_sync;
+        let mark = self.generation_sync.as_ref().map_or(0, |(_, mark)| *mark);
+        let count = self.nodes.len();
+        let nodes = &mut self.nodes;
+        let mut sync = |id: NodeId| {
+            #[cfg(test)]
+            SYNC_WORK.with(|work| {
+                let mut n = work.get();
+                n[0] += 1;
+                work.set(n);
+            });
+            let Some(node) = nodes.get_mut(id as usize) else { return };
+            let generation = tree.generation(id).unwrap_or(0);
             if node.generation != generation {
                 *node = NodeLayout::fresh(generation);
             }
+        };
+        if full {
+            for id in 0..count as NodeId {
+                sync(id);
+            }
+        } else {
+            tree.changed_after(mark, &mut sync);
         }
+        self.generation_sync = Some((tree.identity().clone(), tree.change_mark()));
+    }
+
+    fn sync_revisions(&mut self, tree: &LayoutTree) {
+        for id in self.remeasured.drain(..) {
+            if let Some(node) = self.nodes.get_mut(id as usize) {
+                node.remeasure = false;
+            }
+        }
+        let same = self.revision_sync.as_ref().is_some_and(|(owner, _)| Arc::ptr_eq(owner, tree.identity()));
+        let full = !same;
+        #[cfg(test)]
+        let full = full || self.full_sync;
+        let mark = self.revision_sync.as_ref().map_or(0, |(_, mark)| *mark);
+        let count = self.nodes.len();
+        let nodes = &mut self.nodes;
+        let remeasured = &mut self.remeasured;
+        let mut sync = |id: NodeId| {
+            #[cfg(test)]
+            SYNC_WORK.with(|work| {
+                let mut n = work.get();
+                n[1] += 1;
+                work.set(n);
+            });
+            let Some(node) = nodes.get_mut(id as usize) else { return };
+            let revision = tree.revision(id);
+            node.remeasure = node.revision != 0 && node.revision != revision;
+            if node.remeasure {
+                node.measured = None;
+                remeasured.push(id);
+            }
+            node.revision = revision;
+        };
+        if full {
+            for id in 0..count as NodeId {
+                sync(id);
+            }
+        } else {
+            tree.changed_after(mark, &mut sync);
+        }
+        self.revision_sync = Some((tree.identity().clone(), tree.change_mark()));
     }
 
     pub(super) fn state(&self, tree: &LayoutTree, id: NodeId) -> Option<&NodeLayout> {
@@ -698,6 +862,7 @@ impl<'a> Solver<'a> {
         self.s.flow_list.clear();
         self.s.out_list.clear();
         self.s.groups.clear();
+        self.s.group_parents.clear();
         self.s.sticky.clear();
         self.s.work.clear();
         self.s.placed.clear();
@@ -856,6 +1021,50 @@ impl<'a> Solver<'a> {
     }
 
     fn group_index(&mut self, parent: Option<NodeId>, group: u32) -> usize {
+        #[cfg(test)]
+        if self.s.reference == Some(Reference::Plain) {
+            return self.group_index_reference(parent, group);
+        }
+        if self.s.group_parents.insert(parent) {
+            let mut averages = std::collections::BTreeMap::<u32, GroupAvg>::new();
+            if let Some(p) = parent {
+                for &sibling in self.tree.children(p) {
+                    #[cfg(test)]
+                    GROUP_SIBLING_VISITS.with(|visits| visits.set(visits.get() + 1));
+                    let (Some(group), Some(measured)) = (
+                        self.style(sibling).each_group,
+                        self.nodes.get(sibling as usize).and_then(|node| node.measured),
+                    ) else {
+                        continue;
+                    };
+                    let average = averages.entry(group).or_insert(GroupAvg {
+                        parent,
+                        group,
+                        sum: Size::ZERO,
+                        count: 0,
+                    });
+                    // The exact original left-to-right additions are kept
+                    // separately for each group; no geometry is quantized.
+                    average.sum.width += measured.width;
+                    average.sum.height += measured.height;
+                    average.count += 1;
+                }
+            }
+            let at = self.s.groups.partition_point(|average| average.parent < parent);
+            drop(self.s.groups.splice(at..at, averages.into_values()));
+        }
+        let key = |average: &GroupAvg| (average.parent, average.group);
+        match self.s.groups.binary_search_by(|average| key(average).cmp(&(parent, group))) {
+            Ok(index) => index,
+            Err(index) => {
+                self.s.groups.insert(index, GroupAvg { parent, group, sum: Size::ZERO, count: 0 });
+                index
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn group_index_reference(&mut self, parent: Option<NodeId>, group: u32) -> usize {
         let key = |g: &GroupAvg| (g.parent, g.group);
         match self.s.groups.binary_search_by(|g| key(g).cmp(&(parent, group))) {
             Ok(index) => index,
@@ -863,6 +1072,8 @@ impl<'a> Solver<'a> {
                 let mut avg = GroupAvg { parent, group, sum: Size::ZERO, count: 0 };
                 if let Some(p) = parent {
                     for &sibling in self.tree.children(p) {
+                        #[cfg(test)]
+                        GROUP_SIBLING_VISITS.with(|visits| visits.set(visits.get() + 1));
                         if self.style(sibling).each_group == Some(group)
                             && let Some(m) = self.nodes.get(sibling as usize).and_then(|n| n.measured)
                         {
@@ -1673,5 +1884,352 @@ pub(super) fn align_v(v: super::style::VAlign, avail: f64, size: f64) -> f64 {
         VAlign::Top => 0.0,
         VAlign::Center => (avail - size) / 2.0,
         VAlign::Bottom => avail - size,
+    }
+}
+
+#[cfg(test)]
+mod synchronization_tests {
+    use super::*;
+    use crate::layout::{NoText, SizeValue};
+
+    fn forest(rows: u32) -> LayoutTree {
+        let mut tree = LayoutTree::new();
+        tree.insert_root(
+            0,
+            Style { width: SizeValue::px(240.0), height: SizeValue::px(160.0), ..Style::DEFAULT },
+        )
+        .unwrap();
+        for id in 1..=rows {
+            tree.insert_child(
+                0,
+                id,
+                Style { width: SizeValue::px(20.0), height: SizeValue::px(8.0), ..Style::DEFAULT },
+            )
+            .unwrap();
+        }
+        tree
+    }
+
+    fn check_storage_bounds(rows: u32) {
+        use crate::base::bytes::Count;
+        let before = desen_counting_allocator::held();
+        let mut tree = forest(rows);
+        tree.style_mut(1).unwrap().flow = super::super::style::Flow::Grid {
+            columns: vec![super::super::style::Track::Fr(1.0); 3],
+            rows: vec![super::super::style::Track::Fit; 2],
+            row_gap: None,
+        };
+        let mut layout = Layout::new();
+        layout.compute(&tree, &Environment::default(), &mut NoText);
+        let held = usize::try_from(desen_counting_allocator::held() - before).unwrap();
+        let mut seen = crate::base::hash::WordSet::default();
+        let least = tree.retained_heap_bytes(Count::Least, &mut seen)
+            + layout.retained_heap_bytes(Count::Least, &mut seen);
+        seen.clear();
+        let most = tree.retained_heap_bytes(Count::Most, &mut seen)
+            + layout.retained_heap_bytes(Count::Most, &mut seen);
+        assert!(least <= held && held <= most, "actual layout allocation {held} is outside {least}..={most}");
+    }
+
+    fn same(fast: &Layout, full: &Layout, capacity: usize) {
+        for id in 0..capacity as NodeId {
+            assert_eq!(fast.node(id), full.node(id), "layout slot {id}");
+        }
+    }
+
+    #[test]
+    fn quiet_layout_synchronization_visits_no_unchanged_slots() {
+        for rows in [32, 256, 2_048] {
+            let tree = forest(rows);
+            let env = Environment::default();
+            let mut fast = Layout::new();
+            let mut full = Layout { full_sync: true, ..Layout::new() };
+            assert!(full.full_sync);
+            assert_eq!(fast.compute(&tree, &env, &mut NoText), full.compute(&tree, &env, &mut NoText));
+            take_sync_work();
+            let report = fast.compute(&tree, &env, &mut NoText);
+            let work = take_sync_work();
+            // BASE scans the whole arena for generations and revisions.
+            assert_eq!(work, [0, 0], "unchanged slot synchronization at scale {rows}");
+            check_storage_bounds(rows);
+            assert_eq!(report, full.compute(&tree, &env, &mut NoText));
+            same(&fast, &full, tree.capacity());
+        }
+    }
+
+    #[test]
+    fn changed_layout_synchronization_visits_only_invalidated_slots() {
+        for rows in [32, 256, 2_048] {
+            let mut tree = forest(rows);
+            let env = Environment::default();
+            let mut fast = Layout::new();
+            let mut full = Layout { full_sync: true, ..Layout::new() };
+            fast.compute(&tree, &env, &mut NoText);
+            full.compute(&tree, &env, &mut NoText);
+            tree.style_mut(rows).unwrap().height = SizeValue::px(24.0);
+            take_sync_work();
+            let report = fast.compute(&tree, &env, &mut NoText);
+            let work = take_sync_work();
+            // One changed leaf and its root, without a scale-dependent budget.
+            assert_eq!(work, [2, 2], "unrelated slots synchronized at scale {rows}");
+            check_storage_bounds(rows);
+            assert_eq!(report, full.compute(&tree, &env, &mut NoText));
+            same(&fast, &full, tree.capacity());
+
+            // Intrinsic reads have their own generation cursor; they must
+            // not consume the compute pass's measurement invalidations.
+            tree.style_mut(rows).unwrap().height = SizeValue::px(40.0);
+            assert_eq!(
+                fast.intrinsic_size(&tree, rows, &mut NoText),
+                full.intrinsic_size(&tree, rows, &mut NoText)
+            );
+            assert_eq!(fast.compute(&tree, &env, &mut NoText), full.compute(&tree, &env, &mut NoText));
+            same(&fast, &full, tree.capacity());
+
+            tree.remove(rows).unwrap();
+            fast.compute(&tree, &env, &mut NoText);
+            full.compute(&tree, &env, &mut NoText);
+            same(&fast, &full, tree.capacity());
+            tree.insert_child(
+                0,
+                rows,
+                Style { width: SizeValue::px(9.0), height: SizeValue::px(11.0), ..Style::DEFAULT },
+            )
+            .unwrap();
+            fast.compute(&tree, &env, &mut NoText);
+            full.compute(&tree, &env, &mut NoText);
+            same(&fast, &full, tree.capacity());
+
+            let mut clone = tree.clone();
+            clone.style_mut(rows).unwrap().height = SizeValue::px(30.0);
+            fast.compute(&clone, &env, &mut NoText);
+            full.compute(&clone, &env, &mut NoText);
+            same(&fast, &full, clone.capacity());
+            // Independent, smaller trees must reset old excess slots just
+            // as the complete scan does, even when their clocks coincide.
+            let small = forest(2);
+            fast.compute(&small, &env, &mut NoText);
+            full.compute(&small, &env, &mut NoText);
+            same(&fast, &full, tree.capacity());
+        }
+    }
+}
+
+#[cfg(test)]
+impl Scratch {
+    fn retained_heap_bytes(&self, count: crate::base::bytes::Count) -> usize {
+        let Scratch {
+            info,
+            flow_list,
+            out_list,
+            work,
+            placed,
+            groups,
+            group_parents,
+            sticky,
+            order,
+            stack,
+            anchor_stack,
+            reveal_path,
+            reveal_frames,
+            revealed,
+            sizes,
+            fit_widths,
+            baselines,
+            reference: _,
+        } = self;
+        info.capacity() * std::mem::size_of::<Info>()
+            + flow_list.capacity() * std::mem::size_of::<NodeId>()
+            + out_list.capacity() * std::mem::size_of::<NodeId>()
+            + work.capacity() * std::mem::size_of::<Item>()
+            + placed.capacity() * std::mem::size_of::<Placed>()
+            + groups.capacity() * std::mem::size_of::<GroupAvg>()
+            + count.table(group_parents.capacity(), std::mem::size_of::<Option<NodeId>>())
+            + sticky.capacity() * std::mem::size_of::<NodeId>()
+            + order.capacity() * std::mem::size_of::<(f64, u32, NodeId)>()
+            + stack.capacity() * std::mem::size_of::<NodeId>()
+            + anchor_stack.capacity() * std::mem::size_of::<(NodeId, Point)>()
+            + reveal_path.capacity() * std::mem::size_of::<NodeId>()
+            + reveal_frames.capacity() * std::mem::size_of::<(NodeId, Rect)>()
+            + revealed.capacity() * std::mem::size_of::<NodeId>()
+            + sizes.retained_heap_bytes(count)
+            + fit_widths.retained_heap_bytes(count)
+            + baselines.retained_heap_bytes(count)
+    }
+}
+
+#[cfg(test)]
+mod materialization_tests {
+    use super::*;
+    use crate::layout::{NoText, SizeValue};
+
+    fn fixed_roots(count: u32) -> LayoutTree {
+        let mut tree = LayoutTree::new();
+        for id in 0..count {
+            tree.insert_root(
+                id,
+                Style { width: SizeValue::px(20.0), height: SizeValue::px(8.0), ..Style::DEFAULT },
+            )
+            .unwrap();
+        }
+        tree
+    }
+
+    #[test]
+    fn exact_layout_inputs_do_not_materialize_memo_payloads() {
+        for count in [32, 256, 2_048] {
+            let tree = fixed_roots(count);
+            let mut layout = Layout::new();
+            let report = layout.compute(&tree, &Environment::default(), &mut NoText);
+            assert!(!report.unsettled);
+            assert_eq!(layout.memo_materialization(), [0, 0, 0], "unused memo payloads at scale {count}");
+            for id in 0..count {
+                assert_eq!(layout.node(id).unwrap().frame.size(), Size::new(20.0, 8.0));
+            }
+        }
+    }
+
+    #[test]
+    fn completed_layout_drops_memo_payloads_it_no_longer_uses() {
+        for count in [32, 256, 2_048] {
+            let mut tree = fixed_roots(count);
+            tree.style_mut(0).unwrap().height = SizeValue::Fit;
+            let mut layout = Layout::new();
+            layout.compute(&tree, &Environment::default(), &mut NoText);
+            assert!(
+                layout.memo_materialization().into_iter().any(|slots| slots > 0),
+                "fit must request a real memo input"
+            );
+            tree.style_mut(0).unwrap().height = SizeValue::px(8.0);
+            layout.compute(&tree, &Environment::default(), &mut NoText);
+            assert_eq!(
+                layout.memo_materialization(),
+                [0, 0, 0],
+                "old memo payloads retained at scale {count}"
+            );
+            let before = desen_counting_allocator::held();
+            layout.compute(&tree, &Environment::default(), &mut NoText);
+            assert_eq!(
+                desen_counting_allocator::held(),
+                before,
+                "quiet exact inputs allocated new cache payloads"
+            );
+            assert_eq!(layout.memo_materialization(), [0, 0, 0]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod group_index_tests {
+    use super::*;
+    use crate::layout::{NoText, SizeValue};
+
+    fn groups(count: u32, shared: bool) -> LayoutTree {
+        let mut tree = LayoutTree::new();
+        tree.insert_root(
+            0,
+            Style {
+                width: SizeValue::px(200.0),
+                height: SizeValue::px(100.0),
+                scroll: Some(Scroll { virtualization: true, ..Scroll::default() }),
+                ..Style::DEFAULT
+            },
+        )
+        .unwrap();
+        for id in 1..=count {
+            tree.insert_child(
+                0,
+                id,
+                Style {
+                    width: SizeValue::px(20.0),
+                    each_group: Some(if shared { id % 3 } else { id }),
+                    ..Style::DEFAULT
+                },
+            )
+            .unwrap();
+            tree.insert_child(
+                id,
+                count + id,
+                Style {
+                    width: SizeValue::px(20.0),
+                    height: SizeValue::px(if shared { f64::from(id % 7 + 1) * 0.1 } else { 8.0 }),
+                    ..Style::DEFAULT
+                },
+            )
+            .unwrap();
+        }
+        tree
+    }
+
+    fn check_group_storage_bounds(count: u32) {
+        use crate::base::bytes::Count;
+        let before = desen_counting_allocator::held();
+        let tree = groups(count, false);
+        let mut layout = Layout::new();
+        layout.compute(&tree, &Environment::default(), &mut NoText);
+        let held = usize::try_from(desen_counting_allocator::held() - before).unwrap();
+        let mut seen = crate::base::hash::WordSet::default();
+        let least = tree.retained_heap_bytes(Count::Least, &mut seen)
+            + layout.retained_heap_bytes(Count::Least, &mut seen);
+        seen.clear();
+        let most = tree.retained_heap_bytes(Count::Most, &mut seen)
+            + layout.retained_heap_bytes(Count::Most, &mut seen);
+        assert!(least <= held && held <= most, "group/index allocation {held} outside {least}..={most}");
+    }
+
+    fn equal(fast: &Layout, full: &Layout, capacity: usize) {
+        for id in 0..capacity as NodeId {
+            assert_eq!(fast.node(id), full.node(id), "group-average layout slot {id}");
+            if let (Some(a), Some(b)) = (fast.node(id), full.node(id)) {
+                assert_eq!(
+                    [
+                        a.frame.x.to_bits(),
+                        a.frame.y.to_bits(),
+                        a.frame.width.to_bits(),
+                        a.frame.height.to_bits()
+                    ],
+                    [
+                        b.frame.x.to_bits(),
+                        b.frame.y.to_bits(),
+                        b.frame.width.to_bits(),
+                        b.frame.height.to_bits()
+                    ],
+                    "f64 operation order changed at {id}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn virtual_group_averages_scan_a_parent_once_per_solve() {
+        for count in [32, 128, 512] {
+            let tree = groups(count, false);
+            let env = Environment::default();
+            let mut fast = Layout::new();
+            let mut full = Layout::reference(Reference::Plain);
+            take_group_sibling_visits();
+            let report = fast.compute(&tree, &env, &mut NoText);
+            let visits = take_group_sibling_visits();
+            assert_eq!(visits, count as usize, "each group rescanned all siblings at scale {count}");
+            assert_eq!(report, full.compute(&tree, &env, &mut NoText));
+            equal(&fast, &full, tree.capacity());
+            check_group_storage_bounds(count);
+        }
+        // Preserve canonical f64 additions and evolving real measurements,
+        // including groups interleaved in authored sibling order.
+        let tree = groups(64, true);
+        let mut fast = Layout::new();
+        let mut full = Layout::reference(Reference::Plain);
+        for _ in 0..3 {
+            for id in 1..=64 {
+                fast.lay_out(id);
+                full.lay_out(id);
+            }
+            assert_eq!(
+                fast.compute(&tree, &Environment::default(), &mut NoText),
+                full.compute(&tree, &Environment::default(), &mut NoText)
+            );
+            equal(&fast, &full, tree.capacity());
+        }
     }
 }

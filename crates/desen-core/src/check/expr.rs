@@ -138,6 +138,7 @@ impl Checker<'_> {
             Value::Color(_) => (Type::Color, false),
             Value::Text(_) => (Type::Text, false),
             Value::Symbol(name) => (self.bare_name(value, name, expected), true),
+            Value::Asset(asset) => (asset.kind().ty(), false),
             Value::Path(path) => (self.path_value(value, path), false),
             Value::List(items) => (self.list_literal(value, items, expected, cx), true),
             Value::Record(record) => (self.record_literal(value, record.entries(), expected, cx), true),
@@ -177,7 +178,7 @@ impl Checker<'_> {
             Node::Event => (self.event_value(value, cx), false),
             Node::Variable { collection, entry } => (self.variable(value, collection, entry), false),
             Node::VariablePart { variable, path } => (self.variable_part(value, variable, path, cx), false),
-            Node::Qualified { package, .. } => {
+            Node::Qualified { package, name } => {
                 if !self.loose && !self.uses_alias(package) {
                     self.report(
                         "D1106",
@@ -185,7 +186,44 @@ impl Checker<'_> {
                         At::Value(value),
                     );
                 }
-                // A dependency's names are not part of this document.
+                if let Some(names) = self
+                    .model
+                    .and_then(|model| model.context.source(package))
+                    .and_then(|source| source.context.assets())
+                    && let Some(expected) = expected
+                {
+                    let members = self
+                        .members(expected)
+                        .into_iter()
+                        .filter_map(|member| member.receiver_in(self.types).map(|view| view.base))
+                        .collect::<Vec<_>>();
+                    let kinds = [
+                        crate::runtime::library_assets::Kind::Image,
+                        crate::runtime::library_assets::Kind::Vector,
+                        crate::runtime::library_assets::Kind::Font,
+                    ];
+                    let expected_kinds =
+                        kinds.into_iter().filter(|kind| members.contains(&kind.ty())).collect::<Vec<_>>();
+                    let found = expected_kinds
+                        .iter()
+                        .copied()
+                        .filter(|kind| names.contains(*kind, name))
+                        .collect::<Vec<_>>();
+                    match found.as_slice() {
+                        [kind] => return (kind.ty(), false),
+                        [] if !expected_kinds.is_empty() => self.report(
+                            "D1107",
+                            format!("`{package}::{name}` is not an asset of the required kind."),
+                            At::Value(value),
+                        ),
+                        [_, _, ..] => self.report(
+                            "D1004",
+                            format!("`{package}::{name}` names more than one accepted asset kind."),
+                            At::Value(value),
+                        ),
+                        _ => {}
+                    }
+                }
                 self.note_unresolved();
                 (Type::Any, false)
             }
@@ -289,11 +327,49 @@ impl Checker<'_> {
             .into_iter()
             .filter_map(|member| member.receiver_in(self.types).map(|view| view.base))
             .collect::<Vec<_>>();
-        if members.iter().any(|m| match m {
+        let symbol_allowed = members.iter().any(|m| match m {
             Type::Any | Type::Symbol => true,
             Type::Symbols(list) => list.iter().any(|s| &**s == name),
             _ => false,
-        }) {
+        });
+        if let Some(names) = self.model.and_then(|model| model.context.assets()) {
+            let kinds = [
+                crate::runtime::library_assets::Kind::Image,
+                crate::runtime::library_assets::Kind::Vector,
+                crate::runtime::library_assets::Kind::Font,
+            ];
+            let expected_kinds =
+                kinds.into_iter().filter(|kind| members.contains(&kind.ty())).collect::<Vec<_>>();
+            let found = expected_kinds
+                .iter()
+                .copied()
+                .filter(|kind| {
+                    names.contains(*kind, name)
+                        || (*kind == crate::runtime::library_assets::Kind::Font
+                            && matches!(name, "sans" | "mono" | "emoji"))
+                })
+                .collect::<Vec<_>>();
+            if found.len() + usize::from(symbol_allowed) > 1 {
+                self.report(
+                    "D1004",
+                    format!("`{name}` has more than one accepted symbol/asset interpretation."),
+                    At::Value(at),
+                );
+                return Type::Any;
+            }
+            if let [kind] = found.as_slice() {
+                return kind.ty();
+            }
+            if !symbol_allowed && !expected_kinds.is_empty() {
+                self.report(
+                    "D1107",
+                    format!("`{name}` is not an asset of the required kind."),
+                    At::Value(at),
+                );
+                return Type::Any;
+            }
+        }
+        if symbol_allowed {
             return symbol;
         }
         if members.contains(&Type::Path) {

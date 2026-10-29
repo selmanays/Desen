@@ -11,7 +11,7 @@
 //!   unimplemented system `invoke` requests and the timers
 //!   (`runtime::actions` runs the others);
 //! - navigation transitions other than literal `instant`;
-//! - the manifest item `uses` (dependencies);
+//! - the manifest item `uses` when no resolved folders were supplied;
 //! - the calls `eval::unimplemented_call` names.
 //!
 //! Uses are located like check diagnostics, on the canonical text of the
@@ -44,8 +44,16 @@ pub(crate) fn unimplemented_with_statics(
     package: &Package,
     provided: Option<&crate::eval::Statics>,
 ) -> Vec<Diagnostic> {
+    unimplemented_resolved(package, provided, false)
+}
+
+pub(super) fn unimplemented_resolved(
+    package: &Package,
+    provided: Option<&crate::eval::Statics>,
+    resolved: bool,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    if package.manifest.uses.is_some() {
+    if !resolved && package.manifest.uses.is_some() {
         // The printer gives the `uses` item no place, as for D6107.
         out.push(diagnostic("The manifest item `uses`").in_file("package.dsn"));
     }
@@ -83,6 +91,39 @@ pub(crate) fn unimplemented_with_statics(
 }
 
 impl super::Program {
+    /// Native runtime support analysis with actual source folders. Bare
+    /// unimplemented(Package) deliberately retains its context-free rule.
+    pub fn unimplemented_folder(folder: &crate::syntax::folder::Folder) -> Vec<Diagnostic> {
+        let context = crate::check::Context::from_folder(folder);
+        let typing = crate::check::type_package_in(&folder.package, &context);
+        let mut out = unimplemented_resolved(&folder.package, Some(typing.statics()), true);
+        for (alias, package) in crate::runtime::library_sources::dependency_packages(folder) {
+            let typing = context.at_path(&alias).map_or_else(
+                || crate::check::type_package(&package),
+                |context| crate::check::type_package_in(&package, context),
+            );
+            let prefix = alias.split('/').map(|part| format!("packages/{part}/")).collect::<String>();
+            out.extend(unimplemented_resolved(&package, Some(typing.statics()), true).into_iter().map(
+                |mut diagnostic| {
+                    if !diagnostic.file.is_empty() {
+                        diagnostic.file = format!("{prefix}{}", diagnostic.file);
+                    }
+                    diagnostic.identity = diagnostic.identity.map(|identity| format!("{prefix}{identity}"));
+                    for related in &mut diagnostic.related {
+                        if !related.file.is_empty() {
+                            related.file = format!("{prefix}{}", related.file);
+                        }
+                        related.identity =
+                            related.identity.take().map(|identity| format!("{prefix}{identity}"));
+                    }
+                    diagnostic
+                },
+            ));
+        }
+        sort_and_dedup(&mut out);
+        out
+    }
+
     /// Every use in `package`'s own code of a construct this engine build
     /// does not implement, as an R7403 in its file, sorted (10 §2.5): what
     /// `Program::new` refuses the package for. The walk reads the document

@@ -4,6 +4,7 @@
 
 use desen_frame::{Cursor, Frame, Rgba8, Size};
 
+use crate::base::hash::WordMap;
 use crate::layout::{self, Direction, PositionMode};
 use crate::leaf;
 use crate::paint::{
@@ -20,6 +21,17 @@ use super::hit::{HitNode, HitShape};
 use super::pipeline::{Pipeline, SceneLeaves, View};
 use super::scene::{Geometry, Scene, ThingId};
 use super::style::{Leaves, color, solid_paint, visuals};
+
+#[cfg(test)]
+std::thread_local! {
+    static DRAW_PREPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Mounted entries examined by per-draw setup, excluding layout work.
+#[cfg(test)]
+pub(super) fn take_draw_prepares() -> usize {
+    DRAW_PREPARES.with(|count| count.replace(0))
+}
 
 /// A focused text input's editing state, which the engine holds (schema/03
 /// I1–I3, I9): the pipeline shows `display` instead of the input's value
@@ -66,6 +78,65 @@ pub(super) struct DrawRead {
     /// The reports' era it was last known current in (`Pipeline::draw_era`):
     /// reports of an earlier era may have gone elsewhere.
     era: u64,
+    /// This paint used the retained values.
+    pub(super) used: bool,
+}
+
+impl DrawRead {
+    /// The boxed record, its owned buffers and the native Value byte bound.
+    /// Handle ledger allocations are counted by their request owner.
+    #[cfg(test)]
+    pub(super) fn retained_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        use std::mem::size_of;
+        let DrawRead { thing: _, mark: _, resolved, tracked, values, touched: _, era: _, used: _ } = self;
+        size_of::<Self>()
+            + tracked.capacity() * size_of::<crate::schema::Leaf>()
+            + values.capacity() * size_of::<(crate::schema::Leaf, Value)>()
+            + resolved.as_ref().map_or(0, |read| read.retained_heap_bytes(count, seen))
+            + values.iter().map(|(_, value)| value.bytes(seen, count)).sum::<usize>()
+    }
+}
+
+/// Compare a real retained record's native byte bound with its allocations.
+/// Called after the existing dormant-cache assertion; not a new BASE-green test.
+#[cfg(test)]
+pub(super) fn assert_record_byte_bounds() {
+    use crate::base::bytes::Count;
+    use crate::base::hash::WordSet;
+    use desen_counting_allocator::held;
+    use std::rc::Rc;
+    for len in [0_usize, 1, 32, 256] {
+        let before = held();
+        let values = (0..len)
+            .map(|index| {
+                let record = crate::value::Record::from_iter([
+                    (Rc::from("title"), Value::Text(Rc::from(format!("paint {index}")))),
+                    (Rc::from("nested"), Value::list(vec![Value::Number(index as f64)])),
+                ]);
+                (crate::leaf!("appearance.fill.color"), Value::record(record))
+            })
+            .collect();
+        let read = Box::new(DrawRead {
+            thing: 1,
+            mark: None,
+            resolved: None,
+            tracked: vec![crate::leaf!("appearance.fill.color"); len],
+            values,
+            touched: false,
+            era: 0,
+            used: true,
+        });
+        let allocated = usize::try_from(held() - before).unwrap();
+        let least = read.retained_heap_bytes(Count::Least, &mut WordSet::default());
+        let most = read.retained_heap_bytes(Count::Most, &mut WordSet::default());
+        assert!(least <= allocated && allocated <= most, "{len}: {least} <= {allocated} <= {most}");
+        drop(read);
+        assert_eq!(held(), before, "the record fixture leaked");
+    }
 }
 
 /// A paint's leaves: the values of the thing's last paint while they read
@@ -117,7 +188,14 @@ impl Leaves for PaintLeaves<'_, '_, '_> {
 
 #[cfg(test)]
 std::thread_local! {
+    static DRAW_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PAINT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Actual entries entered by the paint walk, including rejected entries.
+#[cfg(test)]
+pub(super) fn take_draw_visits() -> usize {
+    DRAW_VISITS.with(|visits| visits.replace(0))
 }
 
 /// The leaves paints read from the scene since the last call.
@@ -177,8 +255,6 @@ fn length_px(value: &Value, default: f64) -> f64 {
 /// Where each listed thing went in this paint.
 #[derive(Debug, Clone, Copy, Default)]
 struct Placed {
-    /// Mounted, and it and every ancestor resolve to visible (E1).
-    visible: bool,
     paint: Option<PaintId>,
     hit: Option<usize>,
 }
@@ -193,6 +269,16 @@ impl Pipeline {
         now: f64,
         editing: Option<&Editing>,
     ) -> Option<Frame> {
+        // Only materialized records participate in cache maintenance. A
+        // mounted but unpainted subtree keeps no leaf-value allocation.
+        let draws = &mut self.draws;
+        self.draw_nodes.retain(|&node| {
+            let Some(read) = draws.get_mut(node as usize).and_then(Option::as_mut) else {
+                return false;
+            };
+            read.used = false;
+            true
+        });
         self.paint.clear();
         self.hits.clear();
         self.painted.clear();
@@ -214,52 +300,33 @@ impl Pipeline {
                 read.touched = true;
             }
         }
-        let count = self.entries.len();
-        let mut placed = vec![Placed::default(); count];
-        // Effective visibility (E1) comes from the tree, whatever the paint
-        // order: parents are listed before their children.
-        for index in 0..count {
-            let Some(entry) = self.entries.get(index) else { break };
-            let parent = entry.parent.and_then(|p| placed.get(p)).is_none_or(|p| p.visible);
-            if let Some(slot) = placed.get_mut(index) {
-                slot.visible = entry.visible && parent;
-            }
-        }
-        // Siblings paint by `z`, ties in child order (G4). `fixed` things
-        // leave the tree for the overlay stack, which paints after it in
-        // `z` and then mount order (G2); each takes its subtree along.
-        let mut roots = Vec::new();
-        let mut overlay: Vec<(f64, ThingId, usize)> = Vec::new();
-        for (index, entry) in self.entries.iter().enumerate() {
-            match (entry.position == PositionMode::Fixed, entry.parent) {
-                (true, _) => overlay.push((entry.z, entry.thing, index)),
-                (false, None) => roots.push(index),
-                (false, Some(_)) => {}
-            }
-        }
-        overlay.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let mut stack: Vec<usize> = Vec::new();
-        let mut siblings: Vec<usize> = Vec::new();
-        let starts = roots.into_iter().chain(overlay.into_iter().map(|(_, _, index)| index));
-        for start in starts.collect::<Vec<_>>() {
+        // Effective visibility is already folded into the current Facts.
+        // Placement records are needed only for this paint's visited nodes.
+        let mut placed = WordMap::default();
+        // Starts and sibling order change only with topology, fixed mode
+        // or z. They are prepared when layout input is applied.
+        let starts = self.paint_starts.clone();
+        let mut stack = Vec::new();
+        for start in starts {
             stack.push(start);
             while let Some(index) = stack.pop() {
                 self.draw_one(scene, index, &mut placed, now, editing);
-                // The children in child order, as the last layout put them.
-                let entries = &self.entries;
-                let z = |child: &usize| entries.get(*child).map_or(0.0, |e| e.z);
-                siblings.clear();
-                siblings.extend(
-                    self.children_of(index).iter().copied().filter(|&child| {
-                        entries.get(child).is_some_and(|e| e.position != PositionMode::Fixed)
-                    }),
-                );
-                if siblings.windows(2).any(|pair| z(&pair[0]) != z(&pair[1])) {
-                    siblings.sort_by(|a, b| z(a).total_cmp(&z(b)));
+                if placed.get(&index).is_none_or(|slot| slot.paint.is_none()) {
+                    continue;
                 }
-                stack.extend(siblings.iter().rev());
+                stack.extend(self.paint_children_of(index).iter().rev().copied());
             }
         }
+        let draws = &mut self.draws;
+        self.draw_nodes.retain(|&node| {
+            let Some(slot) = draws.get_mut(node as usize) else { return false };
+            if slot.as_ref().is_some_and(|read| read.used) {
+                true
+            } else {
+                *slot = None;
+                false
+            }
+        });
         let window = Window { size: device_size(view), density: view.density };
         match self.measurer.as_ref() {
             Some(measurer) => {
@@ -274,24 +341,24 @@ impl Pipeline {
         &mut self,
         scene: &mut dyn Scene,
         index: usize,
-        placed: &mut [Placed],
+        placed: &mut WordMap<usize, Placed>,
         now: f64,
         editing: Option<&Editing>,
     ) {
+        #[cfg(test)]
+        DRAW_VISITS.with(|visits| visits.set(visits.get() + 1));
         let Some(entry) = self.entries.get(index) else { return };
-        let parent = entry.parent.and_then(|p| placed.get(p).copied());
-        let visible = placed.get(index).is_some_and(|p| p.visible);
+        let parent = entry.parent.and_then(|p| placed.get(&p).copied());
+        let visible = entry.facts.shown;
         let fixed = entry.position == PositionMode::Fixed;
         // A thing paints when it is visible, laid out and not a culled
         // virtual item, and its parent painted (a `fixed` thing only needs
         // its logical ancestors visible).
-        let paint_parent = match parent {
-            None => None,
-            Some(_) if fixed => None,
-            Some(p) => match p.paint {
-                Some(id) => Some(id),
-                None => return,
-            },
+        let paint_parent = if fixed || entry.parent.is_none() {
+            None
+        } else {
+            let Some(id) = parent.and_then(|p| p.paint) else { return };
+            Some(id)
         };
         if !visible {
             return;
@@ -308,6 +375,7 @@ impl Pipeline {
         let is_root = entry.parent.is_none();
 
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
+        let retained = self.draws.get(node_id as usize).is_some_and(Option::is_some);
         let last =
             self.draws.get_mut(node_id as usize).and_then(Option::take).filter(|read| read.thing == thing);
         let era = self.draw_era;
@@ -484,6 +552,7 @@ impl Pipeline {
             Some(mut last) if replayed && !missed => {
                 last.touched = false;
                 last.era = era;
+                last.used = true;
                 Some(last)
             }
             // A fresh read; a partly replayed one is not kept.
@@ -501,12 +570,16 @@ impl Pipeline {
                     values: record,
                     touched: false,
                     era,
+                    used: true,
                 }))
             }
             _ => None,
         };
         if self.draws.len() <= node_id as usize && read.is_some() {
             self.draws.resize_with(node_id as usize + 1, || None);
+        }
+        if read.is_some() && !retained {
+            self.draw_nodes.push(node_id);
         }
         if let Some(slot) = self.draws.get_mut(node_id as usize) {
             *slot = read;
@@ -625,10 +698,7 @@ impl Pipeline {
             self.live.text_handles = handles;
         }
         self.painted.push(Painted { thing, cursor });
-        if let Some(slot) = placed.get_mut(index) {
-            slot.paint = Some(paint_id);
-            slot.hit = Some(hit_index);
-        }
+        placed.insert(index, Placed { paint: Some(paint_id), hit: Some(hit_index) });
     }
 }
 

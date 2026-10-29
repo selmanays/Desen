@@ -24,8 +24,20 @@
 //! than the schema default, and from which lines (`leaves`): a thing reads
 //! every other leaf as its default for its whole life.
 
+#[cfg(test)]
+thread_local! {
+    static RUNTIME_CODE_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_runtime_code_work() -> (usize, usize) {
+    RUNTIME_CODE_WORK.with(|work| work.replace((0, 0)))
+}
+
+mod assets;
 pub mod faulty;
 mod leaves;
+mod library;
 mod names;
 mod support;
 mod types;
@@ -33,6 +45,13 @@ mod types;
 use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::rc::Rc;
+
+#[cfg(test)]
+thread_local! { static FILE_CODE_WORK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) }; }
+#[cfg(test)]
+pub(crate) fn take_file_code_work() -> (usize, usize) {
+    FILE_CODE_WORK.with(|work| work.replace((0, 0)))
+}
 
 use crate::base::bytes::Count;
 use crate::base::hash::{WordMap, WordSet};
@@ -47,8 +66,10 @@ use crate::types::{Type, TypeEnv};
 use crate::value::Value;
 
 pub use leaves::{LeafSources, Source, spread_reaches};
+pub use library::CodeLines;
 pub use names::NamePath;
 pub use types::ProgramTypes;
+pub(crate) use types::{named_type as dependency_named_type, qualify as qualify_type};
 
 /// A definition: one `thing` of one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -204,7 +225,7 @@ pub struct DataMember {
 #[derive(Debug, Clone, Default)]
 pub struct Layer {
     /// Leaf-affecting property lines in canonical key order.
-    pub props: Vec<PropLine>,
+    pub props: CodeLines,
     /// The `structure.spread` line's value.
     pub spread: Option<Value>,
     /// The `existence.mounted` line's value.
@@ -376,6 +397,7 @@ pub struct EventDecl {
 /// A variable collection (04 §7).
 #[derive(Debug, Clone)]
 pub struct VariableCollection {
+    pub ty: Type,
     pub axis: Option<(Rc<str>, Vec<Rc<str>>)>,
     /// Entry name → its single value, or its per-mode values.
     pub entries: BTreeMap<Rc<str>, VariableValue>,
@@ -395,6 +417,7 @@ pub struct Program {
     pub defs: Vec<Def>,
     pub events: Vec<EventDecl>,
     pub types: ProgramTypes,
+    assets: assets::Bindings,
     pub entry: Option<DefId>,
     /// Every independent page root, by its canonical source identity.
     pub roots: BTreeMap<Rc<str>, DefId>,
@@ -409,6 +432,8 @@ pub struct Program {
     pub samples: BTreeMap<Rc<str>, Vec<(Rc<str>, Value)>>,
     /// Some line is an `events.listen.*` key.
     pub listens: bool,
+    fragments: BTreeMap<Rc<str>, Rc<library::Code>>,
+    uncached_expression_types: BTreeMap<Rc<str>, ProgramTypes>,
     names: names::NameCache,
     /// The checker's facts about the package's expression nodes.
     statics: Statics,
@@ -439,8 +464,8 @@ fn entries_bytes(entries: &Vec<(Rc<str>, Value)>, seen: &mut WordSet<usize>, cou
 
 impl VariableCollection {
     fn heap_bytes(&self, seen: &mut WordSet<usize>, count: Count) -> usize {
-        let VariableCollection { axis, entries } = self;
-        let mut total = 0;
+        let VariableCollection { ty, axis, entries } = self;
+        let mut total = ty.heap_bytes(seen, count);
         if let Some((name, modes)) = axis {
             total += text_bytes(name, seen, count) + modes.capacity() * size_of::<Rc<str>>();
             for mode in modes {
@@ -488,7 +513,7 @@ impl Def {
             + entries_bytes(arguments, seen, count)
             + layer.heap_bytes(seen, count)
             + examples.capacity() * size_of::<Example>()
-            + leaves.heap_bytes();
+            + leaves.heap_bytes(seen, count);
         if let Some(Repeat { source, item, index, key, default_key, source_path }) = repeat {
             total += source.bytes(seen, count)
                 + text_bytes(item, seen, count)
@@ -529,7 +554,7 @@ impl Layer {
             events,
             names,
         } = self;
-        let mut total = props.capacity() * size_of::<PropLine>()
+        let mut total = props.heap_bytes(seen, count)
             + handlers.capacity() * size_of::<HandlerLine>()
             + params.capacity() * size_of::<ParamDecl>()
             + locals.capacity() * size_of::<LocalDecl>()
@@ -539,12 +564,6 @@ impl Layer {
             + count.table(names.capacity(), size_of::<(Rc<str>, Declared)>())
             + optional_value_bytes(spread, seen, count)
             + optional_value_bytes(mounted, seen, count);
-        for PropLine { key, value, whole, composite, coverage: _ } in props {
-            total += text_bytes(key, seen, count)
-                + value.bytes(seen, count)
-                + whole.capacity() * size_of::<Leaf>()
-                + composite.capacity() * size_of::<Target>();
-        }
         for HandlerLine { key, value, kind } in handlers {
             total += text_bytes(key, seen, count) + value.bytes(seen, count) + kind.heap_bytes(seen, count);
         }
@@ -633,6 +652,84 @@ impl Program {
         Ok(program)
     }
 
+    /// Lowers the folders validated by the engine loader. The same native
+    /// dependency lowering is used for canvas and running programs.
+    pub(crate) fn with_dependencies(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: &crate::check::Context,
+    ) -> Result<Program, CompileError> {
+        Self::with_source_entry(package, dependencies, context, None)
+    }
+
+    pub(crate) fn with_source_entry(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: &crate::check::Context,
+        entry: Option<&str>,
+    ) -> Result<Program, CompileError> {
+        let typing = crate::check::type_package_in(package, context);
+        let mut unsupported = support::unimplemented_resolved(package, Some(typing.statics()), true);
+        for (alias, dependency) in dependencies {
+            let statics = context.at_path(alias).map_or_else(
+                || crate::check::type_package(dependency),
+                |context| crate::check::type_package_in(dependency, context),
+            );
+            unsupported.extend(
+                support::unimplemented_resolved(dependency, Some(statics.statics()), true).into_iter().map(
+                    |mut diagnostic| {
+                        let prefix = folder(alias);
+                        if !diagnostic.file.is_empty() {
+                            diagnostic.file = format!("{prefix}{}", diagnostic.file);
+                        }
+                        diagnostic.identity =
+                            diagnostic.identity.map(|identity| format!("{prefix}{identity}"));
+                        diagnostic
+                    },
+                ),
+            );
+        }
+        crate::diag::sort_and_dedup(&mut unsupported);
+        if !unsupported.is_empty() {
+            return Err(CompileError::Unimplemented(unsupported));
+        }
+        let mut program = Program::lower_in(package, dependencies, Some(context));
+        if let Some(entry) = entry {
+            program.entry = program.screens.get(entry).or_else(|| program.templates.get(entry)).copied();
+        }
+        if program.entry.is_none() {
+            return Err(CompileError::NoEntry);
+        }
+        program.finish_typed_in(typing, dependencies, Some(context));
+        Ok(program)
+    }
+
+    /// Shared native faulty-document compilation for a live source.
+    /// The mutable runtime decides behavior; this program has no canvas mode.
+    pub(crate) fn for_document_source(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: &crate::check::Context,
+        entry: Option<&str>,
+        diagnostics: &[Diagnostic],
+    ) -> Result<Program, CompileError> {
+        let sanitized = faulty::sanitize(package, diagnostics);
+        let mut program = Program::lower_in(&sanitized, dependencies, Some(context));
+        program.finish_typed_in(
+            crate::check::type_package_in(&sanitized, context),
+            dependencies,
+            Some(context),
+        );
+        program.empty_broken_instances();
+        if let Some(entry) = entry {
+            program.entry = program.screens.get(entry).or_else(|| program.templates.get(entry)).copied();
+        }
+        if program.entry.is_none() {
+            return Err(CompileError::NoEntry);
+        }
+        Ok(program)
+    }
+
     /// Lowers a package document for the canvas (08 §9.1): whatever this
     /// engine build does not run, since the canvas runs no handler, and
     /// without an entry screen. `package` is compiled as 08 §11.1 says
@@ -648,21 +745,47 @@ impl Program {
         program
     }
 
+    pub(crate) fn for_canvas_in(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: &crate::check::Context,
+    ) -> Program {
+        let mut program = Program::lower_in(package, dependencies, Some(context));
+        program.finish_typed_in(crate::check::type_package_in(package, context), dependencies, Some(context));
+        program.empty_broken_instances();
+        program
+    }
+
     /// Compiles the exact nodes of a successful check using its static facts.
     pub(crate) fn for_checked_canvas(
         checked: &crate::check::Checked,
         dependencies: &[(String, Package)],
+        context: &crate::check::Context,
     ) -> Program {
-        let mut program = Program::lower(&checked.normal, dependencies);
-        program.finish_typed(checked.typing.clone(), dependencies);
+        let mut program = Program::lower_in(&checked.normal, dependencies, Some(context));
+        program.finish_typed_in(checked.typing.clone(), dependencies, Some(context));
         program.empty_broken_instances();
         program
     }
 
     /// The program of a package's files: definitions, names and types.
     fn lower(package: &Package, dependencies: &[(String, Package)]) -> Program {
+        Self::lower_in(package, dependencies, None)
+    }
+
+    fn lower_in(
+        package: &Package,
+        dependencies: &[(String, Package)],
+        context: Option<&crate::check::Context>,
+    ) -> Program {
         let mut types = ProgramTypes::new(package);
-        let mut builder = Builder { files: Vec::new(), defs: Vec::new(), events: Vec::new(), package: None };
+        let mut builder = Builder {
+            files: Vec::new(),
+            defs: Vec::new(),
+            events: Vec::new(),
+            package: None,
+            origins: Vec::new(),
+        };
         let mut screens = BTreeMap::new();
         let mut templates = BTreeMap::new();
         let mut roots = BTreeMap::new();
@@ -684,8 +807,26 @@ impl Program {
         // A dependency's templates are `alias::name` (02 §6.3); their names
         // and types are the dependency's own.
         let mut vendored_variables = BTreeMap::new();
+        let mut fragments = BTreeMap::new();
+        let mut uncached_expression_types = BTreeMap::new();
         for (alias, dependency) in dependencies {
             let alias: Rc<str> = Rc::from(alias.as_str());
+            if let Some((digest, source_context)) =
+                context.and_then(|context| Some((context.source_digest(&alias)?, context.at_path(&alias)?)))
+            {
+                let code = library::acquire(dependency, digest, source_context, || {
+                    ProgramTypes::for_source(dependency, dependencies, &alias)
+                });
+                for (name, root) in code.bind(&mut builder, &alias) {
+                    templates.insert(Rc::from(format!("{alias}::{name}")), root);
+                }
+                types.add_dependency(&alias, dependency);
+                vendored_variables.insert(alias.clone(), code.variables.clone());
+                fragments.insert(alias, code);
+                continue;
+            }
+            uncached_expression_types
+                .insert(alias.clone(), ProgramTypes::for_source(dependency, dependencies, &alias));
             builder.package = Some(alias.clone());
             let first = builder.defs.len();
             for (template, tree) in dependency.templates() {
@@ -701,7 +842,12 @@ impl Program {
             types.add_dependency(&alias, dependency);
             vendored_variables.insert(alias, variables(dependency));
         }
-        let Builder { files, mut defs, events, .. } = builder;
+        for (alias, collections) in &mut vendored_variables {
+            for collection in collections.values_mut() {
+                collection.ty = types::qualify(&collection.ty, alias);
+            }
+        }
+        let Builder { files, mut defs, events, origins, .. } = builder;
         for def in &mut defs {
             let package = files.get(def.file.0 as usize).and_then(|f| f.package.clone());
             def.instance_of = def.instance.as_ref().and_then(|name| {
@@ -715,11 +861,28 @@ impl Program {
                 templates.get(&key).copied()
             });
         }
+        #[cfg(test)]
+        RUNTIME_CODE_WORK.with(|work| {
+            let (compilations, definitions) = work.get();
+            work.set((compilations + 1, definitions + defs.len()));
+        });
         let sources: Vec<LeafSources> = defs
             .iter()
             .map(|def| {
                 let template = def.instance_of.and_then(|t| defs.get(t.0 as usize)).map(|t| &t.layer);
-                LeafSources::new(&def.layer, template)
+                let origin = origins.get(def.id.0 as usize).copied().flatten();
+                let inherited =
+                    def.instance_of.and_then(|template| origins.get(template.0 as usize).copied().flatten());
+                let code = files
+                    .get(def.file.0 as usize)
+                    .and_then(|file| file.package.as_ref())
+                    .and_then(|alias| fragments.get(alias));
+                match (origin, code) {
+                    (Some((_, index)), Some(code)) if template.is_none() || inherited.is_some() => {
+                        code.sources(index, inherited, &def.layer, template)
+                    }
+                    _ => LeafSources::new(&def.layer, template),
+                }
             })
             .collect();
         for (def, leaves) in defs.iter_mut().zip(sources) {
@@ -740,6 +903,7 @@ impl Program {
             defs,
             events,
             types,
+            assets: assets::Bindings::new(package, dependencies, context),
             entry,
             roots,
             screens,
@@ -749,9 +913,59 @@ impl Program {
             data: data_members(package),
             samples: samples(package),
             listens,
+            fragments,
+            uncached_expression_types,
             names: names::NameCache::default(),
             statics: Statics::default(),
         }
+    }
+
+    /// Expression syntax and cached static facts use names relative to
+    /// their actual defining file. Bound cell/argument conversions keep
+    /// using the Program's separately qualified global types.
+    pub(crate) fn asset_types(&self, definition: Option<DefId>) -> assets::AssetTypes<'_> {
+        let scope = definition
+            .and_then(|def| self.def(def))
+            .and_then(|def| self.file(def.file))
+            .and_then(|file| file.package.as_deref())
+            .unwrap_or("");
+        assets::AssetTypes { types: &self.types, bindings: &self.assets, scope }
+    }
+
+    pub(crate) fn persistent_asset_reference(
+        &self,
+        asset: &crate::value::AssetRef,
+    ) -> Option<crate::value::AssetReference> {
+        self.assets.persistent_reference(asset)
+    }
+
+    pub(crate) fn qualified_asset(
+        &self,
+        definition: Option<DefId>,
+        reference: &str,
+    ) -> Option<crate::value::AssetRef> {
+        let scope = definition
+            .and_then(|def| self.def(def))
+            .and_then(|def| self.file(def.file))
+            .and_then(|file| file.package.as_deref())
+            .unwrap_or("");
+        self.assets.qualified(scope, reference)
+    }
+
+    pub(crate) fn expression_types(&self, definition: DefId) -> &dyn crate::types::TypeEnv {
+        let source = self
+            .def(definition)
+            .and_then(|def| self.files.get(def.file.0 as usize))
+            .and_then(|file| file.package.as_ref());
+        if let Some(source) = source {
+            if let Some(code) = self.fragments.get(source) {
+                return &code.expression_types;
+            }
+            if let Some(types) = self.uncached_expression_types.get(source) {
+                return types;
+            }
+        }
+        &self.types
     }
 
     /// Static name resolution and what depends on the checker's typing:
@@ -761,16 +975,33 @@ impl Program {
     }
 
     fn finish_typed(&mut self, typing: crate::check::Typing, dependencies: &[(String, Package)]) {
+        self.finish_typed_in(typing, dependencies, None);
+    }
+
+    fn finish_typed_in(
+        &mut self,
+        typing: crate::check::Typing,
+        dependencies: &[(String, Package)],
+        context: Option<&crate::check::Context>,
+    ) {
         for def in &mut self.defs {
             def.layer.index_names();
         }
         self.names = names::NameCache::build(self);
         self.resolve_events();
+        self.resolve_parameter_types(&typing, None);
         self.resolve_default_keys(&typing, None);
         self.resolve_conditions(&typing, None);
         let mut statics = typing.into_statics();
         for (alias, dependency) in dependencies {
-            let typing = crate::check::type_package(dependency);
+            let typing =
+                self.fragments.get(alias.as_str()).map(|code| code.typing.clone()).unwrap_or_else(|| {
+                    context.and_then(|context| context.at_path(alias)).map_or_else(
+                        || crate::check::type_package(dependency),
+                        |context| crate::check::type_package_in(dependency, context),
+                    )
+                });
+            self.resolve_parameter_types(&typing, Some(alias));
             self.resolve_default_keys(&typing, Some(alias));
             self.resolve_conditions(&typing, Some(alias));
             statics.extend(typing.into_statics());
@@ -789,6 +1020,7 @@ impl Program {
             defs,
             events,
             types,
+            assets,
             entry: _,
             roots,
             screens,
@@ -798,6 +1030,8 @@ impl Program {
             data,
             samples,
             listens: _,
+            fragments,
+            uncached_expression_types,
             names,
             statics,
         } = self;
@@ -808,6 +1042,7 @@ impl Program {
             + defs.capacity() * size_of::<Def>()
             + events.capacity() * size_of::<EventDecl>()
             + types.heap_bytes(seen, count)
+            + assets.heap_bytes(seen, count)
             + names.heap_bytes(seen, count)
             + statics.heap_bytes(seen, count);
         for file in files {
@@ -822,6 +1057,14 @@ impl Program {
             for key in map.keys() {
                 total += text_bytes(key, seen, count);
             }
+        }
+        total += count.map(uncached_expression_types.len(), key, size_of::<ProgramTypes>());
+        for (alias, types) in uncached_expression_types {
+            total += text_bytes(alias, seen, count) + types.heap_bytes(seen, count);
+        }
+        total += count.map(fragments.len(), key, size_of::<Rc<library::Code>>());
+        for (alias, code) in fragments {
+            total += text_bytes(alias, seen, count) + library::Code::heap_bytes(code, seen, count);
         }
         total += count.map(variables.len(), key, size_of::<VariableCollection>());
         for (name, collection) in variables {
@@ -1098,6 +1341,26 @@ impl Program {
     /// The default key of every `structure.each` from the checker's element
     /// type of its source (03 §8.3 item 1, 05 §3.3 item 4). `things` holds
     /// each def's index in its file's tree.
+    fn resolve_parameter_types(&mut self, typing: &Typing, package: Option<&str>) {
+        let mut types = Vec::new();
+        for def in &self.defs {
+            let Some(identity) = self.typing_identity(def, package) else { continue };
+            for (index, parameter) in def.layer.params.iter().enumerate() {
+                if let Some(ty) = typing.parameter_type(&identity, &parameter.name) {
+                    let ty = package.map_or_else(|| ty.clone(), |scope| types::qualify(ty, &Rc::from(scope)));
+                    types.push((def.id, index, ty));
+                }
+            }
+        }
+        for (def, index, ty) in types {
+            if let Some(parameter) =
+                self.defs.get_mut(def.0 as usize).and_then(|def| def.layer.params.get_mut(index))
+            {
+                parameter.ty = ty;
+            }
+        }
+    }
+
     fn resolve_default_keys(&mut self, typing: &Typing, package: Option<&str>) {
         let mut keys = Vec::new();
         for def in &self.defs {
@@ -1135,10 +1398,16 @@ struct Builder {
     events: Vec<EventDecl>,
     /// The dependency whose files are being lowered.
     package: Option<Rc<str>>,
+    origins: Vec<Option<library::Origin>>,
 }
 
 impl Builder {
     fn file(&mut self, path: &str, kind: FileKind, tree: &ThingTree) -> DefId {
+        #[cfg(test)]
+        FILE_CODE_WORK.with(|work| {
+            let (files, defs) = work.get();
+            work.set((files + 1, defs));
+        });
         let file = FileId(self.files.len() as u32);
         let root = DefId(self.defs.len() as u32);
         self.files.push(FileDef { path: Rc::from(path), kind, root, package: self.package.clone() });
@@ -1148,6 +1417,11 @@ impl Builder {
         let mut stack: Vec<(ThingId, Option<DefId>, String)> = vec![(tree.root, None, String::new())];
         while let Some((id, parent, parent_path)) = stack.pop() {
             let Some(thing) = tree.get(id) else { continue };
+            #[cfg(test)]
+            FILE_CODE_WORK.with(|work| {
+                let (files, defs) = work.get();
+                work.set((files, defs + 1));
+            });
             let def_id = DefId(self.defs.len() as u32);
             let path = if parent_path.is_empty() {
                 thing.name.clone()
@@ -1187,6 +1461,7 @@ impl Builder {
                 parent.children.push(def_id);
             }
             self.defs.push(def);
+            self.origins.push(None);
             for child in thing.children.iter().rev() {
                 stack.push((*child, Some(def_id), path.clone()));
             }
@@ -1556,7 +1831,9 @@ fn variables(package: &Package) -> BTreeMap<Rc<str>, VariableCollection> {
                     (Rc::from(e.name.as_str()), value)
                 })
                 .collect();
-            (Rc::from(name.as_str()), VariableCollection { axis, entries })
+            let ty = crate::types::lower::lower(&c.ty, crate::types::lower::NameContext::Package)
+                .unwrap_or(Type::Any);
+            (Rc::from(name.as_str()), VariableCollection { ty, axis, entries })
         })
         .collect()
 }

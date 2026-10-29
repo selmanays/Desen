@@ -6,8 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use desen_core::base::archive::{FolderError, read_folder};
-use desen_core::check::{check_folder, diagnostic_json};
-use desen_core::compile::Program;
+use desen_core::check::{check_runtime_folder, diagnostic_json};
 use desen_core::diag::{Diagnostic, Severity, sort_and_dedup};
 use desen_core::syntax::document::FileKind;
 use desen_core::syntax::{format_file, not_regular_entry, parse_file};
@@ -222,9 +221,8 @@ pub fn check(options: &Options, cwd: &Path) -> (String, Exit) {
         Ok(read) => read,
         Err(e) => return (format!("desen check: cannot read {}: {e}\n", folder.display()), Exit::Usage),
     };
-    let (package, mut diagnostics) = check_folder(&files, &not_regular);
+    let (package, mut diagnostics) = check_runtime_folder(&files, &not_regular);
     if let Some(package) = &package {
-        diagnostics.extend(Program::unimplemented(package));
         if let Some(path) = &options.bindings {
             let path = if path.is_absolute() { path.clone() } else { cwd.join(path) };
             let bytes = match read_bindings(&path) {
@@ -530,5 +528,23 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&outside);
+    }
+    #[test]
+    fn check_accepts_a_real_vendored_runtime_library() {
+        let dir = scratch("vendored-runtime-library");
+        fs::create_dir_all(dir.join("packages/ui/templates")).unwrap();
+        fs::write(dir.join("package.dsn"), format!("{MANIFEST}  uses\n    ui: \"acme/ui@0.1.0\"\n")).unwrap();
+        fs::write(dir.join("pages/home.dsn"),"page home\n\nthing home\n  structure.screen: true\n\n  thing item\n    structure.instance: ui::badge\n").unwrap();
+        fs::write(
+            dir.join("packages/ui/package.dsn"),
+            "desen 1\n\npackage acme/ui\n  version: \"0.1.0\"\n  engine: \"1.0\"\n",
+        )
+        .unwrap();
+        fs::write(dir.join("packages/ui/templates/badge.dsn"), "thing badge\n  structure.template: true\n")
+            .unwrap();
+        let options = Options { package: Some(dir.clone()), bindings: None, format: Format::Text };
+        let (output, exit) = check(&options, &dir);
+        assert_eq!(exit, Exit::Ok, "{output}");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

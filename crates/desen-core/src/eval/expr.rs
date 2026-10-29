@@ -104,9 +104,7 @@ impl<'a> Eval<'a> {
         match self.value(value)? {
             Value::Boolean(b) => Ok(b),
             // Only a boolean passes the cast, so this is R7006.
-            other if cast => {
-                cast::convert(other, &Type::Boolean, self.env.types()).map(|v| v == Value::Boolean(true))
-            }
+            other if cast => self.env.convert(other, &Type::Boolean).map(|v| v == Value::Boolean(true)),
             Value::None => Ok(false),
             _ => Ok(true),
         }
@@ -148,10 +146,7 @@ impl<'a> Eval<'a> {
                     .cloned()
                     .ok_or_else(|| EvalError::new("R7002", "The token path names no value."))
             }
-            // Dependencies (`uses`) are not implemented by this build.
-            Node::Qualified { package, name } => {
-                Err(EvalError::not_implemented(&format!("The dependency name `{package}::{name}`")))
-            }
+            Node::Qualified { package, name } => self.env.qualified_asset(package, name),
             Node::Call { function, args } => self.call(node, function, args),
             Node::Member { .. } => self.member(node),
             Node::StateOf { target, name } => match self.value(target)? {
@@ -264,7 +259,7 @@ impl<'a> Eval<'a> {
                 // 05 §12 item 3: an `any` left side takes the right side's
                 // type.
                 present => match self.env.statics(node).and_then(|s| s.coalesce.as_ref()) {
-                    Some(ty) => cast::convert(present, ty, self.env.types()),
+                    Some(ty) => self.env.convert(present, ty),
                     None => Ok(present),
                 },
             },
