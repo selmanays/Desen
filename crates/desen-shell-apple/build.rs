@@ -11,7 +11,8 @@ fn checked(command: &mut Command) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const SOURCES: [&str; 2] = ["src/platform/http_protocols.m", "src/platform/http_cookies.m"];
+    const SOURCES: [&str; 3] =
+        ["src/platform/http_protocols.m", "src/platform/http_cookies.m", "src/platform/media/protocols.m"];
     println!("cargo:rerun-if-changed=build.rs");
     for source in SOURCES {
         println!("cargo:rerun-if-changed={source}");

@@ -615,6 +615,7 @@ fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
         listeners_detached: false,
     };
     let r = cx.w.add_thing(rec);
+    super::presentation::exit::mounted(cx, r);
     if parent.is_none() {
         cx.w.root = Some(r);
         cx.w.root_slot = Some(c.slot);
@@ -669,6 +670,7 @@ fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
         super::history::install(cx.w, g, r, *layer);
     }
     super::props::hold_binds(cx, g, r);
+    super::images::prepare(cx, g, r);
     // The canvas runs no trigger and no lifecycle event (08 §9.1 item 3).
     let canvas = cx.w.canvas.is_some();
     for (layer, layer_def) in &layers {
@@ -702,6 +704,7 @@ fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
         add_slot(cx, g, Some(r), Some(lexical), child);
     }
     if !canvas {
+        super::images::prepare(cx, g, r);
         dispatch::lifecycle(cx, g, r, "lifecycle.mount");
     }
     Some(r)
@@ -783,6 +786,9 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
                     ),
                 }
             }
+        }
+        if let Some(kept) = super::reload::local(cx.w, r, &identity.identity, layer, &local.name, &local.ty) {
+            value = Some(kept);
         }
         let value = match value {
             Some(v) => v,
@@ -871,6 +877,8 @@ fn discard(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
 
 /// Unmounts a thing and its subtree in post-order (07 §8.4).
 pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
+    super::presentation::exit::record(cx, g, r);
+    super::focus_closure::record(cx, g, r, false);
     let Some(children) = cx.w.thing(r).map(|t| t.children.clone()) else { return };
     if let Some(t) = cx.w.thing_mut(r) {
         t.leaving = true;
@@ -894,7 +902,9 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     if let Some(t) = cx.w.thing_mut(r) {
         t.listeners_detached = true;
     }
-    if cx.w.thing(r).is_some_and(|t| t.on_screen) {
+    let pending_disappear = cx.w.visibility_events.iter().any(|(thing, shown)| *thing == r && !*shown);
+    if pending_disappear || cx.w.thing(r).is_some_and(|t| t.on_screen) {
+        cx.w.visibility_events.retain(|(thing, _)| *thing != r);
         dispatch::lifecycle(cx, g, r, "lifecycle.disappear");
     }
     dispatch::lifecycle(cx, g, r, "lifecycle.destroy");
@@ -971,6 +981,8 @@ fn bury_watcher(cx: &mut Cx<'_>, g: &mut G, id: WatcherId) {
 /// Removes a taken thing's derived nodes; leaves, lines and spreads are
 /// made again when read, holds when the thing comes back.
 fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
+    super::presentation::forget(cx, g, t.mount_seq);
+    super::images::strip(cx, g, t.mount_seq);
     let caches =
         t.leaves.values().chain(t.effective.values()).chain(t.lines.values()).chain(t.spreads.values());
     let holds = t.holds.values().map(|(id, _)| id);
@@ -1100,6 +1112,7 @@ pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: Thi
     }
     cx.w.put_thing(r, rec);
     super::props::hold_binds(cx, g, r);
+    super::images::prepare(cx, g, r);
 }
 
 /// Puts back a slot a rolled back transaction took out, with a new source

@@ -111,10 +111,20 @@ pub fn with_package(original: &Record, package: &Package) -> Value {
 /// The previous package is the exact writer-produced input, before editor
 /// normalization. A custom document has no such source snapshot.
 pub(crate) fn with_package_from(original: &Record, previous: Option<&Package>, package: &Package) -> Value {
+    with_package_assets_from(original, previous, package, None)
+}
+
+pub(crate) fn with_package_assets_from(
+    original: &Record,
+    previous: Option<&Package>,
+    package: &Package,
+    assets: Option<[Value; 3]>,
+) -> Value {
     let kept = |name: &str| original.get(name).cloned().unwrap_or(Value::None);
+    let [images, vectors, fonts] = assets.unwrap_or_else(|| [kept("images"), kept("vectors"), kept("fonts")]);
     written(record(document_fields(
         package,
-        [kept("images"), kept("vectors"), kept("fonts"), kept("dependencies"), kept("embedded")],
+        [images, vectors, fonts, kept("dependencies"), kept("embedded")],
         previous.map(|previous| (original, previous)),
     )))
 }
@@ -445,7 +455,7 @@ fn is_segment(text: &str) -> bool {
 
 /// An asset's path (08 §1.2 item 3), when its fields name one that reads
 /// back as the same asset.
-fn asset_path(asset: &Asset) -> Option<String> {
+pub(crate) fn asset_path(asset: &Asset) -> Option<String> {
     let extension = asset.format.extension();
     match (asset.format, asset.variant.as_deref()) {
         (AssetFormat::Png | AssetFormat::Jpeg, variant) if is_name(&asset.name) => match variant {
@@ -463,6 +473,10 @@ fn asset_path(asset: &Asset) -> Option<String> {
         }
         _ => None,
     }
+}
+
+pub(crate) fn assets_value(assets: &[Asset]) -> Value {
+    fields::value(fields::Part::L(fields::List::Assets(assets)))
 }
 
 fn read_asset(value: &Value, at: At<'_>) -> Read<Asset> {

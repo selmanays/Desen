@@ -578,6 +578,7 @@ impl<'a> Printer<'a> {
             Value::Thing(_)
             | Value::Time(_)
             | Value::File(_)
+            | Value::Image(_)
             | Value::Handle(_)
             | Value::Source(_)
             | Value::Asset(_) => {

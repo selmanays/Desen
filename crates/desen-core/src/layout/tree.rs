@@ -29,6 +29,8 @@ pub enum TreeError {
     Missing(NodeId),
     /// A reorder list is not a permutation of the current children.
     NotAPermutation,
+    /// The move would put this node beneath itself.
+    Cycle(NodeId),
     /// The id would be deeper than [`MAX_DEPTH`].
     TooDeep(NodeId),
 }
@@ -38,7 +40,7 @@ struct NodeData {
     parent: Option<NodeId>,
     children: Vec<NodeId>,
     style: Style,
-    /// 0 for a root; fixed, since nodes never move.
+    /// 0 for a root; maintained when a subtree moves.
     depth: u32,
     /// Changes whenever the slot is filled again, so layout state of a
     /// removed thing never leaks to a new one with the same id.
@@ -47,9 +49,8 @@ struct NodeData {
 }
 
 /// A forest: screen and layer roots, each laid out in the viewport (L13).
-/// Insertion only ever attaches a new id, never deeper than [`MAX_DEPTH`],
-/// so the structure is always a forest without cycles whose depth is
-/// bounded.
+/// Insertions and structural moves validate cycles and [`MAX_DEPTH`]
+/// before changing the forest.
 #[derive(Debug, Default)]
 pub struct LayoutTree {
     slots: Vec<Option<NodeData>>,
@@ -361,5 +362,117 @@ mod tests {
     fn rejects_huge_ids() {
         let mut tree = LayoutTree::new();
         assert_eq!(tree.insert_root(u32::MAX, Style::default()), Err(TreeError::IdTooLarge(u32::MAX)));
+    }
+}
+
+impl LayoutTree {
+    /// Moves an existing subtree without replacing node identities or styles.
+    /// Validation finishes before either ancestry path changes.
+    pub fn reparent(&mut self, id: NodeId, parent: Option<NodeId>) -> Result<(), TreeError> {
+        let Some(original) = self.node(id) else {
+            return Err(TreeError::Missing(id));
+        };
+        let old_parent = original.parent;
+        let old_depth = original.depth;
+        if parent == old_parent {
+            return Ok(());
+        }
+        let depth = match parent {
+            Some(parent) => self.node(parent).ok_or(TreeError::Missing(parent))?.depth + 1,
+            None => 0,
+        };
+        let mut ancestor = parent;
+        while let Some(at) = ancestor {
+            if at == id {
+                return Err(TreeError::Cycle(id));
+            }
+            ancestor = self.node(at).ok_or(TreeError::Missing(at))?.parent;
+        }
+        let mut stack = vec![id];
+        let mut moved = Vec::new();
+        while let Some(at) = stack.pop() {
+            let node = self.node(at).ok_or(TreeError::Missing(at))?;
+            let next = depth + (node.depth - old_depth);
+            if next > MAX_DEPTH {
+                return Err(TreeError::TooDeep(at));
+            }
+            moved.push((at, next));
+            stack.extend(node.children.iter().copied());
+        }
+        match old_parent {
+            Some(parent) => {
+                if let Some(Some(data)) = self.slots.get_mut(parent as usize) {
+                    data.children.retain(|child| *child != id);
+                }
+            }
+            None => self.roots.retain(|root| *root != id),
+        }
+        match parent {
+            Some(parent) => {
+                if let Some(Some(data)) = self.slots.get_mut(parent as usize) {
+                    data.children.push(id);
+                }
+            }
+            None => self.roots.push(id),
+        }
+        if let Some(Some(node)) = self.slots.get_mut(id as usize) {
+            node.parent = parent;
+        }
+        for (at, depth) in moved {
+            if let Some(Some(node)) = self.slots.get_mut(at as usize) {
+                node.depth = depth;
+            }
+        }
+        // Relative descendant geometry and styles are unchanged. Dirty the
+        // moved root and the two actual containing paths, never all slots.
+        if let Some(parent) = old_parent {
+            self.invalidate_measurement(parent);
+        }
+        self.invalidate_measurement(id);
+        Ok(())
+    }
+}
+
+// These inspect the new low-level capability only after the production prefix.
+// The old-API Engine motion_slots regressions supply authentic BASE behavior RED.
+#[cfg(test)]
+mod reparent_tests {
+    use super::*;
+    #[test]
+    fn subtree_moves_keep_generations_and_descendants() {
+        let mut tree = LayoutTree::new();
+        tree.insert_root(0, Style::default()).unwrap();
+        tree.insert_root(1, Style::default()).unwrap();
+        tree.insert_child(0, 2, Style::default()).unwrap();
+        tree.insert_child(2, 3, Style::default()).unwrap();
+        let generations = (tree.generation(2), tree.generation(3));
+        tree.reparent(2, Some(1)).unwrap();
+        assert_eq!(tree.children(0), []);
+        assert_eq!(tree.children(1), [2]);
+        assert_eq!(tree.parent(2), Some(1));
+        assert_eq!(tree.parent(3), Some(2));
+        assert_eq!((tree.generation(2), tree.generation(3)), generations);
+        tree.reparent(2, None).unwrap();
+        assert_eq!(tree.roots(), [0, 1, 2]);
+        assert_eq!(tree.parent(3), Some(2));
+        assert_eq!((tree.generation(2), tree.generation(3)), generations);
+    }
+    #[test]
+    fn rejected_cycle_or_depth_does_not_mutate_the_forest() {
+        let mut tree = LayoutTree::new();
+        tree.insert_root(0, Style::default()).unwrap();
+        for id in 1..=MAX_DEPTH {
+            tree.insert_child(id - 1, id, Style::default()).unwrap();
+        }
+        tree.insert_root(1000, Style::default()).unwrap();
+        tree.insert_child(1000, 1001, Style::default()).unwrap();
+        let roots = tree.roots().to_vec();
+        let generations = (tree.generation(0), tree.generation(1000), tree.generation(1001));
+        assert_eq!(tree.reparent(0, Some(MAX_DEPTH)), Err(TreeError::Cycle(0)));
+        assert_eq!(tree.reparent(1000, Some(MAX_DEPTH)), Err(TreeError::TooDeep(1000)));
+        assert_eq!(tree.roots(), roots);
+        assert_eq!(tree.parent(1000), None);
+        assert_eq!(tree.children(1000), [1001]);
+        assert_eq!((tree.generation(0), tree.generation(1000), tree.generation(1001)), generations);
     }
 }

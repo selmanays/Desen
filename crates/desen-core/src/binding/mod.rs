@@ -106,3 +106,9 @@ pub(crate) fn expand(ty: &Type, env: &dyn TypeEnv) -> Type {
 pub(crate) fn is_header_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
+
+/// Remote image/media GETs have no loopback HTTP exception (09 §12.4).
+pub(crate) fn image_url(source: &str) -> bool {
+    let source = source.split_once('#').map_or(source, |(url, _)| url);
+    url::absolute(source).is_some_and(|url| url.scheme.eq_ignore_ascii_case("https"))
+}

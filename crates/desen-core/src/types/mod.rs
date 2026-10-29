@@ -527,40 +527,85 @@ fn definition(name: &TypeName, env: &dyn TypeEnv, seen: &mut Vec<TypeName>) -> O
 /// Resolves `Named` types for comparisons; guards recursion with the pairs
 /// already being compared (coinductive: assumed true, 05 §3.3 item 4).
 struct Compare<'a> {
-    env: &'a dyn TypeEnv,
-    assumed: Vec<(Type, Type)>,
+    source: &'a dyn TypeEnv,
+    target: &'a dyn TypeEnv,
+    reversed: bool,
+    assumed: Vec<(Type, Type, bool)>,
     exact: bool,
     gradual: bool,
 }
 
 /// `S ≤ T` (05 §3.7).
 pub fn assignable(s: &Type, t: &Type, env: &dyn TypeEnv) -> bool {
-    Compare { env, assumed: Vec::new(), exact: false, gradual: true }.le(s, t)
+    Compare { source: env, target: env, reversed: false, assumed: Vec::new(), exact: false, gradual: true }
+        .le(s, t)
 }
 
 /// Assignability that requires no fallible `any` cast, recursively through
 /// the same named/aggregate comparison used by normal assignability.
 pub(crate) fn guaranteed_assignable(s: &Type, t: &Type, env: &dyn TypeEnv) -> bool {
-    Compare { env, assumed: Vec::new(), exact: false, gradual: false }.le(s, t)
+    Compare { source: env, target: env, reversed: false, assumed: Vec::new(), exact: false, gradual: false }
+        .le(s, t)
 }
 
 /// `S ≡ T` (05 §3.8 item 1): mutual assignability without number→length
 /// conversion and without width subtyping.
 pub fn equivalent(s: &Type, t: &Type, env: &dyn TypeEnv) -> bool {
-    let mut compare = Compare { env, assumed: Vec::new(), exact: true, gradual: false };
-    compare.le(s, t) && compare.le(t, s)
+    let mut compare = Compare {
+        source: env,
+        target: env,
+        reversed: false,
+        assumed: Vec::new(),
+        exact: true,
+        gradual: false,
+    };
+    compare.le(s, t) && compare.reverse_le(t, s)
+}
+
+pub(crate) fn assignable_across(s: &Type, t: &Type, source: &dyn TypeEnv, target: &dyn TypeEnv) -> bool {
+    Compare { source, target, reversed: false, assumed: Vec::new(), exact: false, gradual: true }.le(s, t)
+}
+
+pub(crate) fn equivalent_across(s: &Type, t: &Type, source: &dyn TypeEnv, target: &dyn TypeEnv) -> bool {
+    let mut compare =
+        Compare { source, target, reversed: false, assumed: Vec::new(), exact: true, gradual: false };
+    compare.le(s, t) && compare.reverse_le(t, s)
 }
 
 impl Compare<'_> {
-    fn resolve(&self, ty: &Type) -> Option<Type> {
+    fn reverse_le(&mut self, s: &Type, t: &Type) -> bool {
+        std::mem::swap(&mut self.source, &mut self.target);
+        self.reversed = !self.reversed;
+        let result = self.le(s, t);
+        self.reversed = !self.reversed;
+        std::mem::swap(&mut self.source, &mut self.target);
+        result
+    }
+
+    fn resolve(&self, ty: &Type, source: bool) -> Option<Type> {
+        let env = if source { self.source } else { self.target };
         match ty {
-            Type::Named(name) => self.env.named(name).map(|def| def.definition.clone()),
+            Type::Named(name) => env.named(name).map(|def| def.definition.clone()),
             _ => None,
         }
     }
 
     fn le(&mut self, s: &Type, t: &Type) -> bool {
-        if s == t {
+        if s == t
+            && (std::ptr::eq(self.source, self.target)
+                || !matches!(
+                    s,
+                    Type::Named(_)
+                        | Type::List(_)
+                        | Type::Map(_)
+                        | Type::Optional(_)
+                        | Type::Handle(_)
+                        | Type::Source(_)
+                        | Type::Stream(_)
+                        | Type::Record(_)
+                        | Type::Union(_)
+                ))
+        {
             return true;
         }
         match (s, t) {
@@ -571,14 +616,14 @@ impl Compare<'_> {
             _ => {}
         }
         if matches!(s, Type::Named(_)) || matches!(t, Type::Named(_)) {
-            let pair = (s.clone(), t.clone());
+            let pair = (s.clone(), t.clone(), self.reversed);
             if self.assumed.contains(&pair) {
                 return true;
             }
             let depth = self.assumed.len();
             self.assumed.push(pair);
-            let s2 = self.resolve(s).unwrap_or_else(|| s.clone());
-            let t2 = self.resolve(t).unwrap_or_else(|| t.clone());
+            let s2 = self.resolve(s, true).unwrap_or_else(|| s.clone());
+            let t2 = self.resolve(t, false).unwrap_or_else(|| t.clone());
             let result = (&s2, &t2) != (s, t) && self.le(&s2, &t2);
             self.assumed.truncate(depth);
             return result;
@@ -628,7 +673,7 @@ impl Compare<'_> {
                     // A fallible assignment may fill a missing optional field.
                     // Coverage must also allow an original input carrying an
                     // unknown extra field of that name, so it proves nothing.
-                    None => !self.exact && self.gradual && field.ty.is_optional_in(self.env),
+                    None => !self.exact && self.gradual && field.ty.is_optional_in(self.target),
                 })
             }
             _ => false,
@@ -639,7 +684,7 @@ impl Compare<'_> {
 fn equivalent_with(compare: &mut Compare<'_>, a: &Type, b: &Type) -> bool {
     let exact = compare.exact;
     compare.exact = true;
-    let result = compare.le(a, b) && compare.le(b, a);
+    let result = compare.le(a, b) && compare.reverse_le(b, a);
     compare.exact = exact;
     result
 }

@@ -28,6 +28,11 @@ pub enum OracleValue {
         stem: String,
         reference: Option<String>,
     },
+    Image {
+        encoded: Vec<u8>,
+        width: u32,
+        height: u32,
+    },
     Path(String),
     List(Vec<OracleValue>),
     Record(Vec<(String, OracleValue)>),
@@ -313,6 +318,11 @@ impl<'a> Observer<'a> {
             }
             Value::Expr(_) => panic!("the semantic oracle needs a structural expression observer"),
             Value::File(_) => panic!("the semantic oracle needs the file owner's identity observer"),
+            Value::Image(image) => OracleValue::Image {
+                encoded: image.encoded().to_vec(),
+                width: image.width(),
+                height: image.height(),
+            },
             Value::Source(source) => OracleValue::Source(self.reference(source)),
             Value::Asset(asset) => OracleValue::Asset {
                 kind: asset.kind(),

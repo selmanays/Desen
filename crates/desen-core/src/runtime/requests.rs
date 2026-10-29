@@ -24,7 +24,7 @@ use crate::types::Type;
 use crate::value::{FileRef, HandleRef, Record, Value, WeakFileRef};
 
 const OPEN_HANDLES: usize = 64;
-const RESPONSE_SIZE: usize = 16_777_216;
+pub(super) const RESPONSE_SIZE: usize = 16_777_216;
 
 #[derive(Debug)]
 struct Handle {
@@ -191,6 +191,10 @@ impl Requests {
             + sources.heap_bytes()
             + forwarded.heap_bytes()
             + retained_http
+            + handles
+                .values()
+                .map(|handle| handle.reference.retained_heap_bytes(&mut seen, Count::Most))
+                .sum::<usize>()
             + queued_payloads
     }
 
@@ -671,6 +675,100 @@ pub(crate) fn invoke(
     Ok(Value::Handle(reference))
 }
 
+/// Exact native handle fields and immutable file custody for one replacement.
+/// Timers, transports, subscriptions and graph nodes are not carried over.
+pub(crate) struct ReloadResources {
+    handles: Vec<(HandleRef, Value)>,
+    released: Rc<RefCell<BTreeSet<u64>>>,
+    files: BTreeMap<u64, WeakFileRef>,
+    released_files: Rc<RefCell<BTreeSet<u64>>>,
+}
+
+impl ReloadResources {
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        use std::mem::size_of;
+        let mut bytes = self.handles.capacity() * size_of::<(HandleRef, Value)>()
+            + Count::Most.map(self.files.len(), size_of::<u64>(), size_of::<WeakFileRef>());
+        for (reference, fields) in &self.handles {
+            bytes += reference.retained_heap_bytes(seen, Count::Most) + fields.heap_bytes(seen);
+        }
+        for released in [&self.released, &self.released_files] {
+            if seen.insert(Rc::as_ptr(released) as usize) {
+                bytes += 2 * size_of::<usize>()
+                    + size_of::<RefCell<BTreeSet<u64>>>()
+                    + Count::Most.set(released.borrow().len(), size_of::<u64>());
+            }
+        }
+        bytes
+    }
+}
+
+impl Requests {
+    pub(crate) fn reload_resources(
+        &self,
+        g: &G,
+        program: &Rc<crate::compile::Program>,
+    ) -> Result<ReloadResources, Vec<crate::diag::Diagnostic>> {
+        let mut handles = Vec::with_capacity(self.handles.len());
+        for handle in self.handles.values() {
+            let Some(before) = g.stored_cell(handle.cell) else {
+                return Err(vec![crate::diag::Diagnostic::new(
+                    "R7011",
+                    "An actual handle has no stored native state.",
+                )]);
+            };
+            handle.reference.retain_types(program);
+            before.retain_reference_types(program);
+            let fields = if terminal(before) {
+                before.clone()
+            } else {
+                cancelled_fields(&handle.reference, before, &program.types)
+            };
+            handles.push((handle.reference.clone(), fields));
+        }
+        Ok(ReloadResources {
+            handles,
+            released: self.released.clone(),
+            files: self.files.clone(),
+            released_files: self.released_files.clone(),
+        })
+    }
+
+    pub(crate) fn install_reload_resources(&mut self, g: &mut G, resources: ReloadResources) {
+        let ReloadResources { handles, released, files, released_files } = resources;
+        self.released = released;
+        self.files = files;
+        self.released_files = released_files;
+        for (reference, fields) in handles {
+            self.handles.insert(
+                reference.id(),
+                Handle {
+                    reference,
+                    cell: g.cell(fields),
+                    sent: false,
+                    references: 0,
+                    cells: 0,
+                    http: None,
+                    updates_progress: false,
+                    member: None,
+                },
+            );
+        }
+    }
+}
+
+fn cancelled_fields(reference: &HandleRef, before: &Value, types: &crate::compile::ProgramTypes) -> Value {
+    let mut cancelled = fields(reference.id(), "cancelled", Value::None, Value::None);
+    if let (Value::Record(out), Value::Record(before)) = (&cancelled, before)
+        && matches!(types.unfold(reference.result_type()), Type::Stream(_))
+    {
+        let mut out = (**out).clone();
+        out.insert("last".into(), before.get("last").cloned().unwrap_or(Value::None));
+        cancelled = Value::record(out);
+    }
+    cancelled
+}
+
 pub(crate) fn cancel(cx: &mut Cx<'_>, g: &mut G, value: Value) -> EvalResult<()> {
     let reference = match value {
         Value::None => return Ok(()),
@@ -688,14 +786,8 @@ pub(crate) fn cancel(cx: &mut Cx<'_>, g: &mut G, value: Value) -> EvalResult<()>
     if let Some(samples) = cx.w.requests.samples.as_mut() {
         samples.cancel(reference.id());
     }
-    let mut cancelled = fields(reference.id(), "cancelled", Value::None, Value::None);
-    if matches!(cx.w.program.types.unfold(reference.result_type()), Type::Stream(_))
-        && let (Value::Record(out), Ok(Value::Record(before))) = (&cancelled, cx.read(g, cell))
-    {
-        let mut out = (**out).clone();
-        out.insert("last".into(), before.get("last").cloned().unwrap_or(Value::None));
-        cancelled = Value::record(out);
-    }
+    let before = cx.read(g, cell)?;
+    let cancelled = cancelled_fields(&reference, &before, &cx.w.program.types);
     g.write(cell, cancelled);
     cx.w.requests.active.remove(&reference.id());
     cx.w.requests.cancelled.push(reference.id());
@@ -742,7 +834,13 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
             }
             send
         }
-        Effect::Request(Request::RequestCancel { id } | Request::HttpCancel { id }) => {
+        Effect::Request(Request::ImageFetch { id, .. }) => super::images::send(cx, *id),
+        Effect::Request(Request::HttpCancel { id }) => {
+            cx.w.requests.sources.cancelled(*id)
+                || super::images::cancel(cx, *id)
+                || cx.w.requests.handles.get(id).is_some_and(|h| h.sent)
+        }
+        Effect::Request(Request::RequestCancel { id }) => {
             cx.w.requests.sources.cancelled(*id) || cx.w.requests.handles.get(id).is_some_and(|h| h.sent)
         }
         _ => true,
@@ -761,6 +859,70 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
             handle.http = None;
         }
     }
+}
+
+/// Uses the same immutable grant identity for input files and request results.
+fn file_value(
+    file: &desen_frame::File,
+    files: &mut BTreeMap<u64, WeakFileRef>,
+    released: &Rc<RefCell<BTreeSet<u64>>>,
+) -> EvalResult<Value> {
+    if file.bytes.as_ref().is_some_and(|bytes| bytes.len() as u64 != file.size) {
+        return Err(EvalError::new("R7303", "The selected file size does not match its bytes."));
+    }
+    let reference = match files.get(&file.reference).and_then(WeakFileRef::upgrade) {
+        Some(reference) => {
+            let same_name = crate::unicode::nfc(&file.name);
+            let same_type = crate::unicode::nfc(&file.mime_type);
+            if reference.name() != same_name
+                || reference.mime_type() != same_type
+                || reference.size() != file.size
+                || reference.bytes() != file.bytes.as_deref()
+            {
+                return Err(EvalError::new("R7303", "The shell changed an existing file reference."));
+            }
+            reference
+        }
+        None => match &file.bytes {
+            Some(bytes) => FileRef::from_shell(
+                &file.name,
+                &file.mime_type,
+                bytes.clone(),
+                file.reference,
+                released.clone(),
+            ),
+            None => FileRef::from_shell_metadata(
+                &file.name,
+                &file.mime_type,
+                file.size,
+                None,
+                file.reference,
+                released.clone(),
+            ),
+        },
+    };
+    files.insert(file.reference, reference.downgrade());
+    Ok(Value::File(reference))
+}
+
+/// The files carried by the input itself (schema/03 M4), with the normal
+/// collection/content bounds and the existing shell-grant ledger.
+pub(crate) fn input_files(w: &mut World, files: &[desen_frame::File]) -> EvalResult<Value> {
+    if files.len() > 1_000_000 {
+        return Err(EvalError::new("R7007", "The input has too many files."));
+    }
+    let mut bytes = 0usize;
+    let values = files
+        .iter()
+        .map(|file| {
+            bytes = bytes.saturating_add(file.bytes.as_ref().map_or(0, Vec::len));
+            if bytes > RESPONSE_SIZE {
+                return Err(EvalError::new("R7303", "The input files exceed RESPONSE_SIZE."));
+            }
+            file_value(file, &mut w.requests.files, &w.requests.released_files)
+        })
+        .collect::<EvalResult<_>>()?;
+    Ok(Value::list(values))
 }
 
 fn reply_value(
@@ -792,44 +954,7 @@ fn reply_value(
         ReplyValue::Number(value) => Value::number(*value)
             .ok_or_else(|| EvalError::new("R7303", "The reply contains a non-finite number."))?,
         ReplyValue::Text(value) => Value::text(value),
-        ReplyValue::File(file) => {
-            if file.bytes.as_ref().is_some_and(|bytes| bytes.len() as u64 != file.size) {
-                return Err(EvalError::new("R7303", "The selected file size does not match its bytes."));
-            }
-            let reference = match files.get(&file.reference).and_then(WeakFileRef::upgrade) {
-                Some(reference) => {
-                    let same_name = crate::unicode::nfc(&file.name);
-                    let same_type = crate::unicode::nfc(&file.mime_type);
-                    if reference.name() != same_name
-                        || reference.mime_type() != same_type
-                        || reference.size() != file.size
-                        || reference.bytes() != file.bytes.as_deref()
-                    {
-                        return Err(EvalError::new("R7303", "The shell changed an existing file reference."));
-                    }
-                    reference
-                }
-                None => match &file.bytes {
-                    Some(bytes) => FileRef::from_shell(
-                        &file.name,
-                        &file.mime_type,
-                        bytes.clone(),
-                        file.reference,
-                        released.clone(),
-                    ),
-                    None => FileRef::from_shell_metadata(
-                        &file.name,
-                        &file.mime_type,
-                        file.size,
-                        None,
-                        file.reference,
-                        released.clone(),
-                    ),
-                },
-            };
-            files.insert(file.reference, reference.downgrade());
-            Value::File(reference)
-        }
+        ReplyValue::File(file) => file_value(file, files, released)?,
         ReplyValue::List(items) => Value::list(
             items
                 .iter()
@@ -933,6 +1058,9 @@ fn terminal_delivery(cx: &mut Cx<'_>, g: &mut G, id: u64, cell: NodeId, referenc
 /// Applies one HTTP response part; ids are the shared request handle ids.
 pub(crate) fn response(cx: &mut Cx<'_>, g: &mut G, response: &Response) {
     if super::sources::response(cx, g, response) {
+        return;
+    }
+    if super::images::response(cx, g, response) {
         return;
     }
     let id = response.request;

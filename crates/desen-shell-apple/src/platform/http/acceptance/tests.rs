@@ -181,7 +181,7 @@ fn suspended(client: &mut HttpClient, logical: u64, socket: bool) -> Id<NSURLSes
         native,
         InFlight {
             request: logical,
-            deadline: Instant::now() + Duration::from_secs(30),
+            deadline: Some(Instant::now() + Duration::from_secs(30)),
             headed: false,
             bytes: 0,
             download: false,
@@ -343,7 +343,7 @@ fn native_cookie_gate_timeout_and_close_cancel_their_real_blocks_once() {
             backend.entered_after(before);
             if timeout {
                 client.shared.lock().unwrap().active.get_mut(&task_id(task.as_object())).unwrap().deadline =
-                    Instant::now();
+                    Some(Instant::now());
                 assert!(matches!(
                     client.take().as_slice(),
                     [Response {

@@ -1,4 +1,4 @@
-//! NSURLSession transport for unary and streaming HTTP, and file downloads.
+//! NSURLSession transport for unary and streaming HTTP, image bytes and file downloads.
 //! Foundation does network I/O; delegates never borrow the view/session.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -31,12 +31,15 @@ type Obj = *mut Object;
 #[derive(Debug)]
 struct InFlight {
     request: u64,
-    deadline: Instant,
+    deadline: Option<Instant>,
     headed: bool,
     bytes: usize,
     download: bool,
 }
 impl InFlight {
+    fn expired(&self, now: Instant) -> bool {
+        self.deadline.is_some_and(|deadline| now >= deadline)
+    }
     fn accept_chunk(&mut self, length: usize) -> bool {
         self.bytes = self.bytes.saturating_add(length);
         self.headed && self.bytes <= RESPONSE_LIMIT
@@ -92,6 +95,7 @@ struct Replies {
     retired_cookie_gates: Vec<acceptance::Pending>,
     /// Foundation task ids whose HTTP body is an SSE or NDJSON stream.
     streams: BTreeSet<usize>,
+    images: BTreeSet<usize>,
     sockets: BTreeSet<usize>,
     socket_initial: BTreeMap<usize, Vec<u8>>,
     socket_reads: BTreeMap<usize, Arc<()>>,
@@ -209,6 +213,7 @@ impl Replies {
             self.retire_socket(task);
             self.retire_body(task);
             self.streams.remove(&task);
+            self.images.remove(&task);
             self.paused.remove(&task);
             if active.download {
                 let reason = match part {
@@ -235,6 +240,7 @@ impl Replies {
             self.generations.remove(&task);
             self.paused.remove(&task);
             self.streams.remove(&task);
+            self.images.remove(&task);
             self.retire_body(task);
         }
         self.active.retain(|_, active| active.request != request);
@@ -253,7 +259,7 @@ impl Replies {
         let expired: Vec<_> = self
             .active
             .iter()
-            .filter(|(_, active)| !active.download && !active.headed && now >= active.deadline)
+            .filter(|(_, active)| !active.download && !active.headed && active.expired(now))
             .map(|(task, active)| (*task, active.request))
             .collect();
         for (task, _) in &expired {
@@ -526,7 +532,7 @@ impl HttpClient {
             self.deferred.insert(id, Deferred { request, body, ticket, deadline });
             return Ok(());
         }
-        match self.start(&request, false, body.as_ref(), deadline) {
+        match self.start(&request, false, body.as_ref(), Some(deadline), false) {
             Ok(Start::Started) => Ok(()),
             Ok(Start::WaitCookies) => {
                 self.cookie_deferred.insert(id, CookieDeferred { request, body, deadline });
@@ -710,7 +716,7 @@ impl HttpClient {
             timeout: 0,
             stream: None,
         };
-        if !matches!(self.start(&request, true, None, Instant::now()), Ok(Start::Started))
+        if !matches!(self.start(&request, true, None, None, false), Ok(Start::Started))
             && let Ok(mut shared) = self.shared.lock()
         {
             shared
@@ -719,12 +725,39 @@ impl HttpClient {
         }
         Ok(())
     }
+    /// Image bytes use the same retained native task and bounded response owner.
+    pub fn send_image(&mut self, id: u64, url: String) -> Result<(), Error> {
+        if self.closed() {
+            return Err(Error::Closed("the HTTP client"));
+        }
+        self.cancel(id);
+        let request = HttpRequest {
+            id,
+            method: HttpMethod::Get,
+            url,
+            headers: Vec::new(),
+            body: None,
+            credentials: Vec::new(),
+            cookies: false,
+            timeout: 0,
+            stream: None,
+        };
+        match self.start(&request, false, None, None, true) {
+            Ok(Start::Started) => Ok(()),
+            Ok(Start::WaitCookies) => unreachable!("image requests have no cookie owner"),
+            Err(error) => {
+                self.reject(id);
+                Err(error)
+            }
+        }
+    }
     fn start(
         &mut self,
         request: &HttpRequest,
         download: bool,
         body: Option<&super::multipart::Plan>,
-        deadline: Instant,
+        deadline: Option<Instant>,
+        image: bool,
     ) -> Result<Start, Error> {
         let socket = request.stream == Some(HttpStream::WebSocket);
         if socket {
@@ -747,7 +780,13 @@ impl HttpClient {
             return Err(Error::Nil("HTTP body exceeds the response limit"));
         }
         self.ensure_session()?;
-        let url = if socket { websocket_url(&request.url)? } else { checked_url(&request.url)? };
+        let url = if image {
+            checked_image_url(&request.url)?
+        } else if socket {
+            websocket_url(&request.url)?
+        } else {
+            checked_url(&request.url)?
+        };
         let request_cls = ClassRef::get(c"NSMutableURLRequest")?;
         // SAFETY: requestWithURL returns a live autoreleased NSMutableURLRequest.
         let raw: Obj = unsafe { send(request_cls.as_object(), sel!(c"requestWithURL:"), (url.as_object(),)) };
@@ -871,6 +910,9 @@ impl HttpClient {
                 if let Some(HttpBody::Bytes(bytes)) = &request.body {
                     shared.socket_initial.insert(task_id, bytes.clone());
                 }
+            }
+            if image {
+                shared.images.insert(task_id);
             }
             shared.generations.insert(task_id, Arc::new(()));
             shared.active.insert(
@@ -1143,6 +1185,16 @@ fn checked_url(source: &str) -> Result<Id<Object>, Error> {
     Ok(url)
 }
 
+fn checked_image_url(source: &str) -> Result<Id<Object>, Error> {
+    let url = checked_url(source)?;
+    // SAFETY: NSURL.scheme returns a live NSString or nil.
+    let scheme = unsafe { NSString::retained(send::<_, Obj>(url.as_object(), sel!(c"scheme"), ())) };
+    if !scheme.is_some_and(|scheme| scheme.to_string_lossy().eq_ignore_ascii_case("https")) {
+        return Err(Error::Nil("remote media requires HTTPS"));
+    }
+    Ok(url)
+}
+
 fn websocket_url(source: &str) -> Result<Id<Object>, Error> {
     // Validate the real HTTP binding URL before its protocol scheme changes.
     let _validated = checked_url(source)?;
@@ -1332,7 +1384,7 @@ extern "C" fn socket_open(this: Obj, _: Sel, _: Obj, task: Obj, _: Obj) {
         if replies.closed || !replies.sockets.contains(&native) {
             return;
         }
-        if replies.active.get(&native).is_some_and(|active| Instant::now() >= active.deadline) {
+        if replies.active.get(&native).is_some_and(|active| active.expired(Instant::now())) {
             replies.terminal(native, ResponsePart::Error { reason: NetworkFailure::Timeout });
             return;
         }
@@ -1388,10 +1440,10 @@ extern "C" fn head(this: Obj, _: Sel, _: Obj, task: Obj, response: Obj, completi
         && let Ok(mut shared) = shared.lock()
     {
         let id = task_id(task);
-        if shared.active.get(&id).is_some_and(|active| Instant::now() >= active.deadline) {
+        if shared.active.get(&id).is_some_and(|active| active.expired(Instant::now())) {
             shared.terminal(id, ResponsePart::Error { reason: NetworkFailure::Timeout });
         } else if !shared.closed && shared.active.contains_key(&id) {
-            match response_head(response, !shared.streams.contains(&id)) {
+            match response_head(response, !shared.streams.contains(&id) && !shared.images.contains(&id)) {
                 Some((status, headers)) => {
                     if let Some(active) = shared.active.get_mut(&id) {
                         active.headed = true;
@@ -1470,45 +1522,60 @@ extern "C" fn chunk(this: Obj, _: Sel, _: Obj, task: Obj, data: Obj) {
     // its bytes for the duration of this callback.
     let length: usize = unsafe { send(data, sel!(c"length"), ()) };
     let streaming = shared.streams.contains(&id);
-    let accepted = shared.active.get_mut(&id).is_some_and(|active| {
-        if streaming { active.headed && length <= RESPONSE_LIMIT } else { active.accept_chunk(length) }
-    });
+    let image = shared.images.contains(&id);
+    let Some(active) = shared.active.get_mut(&id) else { return };
+    let remaining = RESPONSE_LIMIT.saturating_sub(active.bytes);
+    let overflow = image && active.headed && length > remaining;
+    let accepted =
+        if streaming { active.headed && length <= RESPONSE_LIMIT } else { active.accept_chunk(length) };
+    // Core observes the actual byte that crosses its response bound; no
+    // unbounded NSData copy is needed to report the real limit failure.
+    let forward = if accepted {
+        length
+    } else if overflow {
+        length.min(remaining + 1)
+    } else {
+        0
+    };
+    if accepted || forward != 0 {
+        let bytes = if forward == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: NSData owns at least forward initialized bytes.
+            let pointer: *const c_void = unsafe { send(data, sel!(c"bytes"), ()) };
+            // SAFETY: forward is positive and bounded by this live NSData length; its bytes remain initialized and
+            // borrowed only until this owned Vec copy completes.
+            unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), forward) }.to_vec()
+        };
+        if let Some(active) = shared.active.get(&id) {
+            let request = active.request;
+            shared.messages.push_back(Response { request, part: ResponsePart::Chunk { bytes } });
+        }
+    }
     if !accepted {
         shared.terminal(id, ResponsePart::Error { reason: NetworkFailure::Network });
         drop(shared);
-        // SAFETY: cancel the live task after releasing the mutex.
+        // SAFETY: cancel the real callback task after releasing the mutex.
         unsafe {
             send::<_, ()>(task, sel!(c"cancel"), ());
         }
         return;
     }
-    let bytes = if length == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: NSData owns length initialized bytes, copied before returning.
-        let pointer: *const c_void = unsafe { send(data, sel!(c"bytes"), ()) };
-        // SAFETY: NSData bytes/length remain live through this callback.
-        unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), length) }.to_vec()
-    };
-    if let Some(active) = shared.active.get(&id) {
-        let request = active.request;
-        shared.messages.push_back(Response { request, part: ResponsePart::Chunk { bytes } });
-        let ticket = if streaming { shared.begin_pause(id) } else { None };
-        drop(shared);
-        if let Some(ticket) = ticket {
-            // SAFETY: the callback owns a live Foundation task throughout
-            // this call. No reply mutex is held across a Foundation message.
+    let ticket = if streaming || image { shared.begin_pause(id) } else { None };
+    drop(shared);
+    if let Some(ticket) = ticket {
+        // SAFETY: the callback owns a live Foundation task throughout
+        // this call. No reply mutex is held across a Foundation message.
+        unsafe {
+            send::<_, ()>(task, sel!(c"suspend"), ());
+        }
+        let Some(state) = self::shared(this) else { return };
+        let resume = state.lock().is_ok_and(|mut shared| shared.suspended(&ticket));
+        if resume {
+            // SAFETY: consumption raced ahead of suspend; this is the
+            // exact callback task, after its matching acknowledgement.
             unsafe {
-                send::<_, ()>(task, sel!(c"suspend"), ());
-            }
-            let Some(state) = self::shared(this) else { return };
-            let resume = state.lock().is_ok_and(|mut shared| shared.suspended(&ticket));
-            if resume {
-                // SAFETY: consumption raced ahead of suspend; this is the
-                // exact callback task, after its matching acknowledgement.
-                unsafe {
-                    send::<_, ()>(task, sel!(c"resume"), ());
-                }
+                send::<_, ()>(task, sel!(c"resume"), ());
             }
         }
     }
@@ -1760,7 +1827,11 @@ extern "C" fn redirect(
     }
     let live = shared(this).is_some_and(|shared| {
         shared.lock().is_ok_and(|shared| {
-            !shared.closed && shared.active.get(&task_id(task)).is_some_and(|active| !active.download)
+            !shared.closed
+                && shared
+                    .active
+                    .get(&task_id(task))
+                    .is_some_and(|active| !active.download && !shared.images.contains(&task_id(task)))
         })
     });
     let allowed = live && same_origin(task, request);
@@ -1806,12 +1877,14 @@ mod tests {
     fn only_head_wait_expires_and_cancel_removes_queued_and_late_replies() {
         let now = Instant::now();
         let mut replies = Replies::default();
-        replies
-            .active
-            .insert(1, InFlight { request: 10, deadline: now, headed: false, bytes: 0, download: false });
-        replies
-            .active
-            .insert(2, InFlight { request: 20, deadline: now, headed: true, bytes: 0, download: false });
+        replies.active.insert(
+            1,
+            InFlight { request: 10, deadline: Some(now), headed: false, bytes: 0, download: false },
+        );
+        replies.active.insert(
+            2,
+            InFlight { request: 20, deadline: Some(now), headed: true, bytes: 0, download: false },
+        );
         assert_eq!(replies.expire(now), [10]);
         assert!(replies.active.contains_key(&2), "a response body has no deadline");
         replies.cancel(10);
@@ -1823,7 +1896,7 @@ mod tests {
     #[test]
     fn response_byte_budget_counts_all_chunks_and_rejects_before_head() {
         let mut active =
-            InFlight { request: 1, deadline: Instant::now(), headed: false, bytes: 0, download: false };
+            InFlight { request: 1, deadline: Some(Instant::now()), headed: false, bytes: 0, download: false };
         assert!(!active.accept_chunk(1));
         active.headed = true;
         assert!(active.accept_chunk(RESPONSE_LIMIT - 1));
@@ -1913,7 +1986,13 @@ mod tests {
             shared.downloads.push_back(DownloadReply { request: 2, part: DownloadPart::File(path.clone()) });
             shared.active.insert(
                 3,
-                InFlight { request: 3, deadline: Instant::now(), headed: true, bytes: 0, download: false },
+                InFlight {
+                    request: 3,
+                    deadline: Some(Instant::now()),
+                    headed: true,
+                    bytes: 0,
+                    download: false,
+                },
             );
         }
         drop(client.close());
@@ -2228,7 +2307,7 @@ mod tests {
                     native,
                     InFlight {
                         request: 701,
-                        deadline: Instant::now(),
+                        deadline: Some(Instant::now()),
                         headed: true,
                         bytes: 0,
                         download: false,
@@ -2283,7 +2362,7 @@ mod tests {
                     1701,
                     InFlight {
                         request: 701,
-                        deadline: Instant::now(),
+                        deadline: Some(Instant::now()),
                         headed: true,
                         bytes: 0,
                         download: false,
@@ -2299,7 +2378,7 @@ mod tests {
                     next_native,
                     InFlight {
                         request: 701,
-                        deadline: Instant::now(),
+                        deadline: Some(Instant::now()),
                         headed: true,
                         bytes: 0,
                         download: false,
@@ -2342,7 +2421,13 @@ mod tests {
             let mut replies = state.lock().unwrap();
             replies.active.insert(
                 1701,
-                InFlight { request: 701, deadline: Instant::now(), headed: true, bytes: 0, download: false },
+                InFlight {
+                    request: 701,
+                    deadline: Some(Instant::now()),
+                    headed: true,
+                    bytes: 0,
+                    download: false,
+                },
             );
             replies.body_plans.insert(1701, plan);
         }
@@ -2491,7 +2576,7 @@ mod tests {
                     1801,
                     InFlight {
                         request: 801,
-                        deadline: Instant::now() + Duration::from_secs(30),
+                        deadline: Some(Instant::now() + Duration::from_secs(30)),
                         headed: false,
                         bytes: 0,
                         download: false,

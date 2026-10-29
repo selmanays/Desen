@@ -453,3 +453,123 @@ fn typeahead_uses_semantics_name_precedence_and_visible_text() {
     type_key(&mut engine, 600.0, 2, "c");
     assert_eq!(engine.focused(), Some(9), "a static input's own name wins before its placeholder");
 }
+
+#[test]
+fn an_unmounted_scope_restores_the_target_written_in_its_closing_task() {
+    let app = r#"thing app
+  geometry.size: 300
+  structure.screen: true
+  state.local: { $open = true, $useB = false }
+  interaction.keyboard.key("F1"): [set $open = false, set $useB = true]
+
+  thing a
+    geometry.size: 20
+    interaction.focus.focusable: true
+    accessibility.label: "A"
+  thing b
+    geometry.size: 20
+    interaction.focus.focusable: true
+    accessibility.label: "B"
+  thing group
+    existence.mounted: $open
+    interaction.focus.autofocus: true
+    interaction.focus.focus-scope.trap: true
+    interaction.focus.focus-scope.restore: $useB ? @b : @a
+    thing field
+      geometry.size: 20
+      input.type: line
+"#;
+    let mut engine = package::loaded(&[
+        ("package.dsn", package::MANIFEST.as_bytes()),
+        ("screens/app.dsn", app.as_bytes()),
+    ]);
+    assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/group/field"));
+    let out = press_key(&mut engine, 1, "F1", false);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(
+        engine.focused(),
+        engine.find("screens/app.dsn#app/b"),
+        "fd8497 restores old frame target a instead of current source b"
+    );
+}
+
+#[test]
+fn the_outermost_closing_scope_uses_its_fresh_restore_ahead_of_the_inner_scope() {
+    let app = r#"thing app
+  geometry.size: 300
+  structure.screen: true
+  state.local: { $open = true, $useB = false }
+  interaction.keyboard.key("F1"): [set $useB = true, set $open = false]
+  thing a
+    geometry.size: 20
+    interaction.focus.focusable: true
+    accessibility.label: "A"
+  thing b
+    geometry.size: 20
+    interaction.focus.focusable: true
+    accessibility.label: "B"
+  thing outer
+    existence.mounted: $open
+    interaction.focus.autofocus: true
+    interaction.focus.focus-scope.trap: true
+    interaction.focus.focus-scope.restore: $useB ? @b : @a
+    thing inner
+      interaction.focus.focus-scope.trap: true
+      interaction.focus.focus-scope.restore: @a
+      thing field
+        geometry.size: 20
+        input.type: line
+      interaction.focus.autofocus: true
+"#;
+    let mut engine = package::loaded(&[
+        ("package.dsn", package::MANIFEST.as_bytes()),
+        ("screens/app.dsn", app.as_bytes()),
+    ]);
+    assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/outer/inner/field"));
+    let out = press_key(&mut engine, 1, "F1", false);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(
+        engine.focused(),
+        engine.find("screens/app.dsn#app/b"),
+        "a fresh outer restore precedes the inner snapshot"
+    );
+}
+
+#[test]
+fn a_skip_written_at_unmount_uses_the_real_focusable_parent_instead_of_previous() {
+    let app = r#"thing app
+  geometry.size: 300
+  structure.screen: true
+  interaction.focus.focusable: true
+  accessibility.label: "App"
+  state.local: { $open = true, $skip = false }
+  interaction.keyboard.key("F2"): focus @field
+  interaction.keyboard.key("F1"): [set $skip = true, set $open = false]
+  thing outside
+    geometry.size: 20
+    interaction.focus.focusable: true
+    accessibility.label: "Outside"
+    interaction.focus.autofocus: true
+  thing group
+    existence.mounted: $open
+    interaction.focus.focus-scope.trap: true
+    interaction.focus.focus-scope.restore: $skip ? skip : previous
+    thing field
+      geometry.size: 20
+      input.type: line
+"#;
+    let mut engine = package::loaded(&[
+        ("package.dsn", package::MANIFEST.as_bytes()),
+        ("screens/app.dsn", app.as_bytes()),
+    ]);
+    assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/outside"));
+    press_key(&mut engine, 1, "F2", false);
+    assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/group/field"));
+    let out = press_key(&mut engine, 2, "F1", false);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(
+        engine.focused(),
+        engine.find("screens/app.dsn#app"),
+        "fresh skip bypasses the old previous target"
+    );
+}

@@ -19,7 +19,7 @@ impl_code!(PointerType, "pointer type", [Mouse, Pen, Touch]);
 impl_code!(PointerButton, "pointer button", [Primary, Secondary, Middle, Back, Forward]);
 impl_code!(WheelUnit, "wheel unit", [Px, Line, Page]);
 impl_code!(WheelSource, "wheel source", [Mouse, Trackpad]);
-impl_code!(GesturePhase, "gesture phase", [Begin, Change, End]);
+impl_code!(GesturePhase, "gesture phase", [Begin, Change, End, Cancel]);
 impl_code!(GestureKind, "gesture kind", [Pinch, Rotate]);
 impl_code!(KeyPhase, "key phase", [Down, Up]);
 impl_code!(ClipboardCommand, "clipboard command", [Copy, Cut, Paste]);

@@ -19,7 +19,7 @@ use crate::compile::{DefaultKey, FileKind, Layer, PropLine, Source, VariableValu
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::leaf;
 use crate::reactive::{Compute, NodeId, ReadError};
-use crate::schema::{self, Class, Leaf};
+use crate::schema::{self, Leaf};
 use crate::types::lower::{NameContext, lower_text};
 use crate::types::{Type, zero_value};
 use crate::value::{Record, ThingRef, Value};
@@ -66,10 +66,20 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
             NodeKind::Line { thing, layer, index } => line(self, g, thing, layer, index),
             NodeKind::Spread { thing, layer } => spread(self, g, thing, layer),
             NodeKind::Leaf { thing, leaf } => Ok(resolve_leaf(self, g, thing, leaf)),
+            NodeKind::PresentedLeaf { thing, leaf } => super::presentation::compute(self, g, thing, leaf),
+            NodeKind::MotionEnabled { thing } => super::presentation::clock::source_enabled(self, g, thing),
+            NodeKind::MotionStops { thing, leaf } => super::presentation::prepare(self, g, thing, leaf),
+            NodeKind::TransitionSource { thing, leaf } => {
+                super::presentation::transition::source(self, g, thing, leaf)
+            }
+            NodeKind::AnimationGate { thing, leaf } => {
+                super::presentation::animation::gate(self, g, thing, leaf)
+            }
             NodeKind::Held { thing, leaf } => {
                 Ok(assigned(self, g, thing, leaf, false).unwrap_or(Value::None))
             }
             NodeKind::Effective { thing, leaf } => compute_effective(self, g, thing, leaf),
+            NodeKind::ImageInput { thing, leaf } => super::images::input(self, g, thing, leaf),
             NodeKind::Mounted { copy } => mounted(self, g, copy),
             NodeKind::Source { slot } => source(self, g, slot),
             NodeKind::Test { watcher } => test(self, g, watcher),
@@ -360,14 +370,7 @@ fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Eval
 /// The leaves a spread key assigns, or `None` for a key spread never takes
 /// (03 §9 items 2–3, schema/00 §3.1).
 fn spread_targets(key: &str) -> Option<Vec<Leaf>> {
-    let entry = schema::entry(key)?;
-    let covered = || entry.covers.iter().filter_map(|path| Leaf::of(path));
-    let leaves: Vec<Leaf> = match entry.class {
-        Class::Leaf | Class::ModeGroup => Leaf::of(key).into_iter().collect(),
-        Class::Alias => covered().collect(),
-        Class::Group if entry.shorthand.is_some() => covered().collect(),
-        _ => return None,
-    };
+    let leaves = schema::covered_leaves(key)?;
     let allowed = |leaf: &Leaf| spread_reaches(*leaf) && leaf.entry().is_some_and(|e| !e.is_static);
     (!leaves.is_empty() && leaves.iter().all(allowed)).then_some(leaves)
 }
@@ -449,6 +452,9 @@ pub(crate) fn assigned(
     let info = leaf_info(cx, leaf);
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
     for &source in sources(&program, def, leaf) {
+        let layer = match source {
+            Source::Line(layer, _) | Source::Spread(layer) => layer,
+        };
         let mut observed = None;
         let found = match source {
             Source::Line(layer, index) => {
@@ -489,7 +495,7 @@ pub(crate) fn assigned(
                 }
                 continue;
             }
-            Ok(value) => finish(cx, thing, leaf, &info, value),
+            Ok(value) => finish(cx, thing, layer, leaf, &info, value),
             Err(error) => Err(error),
         };
         // A conversion failure is reported even though the leaf returns its
@@ -537,7 +543,7 @@ pub(crate) fn fixed_leaf(cx: &mut Cx<'_>, thing: ThingRef, leaf: Leaf) -> Option
             }
             let value = extract(line, &line.value, leaf);
             if !value.is_none() {
-                return finish(cx, thing, leaf, &info, value).ok();
+                return finish(cx, thing, layer, leaf, &info, value).ok();
             }
         }
         Some(info.default.clone())
@@ -620,10 +626,19 @@ pub(crate) fn winning_line(
 }
 
 /// A source's value converted to the leaf's type and put in its range.
-fn finish(cx: &Cx<'_>, thing: ThingRef, leaf: Leaf, info: &LeafInfo, value: Value) -> EvalResult<Value> {
+fn finish(
+    cx: &Cx<'_>,
+    thing: ThingRef,
+    layer: LayerKind,
+    leaf: Leaf,
+    info: &LeafInfo,
+    value: Value,
+) -> EvalResult<Value> {
     let screen_type = screen_leaf_type(cx, thing, leaf);
     let converted = match screen_type.as_ref().or(info.ty.as_ref()) {
-        Some(ty) => evaluate::convert(value, ty, &cx.w.program.types),
+        // Literal fast paths keep the declaring layer's lexical asset owner
+        // just as a reactive line does.
+        Some(ty) => convert_at(cx, Site::Thing(thing, layer), value, ty),
         None => Ok(value),
     };
     converted.and_then(|v| match &info.range {
@@ -1422,4 +1437,11 @@ impl Range {
             Unit::Angle => Value::Angle(x),
         }))
     }
+}
+
+/// Path-map values use the exact leaf conversion and range rules, while
+/// explicit none remains a motion endpoint (M8).
+pub(super) fn motion_value(cx: &mut Cx<'_>, thing: ThingRef, leaf: Leaf, value: Value) -> EvalResult<Value> {
+    let info = leaf_info(cx, leaf);
+    finish(cx, thing, LayerKind::Own, leaf, &info, value)
 }

@@ -698,9 +698,11 @@ impl Session {
         if candidate.value.same(&current.value) && candidate.moves.is_empty() {
             return Ok(());
         }
-        let accepted = written_value(&current.value).map_err(Error::unfit)?.package;
-        let next = written_value(&candidate.value).map_err(Error::unfit)?.package;
-        let findings = scope::scope_allows(provenance, &accepted, &next, &candidate.moves, scope);
+        let accepted = written_value(&current.value).map_err(Error::unfit)?;
+        let next = written_value(&candidate.value).map_err(Error::unfit)?;
+        let mut findings =
+            scope::scope_allows(provenance, &accepted.package, &next.package, &candidate.moves, scope);
+        findings.extend(scope::asset_files_allows(&accepted.files, &next.files, scope));
         if findings.is_empty() { Ok(()) } else { Err(scope::refusal(&findings)) }
     }
 
@@ -1084,7 +1086,10 @@ impl Document {
                 .map(|value| {
                     Document {
                         value: value.clone(),
-                        context: self.context.clone(),
+                        context: {
+                            let written = written_value(value).map_err(Error::unfit)?;
+                            crate::check::document_context(value, &written.files)
+                        },
                         page: self.page.clone(),
                         selection: self.selection.clone(),
                         hidden: self.hidden.clone(),
@@ -1105,9 +1110,11 @@ impl Document {
             .get("document")
             .cloned()
             .ok_or_else(|| Error::new("internal-error", "The editor returned no document."))?;
+        let written = written_value(&value).map_err(Error::unfit)?;
+        let context = crate::check::document_context(&value, &written.files);
         Ok(Document {
             value,
-            context: self.context.clone(),
+            context,
             page: optional_text("page"),
             selection: optional_text("selection"),
             hidden: self.hidden.clone(),
@@ -1129,7 +1136,8 @@ impl Document {
     }
     fn editor(&self) -> Result<Editor> {
         let written = written_value(&self.value).map_err(Error::unfit)?;
-        let mut editor = Editor::with_context(&written.package, self.context.clone());
+        let mut editor =
+            Editor::with_context(&written.package, self.context.clone()).with_asset_files(&written.files);
         if let Some(page) = self.page.as_deref().and_then(Page::from_file) {
             editor = editor.apply(&Command::Open(page)).map_err(Error::rejection)?;
         }

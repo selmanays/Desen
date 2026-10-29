@@ -1,0 +1,228 @@
+//! Actual immutable typed input captured while its source mounting exists.
+use super::{Host, Runtime, presentation, props};
+use crate::eval::{EvalError, EvalResult};
+use crate::schema::Leaf;
+use crate::value::Value;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// Actual native paint geometry, not a replacement layout or a guessed viewport.
+#[derive(Debug, Clone, Copy)]
+pub struct NativeGeometry {
+    pub(crate) frame: crate::layout::Size,
+    pub(crate) content: crate::layout::Rect,
+    pub(crate) density: f64,
+    pub(crate) padding: crate::layout::Pads,
+    pub(crate) direction: crate::layout::Direction,
+}
+impl NativeGeometry {
+    pub(crate) fn content_for(self, frame: crate::paint::Rect64) -> crate::paint::Rect64 {
+        // Positive dimensions retain the exact painted insets (including
+        // presentation geometry). A zero content dimension has lost its
+        // over-padding extent, so use the actual native physical pads.
+        let (left, right) = if self.content.width > 0.0 {
+            (self.content.x, self.frame.width - self.content.x - self.content.width)
+        } else {
+            (self.padding.left, self.padding.right)
+        };
+        let (top, bottom) = if self.content.height > 0.0 {
+            (self.content.y, self.frame.height - self.content.y - self.content.height)
+        } else {
+            (self.padding.top, self.padding.bottom)
+        };
+        let width = frame.width - left - right;
+        let x = if self.direction == crate::layout::Direction::Rtl && width < 0.0 {
+            frame.width - right
+        } else {
+            left
+        };
+        crate::paint::Rect64::new(x, top, width.max(0.0), (frame.height - top - bottom).max(0.0))
+    }
+}
+#[derive(Debug, Clone, PartialEq)]
+struct NativeImage {
+    source: Value,
+    resolved: Result<Option<crate::raster::Resolved>, crate::raster::DecodeError>,
+}
+/// Immutable actual resolved source endpoints. Pixels keep the Catalog's own
+/// allocation owner; cloning these handles never decodes or invents resources.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NativeImages {
+    images: BTreeMap<Leaf, NativeImage>,
+}
+impl NativeImages {
+    pub(crate) fn capture<'a>(
+        catalog: &mut super::images::Catalog,
+        sources: impl IntoIterator<Item = (Leaf, &'a Value)>,
+        density: f64,
+    ) -> Option<Rc<Self>> {
+        let mut images = BTreeMap::new();
+        for (leaf, source) in sources {
+            if super::images::source_leaves().contains(&leaf) && !source.is_none() {
+                let resolved = catalog.snapshot(source, density);
+                images.insert(leaf, NativeImage { source: source.clone(), resolved });
+            }
+        }
+        (!images.is_empty()).then(|| Rc::new(Self { images }))
+    }
+    fn image(
+        &self,
+        leaf: Leaf,
+        source: &Value,
+    ) -> Option<Result<Option<crate::raster::Resolved>, crate::raster::DecodeError>> {
+        self.images.get(&leaf).filter(|image| image.source == *source).map(|image| image.resolved.clone())
+    }
+    #[cfg(test)]
+    pub(crate) fn shared_heap(
+        images: &Rc<Self>,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        use std::mem::size_of;
+        count
+            .shared(
+                Rc::as_ptr(images) as usize,
+                Rc::strong_count(images),
+                2 * size_of::<usize>() + size_of::<Self>(),
+                seen,
+            )
+            .map_or(0, |header| {
+                header
+                    + count.map(images.images.len(), size_of::<Leaf>(), size_of::<NativeImage>())
+                    + images.images.values().map(|image| image.source.bytes(seen, count)).sum::<usize>()
+                // Pixels already carry the original Catalog Memory allocation.
+            })
+    }
+}
+#[derive(Debug, Clone)]
+pub struct NativeValues {
+    values: BTreeMap<Leaf, EvalResult<Value>>,
+    pub(crate) geometry: NativeGeometry,
+    images: Option<Rc<NativeImages>>,
+    #[cfg(test)]
+    pub(crate) pulls: usize,
+}
+impl NativeValues {
+    pub(crate) fn read(&self, leaf: Leaf) -> EvalResult<Value> {
+        if let Some(value) = self.values.get(&leaf) {
+            return value.clone();
+        }
+        let entry =
+            leaf.entry().ok_or_else(|| EvalError::new("R7011", "The native input has no schema entry."))?;
+        // This is the actual schema default, exactly as the ordinary scene
+        // reads an unassigned slot; it is not a fabricated frozen value.
+        crate::syntax::parse_expr(entry.default)
+            .map_err(|_| EvalError::new("R7011", "The native schema default cannot be parsed."))
+    }
+    pub(crate) fn image(
+        &self,
+        leaf: Leaf,
+        source: &Value,
+        endpoints: Option<&NativeImages>,
+    ) -> EvalResult<Option<crate::raster::Resolved>> {
+        if source.is_none() {
+            return Ok(None);
+        }
+        let actual = self
+            .images
+            .as_deref()
+            .and_then(|images| images.image(leaf, source))
+            .or_else(|| endpoints.and_then(|images| images.image(leaf, source)))
+            .ok_or_else(|| EvalError::not_implemented("An uncaptured frozen native image source"))?;
+        // Like ordinary native paint, an actual unresolved/error source paints
+        // nothing. It cannot start a new request after its mounting is gone.
+        Ok(actual.ok().flatten())
+    }
+    #[cfg(test)]
+    pub(crate) fn shared_heap(
+        values: &Rc<Self>,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        count
+            .shared(
+                Rc::as_ptr(values) as usize,
+                Rc::strong_count(values),
+                2 * std::mem::size_of::<usize>() + std::mem::size_of::<Self>(),
+                seen,
+            )
+            .map_or(0, |header| header + values.heap_bytes(count, seen))
+    }
+    #[cfg(test)]
+    pub(crate) fn heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        use std::mem::size_of;
+        self.images.as_ref().map_or(0, |images| NativeImages::shared_heap(images, count, seen))
+            + count.map(self.values.len(), size_of::<Leaf>(), size_of::<EvalResult<Value>>())
+            + self
+                .values
+                .values()
+                .map(|value| match value {
+                    Ok(value) => value.bytes(seen, count),
+                    Err(error) => error.message.capacity(),
+                })
+                .sum::<usize>()
+    }
+}
+impl Runtime {
+    pub(crate) fn native_values_enabled(&self, thing: crate::value::ThingRef) -> bool {
+        self.w
+            .thing(thing)
+            .and_then(|thing| self.w.program.def(thing.def))
+            .is_some_and(|def| !def.leaves.of(crate::leaf!("motion.transition.exit.to")).is_empty())
+    }
+    pub(crate) fn capture_native_values(
+        &mut self,
+        host: &mut dyn Host,
+        thing: crate::value::ThingRef,
+        bindings: &[(Leaf, Option<Value>)],
+        painted: NativeGeometry,
+    ) -> Option<Rc<NativeValues>> {
+        if !self.native_values_enabled(thing) {
+            return None;
+        }
+        let mut values = BTreeMap::new();
+        #[cfg(test)]
+        let mut pulls = 0;
+        // Real reads win over declarations, independent of call order.
+        for (leaf, value) in bindings {
+            if let Some(value) = value {
+                values.insert(*leaf, Ok(value.clone()));
+            }
+        }
+        for (leaf, _) in bindings {
+            if values.contains_key(leaf) {
+                continue;
+            }
+            let presented = presentation::enabled(&self.w, thing, *leaf);
+            let mut cx = Self::cx(&mut self.w, host);
+            let value = if presented {
+                presentation::read(&mut cx, &mut self.g, thing, *leaf)
+            } else {
+                props::leaf(&mut cx, &mut self.g, thing, *leaf)
+            };
+            #[cfg(test)]
+            {
+                pulls += 1;
+            }
+            // Conditional native bindings carry the actual typed result;
+            // a deferred failure is not replaced with a guessed value.
+            values.insert(*leaf, value);
+        }
+        let images = NativeImages::capture(
+            &mut self.w.images,
+            values.iter().filter_map(|(leaf, value)| value.as_ref().ok().map(|value| (*leaf, value))),
+            painted.density,
+        );
+        Some(Rc::new(NativeValues {
+            values,
+            geometry: painted,
+            images,
+            #[cfg(test)]
+            pulls,
+        }))
+    }
+}

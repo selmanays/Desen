@@ -143,6 +143,19 @@ fn block_path(heading: &str, first_word: &str, first_line: &str) -> Option<Strin
 /// some show no manifest: a sample takes the templates it names from the
 /// other pages, and a library manifest when it has none.
 fn complete(samples: &mut [Sample]) {
+    let mut vector_paths: Vec<PathBuf> = std::fs::read_dir(repo().join("docs/samples/assets/vectors"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "svg"))
+        .collect();
+    vector_paths.sort();
+    let vectors: Vec<(String, Vec<u8>)> = vector_paths
+        .iter()
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            (format!("assets/vectors/{name}"), std::fs::read(path).unwrap())
+        })
+        .collect();
     let all: Vec<(String, Vec<u8>)> = samples
         .iter()
         .flat_map(|(_, files)| {
@@ -174,6 +187,11 @@ fn complete(samples: &mut [Sample]) {
         })
         .collect();
     for (page, files) in samples.iter_mut() {
+        for vector in &vectors {
+            if !files.iter().any(|(path, _)| path == &vector.0) {
+                files.push(vector.clone());
+            }
+        }
         loop {
             let mut wanted: Vec<String> = Vec::new();
             let mut want = |path: String, files: &[(String, Vec<u8>)]| {

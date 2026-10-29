@@ -76,12 +76,19 @@ pub(super) fn bounds(pipeline: &Pipeline, thing: ThingId, link: &Link) -> Option
     let entry = pipeline.entry_of(thing)?;
     let content = pipeline.layout.node(entry.node)?.content_box;
     let paragraph = pipeline.measurer.as_ref()?.paragraph(entry.node)?;
-    let matrix = pipeline.layout.local_to_viewport(&pipeline.tree, entry.node).ok()?;
     let mut rects = Vec::new();
     paragraph.range_rects(link.start, link.end, &mut rects);
     let mut bounds: Option<layout::Rect> = None;
     for r in rects {
-        let r = matrix.apply_rect(&layout::Rect::new(r.x + content.x, r.y + content.y, r.width, r.height))?;
+        let r = pipeline
+            .geometry()
+            .painted_rect(
+                thing,
+                layout::Rect::new(r.x + content.x, r.y + content.y, r.width, r.height),
+                super::scene::Space::Local,
+                super::scene::Space::Viewport,
+            )
+            .ok()?;
         bounds = Some(match bounds {
             None => r,
             Some(b) => {

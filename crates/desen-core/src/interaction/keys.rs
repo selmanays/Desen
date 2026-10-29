@@ -543,7 +543,7 @@ impl<I> Default for KeyTracker<I> {
     }
 }
 
-impl<I: Copy + PartialEq> KeyTracker<I> {
+impl<I> KeyTracker<I> {
     pub fn new() -> Self {
         Self::default()
     }
@@ -555,6 +555,11 @@ impl<I: Copy + PartialEq> KeyTracker<I> {
         if !self.held.iter().any(|held| held.name == input.key) {
             self.held.push(HeldKey { name: input.key.clone(), target: dispatched_to });
         }
+    }
+
+    /// The real target of a held press, before its release is consumed.
+    pub fn press_target(&self, name: &str) -> Option<&I> {
+        self.held.iter().find(|held| held.name == name).and_then(|held| held.target.as_ref())
     }
 
     /// Records a release. Returns the thing the matching press went to;

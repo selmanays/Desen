@@ -507,8 +507,16 @@ fn validate_package(files: &Files, depth: usize) -> Result<(), Error> {
         &[],
     );
     for vendored in folder.dependencies.values().chain(folder.embedded.values()) {
-        let files =
-            vendored.files.iter().map(|(path, content)| (path.clone(), content.bytes().to_vec())).collect();
+        let files = vendored
+            .files
+            .iter()
+            .map(|(path, content)| {
+                let bytes = content
+                    .bytes()
+                    .ok_or_else(|| Error::Invalid(format!("{path}: publication file has no bytes")))?;
+                Ok((path.clone(), bytes.to_vec()))
+            })
+            .collect::<Result<Files, Error>>()?;
         validate_package(&files, depth + 1)?;
     }
     Ok(())

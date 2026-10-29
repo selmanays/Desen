@@ -115,6 +115,10 @@ impl Context {
     pub(super) fn assets(&self) -> Option<&crate::runtime::library_assets::AssetNames> {
         self.assets.as_deref()
     }
+    pub(crate) fn with_asset_names(&self, names: Rc<crate::runtime::library_assets::AssetNames>) -> Self {
+        Self { assets: Some(names), ..self.clone() }
+    }
+
     pub(crate) fn asset_names(&self) -> Option<Rc<crate::runtime::library_assets::AssetNames>> {
         self.assets.clone()
     }

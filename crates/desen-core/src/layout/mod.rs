@@ -33,3 +33,7 @@ pub use tree::{LayoutTree, MAX_DEPTH, MAX_NODE_ID, NodeId, TreeError};
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) use engine::resolve_transform;
+
+pub(crate) use engine::{Pads, physical_pads};

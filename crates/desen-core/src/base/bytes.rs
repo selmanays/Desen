@@ -40,7 +40,7 @@ impl Count {
                 // Parent pointer, its index and length, the entry arrays,
                 // the edges, and alignment.
                 let node = 2 * word + NODE_ENTRIES * (key + value) + (NODE_ENTRIES + 1) * word + word;
-                (len / NODE_MIN + 1) * node
+                (len / NODE_MIN + 1).saturating_mul(node)
             }
         }
     }
@@ -154,5 +154,16 @@ mod tests {
             let (text, bytes) = allocated(|| std::rc::Rc::<str>::from("x".repeat(len).as_str()));
             assert_eq!(super::text(text.len()), bytes, "{len}");
         }
+    }
+    #[test]
+    fn upper_counts_saturate_at_the_platform_address_space() {
+        let counted =
+            std::panic::catch_unwind(|| Count::Most.map(usize::MAX, std::mem::size_of::<usize>(), 0));
+        assert!(counted.is_ok(), "an upper estimate cannot panic on arithmetic overflow");
+        assert_eq!(
+            counted.unwrap(),
+            usize::MAX,
+            "an unrepresentable upper estimate is the full address space"
+        );
     }
 }

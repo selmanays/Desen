@@ -32,9 +32,14 @@ struct Environment {
 }
 
 impl Environment {
-    fn new(old: &Package, old_files: &Files, new: &Package, new_files: &Files) -> Self {
+    fn new(old: &Package, old_files: &Files, new: &Package, new_files: &Files) -> Result<Self, Error> {
         let mut names = BTreeMap::new();
-        fn collect(side: &str, package: &Package, files: &Files, names: &mut BTreeMap<TypeName, NamedType>) {
+        fn collect(
+            side: &str,
+            package: &Package,
+            files: &Files,
+            names: &mut BTreeMap<TypeName, NamedType>,
+        ) -> Result<(), Error> {
             let types = package_types(package);
             for name in types.local_names() {
                 if let Some(definition) = types.local(name) {
@@ -60,14 +65,20 @@ impl Environment {
                 let files = vendored
                     .files
                     .into_iter()
-                    .map(|(path, content)| (path, content.bytes().to_vec()))
-                    .collect();
-                collect(&format!("{side}/{alias}"), &vendored.folder.package, &files, names);
+                    .map(|(path, content)| {
+                        let bytes = content.bytes().ok_or_else(|| {
+                            Error::Invalid(format!("{path}: publication file has no bytes"))
+                        })?;
+                        Ok((path, bytes.to_vec()))
+                    })
+                    .collect::<Result<Files, Error>>()?;
+                collect(&format!("{side}/{alias}"), &vendored.folder.package, &files, names)?;
             }
+            Ok(())
         }
-        collect("old", old, old_files, &mut names);
-        collect("new", new, new_files, &mut names);
-        Self { engine: PackageTypes::new(), names }
+        collect("old", old, old_files, &mut names)?;
+        collect("new", new, new_files, &mut names)?;
+        Ok(Self { engine: PackageTypes::new(), names })
     }
 }
 
@@ -118,7 +129,7 @@ pub(super) fn compare(
     new: &Package,
     new_files: &Files,
 ) -> Result<Bump, Error> {
-    let environment = Environment::new(old, old_files, new, new_files);
+    let environment = Environment::new(old, old_files, new, new_files)?;
     let old_app = option(old, "entry").is_some();
     let new_app = option(new, "entry").is_some();
     if old_app != new_app {

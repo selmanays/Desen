@@ -31,6 +31,7 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
         destinations: cx.w.destinations.clone(),
         history: cx.w.history.checkpoint(),
         requests: cx.w.requests.checkpoint(),
+        images: super::images::checkpoint(cx),
         ..Txn::default()
     });
 }
@@ -74,10 +75,15 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         live.written.clear();
         super::requests::commit_live(cx.w, requests);
         super::sources::commit_live(cx, sources);
+        super::images::commit(cx);
         super::requests::commit(cx, g, txn.effects);
         super::navigation::commit(cx.w, txn.effects);
         commit(cx, g, txn);
         super::history::commit(cx.w);
+        // Observe only successful committed source, including watcher rounds.
+        super::presentation::animation::committed(cx, g);
+        super::presentation::clock::committed(cx, g);
+        super::presentation::transition::committed(cx, g);
     } else {
         let data = txn.data;
         let source_data = txn.source_data;
@@ -188,6 +194,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     cx.w.renames.truncate(txn.renames);
     super::history::rollback(cx.w, txn.history);
     cx.w.requests.rollback(g, txn.requests);
+    super::images::rollback(cx, txn.images);
     cx.w.dirty_parents.full = true;
 }
 

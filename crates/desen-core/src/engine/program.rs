@@ -140,8 +140,24 @@ pub struct Effects {
 
 /// The running package's side of the engine.
 pub trait Program: Scene {
+    fn begin_motion_frame(&mut self) {}
+    fn motion_frame(&mut self, _geometry: &Geometry<'_>, _time: f64) -> bool {
+        false
+    }
+    fn motion_schedule(&self) -> (bool, Option<f64>) {
+        (false, None)
+    }
+
+    /// Source values captured at actual committed scope closure, consumed once.
+    fn take_closed_focus_scopes(&mut self) -> Vec<crate::interaction::focus::ClosedScope<ThingId>> {
+        Vec::new()
+    }
+
     fn source_sites(&mut self, _geometry: &Geometry<'_>) -> Vec<crate::runtime::library_live::SourceSite> {
         Vec::new()
+    }
+    fn reload_state(&self) -> Result<crate::runtime::ReloadState, Vec<crate::diag::Diagnostic>> {
+        Err(vec![crate::diag::Diagnostic::new("R7403", "This program has no native reload state.")])
     }
     fn child_seed(&mut self) -> Option<u64> {
         None
@@ -241,6 +257,15 @@ pub trait Program: Scene {
         None
     }
 
+    /// Files carried by this input, owned by the running world's grant ledger.
+    fn input_files(&mut self, files: &[desen_frame::File]) -> crate::eval::EvalResult<Value> {
+        if files.is_empty() {
+            Ok(Value::list(Vec::new()))
+        } else {
+            Err(crate::eval::EvalError::new("R7303", "This program has no shell file ledger."))
+        }
+    }
+
     /// Package-owned data matching the shell's current clipboard text.
     fn clipboard_payload(&self, _pasted: Option<&str>) -> Value {
         Value::None
@@ -336,6 +361,9 @@ pub trait Program: Scene {
 
     /// The initial layout has converged; subsequent writes are authored.
     fn history_layout_complete(&mut self) {}
+
+    /// Release one reload after native initial geometry settles or R7205.
+    fn reload_layout_complete(&mut self) {}
 
     /// Runs `lifecycle.layout` after layout feedback has converged.
     fn layout_completed(&mut self, _geometry: &Geometry<'_>) {}
@@ -462,6 +490,14 @@ impl<S: Scene> Scene for Inert<S> {
 
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
         self.0.leaf(geometry, thing, leaf)
+    }
+
+    fn physical_in_motion(&self, thing: ThingId) -> bool {
+        self.0.physical_in_motion(thing)
+    }
+
+    fn transform_in_motion(&self, thing: ThingId) -> bool {
+        self.0.transform_in_motion(thing)
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {

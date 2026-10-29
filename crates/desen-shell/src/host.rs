@@ -8,6 +8,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeSet;
+
 use desen_frame::{
     CredentialValue, CursorImage, EditCommand, EditMenuKind, Frame, HttpRequest, InputResult, LoadResult,
     Message, NavigationOperation, Point, Rect, Request, RuntimeDiagnostic, Schedule, Size, StoreFile,
@@ -67,6 +69,14 @@ pub struct CursorBitmap {
 /// cursor image rasterized. The variants keep `Request`'s order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellRequest {
+    MediaOpen(Box<desen_frame::MediaOpen>),
+    MediaUpdate {
+        id: u64,
+        settings: desen_frame::MediaSettings,
+    },
+    MediaClose {
+        id: u64,
+    },
     StorageWrite {
         key: [u8; 32],
         value: Vec<u8>,
@@ -158,6 +168,9 @@ impl ShellRequest {
         rasterize: &mut dyn FnMut(&CursorImage) -> Option<CursorBitmap>,
     ) -> ShellRequest {
         match request {
+            Request::MediaOpen(request) => ShellRequest::MediaOpen(request),
+            Request::MediaUpdate { id, settings } => ShellRequest::MediaUpdate { id, settings },
+            Request::MediaClose { id } => ShellRequest::MediaClose { id },
             Request::StorageWrite { key, value } => ShellRequest::StorageWrite { key, value },
             Request::StorageDelete { key } => ShellRequest::StorageDelete { key },
             Request::ClipboardWrite { text } => ShellRequest::ClipboardWrite { text },
@@ -241,6 +254,8 @@ pub struct Host {
     raster: Box<dyn Raster>,
     cursor_raster: Box<dyn Raster>,
     last_t: f64,
+    media_resources: BTreeSet<u64>,
+    media_frame: Option<Frame>,
     target: Target,
     cursor_target: Target,
 }
@@ -254,6 +269,8 @@ impl Host {
             raster,
             cursor_raster,
             last_t: 0.0,
+            media_resources: BTreeSet::new(),
+            media_frame: None,
             target: Target::empty(),
             cursor_target: Target::empty(),
         }
@@ -292,10 +309,16 @@ impl Host {
     fn answer(&mut self, reply: Reply) -> HostOutput {
         match reply {
             Reply::None => HostOutput::None,
-            Reply::Load(result) => HostOutput::Load(result),
+            Reply::Load(result) => {
+                if result.ok {
+                    self.media_resources.clear();
+                    self.media_frame = None;
+                }
+                HostOutput::Load(result)
+            }
             Reply::Tick(tick) => {
                 let tick = *tick;
-                let frame = tick.frame.and_then(|frame| self.render(&frame));
+                let frame = tick.frame.and_then(|frame| self.render(frame));
                 let cursor_raster = &mut self.cursor_raster;
                 let cursor_target = &mut self.cursor_target;
                 let mut rasterize =
@@ -318,10 +341,10 @@ impl Host {
 
     /// Renders `frame` and reports its damage. A frame whose size cannot be
     /// allocated is dropped.
-    fn render(&mut self, frame: &Frame) -> Option<FrameReport> {
+    fn render(&mut self, mut frame: Frame) -> Option<FrameReport> {
         let size = frame.size;
         let resized = self.target.fit(size)?;
-        self.raster.render(frame, &mut self.target.pixels);
+        self.raster.render(&frame, &mut self.target.pixels);
         let full = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
         let mut damage: Vec<PixelRect> = if resized {
             vec![full]
@@ -334,7 +357,35 @@ impl Host {
         if size.width == 0 || size.height == 0 {
             damage.clear();
         }
+        for resource in &frame.resources.add {
+            if let desen_frame::Resource::Media(media) = resource {
+                self.media_resources.insert(media.id);
+            }
+        }
+        for id in &frame.resources.remove {
+            self.media_resources.remove(id);
+        }
+        // Move the actual complete scene into the decoder repaint owner.
+        // Resource uploads were consumed already; retaining them would copy
+        // or prolong encoded image/glyph buffers for no rendering purpose.
+        frame.resources = Default::default();
+        self.media_frame = (!self.media_resources.is_empty()).then_some(frame);
         Some(FrameReport { width: size.width, height: size.height, damage })
+    }
+
+    pub fn accepts_media(&self, id: u64) -> bool {
+        self.media_resources.contains(&id) && self.media_frame.is_some()
+    }
+
+    /// Platform pixels only: this path never calls Core::send.
+    pub fn media(&mut self, image: desen_frame::ImageResource) -> Option<FrameReport> {
+        if !self.media_resources.contains(&image.id) {
+            return None;
+        }
+        let frame = self.media_frame.as_ref()?;
+        let painted = self.raster.media(frame, image, &mut self.target.pixels)?;
+        let damage = if painted.width == 0 || painted.height == 0 { Vec::new() } else { vec![painted] };
+        Some(FrameReport { width: self.target.size.width, height: self.target.size.height, damage })
     }
 }
 

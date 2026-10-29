@@ -337,6 +337,9 @@ impl Edit {
             }
             Command::Place(thing, position) => self.place_root(thing, *position),
             Command::SetEntry(name) => self.set_entry(name.as_deref()),
+            Command::AddAsset { .. } => {
+                Err(Rejection::new("Asset import belongs to the full package editor."))
+            }
         }
     }
 

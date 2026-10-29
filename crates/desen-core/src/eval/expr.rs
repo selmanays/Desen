@@ -359,7 +359,11 @@ impl<'a> Eval<'a> {
                     i += 1;
                 }
                 Value::File(file) => {
-                    current = file_field(file, name)?;
+                    current = if name.as_ref() == "image" {
+                        self.env.file_image(file)?
+                    } else {
+                        file_field(file, name)?
+                    };
                     i += 1;
                 }
                 other => {
@@ -524,22 +528,14 @@ impl<'a> Eval<'a> {
     }
 }
 
-/// A field of a `file` (05 §3.6 item 1): its name, MIME type, size in bytes
-/// and decoded image. This engine build decodes no images, so `image` on a
-/// file with a PNG or JPEG signature (09 §5.6 item 3) is R7403; any other
-/// file has no image. Other names read `none`, as reads never fail (05 §9).
+/// File metadata. Image decoding belongs to the actual environment owner.
 fn file_field(file: &FileRef, name: &str) -> EvalResult<Value> {
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
-    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF];
-    match name {
-        "name" => Ok(Value::text(file.name())),
-        "type" => Ok(Value::text(file.mime_type())),
-        "size" => Ok(Value::Number(file.size() as f64)),
-        "image" if file.bytes().is_some_and(|bytes| bytes.starts_with(PNG) || bytes.starts_with(JPEG)) => {
-            Err(EvalError::not_implemented("Decoding the image of a file"))
-        }
-        _ => Ok(Value::None),
-    }
+    Ok(match name {
+        "name" => Value::text(file.name()),
+        "type" => Value::text(file.mime_type()),
+        "size" => Value::Number(file.size() as f64),
+        _ => Value::None,
+    })
 }
 
 fn no_arm() -> EvalError {

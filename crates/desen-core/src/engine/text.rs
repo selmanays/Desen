@@ -262,6 +262,191 @@ pub fn text_spans(leaves: &mut dyn Leaves, base: &TextStyle, text: &str) -> Vec<
     out
 }
 
+/// A mounted display, not another source or world. Its geometry is the
+/// NativeGeometry capsule already owned by NativeValues.
+#[derive(Debug)]
+pub(super) struct CapturedText {
+    pub display: Option<std::rc::Rc<str>>,
+    pub kind: ParagraphKind,
+    pub placeholder: bool,
+    pub secure: bool,
+    pub shown: bool,
+}
+impl CapturedText {
+    pub(super) fn wanted(&self, targets: &[(crate::schema::Leaf, Value)]) -> bool {
+        self.shown || targets.iter().any(|(leaf, _)| leaf.path().starts_with("content.text."))
+    }
+    #[cfg(test)]
+    pub(super) fn shared_heap(
+        value: &std::rc::Rc<Self>,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        count
+            .shared(
+                std::rc::Rc::as_ptr(value) as usize,
+                std::rc::Rc::strong_count(value),
+                2 * std::mem::size_of::<usize>() + std::mem::size_of::<Self>(),
+                seen,
+            )
+            .map_or(0, |header| header + value.display.as_ref().map_or(0, |text| count.text(text, seen)))
+    }
+}
+
+/// The same actual text paint inputs for mounted and frozen glyph production.
+#[derive(Debug)]
+pub(super) struct TextPaintStyle {
+    pub ink: Rgba8,
+    pub selection_color: Rgba8,
+    run_paint: Paint,
+    base_decoration: Option<DecorationLine>,
+    decoration_color: Option<Rgba8>,
+    decoration_thickness: Option<f64>,
+    pub stroke: Option<crate::paint::TextStroke>,
+}
+impl TextPaintStyle {
+    pub(super) fn read(leaves: &mut dyn Leaves, placeholder: bool) -> Self {
+        let fill = leaves.leaf(leaf!("content.text.fill"));
+        let ink = color(&fill).unwrap_or(Rgba8::new(0, 0, 0, 255));
+        let run_paint = if placeholder {
+            color(&leaves.leaf(leaf!("input.placeholder-fill")))
+                .map_or(Paint::Solid(Rgba8 { a: ink.a / 2, ..ink }), Paint::Solid)
+        } else {
+            solid_paint(&fill).unwrap_or(Paint::Solid(ink))
+        };
+        let selection_color = color(&leaves.leaf(leaf!("content.text.selection.color")))
+            .unwrap_or(Rgba8::new(13, 153, 255, 64));
+        let base_decoration = decoration(&leaves.leaf(leaf!("content.text.decoration.line")));
+        let decoration_color = color(&leaves.leaf(leaf!("content.text.decoration.color")));
+        let decoration_thickness =
+            length(&leaves.leaf(leaf!("content.text.decoration.thickness"))).map(|l| l.px.max(0.0));
+        let stroke_width = number(&leaves.leaf(leaf!("content.text.stroke.width"))).unwrap_or(0.0).max(0.0);
+        let stroke = if stroke_width > 0.0 {
+            Some(crate::paint::TextStroke {
+                width: stroke_width,
+                paint: solid_paint(&leaves.leaf(leaf!("content.text.stroke.color")))
+                    .unwrap_or(Paint::Solid(Rgba8::new(0, 0, 0, 255))),
+            })
+        } else {
+            leaves.consumes(leaf!("content.text.stroke.color"));
+            None
+        };
+        Self {
+            ink,
+            selection_color,
+            run_paint,
+            base_decoration,
+            decoration_color,
+            decoration_thickness,
+            stroke,
+        }
+    }
+}
+
+pub(super) struct GlyphPaint {
+    pub glyphs: Vec<crate::paint::Glyph>,
+    pub lines: Vec<crate::text::paragraph::GlyphLine>,
+    pub backgrounds: Vec<crate::paint::Highlight>,
+    pub decorations: Vec<Vec<crate::paint::Decoration>>,
+    pub paints: Vec<Paint>,
+    pub stroke: Option<crate::paint::TextStroke>,
+}
+impl GlyphPaint {
+    pub(super) fn runs(&self) -> Vec<crate::paint::TextRun<'_>> {
+        self.lines
+            .iter()
+            .zip(&self.decorations)
+            .zip(&self.paints)
+            .map(|((line, decorations), paint)| crate::paint::TextRun {
+                size: line.size,
+                baseline: line.baseline,
+                paint: paint.clone(),
+                stroke: self.stroke.clone(),
+                glyphs: self.glyphs.get(line.glyphs.clone()).unwrap_or_default(),
+                decorations,
+            })
+            .collect()
+    }
+}
+
+/// Shared native glyph/decorations producer; inputs are the ordinary paragraph.
+pub(super) fn paint_glyphs(
+    paragraph: &crate::text::paragraph::Paragraph,
+    origin: crate::paint::Point64,
+    style: &TextPaintStyle,
+) -> GlyphPaint {
+    let mut glyphs = Vec::new();
+    let mut lines = Vec::new();
+    paragraph.write_glyphs(origin, &mut glyphs, &mut lines);
+    let mut backgrounds = Vec::new();
+    let mut decorations = Vec::new();
+    let mut paints = Vec::new();
+    for line in &lines {
+        let range = line.span.and_then(|i| paragraph.spans().get(i));
+        let fill = range.and_then(|s| s.fill.as_ref()).cloned().unwrap_or_else(|| style.run_paint.clone());
+        let ink = match &fill {
+            Paint::Solid(c) => *c,
+            Paint::Gradient(g) => g.stops.first().map_or(style.ink, |s| s.color),
+        };
+        let mut underlines = Vec::new();
+        if let Some(kind) = range.and_then(|s| s.decoration).or(style.base_decoration) {
+            let mut geometry = Vec::new();
+            paragraph.glyph_decorations(line, kind, &mut geometry);
+            underlines.extend(geometry.into_iter().map(|span| crate::paint::Decoration {
+                x: span.x + origin.x,
+                width: span.width,
+                offset: span.offset,
+                thickness: style.decoration_thickness.unwrap_or(span.thickness),
+                color: style.decoration_color.unwrap_or(ink),
+            }));
+        }
+        if let Some(color) = range.and_then(|s| s.background) {
+            let mut rect = line.bounds;
+            rect.x += origin.x;
+            rect.y += origin.y;
+            backgrounds.push(crate::paint::Highlight { rect, color });
+        }
+        paints.push(fill);
+        decorations.push(underlines);
+    }
+    GlyphPaint { glyphs, lines, backgrounds, decorations, paints, stroke: style.stroke.clone() }
+}
+
+pub(super) struct ResolvedText {
+    pub text: std::rc::Rc<str>,
+    pub style: TextStyle,
+    pub spans: Vec<TextSpan>,
+    pub kind: ParagraphKind,
+    pub paint: TextPaintStyle,
+    pub content: crate::paint::Rect64,
+}
+/// This is also used as frozen target admission: only leaves read by the
+/// genuine native text owner are admitted, never an arbitrary prefix.
+pub(super) fn resolve_native(
+    leaves: &mut dyn Leaves,
+    direction: Direction,
+    display: &CapturedText,
+    content: crate::paint::Rect64,
+) -> crate::eval::EvalResult<ResolvedText> {
+    let value = leaves.leaf(leaf!("content.text.value"));
+    let kind = display.kind;
+    let text = if kind.is_input() {
+        display.display.clone().ok_or_else(|| {
+            crate::eval::EvalError::not_implemented("Capturing an unavailable native input display")
+        })?
+    } else {
+        match value {
+            Value::Text(text) => text,
+            _ => return Err(crate::eval::EvalError::new("R7006", "The frozen text input is not text.")),
+        }
+    };
+    let mut style = text_style(leaves, direction);
+    style.secure = display.secure;
+    let spans = text_spans(leaves, &style, &text);
+    let paint = TextPaintStyle::read(leaves, display.placeholder);
+    Ok(ResolvedText { text, style, spans, kind, paint, content })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

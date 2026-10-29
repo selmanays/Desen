@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use desen_frame::Frame;
+use desen_frame::{Frame, ImageResource};
 use desen_render_cpu::Renderer;
 
 /// A renderer (spec 09 §3).
@@ -12,6 +12,17 @@ pub trait Raster {
     /// size, so only the damage needs painting.
     fn render(&mut self, frame: &Frame, pixels: &mut [u8]);
 
+    /// A decoder-owned frame repaints the retained scene without a core
+    /// message or new Frame. None explicitly means this renderer lacks it.
+    fn media(
+        &mut self,
+        _frame: &Frame,
+        _image: ImageResource,
+        _pixels: &mut [u8],
+    ) -> Option<crate::pixels::PixelRect> {
+        None
+    }
+
     /// True only when every pixel in the region is known to have alpha 255.
     fn pixels_opaque(&self, _rect: crate::pixels::PixelRect) -> bool {
         false
@@ -19,6 +30,22 @@ pub trait Raster {
 }
 
 impl Raster for Renderer {
+    fn media(
+        &mut self,
+        frame: &Frame,
+        image: ImageResource,
+        pixels: &mut [u8],
+    ) -> Option<crate::pixels::PixelRect> {
+        let report = Renderer::render_media(self, frame, image, pixels).ok()?;
+        let painted = report.painted;
+        Some(crate::pixels::PixelRect {
+            x: u32::try_from(painted.x0).ok()?,
+            y: u32::try_from(painted.y0).ok()?,
+            width: u32::try_from(painted.width()).ok()?,
+            height: u32::try_from(painted.height()).ok()?,
+        })
+    }
+
     fn pixels_opaque(&self, rect: crate::pixels::PixelRect) -> bool {
         let Some(x1) = rect.x.checked_add(rect.width).and_then(|n| i32::try_from(n).ok()) else {
             return false;

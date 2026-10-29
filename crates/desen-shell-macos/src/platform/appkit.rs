@@ -807,6 +807,12 @@ impl NSEvent {
         unsafe { send(self.as_object(), sel!(c"magnification"), ()) }
     }
 
+    /// Rotate events: AppKit's relative counterclockwise degrees.
+    pub fn rotation(&self) -> f32 {
+        // SAFETY: NSEvent.h declares -rotation as float, not CGFloat.
+        unsafe { send(self.as_object(), sel!(c"rotation"), ()) }
+    }
+
     /// A mouse event for `window` at `location` (window base coordinates).
     pub fn mouse(
         kind: usize,

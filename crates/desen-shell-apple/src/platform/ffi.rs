@@ -299,3 +299,43 @@ unsafe extern "C" {
     pub static kCAGravityBottomLeft: *mut Object;
     pub static kCAFilterNearest: *mut Object;
 }
+
+// Native media C APIs. The Objective-C player/loader ownership is in media/.
+#[link(name = "AVFoundation", kind = "framework")]
+unsafe extern "C" {
+    pub static AVPlayerItemDidPlayToEndTimeNotification: *mut Object;
+    pub static AVURLAssetReferenceRestrictionsKey: *mut Object;
+    pub static AVURLAssetHTTPCookiesKey: *mut Object;
+    pub static AVURLAssetPreferPreciseDurationAndTimingKey: *mut Object;
+    pub static AVPlayerItemFailedToPlayToEndTimeNotification: *mut Object;
+    pub fn desen_asset_resource_loader_protocol() -> *const Protocol;
+}
+#[link(name = "CoreMedia", kind = "framework")]
+unsafe extern "C" {
+    pub(crate) fn CMTimeMakeWithSeconds(seconds: f64, preferred_timescale: i32)
+    -> super::media::time::CMTime;
+    pub(crate) fn CMTimeGetSeconds(time: super::media::time::CMTime) -> f64;
+    pub(crate) fn CMTimeCompare(left: super::media::time::CMTime, right: super::media::time::CMTime) -> i32;
+    pub(crate) static kCMTimeZero: super::media::time::CMTime;
+}
+#[link(name = "CoreVideo", kind = "framework")]
+unsafe extern "C" {
+    pub static kCVPixelBufferPixelFormatTypeKey: CFTypeRef;
+    pub static kCVImageBufferAlphaChannelModeKey: CFTypeRef;
+    pub static kCVImageBufferAlphaChannelMode_StraightAlpha: CFTypeRef;
+    pub static kCVImageBufferAlphaChannelMode_PremultipliedAlpha: CFTypeRef;
+    pub fn CVBufferRelease(buffer: *mut c_void);
+    pub fn CVBufferGetAttachment(buffer: *mut c_void, key: CFTypeRef, mode: *mut u32) -> CFTypeRef;
+    pub fn CVPixelBufferLockBaseAddress(buffer: *mut c_void, flags: u64) -> i32;
+    pub fn CVPixelBufferUnlockBaseAddress(buffer: *mut c_void, flags: u64) -> i32;
+    pub fn CVPixelBufferGetBaseAddress(buffer: *mut c_void) -> *mut c_void;
+    pub fn CVPixelBufferGetWidth(buffer: *mut c_void) -> usize;
+    pub fn CVPixelBufferGetHeight(buffer: *mut c_void) -> usize;
+    pub fn CVPixelBufferGetBytesPerRow(buffer: *mut c_void) -> usize;
+    pub fn CVPixelBufferGetDataSize(buffer: *mut c_void) -> usize;
+    pub fn CVPixelBufferGetPixelFormatType(buffer: *mut c_void) -> u32;
+}
+unsafe extern "C" {
+    pub fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
+    pub fn dispatch_release(object: *mut c_void);
+}

@@ -83,11 +83,16 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
                 }
             }
             NodeKind::Held { thing, leaf } => super::props::release(cx, g, thing, leaf),
+            NodeKind::ImageInput { thing, leaf } => super::images::changed(cx, thing, leaf),
             _ => {}
         }
     }
     super::props::end_moves(cx, g);
+    if !cx.w.visibility_events.is_empty() {
+        return true;
+    }
     cx.w.requests.sources.pending()
+        || super::images::pending(cx)
         || !cx.w.pending_navigation.is_empty()
         || cx.w.slots.iter().flatten().any(|s| s.dirty)
         || cx.w.copies.iter().flatten().any(|c| c.dirty)
@@ -106,6 +111,7 @@ pub(crate) fn settle(cx: &mut Cx<'_>, g: &mut G) {
             if !start_follow_up(cx) {
                 watch::discard_pending(cx);
                 cx.w.pending_navigation.clear();
+                cx.w.visibility_events.clear();
                 return;
             }
             maintenance(cx, g);
@@ -129,6 +135,8 @@ pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
     super::navigation::maintain(cx, g);
     mount::maintain(cx, g);
     super::sources::maintain(cx, g);
+    super::dispatch::visibility_changed(cx, g);
+    super::images::maintain(cx, g);
     super::dispatch::drain(cx, g);
     transaction::close(cx, g);
 }
@@ -168,6 +176,9 @@ fn end_one(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     super::history::end(cx.w, g);
     commit_persistence(cx, g);
     cx.w.renames.clear();
+    super::presentation::animation::committed(cx, g);
+    super::presentation::clock::committed(cx, g);
+    super::presentation::transition::committed(cx, g);
     match cx.w.task.take() {
         Some(task) => TaskResult { seq: task.seq, effects: task.effects, follow_ups: task.follow_ups },
         None => TaskResult::default(),

@@ -25,6 +25,7 @@ pub const LANGUAGE_MAJOR: u32 = 1;
 pub struct LoadedDocument {
     pub hash: Digest,
     pub package: Package,
+    pub images: crate::runtime::images::Catalog,
     /// Parse warnings, if any; a parse error fails the load instead.
     pub diagnostics: Vec<Diagnostic>,
     /// The archive's entries by path (09 §7.1), which the running package
@@ -115,7 +116,7 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     let contents =
         files.iter().map(|(path, bytes)| (path.clone(), Content::from_bytes(path, bytes.clone()))).collect();
     let folder = read_folder(contents, &[]);
-    let diagnostics = folder.diagnostics.clone();
+    let mut diagnostics = folder.diagnostics.clone();
     if !folder.has_manifest {
         return fail(LoadFailure::Check, DOES_NOT_PARSE, diagnostics);
     }
@@ -133,10 +134,14 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
             Vec::new(),
         );
     }
+    let mut images = crate::runtime::images::Catalog::from_folder(&folder);
+    if !diagnostics.iter().any(Diagnostic::is_error) {
+        diagnostics.extend(images.validate(&folder));
+    }
     if diagnostics.iter().any(Diagnostic::is_error) {
         return fail(LoadFailure::Check, DOES_NOT_PARSE, diagnostics);
     }
-    Ok(LoadedDocument { hash, package, diagnostics, files, folder: Some(folder) })
+    Ok(LoadedDocument { hash, package, images, diagnostics, files, folder: Some(folder) })
 }
 
 const DOES_NOT_PARSE: &str = "some of its files do not parse";

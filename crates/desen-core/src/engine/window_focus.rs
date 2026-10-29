@@ -1,0 +1,305 @@
+//! One window owns focus; native scopes retain their own focus memories.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::program::TaskKind;
+use super::scene::ThingId;
+use crate::interaction::focus::{FocusTarget, TaskModality};
+use crate::runtime::library_live::SourceOwner;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Target {
+    pub scope: Rc<[SourceOwner]>,
+    pub target: FocusTarget<ThingId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cause {
+    pub time: f64,
+    pub kind: Option<TaskKind>,
+    pub modality: TaskModality,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Change {
+    pub old: Option<Target>,
+    pub new: Option<Target>,
+    pub cause: Cause,
+}
+
+#[derive(Default, Debug)]
+struct Window {
+    focused: Option<Target>,
+    changes: Vec<Change>,
+    keys: crate::interaction::keys::KeyTracker<Target>,
+    session: Option<Session>,
+    shown_session: Option<Session>,
+    tab: Option<TabPlan>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Context {
+    window: Rc<RefCell<Window>>,
+    scope: Rc<[SourceOwner]>,
+    enabled: bool,
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self { window: Default::default(), scope: Default::default(), enabled: true }
+    }
+}
+
+impl Context {
+    pub(crate) fn bind_child(&mut self, parent: &Self, owner: SourceOwner, enabled: bool) {
+        let same = Rc::ptr_eq(&self.window, &parent.window)
+            && self.scope.len() == parent.scope.len() + 1
+            && self.scope.starts_with(&parent.scope)
+            && self.scope.last() == Some(&owner);
+        if !same {
+            let mut scope = parent.scope.to_vec();
+            scope.push(owner);
+            self.window = parent.window.clone();
+            self.scope = scope.into();
+        }
+        self.enabled = parent.enabled && enabled;
+    }
+
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(crate) fn is_root(&self) -> bool {
+        self.scope.is_empty()
+    }
+
+    pub(crate) fn focused(&self) -> Option<FocusTarget<ThingId>> {
+        self.window
+            .borrow()
+            .focused
+            .as_ref()
+            .filter(|target| target.scope == self.scope)
+            .map(|target| target.target)
+    }
+
+    pub(crate) fn descendant(&self) -> Option<SourceOwner> {
+        let window = self.window.borrow();
+        let target = window.focused.as_ref()?;
+        target.scope.starts_with(&self.scope).then(|| target.scope.get(self.scope.len()).copied()).flatten()
+    }
+
+    pub(crate) fn foreign_scope(&self) -> Option<Vec<SourceOwner>> {
+        let window = self.window.borrow();
+        let target = window.focused.as_ref()?;
+        (target.scope.starts_with(&self.scope) && target.scope.len() > self.scope.len())
+            .then(|| target.scope[self.scope.len()..].to_vec())
+    }
+
+    pub(crate) fn set(&self, target: Option<FocusTarget<ThingId>>, cause: Cause) {
+        let mut window = self.window.borrow_mut();
+        // Clearing an inactive scope never clears another scope's focus.
+        if target.is_none() && window.focused.as_ref().is_none_or(|focused| focused.scope != self.scope) {
+            return;
+        }
+        let new = target.map(|target| Target { scope: self.scope.clone(), target });
+        if window.focused == new {
+            return;
+        }
+        let old = std::mem::replace(&mut window.focused, new.clone());
+        if window.session.as_ref().is_some_and(|session| Some(&session.owner) != new.as_ref()) {
+            window.session = None;
+        }
+        window.changes.push(Change { old, new, cause });
+    }
+
+    pub(crate) fn retire(&self, owner: SourceOwner, cause: Cause) {
+        let mut window = self.window.borrow_mut();
+        let retire = window.focused.as_ref().is_some_and(|target| {
+            target.scope.starts_with(&self.scope) && target.scope.get(self.scope.len()) == Some(&owner)
+        });
+        if retire {
+            let old = window.focused.take();
+            window.session = None;
+            window.changes.push(Change { old, new: None, cause });
+        }
+    }
+
+    pub(crate) fn take_changes(&self) -> Vec<Change> {
+        if self.is_root() { std::mem::take(&mut self.window.borrow_mut().changes) } else { Vec::new() }
+    }
+}
+
+impl Context {
+    pub(crate) fn key_target(&self, input: &desen_frame::KeyInput) -> Option<Target> {
+        let window = self.window.borrow();
+        match input.kind {
+            desen_frame::KeyPhase::Down => window.focused.clone(),
+            desen_frame::KeyPhase::Up => window.keys.press_target(&input.key).cloned(),
+        }
+    }
+
+    pub(crate) fn focus_target(&self) -> Option<Target> {
+        self.window.borrow().focused.clone()
+    }
+
+    pub(crate) fn relative_scope<'a>(&self, target: &'a Target) -> Option<&'a [SourceOwner]> {
+        target.scope.starts_with(&self.scope).then(|| &target.scope[self.scope.len()..])
+    }
+
+    pub(crate) fn route_to(&self, target: &Target) -> Option<SourceOwner> {
+        target.scope.starts_with(&self.scope).then(|| target.scope.get(self.scope.len()).copied()).flatten()
+    }
+
+    pub(crate) fn key_down(&self, input: &desen_frame::KeyInput, target: Option<ThingId>) {
+        let target =
+            target.map(|thing| Target { scope: self.scope.clone(), target: FocusTarget::Thing(thing) });
+        self.window.borrow_mut().keys.key_down(input, target);
+    }
+
+    /// A foreign old target means a genuine press existed; the current
+    /// native scope applies its ordinary unavailable-target fallback.
+    pub(crate) fn key_up(&self, input: &desen_frame::KeyInput) -> Option<Option<ThingId>> {
+        self.window
+            .borrow_mut()
+            .keys
+            .key_up(input)
+            .map(|target| (target.scope == self.scope).then(|| target.target.thing()))
+    }
+
+    pub(crate) fn set_modifiers(&self, modifiers: desen_frame::Modifiers) {
+        self.window.borrow_mut().keys.set_modifiers(modifiers);
+    }
+
+    pub(crate) fn modifiers(&self) -> desen_frame::Modifiers {
+        self.window.borrow().keys.modifiers()
+    }
+
+    pub(crate) fn is_held(&self, name: &str) -> bool {
+        self.window.borrow().keys.is_held(name)
+    }
+
+    pub(crate) fn window_blur(&self) {
+        // The physical window observes this once. Descendant environment
+        // tasks can arrive later without cancelling newer physical presses.
+        if self.is_root() {
+            self.window.borrow_mut().keys.window_blur();
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Session {
+    pub owner: Target,
+    pub value: desen_frame::TextInputSession,
+}
+
+impl Context {
+    pub(crate) fn offer_session(&self, current: Option<(ThingId, desen_frame::TextInputSession)>) {
+        let mut window = self.window.borrow_mut();
+        let current = current.and_then(|(thing, value)| {
+            window
+                .focused
+                .as_ref()
+                .filter(|target| target.scope == self.scope && target.target.thing() == thing)
+                .cloned()
+                .map(|owner| Session { owner, value })
+        });
+        if let Some(current) = current {
+            window.session = Some(current);
+        } else if window.session.as_ref().is_some_and(|session| session.owner.scope == self.scope) {
+            window.session = None;
+        }
+    }
+
+    pub(crate) fn take_session(&self) -> Option<Session> {
+        self.window.borrow_mut().session.take()
+    }
+
+    pub(crate) fn session_requests(&self, current: Option<Session>) -> Vec<desen_frame::Request> {
+        use desen_frame::{Request, TextInputPhase};
+        let mut window = self.window.borrow_mut();
+        let current = current.filter(|session| window.focused.as_ref() == Some(&session.owner));
+        let old = window.shown_session.take();
+        let request = |session: &Session, phase| {
+            Request::TextInput(desen_frame::TextInputSession { phase, ..session.value.clone() })
+        };
+        let mut requests = Vec::new();
+        match (&old, &current) {
+            (None, None) => {}
+            (Some(old), None) => requests.push(request(old, TextInputPhase::Close)),
+            (None, Some(current)) => requests.push(request(current, TextInputPhase::Open)),
+            (Some(old), Some(current)) if old.owner != current.owner => {
+                requests.push(request(old, TextInputPhase::Close));
+                requests.push(request(current, TextInputPhase::Open));
+            }
+            (Some(old), Some(current)) if old.value != current.value => {
+                requests.push(request(current, TextInputPhase::Update))
+            }
+            _ => {}
+        }
+        window.shown_session = current;
+        requests
+    }
+}
+
+#[derive(Debug)]
+struct TabPlan {
+    direction: crate::interaction::keys::TabDirection,
+    target: Option<Target>,
+    applied: bool,
+}
+
+pub(crate) struct TabInput {
+    window: Rc<RefCell<Window>>,
+}
+impl Drop for TabInput {
+    fn drop(&mut self) {
+        self.window.borrow_mut().tab = None;
+    }
+}
+
+impl Context {
+    pub(crate) fn scope(&self) -> &[SourceOwner] {
+        &self.scope
+    }
+    pub(crate) fn scoped(&self, target: FocusTarget<ThingId>) -> Target {
+        Target { scope: self.scope.clone(), target }
+    }
+
+    pub(crate) fn begin_tab(
+        &self,
+        plan: Option<(crate::interaction::keys::TabDirection, Option<Target>)>,
+    ) -> Option<TabInput> {
+        if !self.is_root() {
+            return None;
+        }
+        self.window.borrow_mut().tab =
+            plan.map(|(direction, target)| TabPlan { direction, target, applied: false });
+        self.window.borrow().tab.as_ref().map(|_| TabInput { window: self.window.clone() })
+    }
+
+    pub(crate) fn tab_target(
+        &self,
+        direction: crate::interaction::keys::TabDirection,
+    ) -> Option<Option<Target>> {
+        let mut window = self.window.borrow_mut();
+        let plan = window.tab.as_mut().filter(|plan| plan.direction == direction)?;
+        if plan.applied {
+            return Some(None);
+        }
+        plan.applied = true;
+        Some(plan.target.clone())
+    }
+
+    pub(crate) fn move_to(&self, target: Target, cause: Cause) {
+        let mut window = self.window.borrow_mut();
+        if window.focused.as_ref() == Some(&target) {
+            return;
+        }
+        let new = Some(target);
+        let old = std::mem::replace(&mut window.focused, new.clone());
+        window.session = None;
+        window.changes.push(Change { old, new, cause });
+    }
+}

@@ -128,6 +128,10 @@ impl Adapter {
         &self.contract
     }
 
+    pub(crate) fn allows_image(&self, source: &str) -> bool {
+        super::image_url(source) && self.file.allows_download(source)
+    }
+
     pub(crate) fn allows_download(&self, source: &str) -> bool {
         self.file.allows_download(source)
     }

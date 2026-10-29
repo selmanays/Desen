@@ -188,14 +188,14 @@ fn check_offscreen_diagnostics() {
                     offset: 0.0,
                 });
             },
-            Skipped::STROKE,
+            Skipped::NONE,
         ),
         (
             |frame| {
                 let PartKind::Text(text) = &mut first_child(frame).parts[2].kind else { panic!("text") };
                 text.stroke = Some(TextStroke { paint: Paint::Solid(Rgba8::TRANSPARENT), width: 1.0 });
             },
-            Skipped::STROKE,
+            Skipped::NONE,
         ),
         (
             |frame| {
@@ -252,7 +252,7 @@ fn check_offscreen_diagnostics() {
         ),
         (
             |frame| {
-                first_child(frame).filters.push(Filter { kind: FilterKind::Brightness, amount: 1.0 });
+                first_child(frame).filters.push(Filter { kind: FilterKind::Brightness, amount: f32::NAN });
             },
             Skipped::FILTER,
         ),

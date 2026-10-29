@@ -19,12 +19,17 @@
 //! Touch selection circles follow the authored scene in one interaction
 //! layer, replaying their owner's transform, effect and scene-clip chain.
 
+#[cfg(test)]
+pub(super) mod bytes;
+
 use desen_frame::{
     self as frame, Borders, Clip, Command, FillRule, Frame, Layer, Part, PartKind, PathPart, PositionedGlyph,
     RectPart, Resource, Resources, Rgba8, Size, TextPart,
 };
 
 use crate::base::hash::WordMap;
+use crate::base::sha256::Digest;
+use std::collections::BTreeMap;
 
 use super::damage::{Damage, IRect, LayerProps, LayerRecord, Leaf, PartRecord, Records, diff};
 use super::geom::{
@@ -51,10 +56,17 @@ pub struct Window {
 /// previous frame: ids, glyph resources in use and what was painted.
 #[derive(Debug)]
 pub struct FrameBuilder {
-    next_id: u64,
+    next_id: super::ids::Ids,
+    frame_slots: WordMap<u64, FrameSlots>,
+    frame_resources: WordMap<u64, u64>,
+    frame_errors: Vec<(u64, super::CaptureError)>,
+    frame_store: Option<Box<super::frames::FrameStore>>,
+    frame_context: Option<super::FrameContext>,
+    last_density: Option<f64>,
     root: u64,
     slots: WordMap<u64, NodeSlots>,
     glyphs: GlyphCache,
+    images: BTreeMap<Digest, (u64, u64)>,
     serial: u64,
     last_size: Option<Size>,
     records: Records,
@@ -64,6 +76,8 @@ pub struct FrameBuilder {
     steps: Vec<Step>,
     interaction: LayerIds,
     interactions: Vec<Interaction>,
+    #[cfg(test)]
+    retained_tables: bytes::TableCapacities,
 }
 
 impl Default for FrameBuilder {
@@ -75,10 +89,17 @@ impl Default for FrameBuilder {
 impl FrameBuilder {
     pub fn new() -> Self {
         FrameBuilder {
-            next_id: 1,
+            next_id: super::ids::Ids::default(),
+            frame_slots: WordMap::default(),
+            frame_resources: WordMap::default(),
+            frame_errors: Vec::new(),
+            frame_store: None,
+            frame_context: None,
+            last_density: None,
             root: 0,
             slots: WordMap::default(),
             glyphs: GlyphCache::default(),
+            images: BTreeMap::new(),
             serial: 0,
             last_size: None,
             records: Records::default(),
@@ -88,7 +109,51 @@ impl FrameBuilder {
             steps: Vec::new(),
             interaction: LayerIds::default(),
             interactions: Vec::new(),
+            #[cfg(test)]
+            retained_tables: Default::default(),
         }
+    }
+
+    pub fn ids(&mut self) -> super::FrameIds {
+        self.next_id.shared()
+    }
+
+    /// A new builder joins its actual destination window before any id is
+    /// published. An already painted builder keeps its existing authority.
+    pub(crate) fn share_ids(&mut self, ids: &super::FrameIds) -> bool {
+        if self.next_id.same(ids) {
+            return true;
+        }
+        if self.root != 0 {
+            return false;
+        }
+        self.next_id = super::ids::Ids::Shared(ids.clone());
+        true
+    }
+
+    pub fn set_context(&mut self, context: Option<super::FrameContext>) -> bool {
+        let changed = self.frame_context != context;
+        self.frame_context = context;
+        changed
+    }
+
+    pub fn capture(&mut self, frame: Frame) -> Result<super::FrameSnapshot, super::CaptureError> {
+        let Some(density) = self.last_density else { return Err(super::CaptureError::Owner) };
+        if !density.is_finite() || density <= 0.0 {
+            return Err(super::CaptureError::Owner);
+        }
+        if frame.root.id != self.root || self.last_size != Some(frame.size) {
+            return Err(super::CaptureError::Owner);
+        }
+        let ids = self.next_id.shared();
+        self.frame_store.get_or_insert_with(Default::default).capture(frame, density, ids)
+    }
+
+    pub fn take_frame_errors(&mut self) -> Vec<(u64, super::CaptureError)> {
+        std::mem::take(&mut self.frame_errors)
+    }
+    pub(crate) fn frame_error(&mut self, key: u64, error: super::CaptureError) {
+        self.frame_errors.push((key, error));
     }
 
     /// Paints `tree`. Returns `None` when no layer, part or resource changed
@@ -96,9 +161,16 @@ impl FrameBuilder {
     pub fn build(&mut self, tree: &PaintTree, window: Window, glyphs: &mut dyn GlyphSource) -> Option<Frame> {
         self.serial = self.serial.wrapping_add(1).max(1);
         if self.root == 0 {
-            self.root = next(&mut self.next_id);
+            self.root = next(&self.next_id);
         }
-        let density = if window.density.is_finite() && window.density > 0.0 { window.density } else { 1.0 };
+        let density = super::frames::normalized_density(window.density);
+        self.last_density = Some(f64::from(f32_of(density)));
+        self.frame_errors.clear();
+        let snap = match self.frame_context {
+            Some(context) if context.snap => Snap::DEVICE.then(&context.matrix),
+            Some(_) => None,
+            None => Snap::DEVICE.then(&sent_matrix(&[density, 0.0, 0.0, 0.0, density, 0.0, 0.0, 0.0, 1.0])),
+        };
         let width = i64::from(window.size.width);
         let height = i64::from(window.size.height);
         let mut records = std::mem::take(&mut self.spare);
@@ -107,9 +179,13 @@ impl FrameBuilder {
         let mut walk = Walk {
             tree,
             source: glyphs,
-            next_id: &mut self.next_id,
+            next_id: &self.next_id,
+            frame_slots: &mut self.frame_slots,
+            frame_resources: &mut self.frame_resources,
+            frame_errors: &mut self.frame_errors,
             slots: &mut self.slots,
             glyphs: &mut self.glyphs,
+            images: &mut self.images,
             stack: &mut self.stack,
             open: &mut self.open,
             steps: &mut self.steps,
@@ -122,11 +198,29 @@ impl FrameBuilder {
             width,
             height,
         };
-        let root = walk.run(self.root, density);
+        let root = walk.run(self.root, density, snap);
         let added = walk.added;
+        #[cfg(test)]
+        self.retain_table_capacities();
 
         let mut removed = Vec::new();
         self.glyphs.sweep(self.serial, &mut removed);
+        self.frame_resources.retain(|id, used| {
+            if *used == self.serial {
+                true
+            } else {
+                removed.push(*id);
+                false
+            }
+        });
+        self.images.retain(|_, (id, used)| {
+            if *used == self.serial {
+                true
+            } else {
+                removed.push(*id);
+                false
+            }
+        });
         let full = self.last_size != Some(window.size);
         self.last_size = Some(window.size);
         let mut damage = Damage::new();
@@ -148,15 +242,22 @@ impl FrameBuilder {
     /// Forgets a thing's ids: call it when the thing unmounts. Its key, if
     /// it is ever painted again, gets new ids (09 §3.2 item 5).
     pub fn release(&mut self, key: u64) {
+        #[cfg(test)]
+        self.retain_table_capacities();
         self.slots.remove(&key);
+        self.frame_slots.remove(&key);
     }
 }
 
 /// The next id of the engine instance; ids are never reused.
-pub(crate) fn next(counter: &mut u64) -> u64 {
-    let id = *counter;
-    *counter = counter.saturating_add(1);
-    id
+pub(crate) fn next(counter: &super::ids::Ids) -> u64 {
+    counter.next()
+}
+
+#[derive(Debug, Default)]
+struct FrameSlots {
+    viewport: LayerIds,
+    root: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -174,6 +275,13 @@ struct TouchHandleSlots {
     parts: [u64; 4],
 }
 
+#[derive(Debug, Default)]
+struct FillImageSlots {
+    layer: LayerIds,
+    image: u64,
+    inset: u64,
+}
+
 /// The ids of one thing's layers and parts, assigned on first use.
 #[derive(Debug, Default)]
 struct NodeSlots {
@@ -186,6 +294,8 @@ struct NodeSlots {
     scroll: Vec<LayerIds>,
     fill: u64,
     gradient: u64,
+    image: u64,
+    fill_image: Option<Box<FillImageSlots>>,
     border: u64,
     caret: u64,
     vertical_bar: u64,
@@ -200,6 +310,9 @@ struct NodeSlots {
 enum PartSlot {
     Fill,
     Gradient,
+    Image,
+    FillImage,
+    FillInset,
     Border,
     Caret,
     TouchHandle(usize),
@@ -217,6 +330,7 @@ enum LayerSlot {
     Effect,
     Clip,
     TextClip,
+    FillImage,
     TouchHandles,
     TouchCaretClip,
     TouchScope(usize),
@@ -224,10 +338,13 @@ enum LayerSlot {
 }
 
 impl NodeSlots {
-    fn part(&mut self, slot: PartSlot, counter: &mut u64) -> u64 {
+    fn part(&mut self, slot: PartSlot, counter: &super::ids::Ids) -> u64 {
         let cell = match slot {
             PartSlot::Fill => &mut self.fill,
             PartSlot::Gradient => &mut self.gradient,
+            PartSlot::Image => &mut self.image,
+            PartSlot::FillImage => &mut self.fill_image.get_or_insert_with(Box::default).image,
+            PartSlot::FillInset => &mut self.fill_image.get_or_insert_with(Box::default).inset,
             PartSlot::Border => &mut self.border,
             PartSlot::Caret => &mut self.caret,
             PartSlot::TouchHandle(i) => &mut self.touch_handles.get_or_insert_with(Box::default).parts[i],
@@ -245,11 +362,12 @@ impl NodeSlots {
         *cell
     }
 
-    fn layer(&mut self, slot: LayerSlot, counter: &mut u64) -> LayerIds {
+    fn layer(&mut self, slot: LayerSlot, counter: &super::ids::Ids) -> LayerIds {
         let cell = match slot {
             LayerSlot::Effect => &mut self.effect,
             LayerSlot::Clip => &mut self.clip,
             LayerSlot::TextClip => &mut self.text_clip,
+            LayerSlot::FillImage => &mut self.fill_image.get_or_insert_with(Box::default).layer,
             LayerSlot::TouchHandles => &mut self.touch_handles.get_or_insert_with(Box::default).layer,
             LayerSlot::TouchCaretClip => &mut self.touch_handles.get_or_insert_with(Box::default).caret_clip,
             LayerSlot::TouchScope(i) => {
@@ -373,16 +491,20 @@ enum Step {
 
 /// How far a Gaussian blur of this radius reaches: 3σ with σ = radius ÷ 2
 /// (BLUR_SIGMA), plus a pixel for the renderer's rounding.
-fn blur_reach(radius: f64) -> f64 {
+pub(super) fn blur_reach(radius: f64) -> f64 {
     1.5 * radius + 1.0
 }
 
 struct Walk<'b> {
     tree: &'b PaintTree,
     source: &'b mut dyn GlyphSource,
-    next_id: &'b mut u64,
+    next_id: &'b super::ids::Ids,
+    frame_slots: &'b mut WordMap<u64, FrameSlots>,
+    frame_resources: &'b mut WordMap<u64, u64>,
+    frame_errors: &'b mut Vec<(u64, super::CaptureError)>,
     slots: &'b mut WordMap<u64, NodeSlots>,
     glyphs: &'b mut GlyphCache,
+    images: &'b mut BTreeMap<Digest, (u64, u64)>,
     stack: &'b mut Vec<Open>,
     open: &'b mut Vec<OpenNode>,
     steps: &'b mut Vec<Step>,
@@ -397,7 +519,7 @@ struct Walk<'b> {
 }
 
 impl Walk<'_> {
-    fn run(&mut self, root_id: u64, density: f64) -> Layer {
+    fn run(&mut self, root_id: u64, density: f64, snap: Option<Snap>) -> Layer {
         self.stack.clear();
         self.open.clear();
         self.steps.clear();
@@ -405,15 +527,7 @@ impl Walk<'_> {
         let mut layer = Layer::plain(root_id);
         layer.transform = frame_matrix(&matrix);
         self.records.layers.push(LayerRecord { id: root_id, parent: 0, props: None, kept: true });
-        self.stack.push(Open {
-            layer,
-            part: 0,
-            matrix,
-            snap: Snap::DEVICE.then(&matrix),
-            clip: None,
-            blur: 0.0,
-            record: 0,
-        });
+        self.stack.push(Open { layer, part: 0, matrix, snap, clip: None, blur: 0.0, record: 0 });
         self.steps.push(Step::Next(self.tree.first_root()));
         while let Some(step) = self.steps.pop() {
             match step {
@@ -445,6 +559,11 @@ impl Walk<'_> {
     fn enter(&mut self, index: u32) {
         let tree = self.tree;
         let Some(node) = tree.node(index) else { return };
+        // Exact zero opacity makes the whole isolated subtree contribute
+        // nothing. Its source, geometry and input owners remain untouched.
+        if node.opacity == 0.0 {
+            return;
+        }
         let Some(mut origin) = self.place(node) else { return };
         // A key painted twice in one frame would share ids: the repeat is skipped.
         let slots = self.slots.entry(node.key).or_default();
@@ -471,7 +590,8 @@ impl Walk<'_> {
         if let (true, Some(backdrop)) = (effect, node.backdrop) {
             self.set_backdrop(shape, backdrop);
         }
-        let has_inner = node.text.is_some() || node.first_child != NONE;
+        let has_inner =
+            node.image.is_some() || node.text.is_some() || node.frame.is_some() || node.first_child != NONE;
         let border = match &node.border {
             Some(b) if node.has_border() => {
                 let alone = !has_inner && node.scrollbars.is_none();
@@ -501,6 +621,9 @@ impl Walk<'_> {
             segments: 0,
             border,
         });
+        if let Some(image) = node.image.and_then(|index| tree.image(index)) {
+            self.emit_image(node.key, image, origin, PartSlot::Image);
+        }
         if let Some(text) = &node.text {
             if node.scroll.is_some() && clip {
                 self.open_segment(self.open.len().saturating_sub(1));
@@ -509,8 +632,169 @@ impl Walk<'_> {
                 self.emit_text(node.key, text, origin);
             }
         }
+        if let Some(frame) = node.frame.and_then(|index| tree.frame(index)) {
+            self.close_segment(self.open.len().saturating_sub(1));
+            self.emit_frame(node.key, frame, origin);
+        }
         self.steps.push(Step::Exit);
         self.steps.push(Step::Next(node.first_child));
+    }
+
+    fn emit_frame(&mut self, key: u64, content: &super::frames::FrameContent, origin: Point64) {
+        let frame = &content.frame;
+        if !self.next_id.same(&frame.ids) {
+            self.frame_errors.push((key, super::frames::CaptureError::Owner));
+            return;
+        }
+        let references = super::frames::references(&frame.root);
+        if let Some(id) = references.iter().find(|id| !frame.resources.contains_key(*id)) {
+            self.frame_errors.push((key, super::frames::CaptureError::MissingResource(*id)));
+            return;
+        }
+        for id in references {
+            if self.frame_resources.insert(id, self.serial).is_none()
+                && let Some(resource) = frame.resources.get(&id)
+            {
+                self.added.push((*resource.resource).clone());
+            }
+        }
+        let slots = self.frame_slots.entry(key).or_default();
+        if slots.viewport.layer == 0 {
+            slots.viewport = LayerIds { layer: next(self.next_id), part: next(self.next_id) };
+        }
+        if slots.root == 0 {
+            slots.root = next(self.next_id);
+        }
+        let (viewport, root_part) = (slots.viewport, slots.root);
+        self.push_layer(viewport, &IDENTITY, false);
+        let rect = content.rect.offset(origin);
+        // The native source canvas and authored host content box both bound
+        // the displayed viewport; environment overrides can make them differ.
+        let clip = Rect64::new(
+            rect.x,
+            rect.y,
+            rect.width.min(f64::from(frame.size.width) / frame.density),
+            rect.height.min(f64::from(frame.size.height) / frame.density),
+        );
+        self.set_clip(clip, [(0.0, 0.0); 4]);
+        let placement = [1.0 / frame.density, 0.0, rect.x, 0.0, 1.0 / frame.density, rect.y, 0.0, 0.0, 1.0];
+        let transform = multiply(&placement, &frame.root.transform.map(f64::from));
+        self.import_frame_layer(&frame.root, root_part, Some(transform), &frame.resources);
+        self.pop_layer();
+    }
+
+    fn import_frame_layer(
+        &mut self,
+        source: &Layer,
+        part: u64,
+        transform: Option<Matrix>,
+        resources: &super::frames::Catalogue,
+    ) {
+        enum Import<'a> {
+            Enter(&'a Layer, u64, Option<Matrix>),
+            Leaf(&'a Part),
+            Leave,
+        }
+        let mut steps = vec![Import::Enter(source, part, transform)];
+        while let Some(step) = steps.pop() {
+            match step {
+                Import::Enter(source, part, transform) => {
+                    let matrix = transform.unwrap_or_else(|| source.transform.map(f64::from));
+                    let matrix = sent_matrix(&matrix);
+                    let parent = self.stack.last().map_or(0, |parent| parent.layer.id);
+                    let record = self.records.layers.len();
+                    self.records.layers.push(LayerRecord { id: source.id, parent, props: None, kept: false });
+                    let layer = Layer {
+                        id: source.id,
+                        transform: frame_matrix(&matrix),
+                        opacity: source.opacity,
+                        blend: source.blend,
+                        blur: source.blur,
+                        filters: source.filters.clone(),
+                        backdrop: source.backdrop,
+                        clip: source.clip,
+                        mask: source.mask.clone(),
+                        parts: Vec::new(),
+                    };
+                    let clip = layer.clip.map(|clip| {
+                        Aabb::of(Rect64::new(
+                            f64::from(clip.rect.x),
+                            f64::from(clip.rect.y),
+                            f64::from(clip.rect.width),
+                            f64::from(clip.rect.height),
+                        ))
+                    });
+                    self.stack.push(Open {
+                        layer,
+                        part,
+                        matrix,
+                        snap: None,
+                        clip,
+                        blur: f64::from(source.blur),
+                        record,
+                    });
+                    if let Some(backdrop) = source.backdrop {
+                        let shape = Aabb::of(Rect64::new(
+                            f64::from(backdrop.rect.x),
+                            f64::from(backdrop.rect.y),
+                            f64::from(backdrop.rect.width),
+                            f64::from(backdrop.rect.height),
+                        ));
+                        let bounds = self.device(shape);
+                        let reads = self.device(shape.expand(blur_reach(f64::from(backdrop.blur))));
+                        self.records.parts.push(PartRecord {
+                            id: source.id,
+                            layer: source.id,
+                            leaf: Leaf::Backdrop(backdrop),
+                            bounds,
+                            reads,
+                        });
+                    }
+                    steps.push(Import::Leave);
+                    steps.extend(source.parts.iter().rev().map(Import::Leaf));
+                }
+                Import::Leaf(part) => match &part.kind {
+                    PartKind::Layer(layer) => steps.push(Import::Enter(layer, part.id, None)),
+                    kind => self.emit(part.id, kind.clone(), super::frames::part_bounds(kind, resources)),
+                },
+                Import::Leave => self.pop_layer(),
+            }
+        }
+    }
+
+    fn emit_image(&mut self, key: u64, image: &super::images::Image, origin: Point64, slot: PartSlot) {
+        if !image.dest.has_area() || !image.source.has_area() {
+            return;
+        }
+        let resource = match self.images.get_mut(&image.pixels.key) {
+            Some((id, used)) => {
+                *used = self.serial;
+                *id
+            }
+            None => {
+                let id = next(self.next_id);
+                self.added.push(Resource::Image(frame::ImageResource {
+                    id,
+                    width: image.pixels.width,
+                    height: image.pixels.height,
+                    pixels: image.pixels.pixels.clone(),
+                }));
+                self.images.insert(image.pixels.key, (id, self.serial));
+                id
+            }
+        };
+        let dest = image.dest.offset(origin);
+        let id = self.part_id(key, slot);
+        self.emit(
+            id,
+            PartKind::Image(frame::ImagePart {
+                image: resource,
+                source: frame_rect(image.source),
+                dest: frame_rect(dest),
+                sampling: image.sampling,
+            }),
+            Some(Aabb::of(dest)),
+        );
     }
 
     /// The node's border-box origin in the layer it paints into, opening or
@@ -738,11 +1022,13 @@ impl Walk<'_> {
     /// shadows. A rect part paints outer shadows, fill, inset shadows and
     /// borders in that order, so the inset shadows ride on the last fill.
     fn emit_fill(&mut self, node: &NodeData, origin: Point64, shape: Shape, with_border: bool) {
-        let shadows = self.tree.shadows(node.shadows);
+        let tree = self.tree;
+        let image = node.fill_image.and_then(|index| tree.image(index));
+        let shadows = tree.shadows(node.shadows);
         let gradient = node.fill_gradient.as_ref();
         let color = node.fill_color.filter(|c| c.a > 0);
         let mut first: Vec<frame::Shadow> = shadows.iter().filter(|s| !s.inset).map(frame_shadow).collect();
-        let inset: Vec<frame::Shadow> = shadows.iter().filter(|s| s.inset).map(frame_shadow).collect();
+        let mut inset: Vec<frame::Shadow> = shadows.iter().filter(|s| s.inset).map(frame_shadow).collect();
         let mut local = Aabb::of(shape.rect);
         for s in shadows.iter().filter(|s| !s.inset) {
             local = local.union(outer_shadow_reach(shape.rect, s));
@@ -752,7 +1038,7 @@ impl Walk<'_> {
 
         let mut first_border = Borders::none();
         let mut first_paints = !first.is_empty();
-        if gradient.is_none() {
+        if gradient.is_none() && image.is_none() {
             first.extend(inset.iter().copied());
             if let Some(b) = border {
                 first_border = self.frame_borders(b, origin);
@@ -773,7 +1059,7 @@ impl Walk<'_> {
             self.emit(id, PartKind::Rect(part), Some(local));
         }
         if let (Some(g), true) = (gradient, paints_inside) {
-            let borders = match border {
+            let borders = match border.filter(|_| image.is_none()) {
                 Some(b) => self.frame_borders(b, origin),
                 None => Borders::none(),
             };
@@ -783,9 +1069,34 @@ impl Walk<'_> {
                 radii: frame_radii(shape.radii),
                 fill: Some(frame::Paint::Gradient(frame_gradient(g, origin))),
                 borders,
-                shadows: inset,
+                shadows: if image.is_some() { Vec::new() } else { std::mem::take(&mut inset) },
             };
             self.emit(id, PartKind::Rect(part), Some(Aabb::of(shape.rect)));
+        }
+        if let (Some(image), true) = (image, paints_inside) {
+            let ids = self.layer_ids(node.key, LayerSlot::FillImage);
+            self.push_layer(ids, &IDENTITY, false);
+            self.set_clip(shape.rect, shape.radii);
+            self.emit_image(node.key, image, origin, PartSlot::FillImage);
+            self.pop_layer();
+            if !inset.is_empty() || border.is_some() {
+                let borders = match border {
+                    Some(border) => self.frame_borders(border, origin),
+                    None => Borders::none(),
+                };
+                let id = self.part_id(node.key, PartSlot::FillInset);
+                self.emit(
+                    id,
+                    PartKind::Rect(RectPart {
+                        bounds: frame_rect(shape.rect),
+                        radii: frame_radii(shape.radii),
+                        fill: None,
+                        borders,
+                        shadows: inset,
+                    }),
+                    Some(Aabb::of(shape.rect)),
+                );
+            }
         }
     }
 
@@ -1037,7 +1348,7 @@ impl Walk<'_> {
         for g in glyphs {
             let mut at = Use {
                 serial: self.serial,
-                next_id: &mut *self.next_id,
+                next_id: self.next_id,
                 source: &mut *self.source,
                 added: &mut self.added,
             };

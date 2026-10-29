@@ -12,4 +12,5 @@ workspace = true
 desen-frame.workspace = true
 
 [dev-dependencies]
+desen-render-cpu.workspace = true
 desen-counting-allocator = { path = "../../tools/counting-allocator" }

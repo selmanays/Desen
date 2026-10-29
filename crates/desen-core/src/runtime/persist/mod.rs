@@ -114,6 +114,7 @@ fn encode_value(
         Value::Expr(node) => tagged("e", tagged("m", encode_entries(&node_fields(node), depth, reference)?)),
         Value::Thing(_) => return Err(Unstorable { kind: "thing" }),
         Value::File(_) => return Err(Unstorable { kind: "file" }),
+        Value::Image(image) => tagged("image", Json::String(crate::base::base64::encode(image.encoded()))),
         Value::Handle(_) => return Err(Unstorable { kind: "handle" }),
         Value::Source(_) => return Err(Unstorable { kind: "source" }),
         Value::Asset(asset) => {
@@ -304,6 +305,13 @@ fn decode_tagged(tag: &str, inner: &Json, depth: usize) -> Option<Value> {
         "m" => Value::record(decode_entries(inner, depth)?),
         "s" => Value::symbol(string(inner)?),
         "p" => Value::path(string(inner)?),
+        "image" => {
+            let encoded = string(inner)?;
+            if encoded.len() > crate::raster::MAX_ENCODED_BYTES.div_ceil(3) * 4 {
+                return None;
+            }
+            Value::Image(crate::value::ImageRef::from_encoded(crate::base::base64::decode(encoded)?).ok()?)
+        }
         "img" | "vec" | "font" => {
             let kind = match tag {
                 "img" => crate::value::AssetKind::Image,

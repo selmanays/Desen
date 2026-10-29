@@ -397,8 +397,8 @@ fn colors_are_plain_values() {
 }
 
 /// 05 §3.6 item 1: a file reads its name, MIME type and size, and is equal
-/// only to itself; this build decodes no images, so `image` on a PNG is
-/// R7403. A file is a reference: not JSON (05 §15.3) and not storable.
+/// only to itself. A malformed PNG has no decoded image. A file is a
+/// reference: not JSON (05 §15.3) and not storable.
 #[test]
 fn file_values_read_their_fields() {
     let vector = Value::File(FileRef::new("dot.svg", "image/svg+xml", b"<svg/>".to_vec()));
@@ -409,7 +409,7 @@ fn file_values_read_their_fields() {
     assert_eq!(run("$v.type"), Ok(text("image/svg+xml")));
     assert_eq!(run("$v.size"), Ok(num(6.0)));
     assert_eq!(run("$v.image"), Ok(Value::None));
-    assert_eq!(run("$i.image"), Err("R7403"));
+    assert_eq!(run("$i.image"), Ok(Value::None));
     assert_eq!(run("$i.size > $v.size"), Ok(Value::Boolean(true)));
     assert_eq!(run("$v == $v"), Ok(Value::Boolean(true)));
     assert_eq!(run("$v == $i"), Ok(Value::Boolean(false)));

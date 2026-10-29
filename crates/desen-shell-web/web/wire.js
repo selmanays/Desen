@@ -13,7 +13,7 @@ export const POINTER_TYPE = ['mouse', 'pen', 'touch'];
 export const POINTER_BUTTON = ['primary', 'secondary', 'middle', 'back', 'forward'];
 export const WHEEL_UNIT = ['px', 'line', 'page'];
 export const WHEEL_SOURCE = ['mouse', 'trackpad'];
-export const GESTURE_PHASE = ['begin', 'change', 'end'];
+export const GESTURE_PHASE = ['begin', 'change', 'end', 'cancel'];
 export const GESTURE_KIND = ['pinch', 'rotate'];
 export const KEY_PHASE = ['down', 'up'];
 export const CLIPBOARD_COMMAND = ['copy', 'cut', 'paste'];
@@ -63,8 +63,9 @@ const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
   'http-cancel', 'image-fetch', 'http', 'directory-open', 'store', 'navigation',
-  'credential-store', 'credential-clear',
+  'credential-store', 'credential-clear', 'media-open', 'media-update', 'media-close',
 ];
+const MEDIA_KIND = ['video', 'audio'];
 const NAVIGATION_OPERATION = ['push', 'replace', 'back'];
 const STORE_OPERATION = ['create', 'open', 'read', 'write', 'history', 'export'];
 const HTTP_BODY = ['bytes', 'multipart'];
@@ -1012,6 +1013,12 @@ function writeSession(w, s) {
 function readRequest(r) {
   const type = r.code(REQUEST);
   switch (type) {
+    case 'media-open':
+      return { type, id: r.varint(), kind: r.code(MEDIA_KIND), source: readMediaSource(r), settings: readMediaSettings(r) };
+    case 'media-update':
+      return { type, id: r.varint(), settings: readMediaSettings(r) };
+    case 'media-close':
+      return { type, id: r.varint() };
     case 'credential-store':
       return { type, slot: r.str(), value: r.str(), persist: r.bool() };
     case 'credential-clear':
@@ -1150,6 +1157,12 @@ function writePart(w, part) {
 function writeRequest(w, q) {
   w.code(REQUEST, q.type);
   switch (q.type) {
+    case 'media-open':
+      w.varint(q.id); w.code(MEDIA_KIND, q.kind); writeMediaSource(w, q.source); writeMediaSettings(w, q.settings); break;
+    case 'media-update':
+      w.varint(q.id); writeMediaSettings(w, q.settings); break;
+    case 'media-close':
+      w.varint(q.id); break;
     case 'credential-store':
       w.str(q.slot); w.str(q.value); w.bool(q.persist); break;
     case 'credential-clear':
@@ -1229,4 +1242,24 @@ function writeRequest(w, q) {
     case 'edit-menu-close':
       break;
   }
+}
+
+function readMediaSettings(r) {
+  return { playing: r.bool(), time: r.option(r.f64), loop: r.bool(), muted: r.bool(), volume: r.f64(), rate: r.f64() };
+}
+function writeMediaSettings(w, settings) {
+  w.bool(settings.playing); w.option(settings.time, (time) => w.f64(time)); w.bool(settings.loop); w.bool(settings.muted); w.f64(settings.volume); w.f64(settings.rate);
+}
+function readMediaSource(r) {
+  const tag = r.u8();
+  if (tag === 0) return { kind: 'file', file: readFile(r) };
+  if (tag === 1) return { kind: 'url', url: r.str() };
+  if (tag === 2) return { kind: 'content', name: r.str(), mimeType: r.str(), bytes: r.bytesField() };
+  throw new Error(`unknown media source tag ${tag}`);
+}
+function writeMediaSource(w, source) {
+  if (source.kind === 'file') { w.u8(0); writeFile(w, source.file); }
+  else if (source.kind === 'url') { w.u8(1); w.str(source.url); }
+  else if (source.kind === 'content') { w.u8(2); w.str(source.name); w.str(source.mimeType); w.bytes(source.bytes); }
+  else throw new Error(`unknown media source ${source.kind}`);
 }

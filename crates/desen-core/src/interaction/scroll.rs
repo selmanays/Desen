@@ -296,6 +296,10 @@ impl<I: Copy + PartialEq> WheelRouter<I> {
         scroll_line: Option<f64>,
         prevented: bool,
     ) -> WheelOutcome<I> {
+        if input.phase == Some(GesturePhase::Cancel) {
+            self.sequence = None;
+            return WheelOutcome::Nothing;
+        }
         if self.starts_sequence(input, t) {
             self.sequence = Some(WheelSequence {
                 last_t: t,
@@ -462,6 +466,10 @@ impl<I: Copy + PartialEq> PinchRouter<I> {
         tree: &T,
         prevented: bool,
     ) -> PinchOutcome<I> {
+        if phase == GesturePhase::Cancel {
+            self.latch = None;
+            return PinchOutcome::Nothing;
+        }
         let Some(latch) = self.latch else { return PinchOutcome::Nothing };
         if phase == GesturePhase::End {
             self.latch = None;
@@ -1224,5 +1232,25 @@ mod tests {
         assert_eq!(fade.next_due(5000.0), None);
         fade.set_hovered(false, 5000.0);
         assert_eq!(fade.opacity(5500.0), 1.0);
+    }
+
+    #[test]
+    fn pinch_cancel_releases_ownership_without_applying_a_terminal_delta_even_when_prevented() {
+        let tree = canvas_tree();
+        let centre = at(150.0, 100.0);
+        for prevented in [false, true] {
+            let mut router = PinchRouter::new();
+            router.begin(Some(2), &tree);
+            assert!(matches!(
+                router.pinch(GesturePhase::Change, 2.0, centre, &tree, false),
+                PinchOutcome::Zoom { .. }
+            ));
+            assert_eq!(
+                router.pinch(GesturePhase::Cancel, 100.0, centre, &tree, prevented),
+                PinchOutcome::Nothing
+            );
+            assert_eq!(router.target(), None);
+            assert_eq!(router.pinch(GesturePhase::Change, 3.0, centre, &tree, false), PinchOutcome::Nothing);
+        }
     }
 }

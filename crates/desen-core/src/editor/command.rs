@@ -23,9 +23,16 @@ pub fn command_value(command: &Command) -> Value {
         Command::Create(_, _) | Command::CreateTyped(_, _, _) => "create",
         Command::Place(_, _) => "place",
         Command::SetEntry(_) => "set-entry",
+        Command::AddAsset { .. } => "add-asset",
     };
     fields.insert(Rc::from("op"), Value::symbol(op));
     match command {
+        Command::AddAsset { folder, name, variant, file } => {
+            fields.insert(Rc::from("folder"), Value::symbol(folder));
+            fields.insert(Rc::from("name"), Value::text(name));
+            fields.insert(Rc::from("variant"), variant.as_ref().map_or(Value::None, |v| Value::text(v)));
+            fields.insert(Rc::from("file"), Value::File(file.clone()));
+        }
         Command::Open(page) => {
             fields.insert(Rc::from("target"), Value::text(&page.file()));
         }

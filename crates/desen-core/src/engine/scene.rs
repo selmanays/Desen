@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, SpaceError, SpaceRef};
+use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, Size, SpaceError, SpaceRef};
 pub use crate::runtime::Reports;
 use crate::runtime::{BindSource, ResolvedReads};
 use crate::schema::Leaf;
@@ -23,6 +23,14 @@ use crate::value::{ThingRef, Value};
 /// part ids and every per-thing state of the engine follow it (09 §3.2
 /// item 5).
 pub type ThingId = u64;
+
+/// Settled layout inputs and the current presentation phase.
+pub struct FrameContext<'a> {
+    pub reference: Size,
+    pub environment: &'a layout::Environment,
+    pub time: f64,
+    pub settled: bool,
+}
 
 #[cfg(test)]
 std::thread_local! {
@@ -65,6 +73,46 @@ pub struct SceneThing {
 
 /// The running package, as the frame pipeline reads and writes it.
 pub trait Scene: AsScene {
+    fn take_exits(&mut self) -> Vec<crate::motion::exit::Change> {
+        Vec::new()
+    }
+    fn restore_exit(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _id: ThingId,
+        _from: Vec<(Leaf, Value)>,
+        _exit: &crate::motion::exit::Exit,
+    ) {
+    }
+    fn motion_error(&mut self, _code: &'static str, _message: &str) {}
+
+    /// Compose intrinsic inputs using this running scene's real allocation
+    /// owner. A standalone/fake scene has an independent lifetime.
+    fn combine_content(
+        &mut self,
+        a: layout::Content,
+        b: layout::Content,
+        previous: Option<&layout::Content>,
+    ) -> layout::Content {
+        a.combine(b, previous, &crate::base::memory::Memory::default())
+    }
+
+    fn finish_image_paint(&mut self, _painted: &[ThingId]) {}
+
+    fn image(
+        &mut self,
+        _owner: ThingId,
+        _leaf: Leaf,
+        source: &Value,
+        _density: f64,
+    ) -> Result<Option<crate::paint::images::ResolvedImage>, crate::paint::images::DecodeError> {
+        if matches!(source, Value::None) {
+            Ok(None)
+        } else {
+            Err(crate::paint::images::DecodeError::Unsupported)
+        }
+    }
+
     /// The listed mounting named by a thing-valued leaf.
     fn thing_id(&self, _thing: ThingRef) -> Option<ThingId> {
         None
@@ -86,6 +134,52 @@ pub trait Scene: AsScene {
         (self.leaf(geometry, thing, leaf), true)
     }
 
+    /// Value presented to layout/paint. Source reads above stay resolved.
+    fn read_presented_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {
+        self.read_leaf(geometry, thing, leaf)
+    }
+    fn resolve_presented_reads(&mut self, thing: ThingId, leaves: &[Leaf]) -> Option<ResolvedReads> {
+        self.resolve_read_leaves(thing, leaves)
+    }
+    fn retain_presented_reads(&self, thing: ThingId, leaves: &mut Vec<Leaf>) {
+        self.retain_read_leaves(thing, leaves);
+    }
+
+    /// Immutable native input captured before this source mounting closes.
+    fn native_values_enabled(&self, _thing: ThingId) -> bool {
+        false
+    }
+    fn capture_native_values(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _thing: ThingId,
+        _bindings: &[(Leaf, Option<Value>)],
+        _painted: crate::runtime::native_values::NativeGeometry,
+    ) -> Option<Rc<crate::runtime::native_values::NativeValues>> {
+        None
+    }
+
+    /// The painted frame, independent of settled layout and readouts.
+    fn painted_frame(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _thing: ThingId,
+        frame: Rect,
+        _context: FrameContext<'_>,
+    ) -> Rect {
+        frame
+    }
+
+    /// Whether this mounted thing's frame or transform has running presentation motion.
+    fn physical_in_motion(&self, _thing: ThingId) -> bool {
+        false
+    }
+
+    /// Whether a presentation transform itself is moving, separately from the frame box.
+    fn transform_in_motion(&self, _thing: ThingId) -> bool {
+        false
+    }
+
     /// Writes an engine-maintained readout of a thing (07 §7.2); returns
     /// whether its value changed.
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool;
@@ -95,6 +189,16 @@ pub trait Scene: AsScene {
     /// `logic.when` test or a maintenance input read the geometry, so a
     /// layout task must settle it (07 §7.3).
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool;
+
+    /// Initial presentation follows the pipeline's real visible window.
+    fn prepare_appearances(&mut self, _geometry: &Geometry<'_>, _things: &[ThingId]) {}
+    fn appearance_painted(&mut self, _thing: ThingId) {}
+
+    /// Finalizes source-owned initial layout baselines at convergence.
+    /// True means the ordinary remaining-pass loop must validate changed inputs.
+    fn layout_settled(&mut self, _geometry: &Geometry<'_>) -> bool {
+        false
+    }
 
     /// The last pass changed a thing's on-screen state (07 §7.2–3).
     /// Returns whether its lifecycle event needs a layout task.
@@ -239,10 +343,20 @@ pub struct Live {
 }
 
 /// The settled geometry of the last layout pass (07 §7.2).
+/// Only an actual differing painted box retains an extra matrix and bounds.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PaintedBox {
+    pub matrix: layout::Matrix,
+    pub local: Rect,
+    pub bounds: Rect,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Geometry<'a> {
     tree: &'a LayoutTree,
     layout: &'a Layout,
+    painted: Option<&'a BTreeMap<NodeId, PaintedBox>>,
+    ghosts: Option<&'a super::ghost::Ghosts>,
     nodes: &'a BTreeMap<ThingId, NodeId>,
     /// The parents of the listed things, laid out or not.
     parents: &'a BTreeMap<ThingId, ThingId>,
@@ -329,11 +443,16 @@ impl<'a> Geometry<'a> {
     }
 
     pub(crate) fn contains(&self, thing: ThingId) -> bool {
-        self.nodes.contains_key(&thing) || self.parents.contains_key(&thing)
+        !self.ghosts.is_some_and(|ghosts| ghosts.detached(thing))
+            && (self.nodes.contains_key(&thing) || self.parents.contains_key(&thing))
     }
 
     pub(crate) fn listed(&self) -> impl Iterator<Item = ThingId> + '_ {
-        self.nodes.keys().chain(self.parents.keys()).copied()
+        self.nodes
+            .keys()
+            .chain(self.parents.keys())
+            .copied()
+            .filter(|thing| !self.ghosts.is_some_and(|ghosts| ghosts.detached(*thing)))
     }
 
     pub(crate) fn snapshot(&self) -> GeometrySnapshot {
@@ -351,7 +470,117 @@ impl<'a> Geometry<'a> {
         parents: &'a BTreeMap<ThingId, ThingId>,
         live: Live,
     ) -> Self {
-        Geometry { tree, layout, nodes, parents, live }
+        Geometry { tree, layout, nodes, parents, live, painted: None, ghosts: None }
+    }
+
+    pub(crate) fn with_ghosts(mut self, ghosts: &'a super::ghost::Ghosts) -> Self {
+        self.ghosts = Some(ghosts);
+        self
+    }
+
+    /// Payloads and physical consumers use the last painted chain. Ordinary
+    /// geometry and pointer readouts keep their settled conversion (06 §4.2).
+    pub(crate) fn with_painted(mut self, painted: &'a BTreeMap<NodeId, PaintedBox>) -> Self {
+        self.painted = Some(painted);
+        self
+    }
+
+    fn painted_local(
+        &self,
+        reader: ThingId,
+        node: NodeId,
+        space: Space,
+    ) -> Result<layout::Matrix, GeometryError> {
+        if let Some(painted) = self.painted.and_then(|boxes| boxes.get(&node)) {
+            return Ok(painted.matrix);
+        }
+        self.layout.local_to_viewport(self.tree, node).map_err(|error| self.error(error, reader, &[space]))
+    }
+
+    fn painted_space(&self, reader: ThingId, space: Space) -> Result<layout::Matrix, GeometryError> {
+        let node = self.node(reader)?;
+        let resolved = self.space(space)?;
+        let result = match resolved {
+            SpaceRef::Thing(node) => {
+                if !self.layout.has_geometry(self.tree, node) {
+                    return Err(self.error(SpaceError::NotLaidOut(node), reader, &[space]));
+                }
+                return self.painted_local(reader, node, space);
+            }
+            SpaceRef::Space(layout::Space::Local) => return self.painted_local(reader, node, space),
+            SpaceRef::Space(layout::Space::World) => {
+                let mut at = Some(node);
+                while let Some(node) = at {
+                    if let Some(scroll) = self.layout.node(node).and_then(|laid| laid.scroll) {
+                        let content = layout::Matrix::scale(scroll.zoom, scroll.zoom)
+                            .then_apply(&layout::Matrix::translate(-scroll.offset.x, -scroll.offset.y));
+                        return Ok(self.painted_local(reader, node, space)?.then_apply(&content));
+                    }
+                    at = self.tree.parent(node);
+                }
+                return Ok(layout::Matrix::IDENTITY);
+            }
+            _ => self.layout.space_to_viewport(self.tree, node, resolved),
+        };
+        result.map_err(|error| self.error(error, reader, &[space]))
+    }
+
+    fn painted_conversion(
+        &self,
+        reader: ThingId,
+        from: Space,
+        to: Space,
+    ) -> Result<layout::Matrix, GeometryError> {
+        if self.painted.is_none_or(BTreeMap::is_empty) {
+            let node = self.node(reader)?;
+            return self
+                .layout
+                .conversion(self.tree, node, self.space(from)?, self.space(to)?)
+                .map_err(|error| self.error(error, reader, &[from, to]));
+        }
+        let from = self.painted_space(reader, from)?;
+        let to = self.painted_space(reader, to)?.inverse().ok_or(GeometryError::Singular)?;
+        Ok(to.then_apply(&from))
+    }
+
+    pub(crate) fn painted_point(
+        &self,
+        reader: ThingId,
+        point: Point,
+        from: Space,
+        to: Space,
+    ) -> Result<Point, GeometryError> {
+        self.painted_conversion(reader, from, to)?.apply(point).ok_or(GeometryError::Singular)
+    }
+
+    pub(crate) fn painted_vector(
+        &self,
+        reader: ThingId,
+        point: Point,
+        from: Space,
+        to: Space,
+    ) -> Result<Point, GeometryError> {
+        let m = self.painted_conversion(reader, from, to)?.0;
+        let point = Point::new(m[0] * point.x + m[1] * point.y, m[3] * point.x + m[4] * point.y);
+        if point.x.is_finite() && point.y.is_finite() { Ok(point) } else { Err(GeometryError::Singular) }
+    }
+
+    pub(crate) fn painted_rect(
+        &self,
+        reader: ThingId,
+        rect: Rect,
+        from: Space,
+        to: Space,
+    ) -> Result<Rect, GeometryError> {
+        self.painted_conversion(reader, from, to)?.apply_rect(&rect).ok_or(GeometryError::Singular)
+    }
+
+    pub(crate) fn painted_local_bounds(&self, thing: ThingId) -> Result<Rect, GeometryError> {
+        let node = self.node(thing)?;
+        match self.painted.and_then(|boxes| boxes.get(&node)) {
+            Some(painted) => Ok(Rect::new(0.0, 0.0, painted.local.width, painted.local.height)),
+            None => self.bounds(thing, Space::Local),
+        }
     }
 
     /// `interaction.pointer.position(space)` read on `reader`: `None` while
@@ -380,6 +609,9 @@ impl<'a> Geometry<'a> {
     }
 
     fn node(&self, thing: ThingId) -> Result<NodeId, GeometryError> {
+        if self.ghosts.is_some_and(|ghosts| ghosts.detached(thing)) {
+            return Err(GeometryError::NotLaidOut(thing));
+        }
         self.nodes
             .get(&thing)
             .copied()
@@ -426,6 +658,9 @@ impl<'a> Geometry<'a> {
     pub fn bounds(&self, thing: ThingId, space: Space) -> Result<Rect, GeometryError> {
         #[cfg(test)]
         BOUNDS_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if self.ghosts.is_some_and(|ghosts| ghosts.detached(thing)) {
+            return Err(GeometryError::NotLaidOut(thing));
+        }
         if let Ok(node) = self.node(thing) {
             let space_ref = self.space(space)?;
             return self

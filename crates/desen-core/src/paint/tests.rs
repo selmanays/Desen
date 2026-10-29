@@ -1035,3 +1035,149 @@ fn random_trees_never_panic_and_repeat_to_no_frame() {
         }
     }
 }
+
+// Public engine path: source archive -> runtime leaves -> paint -> Frame.
+fn effect_frame(properties: &str) -> Frame {
+    use crate::base::archive::{Archive, Entry};
+    use crate::engine::{Engine, Reply, default_environment};
+    use desen_frame::{Launch, Load, Message, MessageBody, Viewport};
+    let source = format!(
+        "page app\n\nthing app\n  structure.screen: true\n  geometry.size.width: 100\n  geometry.size.height: 40\n  appearance.fill.color: #FF0000\n{properties}"
+    );
+    let archive = Archive::from_entries(vec![
+        Entry {
+            path: "package.dsn".into(),
+            bytes:
+                b"desen 1\n\npackage test/effects\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n"
+                    .to_vec(),
+        },
+        Entry { path: "pages/app.dsn".into(), bytes: source.into_bytes() },
+    ])
+    .unwrap()
+    .to_bytes();
+    let mut engine = Engine::new();
+    let Reply::Load(result) = engine
+        .send(Message { t: 1.0, body: MessageBody::Load(Load { archive, hash: None, bindings: None }) })
+    else {
+        panic!("load result")
+    };
+    assert!(result.ok, "{:#?}", result.diagnostics);
+    let mut environment = default_environment();
+    environment.viewport =
+        Viewport { width: 400.0, height: 300.0, safe_area: environment.viewport.safe_area };
+    environment.density = 1.0;
+    engine.send(Message {
+        t: 2.0,
+        body: MessageBody::Launch(Launch {
+            seed: 7,
+            environment,
+            storage: Vec::new(),
+            deep_link: None,
+            cursors: Vec::new(),
+        }),
+    });
+    let Reply::Tick(out) = engine.send(Message { t: 3.0, body: MessageBody::Tick }) else {
+        panic!("tick result")
+    };
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    out.frame.unwrap()
+}
+
+fn effect_layers(root: &Layer) -> Vec<&Layer> {
+    let mut result = Vec::new();
+    let mut pending = vec![root];
+    while let Some(layer) = pending.pop() {
+        result.push(layer);
+        for part in &layer.parts {
+            if let PartKind::Layer(child) = &part.kind {
+                pending.push(child);
+            }
+        }
+    }
+    result
+}
+
+#[test]
+fn engine_filter_and_blend_properties_reach_the_frame() {
+    let frame = effect_frame(
+        "  appearance.effect.filter: [{ kind: invert, amount: 1 }, { kind: brightness, amount: 0.5 }]\n  appearance.effect.blend: multiply\n",
+    );
+    let layers = effect_layers(&frame.root);
+    let layer =
+        layers.iter().find(|l| !l.filters.is_empty()).expect("runtime filters must reach the renderer");
+    assert_eq!(
+        layer.filters,
+        vec![
+            desen_frame::Filter { kind: desen_frame::FilterKind::Invert, amount: 1.0 },
+            desen_frame::Filter { kind: desen_frame::FilterKind::Brightness, amount: 0.5 }
+        ]
+    );
+    assert_eq!(layer.blend, Blend::Multiply);
+}
+
+#[test]
+fn engine_gradient_geometry_uses_its_authored_paint_box() {
+    let frame = effect_frame(
+        "  appearance.fill.gradient: { kind: linear, angle: 90deg, offset: 0.25, stops: [{ at: 0, color: #FF0000 }, { at: 1, color: #0000FF }] }\n",
+    );
+    let gradient = effect_layers(&frame.root)
+        .iter()
+        .flat_map(|l| &l.parts)
+        .find_map(|part| match &part.kind {
+            PartKind::Rect(rect) => match &rect.fill {
+                Some(desen_frame::Paint::Gradient(g)) => Some(g.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("runtime gradient must reach the renderer");
+    assert_eq!(gradient.stops.iter().map(|s| s.at).collect::<Vec<_>>(), vec![0.25, 1.25]);
+    let desen_frame::GradientKind::Linear { from, to } = gradient.kind else { panic!("linear") };
+    assert!((from.x - 0.0).abs() < 0.001 && (to.x - 100.0).abs() < 0.001);
+    assert!((from.y - 20.0).abs() < 0.001 && (to.y - 20.0).abs() < 0.001);
+}
+
+#[test]
+fn engine_shadow_and_blur_properties_reach_the_frame() {
+    let frame = effect_frame(
+        "  appearance.effect.shadow: [{ color: #0000FF, x: 2, y: 3, blur: 4, spread: 1 }]\n  appearance.effect.blur: 6\n",
+    );
+    let layers = effect_layers(&frame.root);
+    assert!(layers.iter().any(|l| l.blur == 6.0), "runtime blur must reach the renderer");
+    let shadows: Vec<_> = layers
+        .iter()
+        .flat_map(|l| &l.parts)
+        .filter_map(|p| match &p.kind {
+            PartKind::Rect(r) => Some(r.shadows.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(shadows.iter().any(|s| s.color == BLUE
+        && s.x == 2.0
+        && s.y == 3.0
+        && s.blur == 4.0
+        && s.spread == 1.0));
+}
+
+#[test]
+fn engine_material_uses_normative_backdrop_radius_and_saturation() {
+    let frame = effect_frame("  appearance.fill.material: regular\n");
+    let layers = effect_layers(&frame.root);
+    let backdrop = layers.iter().find_map(|l| l.backdrop).expect("runtime material must reach the renderer");
+    assert_eq!(backdrop.blur, 20.0);
+    assert_eq!(backdrop.saturation, 1.8);
+    assert_eq!(backdrop.rect.width, 100.0);
+    assert_eq!(backdrop.rect.height, 40.0);
+}
+
+#[test]
+fn engine_filter_source_produces_reference_cpu_pixels() {
+    let frame = effect_frame("  appearance.effect.filter: [{ kind: invert, amount: 1 }]\n");
+    let mut pixels = vec![0; frame.size.width as usize * frame.size.height as usize * 4];
+    let report = desen_render_cpu::Renderer::new().render(&frame, &mut pixels).unwrap();
+    assert_eq!(&pixels[..4], &[0, 255, 255, 255], "source red + invert must render cyan");
+    assert!(!report.skipped.contains(desen_render_cpu::Skipped::FILTER));
+    let last = pixels.len() - 4;
+    assert_eq!(&pixels[last..], &[0; 4], "authored box does not fill the device");
+}

@@ -484,3 +484,18 @@ fn functions_by_name() -> &'static [(&'static str, &'static SchemaEntry)] {
         by_name
     })
 }
+
+/// Leaf coverage shared by property spreads and motion path maps. Consumers
+/// apply their own capability restrictions after expanding the same schema.
+pub(crate) fn covered_leaves(path: &str) -> Option<Vec<Leaf>> {
+    let entry = entry(path)?;
+    let leaves: Vec<_> = match entry.class {
+        Class::Leaf | Class::ModeGroup => Leaf::of(path).into_iter().collect(),
+        Class::Alias => entry.covers.iter().filter_map(|path| Leaf::of(path)).collect(),
+        Class::Group if entry.shorthand.is_some() => {
+            entry.covers.iter().filter_map(|path| Leaf::of(path)).collect()
+        }
+        _ => return None,
+    };
+    (!leaves.is_empty()).then_some(leaves)
+}

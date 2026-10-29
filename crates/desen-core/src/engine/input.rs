@@ -15,7 +15,7 @@ use desen_frame::{
     AssistAction, AssistInput, ClipboardCommand, ClipboardInput, Cursor, EditCommand, EditMenuKind,
     EnvironmentUpdate, EnvironmentValues, GestureInput, GestureKind, GesturePhase, InputKind, InputResult,
     KeyInput, KeyPhase, Modality, Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase,
-    PointerType, Request, TextEvent, TextInputPhase, TextInputSession, TextRange, WheelInput,
+    PointerType, Request, TextEvent, TextInputPhase, TextRange, WheelInput,
 };
 
 use crate::base::hash::WordMap;
@@ -28,8 +28,8 @@ use crate::interaction::focus::{
 };
 use crate::interaction::is_apple;
 use crate::interaction::keys::{
-    ActivationPress, KeyTracker, activation_press, clipboard_command, history_command,
-    sets_keyboard_modality, tab_direction,
+    ActivationPress, activation_press, clipboard_command, history_command, sets_keyboard_modality,
+    tab_direction,
 };
 use crate::interaction::pointer::{
     CancelCause, ClaimKind, ClaimOffer, FollowUp, HoverTracker, PointerEvent, PointerEventKind,
@@ -238,7 +238,10 @@ pub(super) struct TaskOut {
     pub strip: Option<Option<ThingId>>,
     /// A handler, `prevent` or a built-in used the input (06 §9.5).
     pub consumed: bool,
+    pub kind: Option<TaskKind>,
     pub propagation: Outcome,
+    pub builtins: bool,
+    pub deferred_data: Vec<desen_frame::DataReply>,
     /// A text press/tap, with the focus revision at its real activation.
     pub text_input: Option<(ThingId, u64)>,
     pub diagnostics: Vec<Diagnostic>,
@@ -272,10 +275,11 @@ pub(super) fn take_focus_observation_work() -> usize {
 pub(super) struct InputState {
     pointer: PointerMachine<ThingId>,
     hover: HoverTracker<ThingId>,
-    keys: KeyTracker<ThingId>,
     pub focus: Focus<ThingId>,
+    pub(crate) window: super::window_focus::Context,
     focus_revision: u64,
     focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
+    foreign_focus_members: BTreeMap<ThingId, super::window_focus::Target>,
     destination_root: Option<ThingId>,
     destination_focus: BTreeMap<ThingId, Option<FocusTarget<ThingId>>>,
     focus_shown: WordMap<ThingId, bool>,
@@ -342,8 +346,6 @@ pub(super) struct InputState {
     /// The menu's input held focus when the menu was last checked.
     focused_at_menu: Option<ThingId>,
     written: Written,
-    /// The text-input session last sent to the shell (09 §6.1).
-    session: Option<(ThingId, TextInputSession)>,
 }
 
 impl InputState {
@@ -351,10 +353,11 @@ impl InputState {
         InputState {
             pointer: PointerMachine::new(env.density, env.multi_click),
             hover: HoverTracker::new(),
-            keys: KeyTracker::new(),
             focus: Focus::new(),
+            window: Default::default(),
             focus_revision: 0,
             focus_chain: Vec::new(),
+            foreign_focus_members: BTreeMap::new(),
             destination_root: None,
             destination_focus: BTreeMap::new(),
             focus_shown: WordMap::default(),
@@ -396,7 +399,6 @@ impl InputState {
             menu_token: 0,
             focused_at_menu: None,
             written: Written::default(),
-            session: None,
         }
     }
 
@@ -412,16 +414,16 @@ impl InputState {
 }
 
 /// Everything a task step reaches.
-pub(super) struct Cx<'a> {
+pub(super) struct Cx<'a, 'scope> {
     pub program: &'a mut dyn Program,
     pub pipeline: &'a Pipeline,
     pub env: &'a EnvironmentValues,
     pub t: f64,
     pub out: &'a mut TaskOut,
-    pub boundary: Option<&'a mut dyn super::input_boundary::InputBoundary>,
+    pub boundary: Option<&'a mut (dyn super::input_boundary::InputBoundary + 'scope)>,
 }
 
-impl Cx<'_> {
+impl Cx<'_, '_> {
     fn tree(&self) -> Tree<'_> {
         Tree::new(self.pipeline)
     }
@@ -452,6 +454,9 @@ impl Cx<'_> {
         let mut outcome = self.boundary.as_mut().map_or(Outcome::default(), |boundary| {
             boundary.phase(DispatchPhase::Capture, event, payload, typing)
         });
+        if self.boundary.as_ref().is_some_and(|boundary| !boundary.active()) {
+            outcome.stopped = true;
+        }
         if !outcome.stopped {
             let child = if let Some(typing) = typing {
                 self.program.dispatch_keyboard(&self.pipeline.geometry(), target, event, payload, typing)
@@ -487,10 +492,14 @@ impl Cx<'_> {
     }
 
     fn bind(&mut self, thing: ThingId, leaf: Leaf, value: Value) {
+        self.out.builtins = true;
         self.program.write_bind(&self.pipeline.geometry(), thing, leaf, value);
     }
 
     fn begin(&mut self, kind: TaskKind) {
+        self.out.kind = Some(kind);
+        self.out.builtins = false;
+        self.out.propagation = Outcome::default();
         if let Some(boundary) = self.boundary.as_mut() {
             boundary.begin_task(kind, self.t);
         }
@@ -499,18 +508,29 @@ impl Cx<'_> {
 
     fn end(&mut self) {
         let effects = self.program.end_task(&self.pipeline.geometry());
-        self.out.requests.extend(effects.requests);
+        if let Some(boundary) = self.boundary.as_mut() {
+            self.out.deferred_data.extend(boundary.effects(effects.requests));
+        } else {
+            self.out.requests.extend(effects.requests);
+        }
         self.out.focus.extend(effects.focus);
         let diagnostics = self.program.take_diagnostics();
         self.out.diagnostics.extend(diagnostics);
         if let Some(boundary) = self.boundary.as_mut() {
-            boundary.end_task();
+            boundary.end_task(self.out.propagation, self.out.builtins);
         }
     }
 
     fn modality(&mut self, modality: Modality) {
+        if let Some(boundary) = self.boundary.as_mut() {
+            boundary.modality(modality, self.t);
+        }
         let effects = self.program.set_modality(&self.pipeline.geometry(), modality, self.t);
-        self.out.requests.extend(effects.requests);
+        if let Some(boundary) = self.boundary.as_mut() {
+            self.out.deferred_data.extend(boundary.effects(effects.requests));
+        } else {
+            self.out.requests.extend(effects.requests);
+        }
         self.out.focus.extend(effects.focus);
     }
 
@@ -519,7 +539,7 @@ impl Cx<'_> {
     }
 }
 
-impl<'a> Cx<'a> {
+impl<'a, 'scope> Cx<'a, 'scope> {
     /// The scroll tree the built-ins after a dispatch route on: each
     /// scroller from one of `from` outward with the sources it has now.
     fn sourced(&mut self, from: &[ThingId]) -> Sourced<'a> {
@@ -557,6 +577,23 @@ fn text(value: &str) -> Value {
     Value::Text(Rc::from(value))
 }
 
+/// Effective orientation uses the role and flow defaults of schema/05.
+fn assist_horizontal(cx: &mut Cx<'_, '_>, thing: ThingId) -> bool {
+    match cx.leaf(thing, leaf!("accessibility.semantics.orientation")) {
+        Value::Symbol(orientation) if &*orientation == "horizontal" => return true,
+        Value::Symbol(orientation) if &*orientation == "vertical" => return false,
+        _ => {}
+    }
+    match cx.leaf(thing, leaf!("accessibility.role")) {
+        Value::Symbol(role) if matches!(&*role, "slider" | "separator") => true,
+        Value::Symbol(role) if &*role == "scrollbar" => false,
+        _ => matches!(
+            cx.leaf(thing, leaf!("layout.flow")),
+            Value::Symbol(flow) if matches!(&*flow, "horizontal" | "wrap")
+        ),
+    }
+}
+
 fn fold_text(text: &str) -> String {
     crate::unicode::nfc(text)
         .chars()
@@ -576,7 +613,7 @@ fn task_modality(modality: Modality) -> TaskModality {
 
 /// The accessible name available in this engine (A4); unnamed members
 /// use shown subtree text in reading order (06 §7.11 item 4).
-fn focus_name(cx: &mut Cx<'_>, thing: ThingId) -> String {
+fn focus_name(cx: &mut Cx<'_, '_>, thing: ThingId) -> String {
     let text = |value| match value {
         Value::Text(text) => Some(text),
         _ => None,
@@ -691,7 +728,7 @@ fn axis(value: &Value) -> Option<ScrollAxis> {
     }
 }
 
-fn geometry_error(cx: &mut Cx<'_>, error: GeometryError) {
+fn geometry_error(cx: &mut Cx<'_, '_>, error: GeometryError) {
     let (code, message) = match error {
         GeometryError::NotLaidOut(_) => {
             ("R7011", "A manipulation coordinate goes through a thing that was not laid out.")
@@ -705,13 +742,13 @@ fn geometry_error(cx: &mut Cx<'_>, error: GeometryError) {
 
 /// Converts a vector with the current transform's linear part (06 §4.2).
 fn vector(
-    cx: &mut Cx<'_>,
+    cx: &mut Cx<'_, '_>,
     thing: ThingId,
     point: layout::Point,
     from: Space,
     to: Space,
 ) -> Option<layout::Point> {
-    match cx.pipeline.geometry().convert_vector(thing, point, from, to) {
+    match cx.pipeline.geometry().painted_vector(thing, point, from, to) {
         Ok(point) => Some(point),
         Err(error) => {
             geometry_error(cx, error);
@@ -720,12 +757,16 @@ fn vector(
     }
 }
 
-fn move_call(cx: &mut Cx<'_>, thing: ThingId, point: layout::Point) -> Option<PayloadCall> {
+fn move_call(cx: &mut Cx<'_, '_>, thing: ThingId, point: layout::Point) -> Option<PayloadCall> {
     let p = vector(cx, thing, point, Space::World, Space::Viewport)?;
     Some(PayloadCall::Delta { from: (0.0, 0.0), to: (p.x, p.y) })
 }
 
-fn camera_scrolls(cx: &Cx<'_>, thing: ThingId, include_self: bool) -> Vec<(ThingId, (layout::Point, f64))> {
+fn camera_scrolls(
+    cx: &Cx<'_, '_>,
+    thing: ThingId,
+    include_self: bool,
+) -> Vec<(ThingId, (layout::Point, f64))> {
     let mut scrolls = Vec::new();
     let mut camera = true;
     for t in cx.tree().chain(thing) {
@@ -748,7 +789,7 @@ fn camera_scrolls(cx: &Cx<'_>, thing: ThingId, include_self: bool) -> Vec<(Thing
 /// Adds pointer motion and real camera changes in the gesture's own basis.
 /// Geometry written by the design cannot feed back into the accumulated offset.
 fn advance_pointer(
-    cx: &mut Cx<'_>,
+    cx: &mut Cx<'_, '_>,
     thing: ThingId,
     motion: &mut PointerMotion,
     position: Point,
@@ -802,7 +843,7 @@ fn rotation_position(rotating: &Rotating, point: Point) -> f64 {
     y.atan2(x).to_degrees()
 }
 
-fn resize_call(cx: &mut Cx<'_>, thing: ThingId, point: layout::Point) -> Option<PayloadCall> {
+fn resize_call(cx: &mut Cx<'_, '_>, thing: ThingId, point: layout::Point) -> Option<PayloadCall> {
     let p = vector(cx, thing, point, Space::Local, Space::Viewport)?;
     Some(PayloadCall::Delta { from: (0.0, 0.0), to: (p.x, p.y) })
 }
@@ -873,6 +914,12 @@ impl InputState {
 
     /// Publish the input's coordinates before its handlers or maintenance read them.
     pub fn prepare_input(&mut self, input: &InputKind) {
+        match input {
+            InputKind::Key(key) => self.window.set_modifiers(key.modifiers),
+            InputKind::Pointer(pointer) => self.window.set_modifiers(pointer.modifiers),
+            InputKind::Wheel(wheel) => self.window.set_modifiers(wheel.modifiers),
+            _ => {}
+        }
         self.focus_modality = match input {
             InputKind::Key(input) if sets_keyboard_modality(input) => TaskModality::Keyboard,
             InputKind::Text(_) => TaskModality::Keyboard,
@@ -910,7 +957,7 @@ impl InputState {
 
     /// A mouse, pen or touch input (06 §5). A touch contact hit-tests where
     /// it is but never becomes the hover position (06 §5.8 item 1).
-    pub fn pointer_input(&mut self, cx: &mut Cx<'_>, input: &PointerInput, id: u64) {
+    pub fn pointer_input(&mut self, cx: &mut Cx<'_, '_>, input: &PointerInput, id: u64) {
         let touch = input.pointer_type == PointerType::Touch;
         if input.kind == PointerPhase::Down && self.pointer.sequence_pointer().is_none() {
             self.text_handle_drag = None;
@@ -1065,7 +1112,7 @@ impl InputState {
         }
         {
             let tree = Claims { tree: cx.tree(), movable, resizable };
-            let space = self.keys.is_held("Space");
+            let space = self.window.is_held("Space");
             let press = match press_bar {
                 Some(b) => PressHit { target: Some(b.scroller), zone: None, scrollbar: true },
                 None => PressHit {
@@ -1195,7 +1242,15 @@ impl InputState {
                         && reference > 0.0
                     {
                         let (distance, middle) = pair(&self.touches);
-                        ended = Some(gesture(GesturePhase::End, distance / reference, middle));
+                        ended = Some(gesture(
+                            if input.kind == PointerPhase::Cancel {
+                                GesturePhase::Cancel
+                            } else {
+                                GesturePhase::End
+                            },
+                            distance / reference,
+                            middle,
+                        ));
                     }
                     self.touch_pinch = None;
                 }
@@ -1206,7 +1261,7 @@ impl InputState {
         }
     }
 
-    fn run_steps(&mut self, cx: &mut Cx<'_>, steps: &mut Vec<PointerStep<ThingId>>, shift: bool) {
+    fn run_steps(&mut self, cx: &mut Cx<'_, '_>, steps: &mut Vec<PointerStep<ThingId>>, shift: bool) {
         // The pointer machine has already claimed or ended its gesture;
         // move handlers observe the current scroll ownership.
         self.sync_scroll_activity(cx);
@@ -1239,6 +1294,7 @@ impl InputState {
                     if claim.kind != ClaimKind::TextSelection {
                         self.text_handle_drag = None;
                     }
+                    cx.out.builtins = true;
                     cx.out.consumed = true;
                     if claim.kind == ClaimKind::Move {
                         self.start_move(cx, claim.thing, None);
@@ -1258,6 +1314,7 @@ impl InputState {
                     _ => {}
                 },
                 PointerStep::ClaimEnd { claim, cancelled } => {
+                    cx.out.builtins = true;
                     cx.out.consumed = true;
                     if claim.kind == ClaimKind::Move {
                         self.end_move(cx, cancelled);
@@ -1280,12 +1337,12 @@ impl InputState {
         }
     }
 
-    fn editable(&mut self, cx: &mut Cx<'_>, thing: ThingId) -> bool {
+    fn editable(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId) -> bool {
         let chain: Vec<_> = cx.tree().chain(thing).collect();
         chain.into_iter().all(|t| cx.leaf(t, leaf!("manipulation.editable")) != Value::Boolean(false))
     }
 
-    fn start_move(&mut self, cx: &mut Cx<'_>, thing: ThingId, key: Option<String>) {
+    fn start_move(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId, key: Option<String>) {
         let Some(axis) = axis(&cx.leaf(thing, leaf!("manipulation.movable.axis"))) else { return };
         self.end_move(cx, true);
         let geometry = cx.pipeline.geometry();
@@ -1355,13 +1412,13 @@ impl InputState {
 
     fn current_modifiers(&self) -> Modifiers {
         if self.moving.as_ref().is_some_and(|m| m.key.is_some()) {
-            self.keys.modifiers()
+            self.window.modifiers()
         } else {
-            self.pointer_input.as_ref().map_or(self.keys.modifiers(), |p| p.modifiers)
+            self.pointer_input.as_ref().map_or(self.window.modifiers(), |p| p.modifiers)
         }
     }
 
-    fn move_pointer(&mut self, cx: &mut Cx<'_>, thing: ThingId, position: Point, delta: Point) {
+    fn move_pointer(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId, position: Point, delta: Point) {
         let Some(mut moving) = self.moving.take().filter(|m| m.thing == thing) else { return };
         if advance_pointer(cx, thing, &mut moving.motion, position, delta, Space::World) {
             self.report_move(cx, &mut moving, point_call(position));
@@ -1369,7 +1426,7 @@ impl InputState {
         self.moving = Some(moving);
     }
 
-    fn report_move(&mut self, cx: &mut Cx<'_>, moving: &mut Moving, position: PayloadCall) {
+    fn report_move(&mut self, cx: &mut Cx<'_, '_>, moving: &mut Moving, position: PayloadCall) {
         let offset = clamped_move(moving);
         let delta = layout::Point::new(offset.x - moving.offset.x, offset.y - moving.offset.y);
         let (Some(delta_call), Some(offset_call)) =
@@ -1387,9 +1444,9 @@ impl InputState {
                 "modifiers",
                 modifiers_value(
                     if moving.key.is_some() {
-                        self.keys.modifiers()
+                        self.window.modifiers()
                     } else {
-                        self.pointer_input.as_ref().map_or(self.keys.modifiers(), |p| p.modifiers)
+                        self.pointer_input.as_ref().map_or(self.window.modifiers(), |p| p.modifiers)
                     },
                     cx.os(),
                 ),
@@ -1397,7 +1454,7 @@ impl InputState {
         cx.dispatch(moving.thing, &Event::new("manipulation.movable.move"), &payload);
     }
 
-    fn end_move(&mut self, cx: &mut Cx<'_>, cancelled: bool) {
+    fn end_move(&mut self, cx: &mut Cx<'_, '_>, cancelled: bool) {
         if !cancelled
             && let Some(moving) = &self.moving
             && moving.key.is_none()
@@ -1437,7 +1494,7 @@ impl InputState {
         cx.dispatch(moving.thing, &Event::new("manipulation.movable.end"), &payload);
     }
 
-    fn start_resize(&mut self, cx: &mut Cx<'_>, thing: ThingId) {
+    fn start_resize(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId) {
         let Some((_, HandleZone::Resize(zone))) = self.press_zone.filter(|&(target, _)| target == thing)
         else {
             return;
@@ -1485,7 +1542,7 @@ impl InputState {
         cx.dispatch(thing, &Event::new("manipulation.resizable.start"), &payload);
     }
 
-    fn resize_pointer(&mut self, cx: &mut Cx<'_>, thing: ThingId, position: Point, delta: Point) {
+    fn resize_pointer(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId, position: Point, delta: Point) {
         let Some(mut resizing) = self.resizing.take().filter(|r| r.thing == thing) else { return };
         if advance_pointer(cx, thing, &mut resizing.motion, position, delta, Space::Local) {
             let offset = resizing.zone.offset(resizing.motion.raw, resizing.start, resizing.proportional);
@@ -1507,7 +1564,7 @@ impl InputState {
         self.resizing = Some(resizing);
     }
 
-    fn end_resize(&mut self, cx: &mut Cx<'_>, cancelled: bool) {
+    fn end_resize(&mut self, cx: &mut Cx<'_, '_>, cancelled: bool) {
         if !cancelled
             && let Some(resizing) = &self.resizing
             && let Some(position) = self.pointer.position()
@@ -1538,7 +1595,7 @@ impl InputState {
         cx.dispatch(resizing.thing, &Event::new("manipulation.resizable.end"), &payload);
     }
 
-    fn start_rotate(&mut self, cx: &mut Cx<'_>, thing: ThingId) {
+    fn start_rotate(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId) {
         if !self.editable(cx, thing)
             || cx.leaf(thing, leaf!("manipulation.rotatable.enabled")) != Value::Boolean(true)
         {
@@ -1553,7 +1610,7 @@ impl InputState {
             transform.origin[0].resolve_or_px(Some(bounds.width)),
             transform.origin[1].resolve_or_px(Some(bounds.height)),
         );
-        let Ok(pivot) = geometry.convert_point(thing, origin, Space::Local, Space::Viewport) else { return };
+        let Ok(pivot) = geometry.painted_point(thing, origin, Space::Local, Space::Viewport) else { return };
         let Ok(x) =
             geometry.convert_vector(thing, layout::Point::new(1.0, 0.0), Space::Local, Space::Viewport)
         else {
@@ -1579,7 +1636,7 @@ impl InputState {
         cx.dispatch(thing, &Event::new("manipulation.rotatable.start"), &payload);
     }
 
-    fn rotate_pointer(&mut self, cx: &mut Cx<'_>, position: Point) {
+    fn rotate_pointer(&mut self, cx: &mut Cx<'_, '_>, position: Point) {
         let Some(mut rotating) = self.rotating.take() else { return };
         let next = rotation_position(&rotating, position);
         rotating.raw += (next - rotating.last + 180.0).rem_euclid(360.0) - 180.0;
@@ -1588,7 +1645,7 @@ impl InputState {
         self.rotating = Some(rotating);
     }
 
-    fn report_rotation(&self, cx: &mut Cx<'_>, rotating: &mut Rotating) {
+    fn report_rotation(&self, cx: &mut Cx<'_, '_>, rotating: &mut Rotating) {
         let step = match cx.leaf(rotating.thing, leaf!("manipulation.rotatable.step")) {
             Value::Angle(step) if step > 0.0 => Some(step),
             _ => None,
@@ -1607,7 +1664,7 @@ impl InputState {
         cx.dispatch(rotating.thing, &Event::new("manipulation.rotatable.rotate"), &payload);
     }
 
-    fn end_rotate(&mut self, cx: &mut Cx<'_>, cancelled: bool) {
+    fn end_rotate(&mut self, cx: &mut Cx<'_, '_>, cancelled: bool) {
         if !cancelled && let Some(position) = self.pointer.position() {
             self.rotate_pointer(cx, position);
         }
@@ -1640,9 +1697,109 @@ impl InputState {
     /// moves to the innermost focusable ancestor-or-self, and a text input
     /// puts its caret at the pointer.
     /// A touch runs them at its tap, at the tap's position (06 §5.8 item 2).
+    pub(super) fn foreign_focus_member(&self, scope: ThingId) -> Option<&super::window_focus::Target> {
+        self.foreign_focus_members.get(&scope)
+    }
+
+    pub(super) fn focus_modality(&self) -> TaskModality {
+        self.focus_modality
+    }
+
+    pub(super) fn escape_active(&self) -> bool {
+        self.pointer.active_claim().is_some()
+            || self.moving.as_ref().is_some_and(|moving| moving.key.is_some())
+    }
+
+    pub(super) fn scope_input(&mut self, cx: &mut Cx<'_, '_>, raw: &InputKind, id: u64) {
+        match raw {
+            InputKind::Pointer(pointer) => self.pointer_input(cx, pointer, id),
+            InputKind::Key(key) => self.key_input(cx, key),
+            InputKind::Text(text) => self.text_input(cx, text),
+            InputKind::Clipboard(clipboard) => self.clipboard_input(cx, clipboard),
+            InputKind::SelectAll { token } => self.select_all_input(cx, *token),
+            _ => {}
+        }
+    }
+
+    pub(super) fn scope_input_builtins(
+        &mut self,
+        cx: &mut Cx<'_, '_>,
+        target: ThingId,
+        raw: &InputKind,
+        events: &[(Event, Payload)],
+    ) {
+        match raw {
+            InputKind::Pointer(pointer) => {
+                for (event, payload) in events {
+                    self.scope_pointer_builtins(cx, target, pointer, event, payload);
+                }
+            }
+            InputKind::Key(key) if key.kind == KeyPhase::Down => {
+                let focused = self.focused(cx);
+                self.key_chain(cx, key, focused, target);
+            }
+            InputKind::Clipboard(clipboard) => {
+                self.clipboard_default(cx, clipboard.command, clipboard.text.as_deref(), target)
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn owns_pointer(&self, pointer: u64) -> bool {
+        self.pointer.sequence_pointer() == Some(pointer) || self.touches.iter().any(|(id, _)| *id == pointer)
+    }
+
+    /// Host defaults use the actual translated event and the same native
+    /// implementations, after a child task selected no builtin.
+    pub(super) fn scope_pointer_builtins(
+        &mut self,
+        cx: &mut Cx<'_, '_>,
+        target: ThingId,
+        raw: &PointerInput,
+        event: &Event,
+        payload: &Payload,
+    ) {
+        let point = payload.calls.iter().find_map(|(name, call)| match (&**name, call) {
+            ("position", PayloadCall::Point { x, y }) => Some(Point { x: *x as f32, y: *y as f32 }),
+            _ => None,
+        });
+        match event.path {
+            "interaction.pointer.press" if raw.pointer_type != PointerType::Touch => {
+                if let Some(Field::Value(Value::Number(count))) = payload.get("count") {
+                    self.press_builtins(
+                        cx,
+                        target,
+                        *count as u32,
+                        raw.modifiers.shift,
+                        point,
+                        TaskModality::Pointer,
+                    );
+                }
+            }
+            "interaction.gesture.tap" => {
+                if let Some(Field::Value(Value::Number(count))) = payload.get("count") {
+                    self.press_builtins(
+                        cx,
+                        target,
+                        *count as u32,
+                        raw.modifiers.shift,
+                        point,
+                        TaskModality::Touch,
+                    );
+                }
+            }
+            "interaction.pointer.click" => {
+                if let Some(link) = point.and_then(|point| super::links::at(cx.pipeline, target, point)) {
+                    self.activate_link(cx, target, link.index);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn press_builtins(
         &mut self,
-        cx: &mut Cx<'_>,
+        cx: &mut Cx<'_, '_>,
         target: ThingId,
         count: u32,
         shift: bool,
@@ -1668,7 +1825,7 @@ impl InputState {
 
     /// A press built-in ran on `input`: a touch shows its selection
     /// handles, and the input's text session goes to the shell (09 §6.1).
-    fn touched(&mut self, cx: &mut Cx<'_>, input: ThingId, modality: TaskModality) {
+    fn touched(&mut self, cx: &mut Cx<'_, '_>, input: ThingId, modality: TaskModality) {
         self.touch_handles = (modality == TaskModality::Touch).then_some(input);
         cx.out.text_input = Some((input, self.focus_revision));
     }
@@ -1676,8 +1833,9 @@ impl InputState {
     /// A touch on the focused input's selected range: the activation of
     /// [`Self::press_builtins`] without moving the range (06 §5.8). The
     /// built-in did its work, so the input is consumed (06 §9.5).
-    fn keep_builtins(&mut self, cx: &mut Cx<'_>, input: ThingId) {
+    fn keep_builtins(&mut self, cx: &mut Cx<'_, '_>, input: ThingId) {
         self.set_focus(cx, Some(input), TaskModality::Touch, true);
+        cx.out.builtins = true;
         cx.out.consumed = true;
         self.touched(cx, input, TaskModality::Touch);
     }
@@ -1686,7 +1844,7 @@ impl InputState {
     /// on (06 §5.8 item 2): the point, in the input's local px, is inside
     /// its content box and one of the line rectangles the range is painted
     /// with. It only reads the painted layout; nothing scrolls.
-    fn on_selection(&self, cx: &Cx<'_>, target: ThingId, at: Point) -> Option<ThingId> {
+    fn on_selection(&self, cx: &Cx<'_, '_>, target: ThingId, at: Point) -> Option<ThingId> {
         let tree = cx.tree();
         let input = press_focus(&tree, target)
             .filter(|&f| self.focus.focused_thing() == Some(f) && tree.chain(target).any(|t| t == f))?;
@@ -1718,7 +1876,7 @@ impl InputState {
     /// The text drag-selection moved: the selection extends to the text
     /// under the pointer, taken inside the input's content box; beyond it
     /// the autoscroll moves the text (06 §5.6).
-    fn drag_select(&mut self, cx: &mut Cx<'_>, input: ThingId, position: Point) {
+    fn drag_select(&mut self, cx: &mut Cx<'_, '_>, input: ThingId, position: Point) {
         if self.focus.focused_thing() != Some(input) {
             return;
         }
@@ -1743,7 +1901,7 @@ impl InputState {
     }
 
     /// A scroll pan claim moved the pointer by `delta` (S6, 06 §5.6).
-    fn pan(&mut self, cx: &mut Cx<'_>, scroller: ThingId, delta: Point) {
+    fn pan(&mut self, cx: &mut Cx<'_, '_>, scroller: ThingId, delta: Point) {
         let Some(s) = cx.tree().scroller(scroller) else { return };
         let offset = s.scrolled_by(layout::Point::new(-f64::from(delta.x), -f64::from(delta.y)));
         self.scroll_to(cx, scroller, offset, None);
@@ -1751,7 +1909,7 @@ impl InputState {
 
     /// The thumb moved `total` px from its press point (S12: the offset
     /// follows proportionally).
-    fn drag_thumb(&mut self, cx: &mut Cx<'_>, total: Point) {
+    fn drag_thumb(&mut self, cx: &mut Cx<'_, '_>, total: Point) {
         let Some(drag) = self.bar_drag else { return };
         let Some(s) = cx.tree().scroller(drag.scroller) else { return };
         let thickness = scroll_thickness(cx, drag.scroller);
@@ -1762,20 +1920,27 @@ impl InputState {
 
     /// A built-in scroll: the engine-held offset (and zoom) and the bind
     /// leaves they write (schema/00 §9, S4, S6).
-    fn scroll_to(&mut self, cx: &mut Cx<'_>, scroller: ThingId, offset: layout::Point, zoom: Option<f64>) {
+    fn scroll_to(
+        &mut self,
+        cx: &mut Cx<'_, '_>,
+        scroller: ThingId,
+        offset: layout::Point,
+        zoom: Option<f64>,
+    ) {
         let offset_one_way = cx.bind_source(scroller, leaf!("scroll.offset")) == BindSource::OneWay;
         cx.bind(scroller, leaf!("scroll.offset"), point_value(offset.x, offset.y));
         if let Some(z) = zoom {
             cx.bind(scroller, leaf!("scroll.zoom.value"), number(z));
         }
         cx.out.scrolls.push(Scrolled { thing: scroller, offset, zoom, offset_one_way });
+        cx.out.builtins = true;
         cx.out.consumed = true;
     }
 
     /// A wheel input (06 §5.10, schema/03 S8): dispatched to the deepest
     /// hit thing (its nearest enabled ancestor, 06 §4.11 item 5), then the
     /// scroll or zoom built-in unless prevented.
-    pub fn wheel_input(&mut self, cx: &mut Cx<'_>, input: &WheelInput) {
+    pub fn wheel_input(&mut self, cx: &mut Cx<'_, '_>, input: &WheelInput) {
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
@@ -1816,13 +1981,13 @@ impl InputState {
     /// enabled ancestor, 06 §4.11 item 5) and bubbles; then the zoom
     /// built-in runs unless it was prevented. A rotate has no built-in here:
     /// trackpad rotation is not yet connected to direct manipulation.
-    pub fn gesture_input(&mut self, cx: &mut Cx<'_>, input: &GestureInput) {
+    pub fn gesture_input(&mut self, cx: &mut Cx<'_, '_>, input: &GestureInput) {
         self.pinch(cx, input, false);
     }
 
     /// A pinch: the shell's trackpad gesture, or two touch contacts (06 §5.8
     /// item 4), which never hover.
-    fn pinch(&mut self, cx: &mut Cx<'_>, input: &GestureInput, touch: bool) {
+    fn pinch(&mut self, cx: &mut Cx<'_, '_>, input: &GestureInput, touch: bool) {
         if input.kind != GestureKind::Pinch {
             return;
         }
@@ -1841,7 +2006,7 @@ impl InputState {
             let phase = match input.phase {
                 GesturePhase::Begin => "start",
                 GesturePhase::Change => "change",
-                GesturePhase::End => "end",
+                GesturePhase::End | GesturePhase::Cancel => "end",
             };
             let event = Event::new("interaction.gesture.pinch").with("phase", sym(phase));
             let payload =
@@ -1863,7 +2028,7 @@ impl InputState {
     }
 
     /// A key press, auto-repeat or release (06 §6).
-    pub fn key_input(&mut self, cx: &mut Cx<'_>, input: &KeyInput) {
+    pub fn key_input(&mut self, cx: &mut Cx<'_, '_>, input: &KeyInput) {
         let press = input.kind == KeyPhase::Down;
         let activation = press && !matches!(input.key.as_str(), "Escape" | "Shift" | "Ctrl" | "Alt" | "Cmd");
         let Some(root) = cx.program.navigation_target(None).or_else(|| cx.tree().root_thing()) else {
@@ -1874,7 +2039,7 @@ impl InputState {
             self.focus.modality_changed(true);
         }
         cx.begin(TaskKind::Input { activation });
-        self.keys.set_modifiers(input.modifiers);
+        self.window.set_modifiers(input.modifiers);
         let focused = self.focused(cx);
         let text_input = focused.is_some_and(|f| self.is_text_input(cx, f));
         let typing = self.editing_thing(cx).is_some();
@@ -1916,11 +2081,12 @@ impl InputState {
         let keyboard_move = self.moving.as_ref().is_some_and(|m| m.key.is_some());
         if press && input.key == "Escape" && (self.pointer.escape(&mut steps) || keyboard_move) {
             cx.program.history_input(HistoryInput::PointerCancelAll);
-            self.keys.key_down(input, None);
+            self.window.key_down(input, None);
             self.run_steps(cx, &mut steps, false);
             if keyboard_move {
                 self.end_move(cx, true);
             }
+            cx.out.builtins = true;
             cx.out.consumed = true;
             self.end_task(cx);
             self.follow_ups(cx);
@@ -1929,8 +2095,12 @@ impl InputState {
         let target = if press {
             focused.unwrap_or(root)
         } else {
-            match self.keys.key_up(input) {
-                Some(t) if cx.tree().can_receive(t) && cx.program.navigation_target(Some(t)) == Some(t) => t,
+            match self.window.key_up(input) {
+                Some(Some(t))
+                    if cx.tree().can_receive(t) && cx.program.navigation_target(Some(t)) == Some(t) =>
+                {
+                    t
+                }
                 Some(_) => focused.unwrap_or(root),
                 // Its press was never dispatched: neither is the release
                 // (06 §6.1 item 1).
@@ -1941,12 +2111,13 @@ impl InputState {
             }
         };
         if press {
-            self.keys.key_down(input, Some(target));
+            self.window.key_down(input, Some(target));
         }
         let event = Event::new("interaction.keyboard.key")
             .with("name", text(&input.key))
             .with("phase", sym(if press { "press" } else { "release" }));
         let payload = Payload::default()
+            .thing("target", Some(target))
             .field("key", text(&input.key))
             .field("physical", text(&input.physical))
             .field("text", input.text.as_deref().map_or(Value::None, text))
@@ -1955,9 +2126,13 @@ impl InputState {
         let outcome = cx.dispatch_keyboard(target, &event, &payload, typing);
         if !press && self.moving.as_ref().is_some_and(|m| m.key.as_deref() == Some(&input.key)) {
             self.end_move(cx, false);
+            cx.out.builtins = true;
             cx.out.consumed = true;
         }
-        if !outcome.prevented && cx.program.navigation_target(None).is_none_or(|current| current == root) {
+        if !outcome.prevented
+            && cx.program.navigation_target(None).is_none_or(|current| current == root)
+            && cx.boundary.as_ref().is_none_or(|boundary| boundary.active())
+        {
             if press {
                 self.key_chain(cx, input, focused, root);
             } else if input.key == "Space" {
@@ -1967,6 +2142,7 @@ impl InputState {
                     && cx.tree().can_receive(armed)
                 {
                     self.queue.push_back(Next::KeyClick { target: armed, modifiers: input.modifiers });
+                    cx.out.builtins = true;
                     cx.out.consumed = true;
                 }
             }
@@ -1980,7 +2156,7 @@ impl InputState {
     /// The built-in key chain (06 §6.6) steps of the first engine: 1 text
     /// editing, 2 history, 4 Tab, 5 movable, 8 activation, 10 clipboard chords,
     /// 12 scroll keys.
-    fn key_chain(&mut self, cx: &mut Cx<'_>, input: &KeyInput, focused: Option<ThingId>, root: ThingId) {
+    fn key_chain(&mut self, cx: &mut Cx<'_, '_>, input: &KeyInput, focused: Option<ThingId>, root: ThingId) {
         // 1. Text editing in the focused input, Enter's commit included. A
         // key it does not consume still ended a running composition, whose
         // value is written before the chain goes on (I3).
@@ -2001,6 +2177,7 @@ impl InputState {
         if let Some(command) = history_command(input, cx.os())
             && cx.program.history_key(&cx.pipeline.geometry(), focused.unwrap_or(root), command)
         {
+            cx.out.builtins = true;
             cx.out.consumed = true;
             return;
         }
@@ -2013,17 +2190,39 @@ impl InputState {
             && let Some(link) = super::links::visible(cx.pipeline, thing).nth(stop as usize).cloned()
         {
             self.activate_link(cx, thing, link.index);
+            cx.out.builtins = true;
             cx.out.consumed = true;
             return;
         }
         // 4. Tab and shift+Tab (06 §7.9).
         if let Some(direction) = tab_direction(input, cx.os()) {
+            if let Some(target) = self.window.tab_target(direction) {
+                if let Some(target) = target {
+                    if target.scope.as_ref() == self.window.scope() {
+                        self.set_focus_target(cx, Some(target.target), TaskModality::Keyboard, false);
+                    } else {
+                        self.window.move_to(
+                            target,
+                            super::window_focus::Cause {
+                                time: cx.t,
+                                kind: cx.out.kind,
+                                modality: TaskModality::Keyboard,
+                            },
+                        );
+                        self.project_window_focus(cx);
+                    }
+                    cx.out.builtins = true;
+                    cx.out.consumed = true;
+                }
+                return;
+            }
             let next = {
                 let tree = cx.tree();
                 self.focus.tab(&tree, direction)
             };
             if let Some(next) = next {
                 self.set_focus_target(cx, Some(next), TaskModality::Keyboard, false);
+                cx.out.builtins = true;
                 cx.out.consumed = true;
             }
             return;
@@ -2041,10 +2240,12 @@ impl InputState {
             if let Some(target) = outcome.target {
                 self.set_focus(cx, Some(target), TaskModality::Keyboard, false);
             }
+            cx.out.builtins = true;
             cx.out.consumed = true;
             return;
         }
         if self.typeahead_key(cx, input) {
+            cx.out.builtins = true;
             cx.out.consumed = true;
             return;
         }
@@ -2056,11 +2257,13 @@ impl InputState {
             match activation_press(input, cx.env.shell, text_input, scroller) {
                 ActivationPress::Click => {
                     self.queue.push_back(Next::KeyClick { target: f, modifiers: input.modifiers });
+                    cx.out.builtins = true;
                     cx.out.consumed = true;
                     return;
                 }
                 ActivationPress::Arm => {
                     self.space_armed = Some(f);
+                    cx.out.builtins = true;
                     cx.out.consumed = true;
                     return;
                 }
@@ -2072,8 +2275,11 @@ impl InputState {
         if let Some(command) = clipboard_command(input, cx.os()) {
             let pasted = input.clipboard.as_ref().and_then(|c| c.text.clone());
             let target = focused.unwrap_or(root);
-            let (event, payload) = self.clipboard_event(cx, command, pasted.as_deref(), target);
-            cx.enqueue(target, &event, &payload, false);
+            let files = input.clipboard.as_ref().map_or(&[][..], |clipboard| clipboard.files.as_slice());
+            match self.clipboard_event(cx, command, pasted.as_deref(), files, target) {
+                Ok((event, payload)) => cx.enqueue(target, &event, &payload, false),
+                Err(error) => cx.out.diagnostics.push(Diagnostic::new(error.code, error.message)),
+            }
             return;
         }
         // 12. Scroll keys (S9), from the focused thing or the root.
@@ -2088,7 +2294,7 @@ impl InputState {
         }
     }
 
-    fn move_key(&mut self, cx: &mut Cx<'_>, thing: ThingId, input: &KeyInput) -> bool {
+    fn move_key(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId, input: &KeyInput) -> bool {
         let Some(axis) = axis(&cx.leaf(thing, leaf!("manipulation.movable.axis"))) else { return false };
         if !self.editable(cx, thing) {
             return false;
@@ -2123,6 +2329,7 @@ impl InputState {
         let position = PayloadCall::Point { x: moving.center.x + d.x, y: moving.center.y + d.y };
         self.report_move(cx, &mut moving, position);
         self.moving = Some(moving);
+        cx.out.builtins = true;
         cx.out.consumed = true;
         true
     }
@@ -2133,11 +2340,12 @@ impl InputState {
     /// (M4 item 5).
     fn clipboard_event(
         &self,
-        cx: &Cx<'_>,
+        cx: &mut Cx<'_, '_>,
         command: ClipboardCommand,
         pasted: Option<&str>,
+        files: &[desen_frame::File],
         target: ThingId,
-    ) -> (Event, Payload) {
+    ) -> crate::eval::EvalResult<(Event, Payload)> {
         let private = if command == ClipboardCommand::Paste {
             cx.program.clipboard_payload(pasted)
         } else {
@@ -2147,18 +2355,18 @@ impl InputState {
         if command == ClipboardCommand::Paste {
             let position = self.last_position.map_or_else(|| self.center_of(cx, target), point_call);
             payload = payload
-                .field("files", Value::list(Vec::new()))
+                .field("files", cx.program.input_files(files)?)
                 .field("text", pasted.map_or(Value::None, text))
                 .call("position", position);
         }
-        (Event::new(clipboard_path(command)), payload)
+        Ok((Event::new(clipboard_path(command)), payload))
     }
 
     /// A clipboard command's default in the focused input it went to (M4
     /// items 2–4).
     fn clipboard_default(
         &mut self,
-        cx: &mut Cx<'_>,
+        cx: &mut Cx<'_, '_>,
         command: ClipboardCommand,
         pasted: Option<&str>,
         target: ThingId,
@@ -2177,28 +2385,32 @@ impl InputState {
     /// A clipboard command from the platform's Edit menu or the text's edit
     /// menu (09 §4.4 item 6): the input's own event at the focused thing or
     /// the root, then its default unless prevented.
-    pub fn clipboard_input(&mut self, cx: &mut Cx<'_>, input: &ClipboardInput) {
+    pub fn clipboard_input(&mut self, cx: &mut Cx<'_, '_>, input: &ClipboardInput) {
         let Some(root) = cx.tree().root_thing() else { return };
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: true });
         let target = self.focused(cx).unwrap_or(root);
         let pasted = input.text.as_deref();
-        let (event, payload) = self.clipboard_event(cx, input.command, pasted, target);
-        if !cx.dispatch(target, &event, &payload).prevented {
-            self.clipboard_default(cx, input.command, pasted, target);
+        match self.clipboard_event(cx, input.command, pasted, &input.files, target) {
+            Ok((event, payload)) => {
+                if !cx.dispatch(target, &event, &payload).prevented {
+                    self.clipboard_default(cx, input.command, pasted, target);
+                }
+            }
+            Err(error) => cx.out.diagnostics.push(Diagnostic::new(error.code, error.message)),
         }
         self.end_task(cx);
         self.follow_ups(cx);
     }
 
-    pub fn navigation_back(&mut self, cx: &mut Cx<'_>) {
+    pub fn navigation_back(&mut self, cx: &mut Cx<'_, '_>) {
         cx.begin(TaskKind::Input { activation: false });
         self.back_default(cx, None);
         self.end_task(cx);
         self.follow_ups(cx);
     }
 
-    fn back_default(&mut self, cx: &mut Cx<'_>, url: Option<&str>) {
+    fn back_default(&mut self, cx: &mut Cx<'_, '_>, url: Option<&str>) {
         let Some(target) = cx.program.navigation_target(self.focused(cx)).or_else(|| cx.tree().root_thing())
         else {
             return;
@@ -2218,14 +2430,14 @@ impl InputState {
         }
     }
 
-    pub fn history_back(&mut self, cx: &mut Cx<'_>, url: &str) {
+    pub fn history_back(&mut self, cx: &mut Cx<'_, '_>, url: &str) {
         cx.begin(TaskKind::Input { activation: false });
         self.back_default(cx, Some(url));
         self.end_task(cx);
         self.follow_ups(cx);
     }
 
-    pub fn deep_link(&mut self, cx: &mut Cx<'_>, url: &str) {
+    pub fn deep_link(&mut self, cx: &mut Cx<'_, '_>, url: &str) {
         cx.begin(TaskKind::Input { activation: false });
         cx.out.consumed |= cx.program.deep_link(&cx.pipeline.geometry(), url);
         self.end_task(cx);
@@ -2238,7 +2450,7 @@ impl InputState {
     /// which takes the focus first: once, and only while the menu still
     /// stands. A callout then shows again for the new range with a new token
     /// (09 §5.10 item 4). Any other token selects nothing.
-    pub fn select_all_input(&mut self, cx: &mut Cx<'_>, token: Option<u64>) {
+    pub fn select_all_input(&mut self, cx: &mut Cx<'_, '_>, token: Option<u64>) {
         cx.begin(TaskKind::Input { activation: false });
         let (target, chosen) = match token {
             None => (self.focused(cx).filter(|&f| self.is_text_input(cx, f)), None),
@@ -2272,7 +2484,7 @@ impl InputState {
     /// blur), and the target is still a mounted, focusable, editable text
     /// input by its current rows (I1, 09 §5.10). A readonly or secure one
     /// still selects.
-    fn menu_holds(&self, cx: &mut Cx<'_>, menu: &ShownMenu) -> bool {
+    fn menu_holds(&self, cx: &mut Cx<'_, '_>, menu: &ShownMenu) -> bool {
         menu.focus_revision == self.focus_revision
             && cx.program.mounted(menu.target).unwrap_or_else(|| cx.pipeline.entry_of(menu.target).is_some())
             && cx.tree().focusable(menu.target)
@@ -2281,7 +2493,7 @@ impl InputState {
 
     /// A shell text event (09 §6.2): it edits the focused input, with the
     /// composition events of 06 §6.8.
-    pub fn text_input(&mut self, cx: &mut Cx<'_>, event: &TextEvent) {
+    pub fn text_input(&mut self, cx: &mut Cx<'_, '_>, event: &TextEvent) {
         let activation = !matches!(event, TextEvent::Compose { .. } | TextEvent::ComposeCancel);
         cx.modality(Modality::Keyboard);
         cx.begin(TaskKind::Input { activation });
@@ -2317,7 +2529,7 @@ impl InputState {
     /// An environment task (07 §12): the program writes the values the
     /// message changed and runs `lifecycle.suspend`, then the task ends
     /// like any other, the focused input catching up with what it wrote.
-    pub fn environment_task(&mut self, cx: &mut Cx<'_>, update: &EnvironmentUpdate) {
+    pub fn environment_task(&mut self, cx: &mut Cx<'_, '_>, update: &EnvironmentUpdate) {
         if let Some(modality) = update.modality {
             self.focus_modality = task_modality(modality);
         }
@@ -2330,7 +2542,7 @@ impl InputState {
     /// catches up with what the task wrote to its value and rows (I4–I6):
     /// a session this ends commits in the task that ended it (06 §9.3 item
     /// 3). Then the task settles and hands over its effects.
-    fn end_task(&mut self, cx: &mut Cx<'_>) {
+    fn end_task(&mut self, cx: &mut Cx<'_, '_>) {
         self.sync_scroll_activity(cx);
         self.drain(cx);
         self.sync_editing(cx);
@@ -2340,7 +2552,7 @@ impl InputState {
     /// Dispatches the emit queue until it is empty (06 §4.8 items 3–4). An
     /// ontology event a built-in queued runs its own built-ins, unless it
     /// was prevented, before the rest of the queue (item 2).
-    fn drain(&mut self, cx: &mut Cx<'_>) {
+    fn drain(&mut self, cx: &mut Cx<'_, '_>) {
         while let Some(queued) = cx.program.drain_emits(&cx.pipeline.geometry()) {
             cx.out.consumed |= queued.outcome.consumed;
             if !queued.outcome.prevented {
@@ -2351,7 +2563,7 @@ impl InputState {
 
     /// The built-ins of a queued ontology event: a clipboard command's
     /// default (M4); `input.commit` has none (06 §9.3 item 1).
-    fn queued_builtins(&mut self, cx: &mut Cx<'_>, queued: &QueuedEvent) {
+    fn queued_builtins(&mut self, cx: &mut Cx<'_, '_>, queued: &QueuedEvent) {
         let command = match queued.event.path {
             "manipulation.clipboard.copy" => ClipboardCommand::Copy,
             "manipulation.clipboard.cut" => ClipboardCommand::Cut,
@@ -2366,7 +2578,7 @@ impl InputState {
     }
 
     /// Runs the queued follow-up tasks, first in first out (07 §3.3).
-    fn follow_ups(&mut self, cx: &mut Cx<'_>) {
+    fn follow_ups(&mut self, cx: &mut Cx<'_, '_>) {
         while let Some(next) = self.queue.pop_front() {
             match next {
                 Next::Pointer(FollowUp::Click { event, double_click, .. }) => {
@@ -2552,7 +2764,7 @@ impl InputState {
 
     // --- hover, capture and pressed (06 §4.13, schema/03 rows) -------------
 
-    fn active_scrollers(&self, cx: &Cx<'_>) -> Vec<ThingId> {
+    fn active_scrollers(&self, cx: &Cx<'_, '_>) -> Vec<ThingId> {
         let claim = self.pointer.active_claim().and_then(|claim| match claim.kind {
             ClaimKind::ScrollPan => Some(claim.thing),
             ClaimKind::Scrollbar => self.bar_drag.map(|drag| drag.scroller),
@@ -2569,7 +2781,7 @@ impl InputState {
         active
     }
 
-    pub(super) fn sync_scroll_activity(&mut self, cx: &mut Cx<'_>) {
+    pub(super) fn sync_scroll_activity(&mut self, cx: &mut Cx<'_, '_>) {
         let active = self.active_scrollers(cx);
         write_set(cx, "scroll.active", &self.written.scroll_active, &active);
         self.written.scroll_active = active;
@@ -2577,7 +2789,7 @@ impl InputState {
 
     /// Expires a wheel sequence against message/frame time, even when
     /// the pointer has not moved. Only a changed readout opens a task.
-    pub(super) fn refresh_scroll_activity(&mut self, cx: &mut Cx<'_>) -> bool {
+    pub(super) fn refresh_scroll_activity(&mut self, cx: &mut Cx<'_, '_>) -> bool {
         if self.active_scrollers(cx) == self.written.scroll_active {
             return false;
         }
@@ -2592,7 +2804,7 @@ impl InputState {
 
     /// Hover at the pointer: `leave`s deepest first, then `enter`s
     /// outermost first, each at its own thing, with the readouts.
-    fn update_hover(&mut self, cx: &mut Cx<'_>, hit: Option<ThingId>) {
+    fn update_hover(&mut self, cx: &mut Cx<'_, '_>, hit: Option<ThingId>) {
         self.hit = hit;
         let mut leaves = Vec::new();
         let mut enters = Vec::new();
@@ -2608,7 +2820,7 @@ impl InputState {
                     .call("position", point_call(position))
                     .field("type", sym("mouse"))
                     .field("pressure", number(0.0))
-                    .field("modifiers", modifiers_value(self.keys.modifiers(), cx.os()))
+                    .field("modifiers", modifiers_value(self.window.modifiers(), cx.os()))
                     .thing("target", Some(thing));
                 let event = Event::new("interaction.pointer.hover").with("phase", sym(phase));
                 cx.dispatch(thing, &event, &payload);
@@ -2620,7 +2832,7 @@ impl InputState {
 
     /// `captured` along the capture target's chain and `pressed` where the
     /// pointer is over it (schema/03 rows).
-    fn update_capture(&mut self, cx: &mut Cx<'_>, hit: Option<ThingId>) {
+    fn update_capture(&mut self, cx: &mut Cx<'_, '_>, hit: Option<ThingId>) {
         let tree = cx.tree();
         let captured: Vec<ThingId> = self
             .pointer
@@ -2637,7 +2849,7 @@ impl InputState {
 
     // --- focus ------------------------------------------------------------
 
-    fn focus_valid(&self, cx: &Cx<'_>) -> bool {
+    fn focus_valid(&self, cx: &Cx<'_, '_>) -> bool {
         match self.focus.focused() {
             None => true,
             Some(FocusTarget::Thing(thing)) => cx.tree().focusable(thing),
@@ -2646,7 +2858,7 @@ impl InputState {
     }
 
     pub(super) fn focused_run(&self, pipeline: &Pipeline) -> Option<(ThingId, usize)> {
-        match self.focus.focused() {
+        match self.window.focused() {
             Some(FocusTarget::Link(thing, stop)) => {
                 super::links::visible(pipeline, thing).nth(stop as usize).map(|link| (thing, link.index))
             }
@@ -2654,7 +2866,7 @@ impl InputState {
         }
     }
 
-    fn activate_link(&mut self, cx: &mut Cx<'_>, thing: ThingId, index: usize) {
+    fn activate_link(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId, index: usize) {
         if !cx.tree().can_receive(thing) || self.is_text_input(cx, thing) {
             return;
         }
@@ -2677,13 +2889,197 @@ impl InputState {
                 ["https", "mailto", "tel"].iter().any(|s| scheme.eq_ignore_ascii_case(s))
             })
         {
+            cx.out.builtins = true;
             cx.out.requests.push(Request::OpenUrl { url: link.url.to_string() });
+        }
+    }
+
+    /// All ordinary semantics targets use the same task and native built-ins.
+    pub(super) fn assist_node(&mut self, cx: &mut Cx<'_, '_>, input: &AssistInput, target: Option<ThingId>) {
+        let Some(thing) = target.filter(|thing| cx.tree().can_receive(*thing)) else {
+            return;
+        };
+        self.focus_modality = TaskModality::Assistive;
+        self.focus.modality_changed(false);
+        let activation = matches!(
+            input.action,
+            AssistAction::Activate
+                | AssistAction::Increment
+                | AssistAction::Decrement
+                | AssistAction::Invoke(_)
+        );
+        cx.begin(TaskKind::Input { activation });
+        let path = match input.action {
+            AssistAction::Activate => "accessibility.actions.activate",
+            AssistAction::Focus => "accessibility.actions.focus",
+            AssistAction::Increment => "accessibility.actions.increment",
+            AssistAction::Decrement => "accessibility.actions.decrement",
+            AssistAction::Dismiss => "accessibility.actions.dismiss",
+            AssistAction::ScrollForward => "accessibility.actions.scroll-forward",
+            AssistAction::ScrollBackward => "accessibility.actions.scroll-backward",
+            AssistAction::ScrollIntoView => "accessibility.actions.scroll-into-view",
+            AssistAction::Invoke(_) => "accessibility.actions.invoke",
+        };
+        let payload = match &input.action {
+            AssistAction::Invoke(name) => Payload::none().field("name", text(name)),
+            _ => Payload::none(),
+        };
+        // Assistive action events never bubble into the host. Their synthesized
+        // pointer/key defaults below retain ordinary native capture and bubble.
+        let outcome = cx.program.dispatch(&cx.pipeline.geometry(), thing, &Event::new(path), &payload);
+        cx.out.consumed |= outcome.consumed;
+        if !outcome.prevented {
+            if matches!(
+                input.action,
+                AssistAction::Activate | AssistAction::Increment | AssistAction::Decrement
+            ) && cx.tree().focusable(thing)
+            {
+                self.set_focus(cx, Some(thing), TaskModality::Assistive, false);
+                cx.out.builtins = true;
+                cx.out.consumed = true;
+            }
+            match &input.action {
+                AssistAction::Focus => {
+                    if let Some(target) = self.focus.resolve_request(&cx.tree(), thing) {
+                        self.set_focus(cx, Some(target), TaskModality::Assistive, false);
+                        cx.out.builtins = true;
+                        cx.out.consumed = true;
+                    }
+                }
+                AssistAction::Activate if !self.is_text_input(cx, thing) => {
+                    let bounds = cx
+                        .pipeline
+                        .entry_of(thing)
+                        .and_then(|entry| cx.pipeline.painted_bounds(thing, entry.node).ok());
+                    if let Some(bounds) = bounds {
+                        let at = Point {
+                            x: (bounds.x + bounds.width / 2.0) as f32,
+                            y: (bounds.y + bounds.height / 2.0) as f32,
+                        };
+                        let payload = Payload::default()
+                            .call("position", point_call(at))
+                            .call(
+                                "delta",
+                                PayloadCall::Delta {
+                                    from: (at.x.into(), at.y.into()),
+                                    to: (at.x.into(), at.y.into()),
+                                },
+                            )
+                            .field("type", sym("assistive"))
+                            .field("button", sym("primary"))
+                            .field("count", number(1.0))
+                            .field("pressure", number(0.0))
+                            .field("modifiers", modifiers_value(Modifiers::default(), cx.os()))
+                            .field("cancelled", Value::Boolean(false))
+                            .field("moved", Value::Boolean(false))
+                            .thing("target", Some(thing))
+                            .thing("over", Some(thing));
+                        cx.dispatch(
+                            thing,
+                            &Event::new("interaction.pointer.press").with("button", sym("primary")),
+                            &payload,
+                        );
+                        // Focus moved only in the Assist default above; a
+                        // synthesized press never moves it a second time.
+                        self.drain(cx);
+                        cx.dispatch(
+                            thing,
+                            &Event::new("interaction.pointer.release").with("button", sym("primary")),
+                            &payload,
+                        );
+                        self.drain(cx);
+                        let click = cx.dispatch(thing, &Event::new("interaction.pointer.click"), &payload);
+                        if !click.prevented
+                            && let Some(link) = super::links::at(cx.pipeline, thing, at)
+                        {
+                            self.activate_link(cx, thing, link.index);
+                        }
+                        cx.out.builtins = true;
+                        cx.out.consumed = true;
+                    }
+                }
+                AssistAction::Increment | AssistAction::Decrement => {
+                    let horizontal = assist_horizontal(cx, thing);
+                    let forward = matches!(input.action, AssistAction::Increment);
+                    let key = match (horizontal, forward) {
+                        (true, true) => "ArrowRight",
+                        (true, false) => "ArrowLeft",
+                        (false, true) => "ArrowUp",
+                        (false, false) => "ArrowDown",
+                    };
+                    self.assist_keys(cx, thing, key);
+                    cx.out.builtins = true;
+                    cx.out.consumed = true;
+                }
+                AssistAction::Dismiss => {
+                    if let Some(target) = self
+                        .focused(cx)
+                        .or_else(|| cx.program.navigation_target(None))
+                        .or_else(|| cx.tree().root_thing())
+                    {
+                        self.assist_keys(cx, target, "Escape");
+                        cx.out.builtins = true;
+                        cx.out.consumed = true;
+                    }
+                }
+                AssistAction::ScrollForward | AssistAction::ScrollBackward => {
+                    if let Some(scroller) = cx.tree().scroller(thing) {
+                        let sign =
+                            if matches!(input.action, AssistAction::ScrollForward) { 1.0 } else { -1.0 };
+                        let step = crate::interaction::constants::SCROLL_PAGE_FRACTION;
+                        let delta = if scroller.axis.vertical() {
+                            layout::Point::new(0.0, sign * step * scroller.viewport.height / scroller.zoom)
+                        } else {
+                            layout::Point::new(sign * step * scroller.viewport.width / scroller.zoom, 0.0)
+                        };
+                        self.scroll_to(cx, thing, scroller.scrolled_by(delta), None);
+                    }
+                }
+                AssistAction::ScrollIntoView => {
+                    self.reveal = Some(FocusTarget::Thing(thing));
+                    cx.out.builtins = true;
+                    cx.out.consumed = true;
+                }
+                _ => {}
+            }
+        }
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+    fn assist_keys(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId, name: &str) {
+        for phase in [KeyPhase::Down, KeyPhase::Up] {
+            let input = KeyInput {
+                kind: phase,
+                key: name.into(),
+                physical: name.into(),
+                text: None,
+                repeat: false,
+                modifiers: Modifiers::default(),
+                clipboard: None,
+            };
+            let event = Event::new("interaction.keyboard.key")
+                .with("name", text(name))
+                .with("phase", sym(if phase == KeyPhase::Down { "press" } else { "release" }));
+            let payload = Payload::default()
+                .thing("target", Some(thing))
+                .field("key", text(name))
+                .field("physical", text(name))
+                .field("text", Value::None)
+                .field("repeat", Value::Boolean(false))
+                .field("modifiers", modifiers_value(input.modifiers, cx.os()));
+            let outcome = cx.dispatch_keyboard(thing, &event, &payload, self.editing_thing(cx).is_some());
+            if phase == KeyPhase::Down
+                && !outcome.prevented
+                && let Some(root) = cx.program.navigation_target(None).or_else(|| cx.tree().root_thing())
+            {
+                self.key_chain(cx, &input, Some(thing), root);
+            }
         }
     }
 
     pub(super) fn assist_link(
         &mut self,
-        cx: &mut Cx<'_>,
+        cx: &mut Cx<'_, '_>,
         input: &AssistInput,
         target: Option<(ThingId, usize)>,
     ) {
@@ -2697,6 +3093,7 @@ impl InputState {
         match input.action {
             AssistAction::Activate => {
                 self.activate_link(cx, thing, index);
+                cx.out.builtins = true;
                 cx.out.consumed = true;
             }
             AssistAction::Focus => {
@@ -2709,6 +3106,7 @@ impl InputState {
                         TaskModality::Assistive,
                         false,
                     );
+                    cx.out.builtins = true;
                     cx.out.consumed = true;
                 }
             }
@@ -2718,20 +3116,20 @@ impl InputState {
         self.follow_ups(cx);
     }
 
-    fn focused(&self, cx: &Cx<'_>) -> Option<ThingId> {
-        self.focus.focused_thing().filter(|&f| {
+    fn focused(&self, cx: &Cx<'_, '_>) -> Option<ThingId> {
+        self.window.focused().map(FocusTarget::thing).filter(|&f| {
             cx.pipeline.entry_of(f).is_some() && cx.program.navigation_target(Some(f)) == Some(f)
         })
     }
 
-    fn is_text_input(&self, cx: &Cx<'_>, thing: ThingId) -> bool {
+    fn is_text_input(&self, cx: &Cx<'_, '_>, thing: ThingId) -> bool {
         cx.pipeline.entry_of(thing).is_some_and(|e| e.facts.input.is_some())
     }
 
     /// The focused input while it edits (`content.text.editing`): its model
     /// holds the rows as the last catch-up read them, which is as the task
     /// that wrote them left them, not as the last layout did.
-    fn editing_thing(&self, cx: &Cx<'_>) -> Option<ThingId> {
+    fn editing_thing(&self, cx: &Cx<'_, '_>) -> Option<ThingId> {
         let focused = self.focused(cx).filter(|&f| self.is_text_input(cx, f))?;
         self.texts.get(&focused).is_some_and(TextInput::editing).then_some(focused)
     }
@@ -2741,7 +3139,7 @@ impl InputState {
     /// pipeline, and the value and selection are written. The leave commit
     /// comes back for the caller to deliver after that, where its task
     /// puts it.
-    fn leave_session(&mut self, cx: &mut Cx<'_>, input: ThingId) -> Option<Commit> {
+    fn leave_session(&mut self, cx: &mut Cx<'_, '_>, input: ThingId) -> Option<Commit> {
         let model = self.texts.get_mut(&input)?;
         let mut outcome = model.focus_lost(cx.t, &UNICODE);
         let commit = outcome.commit.take();
@@ -2753,7 +3151,7 @@ impl InputState {
     /// 06 §9.3 item 4): its session ends, and `input.commit` is dispatched
     /// and its emits drained before the press. The focus stays until the
     /// press's own built-ins move it.
-    fn commit_leave(&mut self, cx: &mut Cx<'_>, input: ThingId) {
+    fn commit_leave(&mut self, cx: &mut Cx<'_, '_>, input: ThingId) {
         let commit = self.leave_session(cx, input);
         if let Some(model) = self.texts.get_mut(&input) {
             model.focus_gained(cx.t, true);
@@ -2770,7 +3168,7 @@ impl InputState {
     /// opens its editing model.
     pub(super) fn set_focus(
         &mut self,
-        cx: &mut Cx<'_>,
+        cx: &mut Cx<'_, '_>,
         next: Option<ThingId>,
         modality: TaskModality,
         by_pointer: bool,
@@ -2780,11 +3178,15 @@ impl InputState {
 
     fn set_focus_target(
         &mut self,
-        cx: &mut Cx<'_>,
+        cx: &mut Cx<'_, '_>,
         target: Option<FocusTarget<ThingId>>,
         modality: TaskModality,
         by_pointer: bool,
     ) {
+        if target.is_some() && !self.window.enabled() {
+            return;
+        }
+        self.window.set(target, super::window_focus::Cause { time: cx.t, kind: cx.out.kind, modality });
         let next = target.map(FocusTarget::thing);
         let old_target = self.focus.focused();
         let old = self.focus.focused_thing();
@@ -2823,7 +3225,7 @@ impl InputState {
         self.write_focus(cx);
     }
 
-    fn typeahead_key(&mut self, cx: &mut Cx<'_>, input: &KeyInput) -> bool {
+    fn typeahead_key(&mut self, cx: &mut Cx<'_, '_>, input: &KeyInput) -> bool {
         let Some(text) = input.text.as_deref().filter(|text| crate::unicode::grapheme_count(text) == 1)
         else {
             return false;
@@ -2879,7 +3281,9 @@ impl InputState {
 
     /// Deferred requests run once after the task's first layout pass
     /// (06 §7.2), after the layout sync writes (07 §7.3).
-    pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_>) {
+    pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_, '_>) {
+        let closed_scopes: BTreeMap<_, _> =
+            cx.program.take_closed_focus_scopes().into_iter().map(|scope| (scope.scope, scope)).collect();
         let modality = self.focus_modality;
         let root = cx.tree().root_thing();
         if root != self.destination_root {
@@ -2899,8 +3303,9 @@ impl InputState {
         }
         let closed = self.focus_chain.iter().rev().find_map(|&(id, scope)| {
             let scope = scope?;
-            let restore =
-                cx.pipeline.entry_of(id).and_then(|entry| entry.facts.focus_scope).unwrap_or(scope).restore;
+            let restore = closed_scopes.get(&id).map(|closed| closed.restore).unwrap_or_else(|| {
+                cx.pipeline.entry_of(id).and_then(|entry| entry.facts.focus_scope).unwrap_or(scope).restore
+            });
             (!cx.tree().shown(id)).then_some(ClosedScope { scope: id, restore })
         });
         let lost = !self.focus_valid(cx);
@@ -3006,7 +3411,7 @@ impl InputState {
     /// A text input took focus and opens its editing model. The value and
     /// rows it got while unfocused reach the model before its session
     /// starts; the selection they moved is written with the one focus sets.
-    fn open_model(&mut self, cx: &mut Cx<'_>, input: ThingId, by_pointer: bool) {
+    fn open_model(&mut self, cx: &mut Cx<'_, '_>, input: ThingId, by_pointer: bool) {
         self.text_scroll = Point64::default();
         let value = value_leaf(cx, input);
         // Its `input.type` went in this task: it is no text input (I1).
@@ -3025,8 +3430,60 @@ impl InputState {
         self.apply(cx, input, outcome, false);
     }
 
+    fn window_within(&self, pipeline: &Pipeline) -> Vec<ThingId> {
+        let local = self.window.focused().map(FocusTarget::thing);
+        let portal = self.window.descendant().map(|owner| owner.thing);
+        local.or(portal).map(|thing| Tree::new(pipeline).chain(thing).collect()).unwrap_or_default()
+    }
+
+    pub(super) fn commit_window_departure(&mut self, cx: &mut Cx<'_, '_>) {
+        if let Some(editing) = self.editing_thing(cx) {
+            self.commit_leave(cx, editing);
+            self.committed = Some(editing);
+        }
+    }
+
+    pub(super) fn commit_window_task(&mut self, cx: &mut Cx<'_, '_>, kind: TaskKind) {
+        cx.modality(Modality::Pointer);
+        self.focus_modality = TaskModality::Pointer;
+        cx.begin(kind);
+        self.commit_window_departure(cx);
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
+    pub(super) fn window_projection_needed(&self, pipeline: &Pipeline) -> bool {
+        self.focus.focused() != self.window.focused()
+            || self.written.focus_within != self.window_within(pipeline)
+    }
+
+    /// Project an already decided window focus into this native scope. An
+    /// inactive scope's clear cannot replace the actual window owner.
+    pub(super) fn project_window_focus(&mut self, cx: &mut Cx<'_, '_>) {
+        let target = self.window.focused();
+        if self.focus.focused() != target {
+            self.set_focus_target(cx, target, self.focus_modality, false);
+        } else {
+            self.write_focus(cx);
+        }
+        self.drain(cx);
+        self.sync_editing(cx);
+    }
+
+    pub(super) fn project_window_task(&mut self, cx: &mut Cx<'_, '_>, cause: super::window_focus::Cause) {
+        self.focus_modality = cause.modality;
+        if let Some(kind) = cause.kind {
+            cx.begin(kind);
+        }
+        self.project_window_focus(cx);
+        if cause.kind.is_some() {
+            self.end_task(cx);
+            self.follow_ups(cx);
+        }
+    }
+
     /// `focused`, `focus-within`, `focus-visible` and `content.text.editing`.
-    fn write_focus(&mut self, cx: &mut Cx<'_>) {
+    fn write_focus(&mut self, cx: &mut Cx<'_, '_>) {
         let focused = self.focused(cx);
         let focused_run = self.focused_run(cx.pipeline);
         if self.written.focused_run != focused_run {
@@ -3047,7 +3504,18 @@ impl InputState {
             }
             self.written.focused = focused;
         }
-        let within: Vec<ThingId> = focused.map(|f| cx.tree().chain(f).collect()).unwrap_or_default();
+        let within = self.window_within(cx.pipeline);
+        if let Some(target) = self.window.focus_target() {
+            for &scope in &within {
+                if cx.tree().scope(scope).is_some() {
+                    if target.scope.as_ref() == self.window.scope() {
+                        self.foreign_focus_members.remove(&scope);
+                    } else {
+                        self.foreign_focus_members.insert(scope, target.clone());
+                    }
+                }
+            }
+        }
         let old = std::mem::replace(&mut self.written.focus_within, within.clone());
         write_set(cx, "interaction.focus.focus-within", &old, &within);
         let editable = focused.is_some_and(|f| {
@@ -3082,7 +3550,7 @@ impl InputState {
     /// display text, it is shaped again with the same style and box.
     fn with_layout<R>(
         &mut self,
-        cx: &mut Cx<'_>,
+        cx: &mut Cx<'_, '_>,
         input: ThingId,
         f: impl FnOnce(&mut TextInput, &InputGeometry<'_>, f64) -> R,
     ) -> Option<R> {
@@ -3117,15 +3585,16 @@ impl InputState {
 
     /// Scrolls the focused input's text the least that shows its caret
     /// (I9) after a change that did not run under [`Self::with_layout`].
-    fn reveal_caret(&mut self, cx: &mut Cx<'_>, input: ThingId) {
+    fn reveal_caret(&mut self, cx: &mut Cx<'_, '_>, input: ThingId) {
         self.with_layout(cx, input, |_, _, _| {});
     }
 
     /// Applies an edit's outcome: the value and selection writes (bind
     /// leaves, I3), the readouts, a commit and a clipboard write. A changed
     /// value closes the edit menu shown for the input.
-    fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome, typing: bool) {
+    fn apply(&mut self, cx: &mut Cx<'_, '_>, input: ThingId, outcome: EditOutcome, typing: bool) {
         if outcome.consumed || outcome.value_changed || outcome.selection_changed {
+            cx.out.builtins = true;
             cx.out.consumed |= outcome.consumed;
         }
         let Some(model) = self.texts.get(&input) else { return };
@@ -3171,7 +3640,7 @@ impl InputState {
     /// At the end of a task: an input value that changed outside the
     /// input's own edits reaches the model (I6), and so do its rows as they
     /// read now. A session they end commits in this task (06 §9.3 item 3).
-    fn sync_editing(&mut self, cx: &mut Cx<'_>) {
+    fn sync_editing(&mut self, cx: &mut Cx<'_, '_>) {
         if let Some(focused) = self.focus.focused_thing()
             && cx.pipeline.entry_of(focused).is_none()
         {
@@ -3214,7 +3683,7 @@ impl InputState {
     /// written from outside since the last sync clears their undo and redo
     /// and puts their selection at its end now, so every such write counts,
     /// not only the one a later focus finds.
-    fn sync_resting(&mut self, cx: &mut Cx<'_>, focused: Option<ThingId>) {
+    fn sync_resting(&mut self, cx: &mut Cx<'_, '_>, focused: Option<ThingId>) {
         let resting: Vec<ThingId> = self.texts.keys().copied().filter(|&t| Some(t) != focused).collect();
         for thing in resting {
             if !self.is_text_input(cx, thing) {
@@ -3236,13 +3705,15 @@ impl InputState {
     }
 
     /// The center of a thing's bounds, for synthesized events (P1).
-    fn center_of(&self, cx: &Cx<'_>, thing: ThingId) -> PayloadCall {
+    fn center_of(&self, cx: &Cx<'_, '_>, thing: ThingId) -> PayloadCall {
         let b = cx.tree().bounds_of(thing).unwrap_or_default();
         PayloadCall::Point { x: f64::from(b.x + b.width / 2.0), y: f64::from(b.y + b.height / 2.0) }
     }
 
     /// Forgets the models of unmounted inputs.
     pub fn forget_unmounted(&mut self, pipeline: &Pipeline, program: &dyn Program) {
+        self.foreign_focus_members
+            .retain(|&scope, _| program.mounted(scope).unwrap_or_else(|| pipeline.entry_of(scope).is_some()));
         self.texts
             .retain(|&thing, _| program.mounted(thing).unwrap_or_else(|| pipeline.entry_of(thing).is_some()));
         if let Some(armed) = self.space_armed
@@ -3256,7 +3727,7 @@ impl InputState {
     /// painted: when the thing under a resting pointer changed or the
     /// focused thing can no longer hold focus, hover, `pressed` and focus
     /// follow in a layout task. Returns whether one ran.
-    pub fn after_paint(&mut self, cx: &mut Cx<'_>) -> bool {
+    pub fn after_paint(&mut self, cx: &mut Cx<'_, '_>) -> bool {
         let hit = self.position.and_then(|p| {
             resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density).0
         });
@@ -3303,7 +3774,7 @@ impl InputState {
         {
             let mut steps = Vec::new();
             let input = PointerInput { kind: PointerPhase::Move, ..pointer };
-            self.pointer.moved(&input, hit, &cx.tree(), self.keys.is_held("Space"), &mut steps);
+            self.pointer.moved(&input, hit, &cx.tree(), self.window.is_held("Space"), &mut steps);
             self.run_steps(cx, &mut steps, false);
         }
         if let Some(lost) = lost {
@@ -3329,6 +3800,14 @@ impl InputState {
             {
                 let tree = cx.tree();
                 self.focus.set(&tree, None, TaskModality::Pointer);
+                self.window.set(
+                    None,
+                    super::window_focus::Cause {
+                        time: cx.t,
+                        kind: cx.out.kind,
+                        modality: TaskModality::Pointer,
+                    },
+                );
             }
             if let Some(next) = next {
                 self.set_focus(cx, Some(next), TaskModality::Pointer, false);
@@ -3344,7 +3823,7 @@ impl InputState {
     /// The window lost system focus (06 §5.11 item 2): a running press is
     /// cancelled, held keys and modifiers clear without releases, wheel
     /// sequences end and Space activation disarms. Focus stays.
-    pub fn window_blur(&mut self, cx: &mut Cx<'_>) {
+    pub fn window_blur(&mut self, cx: &mut Cx<'_, '_>) {
         self.text_press = None;
         self.text_handle_drag = None;
         self.window_revision = self.window_revision.wrapping_add(1);
@@ -3359,7 +3838,7 @@ impl InputState {
         self.run_steps(cx, &mut steps, false);
         self.end_move(cx, true);
         self.bar_drag = None;
-        self.keys.window_blur();
+        self.window.window_blur();
         self.wheel.end();
         self.pinch.end();
         self.space_armed = None;
@@ -3375,7 +3854,7 @@ impl InputState {
 
     /// The built-in of `context` on a text input: the platform's edit menu
     /// with the commands the input can run now (schema/03 P7, 09 §5.10).
-    fn edit_menu(&mut self, cx: &mut Cx<'_>, target: ThingId, position: Point, kind: EditMenuKind) {
+    fn edit_menu(&mut self, cx: &mut Cx<'_, '_>, target: ThingId, position: Point, kind: EditMenuKind) {
         // The current rows, also when a handler of this task changed them (I1).
         let Some(facts) = config_of(cx, target) else { return };
         if !facts.editable {
@@ -3426,7 +3905,7 @@ impl InputState {
     /// by 1.2 px/ms × (32 − d) ÷ 32 (d in screen px, 0 beyond the edge) and
     /// dispatches a synthetic `move`. Returns whether it ran, so the frame
     /// asks for the next vsync.
-    pub fn autoscroll(&mut self, cx: &mut Cx<'_>) -> bool {
+    pub fn autoscroll(&mut self, cx: &mut Cx<'_, '_>) -> bool {
         if self.pointer.active_claim().is_some_and(|c| matches!(c.kind, ClaimKind::Move | ClaimKind::Resize))
         {
             return self.move_autoscroll(cx);
@@ -3480,7 +3959,7 @@ impl InputState {
         let mut steps = Vec::new();
         {
             let tree = cx.tree();
-            let space = self.keys.is_held("Space");
+            let space = self.window.is_held("Space");
             let synthetic = PointerInput { kind: PointerPhase::Move, ..pointer };
             self.pointer.moved(&synthetic, self.hit, &tree, space, &mut steps);
         }
@@ -3490,7 +3969,7 @@ impl InputState {
     }
 
     /// A stationary contact matures on the core clock, without a shell timer.
-    pub fn advance_long_press(&mut self, cx: &mut Cx<'_>) -> bool {
+    pub fn advance_long_press(&mut self, cx: &mut Cx<'_, '_>) -> bool {
         if self.pointer.long_press_due().is_none_or(|due| due > cx.t) {
             return false;
         }
@@ -3516,7 +3995,7 @@ impl InputState {
             .flatten()
     }
 
-    fn move_autoscroll(&mut self, cx: &mut Cx<'_>) -> bool {
+    fn move_autoscroll(&mut self, cx: &mut Cx<'_, '_>) -> bool {
         let (Some(thing), Some(pointer)) = (self.manipulating_thing(), self.position) else {
             self.autoscroll_at = None;
             return false;
@@ -3674,38 +4153,20 @@ impl InputState {
 
     /// The text-input session requests when the focused input's session
     /// opened, changed or closed (09 §6.1).
-    pub fn session_requests(&mut self, pipeline: &Pipeline, out: &mut Vec<Request>) {
-        let focused = self.focus.focused_thing().filter(|&f| pipeline.entry_of(f).is_some());
+    pub fn session_requests(&mut self, pipeline: &Pipeline) {
+        let focused =
+            self.window.focused().map(FocusTarget::thing).filter(|&f| pipeline.entry_of(f).is_some());
         let current = focused.and_then(|thing| {
             let entry = pipeline.entry_of(thing)?;
             let facts = entry.facts.input.as_ref()?;
             let (keyboard_type, autocomplete) = (facts.keyboard_type.clone(), facts.autocomplete.clone());
-            let caret = self.caret_rect(pipeline, thing).unwrap_or_default();
+            let caret = self.caret_rect(pipeline, thing)?;
             let model = self.texts.get_mut(&thing)?;
             let fields =
                 SessionFields { keyboard_type: &keyboard_type, autocomplete: autocomplete.as_deref() };
             Some((thing, model.session(TextInputPhase::Update, caret, fields)))
         });
-        let with = |session: &TextInputSession, phase| {
-            Request::TextInput(TextInputSession { phase, ..session.clone() })
-        };
-        match (self.session.take(), current) {
-            (None, None) => {}
-            (Some((_, old)), None) => out.push(with(&old, TextInputPhase::Close)),
-            (None, Some((thing, session))) => {
-                out.push(with(&session, TextInputPhase::Open));
-                self.session = Some((thing, session));
-            }
-            (Some((old_thing, old)), Some((thing, session))) => {
-                if old_thing != thing {
-                    out.push(with(&old, TextInputPhase::Close));
-                    out.push(with(&session, TextInputPhase::Open));
-                } else if old != session {
-                    out.push(with(&session, TextInputPhase::Update));
-                }
-                self.session = Some((thing, session));
-            }
-        }
+        self.window.offer_session(current);
     }
 
     /// The caret box of the focused input in logical window px.
@@ -3719,14 +4180,24 @@ impl InputState {
         let geometry =
             InputGeometry::new(paragraph, Point64::new(content.x, content.y), self.text_scroll, caret_width);
         let local = geometry.caret_rect(model.display_caret().min(paragraph.text().len()));
-        let bounds = Tree::new(pipeline).bounds_of(thing)?;
-        let scale = if laid.frame.width > 0.0 { bounds.width / laid.frame.width as f32 } else { 1.0 };
-        Some(desen_frame::Rect::new(
-            bounds.x + local.x * scale,
-            bounds.y + local.y * scale,
-            local.width * scale,
-            local.height * scale,
-        ))
+        let rect = pipeline
+            .geometry()
+            .painted_rect(
+                thing,
+                layout::Rect::new(
+                    f64::from(local.x),
+                    f64::from(local.y),
+                    f64::from(local.width),
+                    f64::from(local.height),
+                ),
+                Space::Local,
+                Space::Viewport,
+            )
+            .ok()?;
+        let rect =
+            desen_frame::Rect::new(rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
+        (rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite())
+            .then_some(rect)
     }
 }
 
@@ -3747,7 +4218,7 @@ fn commit_event(commit: &Commit) -> (Event, Payload) {
 /// the key's built-ins, a leave commit in the transaction that ended the
 /// session. `ended`: the session ended because the input became disabled
 /// or invisible, and its keys still run (§4.11 item 7, §9.3 item 5).
-fn queue_commit(cx: &mut Cx<'_>, input: ThingId, commit: &Commit, ended: bool) {
+fn queue_commit(cx: &mut Cx<'_, '_>, input: ThingId, commit: &Commit, ended: bool) {
     let (event, payload) = commit_event(commit);
     cx.enqueue(input, &event, &payload, ended);
 }
@@ -3762,7 +4233,7 @@ fn clipboard_path(command: ClipboardCommand) -> &'static str {
 }
 
 /// Writes a boolean readout false where it left and true where it came.
-fn write_set(cx: &mut Cx<'_>, path: &str, old: &[ThingId], new: &[ThingId]) {
+fn write_set(cx: &mut Cx<'_, '_>, path: &str, old: &[ThingId], new: &[ThingId]) {
     for &thing in old.iter().filter(|t| !new.contains(t)) {
         cx.readout(thing, path, Value::Boolean(false));
     }
@@ -3774,7 +4245,7 @@ fn write_set(cx: &mut Cx<'_>, path: &str, old: &[ThingId], new: &[ThingId]) {
 /// The scrollbar hit strip under `point` (06 §4.12 item 2): a scroller's
 /// bars are tested above its children, so the innermost scroller around
 /// the hit thing whose strip holds the point wins.
-fn scrollbar_at(cx: &Cx<'_>, hit: Option<ThingId>, point: Point) -> Option<BarHit> {
+fn scrollbar_at(cx: &Cx<'_, '_>, hit: Option<ThingId>, point: Point) -> Option<BarHit> {
     let tree = cx.tree();
     let inside = |r: layout::Rect, p: layout::Point| {
         p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
@@ -3810,13 +4281,13 @@ const AUTOSCROLL_ZONE: f64 = 32.0;
 const AUTOSCROLL_SPEED: f64 = 1.2;
 
 /// A laid-out input's content box in its local px.
-fn content_box(cx: &Cx<'_>, input: ThingId) -> Option<layout::Rect> {
+fn content_box(cx: &Cx<'_, '_>, input: ThingId) -> Option<layout::Rect> {
     let entry = cx.pipeline.entry_of(input)?;
     Some(cx.pipeline.layout.node(entry.node)?.content_box)
 }
 
 /// `scroll.scrollbar.thickness` of a scroller.
-fn scroll_thickness(cx: &Cx<'_>, scroller: ThingId) -> f64 {
+fn scroll_thickness(cx: &Cx<'_, '_>, scroller: ThingId) -> f64 {
     cx.pipeline.entry_of(scroller).and_then(|e| e.facts.scroll).map_or(6.0, |f| f.thickness)
 }
 
@@ -3826,7 +4297,7 @@ fn hit_at(pipeline: &Pipeline, point: Point) -> Option<ThingId> {
 }
 
 /// The input's `input.value` leaf.
-fn value_leaf(cx: &mut Cx<'_>, thing: ThingId) -> Rc<str> {
+fn value_leaf(cx: &mut Cx<'_, '_>, thing: ThingId) -> Rc<str> {
     match cx.leaf(thing, leaf!("input.value")) {
         Value::Text(v) => v,
         _ => Rc::from(""),
@@ -3854,7 +4325,7 @@ fn catch_up(
 }
 
 /// Read the effective bind edge, including the user's held caret movements.
-fn selection_of(cx: &mut Cx<'_>, thing: ThingId) -> Option<TextRange> {
+fn selection_of(cx: &mut Cx<'_, '_>, thing: ThingId) -> Option<TextRange> {
     if cx.bind_source(thing, leaf!("input.selection")) == BindSource::Uncontrolled {
         return None;
     }
@@ -3886,7 +4357,7 @@ fn sync_selection(model: &mut TextInput, selection: Option<TextRange>) -> bool {
 /// folds in the ancestors of the last layout. `None` when `input.type` no
 /// longer makes the thing a text input (I1). The paragraph direction is the
 /// laid-out one.
-fn config_of(cx: &mut Cx<'_>, thing: ThingId) -> Option<InputConfig> {
+fn config_of(cx: &mut Cx<'_, '_>, thing: ThingId) -> Option<InputConfig> {
     let ancestors: Vec<ThingId> = cx.tree().chain(thing).skip(1).collect();
     let mut leaves = |leaf: Leaf| cx.leaf(thing, leaf);
     let kind = paragraph_kind(&mut leaves);
@@ -3905,4 +4376,8 @@ fn config_of(cx: &mut Cx<'_>, thing: ThingId) -> Option<InputConfig> {
         rtl: cx.pipeline.entry_of(thing).is_some_and(|e| e.direction == layout::Direction::Rtl),
         os: cx.env.os,
     })
+}
+
+pub(super) fn source_can_receive(pipeline: &Pipeline, thing: ThingId) -> bool {
+    Tree::new(pipeline).can_receive(thing)
 }

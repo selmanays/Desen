@@ -205,6 +205,15 @@ pub trait Env {
         Err(EvalError::not_implemented(&format!("The dependency name `{package}::{name}`")))
     }
 
+    /// Decodes available file bytes through the environment's resource owner.
+    /// Runtime scopes override this to share the same image catalog as paint.
+    fn file_image(&mut self, file: &crate::value::FileRef) -> EvalResult<Value> {
+        Ok(file
+            .bytes()
+            .and_then(|bytes| crate::value::ImageRef::from_encoded(bytes.to_vec()).ok())
+            .map_or(Value::None, Value::Image))
+    }
+
     /// Named types for casts and type tests.
     fn types(&self) -> &dyn TypeEnv;
 

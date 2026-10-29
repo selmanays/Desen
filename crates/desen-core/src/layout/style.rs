@@ -4,6 +4,8 @@
 //! mirror the spec's value sets.
 
 use super::geom::{Matrix, Point};
+use crate::base::memory::{Allocation, Memory};
+use std::rc::Rc;
 
 /// A `length`: a (px, %) pair (spec 05 §2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -368,7 +370,7 @@ impl Default for Transform {
 
 /// What the thing itself shows, for its content fit size (L4) and its
 /// automatic minimum (L6).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Content {
     #[default]
     None,
@@ -380,6 +382,67 @@ pub enum Content {
     /// Vector (viewBox or path bounds) and canvas (the union of its shapes'
     /// bounds from (0, 0)): an extent that never scales.
     Fixed { width: f64, height: f64 },
+    /// Independent intrinsic contributions, each fitted at the same width.
+    Combined(Rc<ContentGroup>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Intrinsic {
+    Text,
+    Natural { width: f64, height: f64 },
+    Fixed { width: f64, height: f64 },
+}
+/// A shared immutable composition; clones of layout styles keep its actual
+/// allocation alive once. It does not merge aspect ratios before fitting.
+#[derive(Debug)]
+pub struct ContentGroup {
+    pub(super) items: Box<[Intrinsic]>,
+    _allocation: Allocation,
+}
+impl PartialEq for ContentGroup {
+    fn eq(&self, other: &Self) -> bool {
+        self.items == other.items
+    }
+}
+impl Content {
+    pub(super) fn items(&self) -> impl Iterator<Item = Intrinsic> + '_ {
+        let single = match self {
+            Self::Text => Some(Intrinsic::Text),
+            Self::Natural { width, height } => Some(Intrinsic::Natural { width: *width, height: *height }),
+            Self::Fixed { width, height } => Some(Intrinsic::Fixed { width: *width, height: *height }),
+            _ => None,
+        };
+        let many = match self {
+            Self::Combined(group) => group.items.as_ref(),
+            _ => &[],
+        };
+        single.into_iter().chain(many.iter().copied())
+    }
+    pub(super) fn has_text(&self) -> bool {
+        self.items().any(|item| matches!(item, Intrinsic::Text))
+    }
+    pub(super) fn reads_available_width(&self) -> bool {
+        self.items().any(|item| matches!(item, Intrinsic::Text | Intrinsic::Natural { .. }))
+    }
+    pub(crate) fn combine(self, other: Self, previous: Option<&Self>, memory: &Memory) -> Self {
+        if self == Self::None {
+            return other;
+        }
+        if other == Self::None {
+            return self;
+        }
+        if let Some(previous) = previous
+            && previous.items().eq(self.items().chain(other.items()))
+        {
+            return previous.clone();
+        }
+        let items: Box<[_]> = self.items().chain(other.items()).collect();
+        let lower = items.len() * std::mem::size_of::<Intrinsic>() + std::mem::size_of::<ContentGroup>();
+        let upper =
+            lower.saturating_add(2 * std::mem::size_of::<usize>() + std::mem::align_of::<ContentGroup>() - 1);
+        let allocation = memory.own_bounds(lower, upper);
+        Self::Combined(Rc::new(ContentGroup { items, _allocation: allocation }))
+    }
 }
 
 /// Every layout input of one node. `Default` is the spec's defaults.

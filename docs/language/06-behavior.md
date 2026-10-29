@@ -777,7 +777,7 @@ modifier  = "mod" | "cmd" | "ctrl" | "alt" | "shift" ;
 
 ### 6.4 Payload
 
-Key event'lerinin payload'ı `key` (key adı), `physical` (US-QWERTY adı), `text` (press'in ekleyeceği metin ya da `none`), `modifiers` (`desen::Modifiers`) ve `repeat`'tir. `key` ve `shortcut` için aynıdır.
+Key event'lerinin payload'ı `target` (bu native scope içindeki gerçek dispatch target’ı), `key` (key adı), `physical` (US-QWERTY adı), `text` (press'in ekleyeceği metin ya da `none`), `modifiers` (`desen::Modifiers`) ve `repeat`'tir. `key` ve `shortcut` için aynıdır. Embedded sınırından host’a sunulunca `target`, host thing olur ([08](08-document-editor.md) §10.11); diğer key alanları aynı fiziksel girdiyi taşır.
 
 ### 6.5 Auto-repeat
 

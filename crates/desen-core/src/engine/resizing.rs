@@ -164,12 +164,12 @@ pub(super) fn rotate_zone(pipeline: &Pipeline, thing: ThingId, point: Point, den
     let Some(size) = entry.facts.rotate_hit_size else { return false };
     let inset = entry.facts.rotate_hit_offset;
     let geometry = pipeline.geometry();
-    let Ok(local) = geometry.convert_point(thing, point, Space::Viewport, Space::Local) else { return false };
-    let Ok(bounds) = geometry.bounds(thing, Space::Local) else { return false };
-    let Ok(x) = geometry.convert_vector(thing, Point::new(1.0, 0.0), Space::Local, Space::Viewport) else {
+    let Ok(local) = geometry.painted_point(thing, point, Space::Viewport, Space::Local) else { return false };
+    let Ok(bounds) = geometry.painted_local_bounds(thing) else { return false };
+    let Ok(x) = geometry.painted_vector(thing, Point::new(1.0, 0.0), Space::Local, Space::Viewport) else {
         return false;
     };
-    let Ok(y) = geometry.convert_vector(thing, Point::new(0.0, 1.0), Space::Local, Space::Viewport) else {
+    let Ok(y) = geometry.painted_vector(thing, Point::new(0.0, 1.0), Space::Local, Space::Viewport) else {
         return false;
     };
     let determinant = (x.x * y.y - x.y * y.x).abs();
@@ -206,10 +206,10 @@ pub(super) fn zone_for(
         return None;
     }
     let geometry = pipeline.geometry();
-    let local = geometry.convert_point(thing, point, Space::Viewport, Space::Local).ok()?;
-    let bounds = geometry.bounds(thing, Space::Local).ok()?;
-    let x = geometry.convert_vector(thing, Point::new(1.0, 0.0), Space::Local, Space::Viewport).ok()?;
-    let y = geometry.convert_vector(thing, Point::new(0.0, 1.0), Space::Local, Space::Viewport).ok()?;
+    let local = geometry.painted_point(thing, point, Space::Viewport, Space::Local).ok()?;
+    let bounds = geometry.painted_local_bounds(thing).ok()?;
+    let x = geometry.painted_vector(thing, Point::new(1.0, 0.0), Space::Local, Space::Viewport).ok()?;
+    let y = geometry.painted_vector(thing, Point::new(0.0, 1.0), Space::Local, Space::Viewport).ok()?;
     let determinant = (x.x * y.y - x.y * y.x).abs();
     if determinant <= 0.0 {
         return None;

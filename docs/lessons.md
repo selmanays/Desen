@@ -12,6 +12,16 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-29 — Paralel taslakları teslimin yerine koyma
+
+Çok sayıda derlenmemiş paketi biriktirip entegrasyonu sona bırakmak sekiz başlığın gerçek kapanışını geciktirdi. Yanlış property adı ve yinelenen fixture satırı gibi erken yakalanabilecek hatalar pahalı birleşik koşulara kaldı. Önceki kısa süre tahminleri bu entegrasyon yükünü yeterince ölçmedi.
+
+Her mevcut başlıkta dar çalışan dilim, gerçek taban sınırı ve birleşik regresyon sonucu tamamlanır; App sunumu ve son kapılar ayrı açık kalem olarak görünür tutulur. Yeni bağımsız hedef/taslak kampanyası açmak yerine mevcut başarısızlıklar kapatılır. Test veya kaynak miktarı tamamlanma ölçüsü değildir; assertion, bütçe, ürün sınırı ve vizyon korunur. [Kurucunun geri bildirimi](founder-questions.md#2026-10-29--sekiz-açık-neden-günlerdir-kapanmadı-vizyon-korunuyor-mu).
+
+## 2026-10-29 — Test hedefini ve gerçek kimlik yolunu koşudan önce bağla
+
+Exact ad bekleyen koşucuya prefix vermek 0 test üretti; CPU integration testlerini `--lib` ile seçmek de doğru harness değildir. Gerçek programın `--list` çıktısı, Cargo target kind ve tam test adı birlikte bağlanır; 0-test/compile retleri RED veya PASS olmaz. `pages/` kaynak yolu ile `screens/` runtime kimliğini ters hatırladım: değişiklikten önce normal compiler kimlik zinciri ve Dil 08 §6.2 okunur. Testin geometry record ve `bool` gibi geçersiz authored satırları da davranış RED’i değildir; aynı assertion ve pixel değerleri korunarak canonical fixture ayrı koşuda doğrulanır. [İlk-sınır matrisi](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a7-canonical-base95-first-boundaries-20261029/first-boundaries.json) ve ham retler ayrı tutulur; formatting farkı varsa aynı byte iddiası yapılmaz.
+
 ## 2026-10-29 — CLI yazımını tam geri okumayla doğrula
 
 Uzun Obsidian eval yazımından sonra bir `ü` harfinin iki replacement character’a döndüğünü tam geri okuma yakaladı; exit0 ve JavaScript’in kendi iç kontrolü yeterli değildi. Bozulmayı küçük bağlam korumalı CLI düzeltmesiyle giderdim. Notun tamamını komut argümanında taşımak yerine küçük kesin değişiklik ve ASCII-escaped argüman kullan; ardından Obsidian’dan bütün güncel metni geri okuyup beklenen byte’larla ve gerçek Git diff’iyle eşleştir. [Düzeltme makbuzu](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a4-data-and-file-lifecycle/final-owner-note-receipt.json) özgün denemeyi başarılı yazım varsaymaz.

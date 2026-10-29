@@ -426,6 +426,10 @@ fn is_global(path: &str) -> bool {
 }
 
 impl Env for Scope<'_, '_> {
+    fn file_image(&mut self, file: &crate::value::FileRef) -> EvalResult<Value> {
+        Ok(self.cx.w.images.file_image(file).map_or(Value::None, Value::Image))
+    }
+
     fn source_field(&mut self, source: &crate::value::SourceRef, field: &str) -> EvalResult<Value> {
         super::sources::field(self.cx, self.g, source, field)
     }
@@ -489,11 +493,16 @@ impl Env for Scope<'_, '_> {
             )
         };
         match call {
-            PayloadCall::Point { x, y } => self.readout_call(
-                &Value::Thing(thing),
-                "geometry.space.convert",
-                &[point(x, y), Value::symbol("viewport"), space],
-            ),
+            PayloadCall::Point { x, y } => {
+                if let Some(result) = self.cx.host.payload_point(thing, (x, y), &space) {
+                    return result;
+                }
+                self.readout_call(
+                    &Value::Thing(thing),
+                    "geometry.space.convert",
+                    &[point(x, y), Value::symbol("viewport"), space],
+                )
+            }
             PayloadCall::Delta { from, to } => {
                 let epoch = self.cx.w.layout_epoch;
                 self.read(epoch)?;

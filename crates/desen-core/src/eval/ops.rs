@@ -117,6 +117,7 @@ pub fn kind_name(value: &Value) -> &'static str {
         Value::Thing(_) => "thing",
         Value::Time(_) => "time",
         Value::File(_) => "file",
+        Value::Image(_) => "image",
         Value::Handle(_) => "handle",
         Value::Source(_) => "source",
     }
@@ -424,6 +425,10 @@ fn key_into(value: &Value, strict: bool, out: &mut Vec<u8>) {
         // Files are equal only to themselves; they share one key and
         // `equal` tells them apart.
         Value::File(_) => out.push(16),
+        Value::Image(image) => {
+            out.push(19);
+            out.extend_from_slice(image.content_key());
+        }
         Value::Handle(_) => out.push(17),
         Value::Source(_) => out.push(18),
         Value::Asset(asset) => {

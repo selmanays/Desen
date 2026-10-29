@@ -17,12 +17,21 @@
 
 mod builder;
 mod damage;
+mod effects;
+mod frames;
 mod geom;
 mod glyphs;
+mod ids;
+pub mod images;
+pub use frames::{CaptureError, FrameContent, FrameContext, FrameSnapshot};
+pub use ids::FrameIds;
 mod scrollbar;
 mod tree;
+mod visual;
+pub use visual::VisualStyle;
 
 pub use builder::{FrameBuilder, Window};
+pub use effects::{resolve_blend, resolve_filters, resolve_paint, resolve_shadows};
 pub use geom::{IDENTITY, Matrix, Point64, Rect64};
 pub use glyphs::{GlyphOutline, GlyphSource};
 pub use scrollbar::{
@@ -36,3 +45,45 @@ pub use tree::{
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod jpeg_ingress_tests;
+
+#[cfg(test)]
+mod image_ownership_tests;
+#[cfg(test)]
+mod image_validation_tests;
+
+#[cfg(test)]
+mod jpeg_deferred_tests;
+
+#[cfg(test)]
+mod image_task_tests;
+
+#[cfg(test)]
+mod png_reserved_tests;
+
+#[cfg(test)]
+mod image_url_tests;
+
+#[cfg(test)]
+mod image_content_fit_tests;
+
+#[cfg(test)]
+mod image_source_use_tests;
+
+#[cfg(test)]
+mod image_fill_tests;
+
+#[cfg(test)]
+mod file_image_tests;
+
+#[cfg(test)]
+mod png_ingress_tests;
+
+#[cfg(test)]
+pub(crate) use builder::bytes::check_native_builder_capture_allocations;
+#[cfg(test)]
+pub(crate) use frames::bytes::tests::{
+    check_native_resource_last_alias, check_shared_native_snapshot_allocations,
+};

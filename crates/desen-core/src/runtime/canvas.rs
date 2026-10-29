@@ -457,8 +457,7 @@ impl Drawing {
             handles,
         } = self;
         let Key { root, scope, environment, depth: _ } = key;
-        let Runtime { g, w, layout_notified_mount_seq: _, visibility_listeners: _, read_owner: _, reports } =
-            runtime;
+        let Runtime { g, w, layout_notified_mount_seq: _, visibility_listeners: _ } = runtime;
         let mut seen = WordSet::default();
         part("drawing", size_of::<Drawing>());
         part(
@@ -477,11 +476,6 @@ impl Drawing {
                 + g.projection_keys(key_bytes),
         );
         w.weigh_parts(&mut seen, &mut *part);
-        // `read_owner` is an `Rc<()>`: its allocation holds the counts alone.
-        part(
-            "runtime",
-            2 * size_of::<usize>() + reports.capacity() * size_of::<std::rc::Weak<RefCell<super::Places>>>(),
-        );
         part("node", node.heap_bytes(&mut seen));
         part("opened", opened.heap_bytes(&mut seen));
         part("mounted", Count::Most.set(mounted.len(), size_of::<NodeId>()));
@@ -1497,10 +1491,6 @@ impl Drawing {
                     + let_go(&mut self.key.environment, environment)
             }
             "graph" => let_go(&mut self.runtime.g, G::default()),
-            "runtime" => {
-                let_go(&mut self.runtime.read_owner, Rc::new(()))
-                    + let_go(&mut self.runtime.reports, Vec::new())
-            }
             "node" => let_go(&mut self.node, Value::None),
             "opened" => {
                 let spare = Opened {

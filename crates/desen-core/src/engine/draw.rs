@@ -8,8 +8,8 @@ use crate::base::hash::WordMap;
 use crate::layout::{self, Direction, PositionMode};
 use crate::leaf;
 use crate::paint::{
-    Decoration, GlyphOutline, GlyphSource, Highlight, Node, NodeId as PaintId, Paint, Point64, Rect64,
-    Scroll, ScrollbarAxis, Scrollbars, Text, TextRun, TextStroke, Window,
+    Decoration, GlyphOutline, GlyphSource, Highlight, Node, NodeId as PaintId, Point64, Rect64, Scroll,
+    ScrollbarAxis, Scrollbars, Text, TextRun, Window,
 };
 use crate::text::FontRegistry;
 use crate::text::input::InputGeometry;
@@ -20,7 +20,7 @@ use super::cursor::{CursorFacts, from_symbol};
 use super::hit::{HitNode, HitShape};
 use super::pipeline::{Pipeline, SceneLeaves, View};
 use super::scene::{Geometry, Scene, ThingId};
-use super::style::{Leaves, color, solid_paint, visuals};
+use super::style::{Leaves, color, visuals};
 
 #[cfg(test)]
 std::thread_local! {
@@ -68,6 +68,8 @@ pub struct Painted {
 /// reports none of its handles touched (`Scene::take_touched`).
 pub(super) struct DrawRead {
     thing: ThingId,
+    native: Option<std::rc::Rc<crate::runtime::native_values::NativeValues>>,
+    native_text: Option<std::rc::Rc<super::text::CapturedText>>,
     /// The scene clock after the read, and the tracked leaves' handles.
     mark: Option<u64>,
     resolved: Option<crate::runtime::ResolvedReads>,
@@ -92,12 +94,29 @@ impl DrawRead {
         seen: &mut crate::base::hash::WordSet<usize>,
     ) -> usize {
         use std::mem::size_of;
-        let DrawRead { thing: _, mark: _, resolved, tracked, values, touched: _, era: _, used: _ } = self;
+        let DrawRead {
+            thing: _,
+            native,
+            native_text,
+            mark: _,
+            resolved,
+            tracked,
+            values,
+            touched: _,
+            era: _,
+            used: _,
+        } = self;
         size_of::<Self>()
             + tracked.capacity() * size_of::<crate::schema::Leaf>()
             + values.capacity() * size_of::<(crate::schema::Leaf, Value)>()
             + resolved.as_ref().map_or(0, |read| read.retained_heap_bytes(count, seen))
             + values.iter().map(|(_, value)| value.bytes(seen, count)).sum::<usize>()
+            + native.as_ref().map_or(0, |values| {
+                crate::runtime::native_values::NativeValues::shared_heap(values, count, seen)
+            })
+            + native_text
+                .as_ref()
+                .map_or(0, |value| super::text::CapturedText::shared_heap(value, count, seen))
     }
 }
 
@@ -122,6 +141,14 @@ pub(super) fn assert_record_byte_bounds() {
             .collect();
         let read = Box::new(DrawRead {
             thing: 1,
+            native: None,
+            native_text: Some(Rc::new(super::text::CapturedText {
+                display: Some(Rc::from(format!("captured {len}"))),
+                kind: crate::text::paragraph::ParagraphKind::Text,
+                placeholder: false,
+                secure: false,
+                shown: true,
+            })),
             mark: None,
             resolved: None,
             tracked: vec![crate::leaf!("appearance.fill.color"); len],
@@ -151,6 +178,7 @@ struct PaintLeaves<'p, 's, 'g> {
     record: Vec<(crate::schema::Leaf, Value)>,
     /// A leaf the last paint did not read: this paint keeps no record.
     missed: bool,
+    native_bindings: Option<Vec<(crate::schema::Leaf, Option<Value>)>>,
 }
 
 impl Leaves for PaintLeaves<'_, '_, '_> {
@@ -164,6 +192,9 @@ impl Leaves for PaintLeaves<'_, '_, '_> {
                 && let Some((_, value)) = values.get(at)
             {
                 self.next = at + 1;
+                if let Some(bindings) = &mut self.native_bindings {
+                    bindings.push((leaf, Some(value.clone())));
+                }
                 return value.clone();
             }
             self.missed = true;
@@ -171,10 +202,19 @@ impl Leaves for PaintLeaves<'_, '_, '_> {
         #[cfg(test)]
         PAINT_READS.with(|reads| reads.set(reads.get() + 1));
         let value = self.scene.leaf(leaf);
-        if self.replay.is_none() {
-            self.record.push((leaf, value.clone()));
+        if let Some(bindings) = &mut self.native_bindings {
+            bindings.push((leaf, Some(value.clone())));
         }
+        // A replay miss is a real read too. Keep just those new values;
+        // an unchanged complete replay still clones no record payload.
+        self.record.push((leaf, value.clone()));
         value
+    }
+
+    fn consumes(&mut self, leaf: crate::schema::Leaf) {
+        if let Some(bindings) = &mut self.native_bindings {
+            bindings.push((leaf, None));
+        }
     }
 
     fn thing_id(&self, thing: crate::value::ThingRef) -> Option<ThingId> {
@@ -255,8 +295,14 @@ fn length_px(value: &Value, default: f64) -> f64 {
 /// Where each listed thing went in this paint.
 #[derive(Debug, Clone, Copy, Default)]
 struct Placed {
+    frozen: bool,
+    in_motion: bool,
     paint: Option<PaintId>,
     hit: Option<usize>,
+}
+
+pub(super) struct PreparedPaint {
+    placed: WordMap<usize, Placed>,
 }
 
 impl Pipeline {
@@ -269,6 +315,37 @@ impl Pipeline {
         now: f64,
         editing: Option<&Editing>,
     ) -> Option<Frame> {
+        self.draw_frames(scene, view, now, editing, std::iter::empty())
+    }
+
+    pub(super) fn was_painted(&self, thing: ThingId) -> bool {
+        self.nodes
+            .get(&thing)
+            .and_then(|node| self.draws.get(*node as usize))
+            .and_then(Option::as_ref)
+            .is_some_and(|read| read.thing == thing && read.used)
+    }
+
+    pub(super) fn draw_frames<'a>(
+        &mut self,
+        scene: &mut dyn Scene,
+        view: &View,
+        now: f64,
+        editing: Option<&Editing>,
+        frames: impl IntoIterator<Item = (ThingId, &'a crate::paint::FrameSnapshot)>,
+    ) -> Option<Frame> {
+        let prepared = self.prepare_draw(scene, now, editing);
+        self.finish_draw(scene, view, prepared, frames)
+    }
+
+    pub(super) fn prepare_draw(
+        &mut self,
+        scene: &mut dyn Scene,
+        now: f64,
+        editing: Option<&Editing>,
+    ) -> PreparedPaint {
+        self.prepare_paint_frontier();
+        self.prepare_ghost_order(now);
         // Only materialized records participate in cache maintenance. A
         // mounted but unpainted subtree keeps no leaf-value allocation.
         let draws = &mut self.draws;
@@ -282,6 +359,7 @@ impl Pipeline {
         self.paint.clear();
         self.hits.clear();
         self.painted.clear();
+        self.painted_boxes.clear();
         self.live.caret = None;
         self.live.text_handles = [None; 2];
         self.live.text_caret = None;
@@ -303,14 +381,17 @@ impl Pipeline {
         // Effective visibility is already folded into the current Facts.
         // Placement records are needed only for this paint's visited nodes.
         let mut placed = WordMap::default();
-        // Starts and sibling order change only with topology, fixed mode
-        // or z. They are prepared when layout input is applied.
-        let starts = self.paint_starts.clone();
+        // Retained starts and children preserve paint order while leaving
+        // culled mounted siblings outside this frame's traversal.
+        let starts = self.paint_frontier_starts.clone();
         let mut stack = Vec::new();
         for start in starts {
             stack.push(start);
             while let Some(index) = stack.pop() {
                 self.draw_one(scene, index, &mut placed, now, editing);
+                if placed.get(&index).is_some_and(|slot| slot.frozen) {
+                    continue;
+                }
                 if placed.get(&index).is_none_or(|slot| slot.paint.is_none()) {
                     continue;
                 }
@@ -327,6 +408,70 @@ impl Pipeline {
                 false
             }
         });
+        PreparedPaint { placed }
+    }
+
+    pub(super) fn source_frame_context(
+        &self,
+        prepared: &PreparedPaint,
+        thing: ThingId,
+    ) -> Option<crate::paint::FrameContext> {
+        let index = self.index_of(thing)?;
+        let placed = prepared.placed.get(&index)?;
+        placed.paint?;
+        let entry = self.entries.get(index)?;
+        let laid = self.layout.node(entry.node)?;
+        // This is the same current presentation chain used by hit testing.
+        let matrix = match self.painted_boxes.get(&entry.node) {
+            Some(painted) => painted.matrix,
+            None => self.layout.local_to_viewport(&self.tree, entry.node).ok()?,
+        };
+        let content = layout::Matrix::translate(laid.content_box.x, laid.content_box.y);
+        Some(crate::paint::FrameContext { matrix: matrix.then_apply(&content).0, snap: !placed.in_motion })
+    }
+
+    pub(super) fn finish_draw<'a>(
+        &mut self,
+        scene: &mut dyn Scene,
+        view: &View,
+        prepared: PreparedPaint,
+        frames: impl IntoIterator<Item = (ThingId, &'a crate::paint::FrameSnapshot)>,
+    ) -> Option<Frame> {
+        let PreparedPaint { placed } = prepared;
+        let mut frame_errors = Vec::new();
+        for (thing, frame) in frames {
+            let Some(index) = self.index_of(thing) else { continue };
+            let Some(paint) = placed.get(&index).and_then(|slot| slot.paint) else { continue };
+            let Some(laid) = self.entries.get(index).and_then(|entry| self.layout.node(entry.node)) else {
+                continue;
+            };
+            let content = laid.content_box;
+            let frame = crate::paint::FrameContent {
+                frame: frame.clone(),
+                rect: Rect64::new(content.x, content.y, content.width, content.height),
+            };
+            if self.paint.set_frame(paint, frame).is_err() {
+                frame_errors.push((thing, crate::paint::CaptureError::Owner));
+            }
+        }
+        let frame = self.build_prepared(view);
+        for (thing, error) in frame_errors {
+            self.builder.frame_error(thing, error);
+        }
+        scene.finish_image_paint(&self.painted.iter().map(|painted| painted.thing).collect::<Vec<_>>());
+        frame
+    }
+
+    pub(super) fn recontextualize_frames<'a>(
+        &mut self,
+        view: &View,
+        frames: impl IntoIterator<Item = (ThingId, &'a crate::paint::FrameSnapshot)>,
+    ) -> Option<Frame> {
+        self.paint.refresh_frames(frames);
+        self.build_prepared(view)
+    }
+
+    fn build_prepared(&mut self, view: &View) -> Option<Frame> {
         let window = Window { size: device_size(view), density: view.density };
         match self.measurer.as_ref() {
             Some(measurer) => {
@@ -349,8 +494,12 @@ impl Pipeline {
         DRAW_VISITS.with(|visits| visits.set(visits.get() + 1));
         let Some(entry) = self.entries.get(index) else { return };
         let parent = entry.parent.and_then(|p| placed.get(&p).copied());
-        let visible = entry.facts.shown;
+        let ghost = self.ghosts.contains(entry.thing);
+        let visible = entry.facts.shown || ghost;
         let fixed = entry.position == PositionMode::Fixed;
+        if !fixed && parent.is_some_and(|parent| parent.frozen) {
+            return;
+        }
         // A thing paints when it is visible, laid out and not a culled
         // virtual item, and its parent painted (a `fixed` thing only needs
         // its logical ancestors visible).
@@ -363,9 +512,25 @@ impl Pipeline {
         if !visible {
             return;
         }
+        if ghost {
+            let thing = entry.thing;
+            let root = self.paint_ghost(scene, thing, paint_parent, now);
+            placed.insert(
+                index,
+                Placed {
+                    frozen: true,
+                    in_motion: parent.is_some_and(|parent| parent.in_motion),
+                    paint: root,
+                    hit: None,
+                },
+            );
+            return;
+        }
         let Some(laid) = self.layout.node(entry.node).filter(|n| n.seen && !n.culled) else { return };
-        let frame = laid.frame;
+        let settled_frame = laid.frame;
         let content = laid.content_box;
+        let Some(style) = self.tree.style(entry.node) else { return };
+        let padding = layout::physical_pads(style, entry.direction);
         let scroll_state = laid.scroll;
         let parent_scroller = entry.parent.and_then(|p| self.entries.get(p)).is_some_and(|p| p.scroller);
         let rtl = entry.direction == Direction::Rtl;
@@ -375,6 +540,33 @@ impl Pipeline {
         let is_root = entry.parent.is_none();
 
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
+        let reference = if fixed || is_root {
+            self.layout.environment().viewport
+        } else {
+            let Some(parent) = entry
+                .parent
+                .and_then(|parent| self.entries.get(parent))
+                .and_then(|parent| self.layout.node(parent.node))
+            else {
+                return;
+            };
+            let bounds =
+                if entry.position == PositionMode::Absolute { parent.frame } else { parent.content_box };
+            layout::Size::new(bounds.width, bounds.height)
+        };
+        let frame = scene.painted_frame(
+            &geometry,
+            thing,
+            settled_frame,
+            super::scene::FrameContext {
+                reference,
+                environment: self.layout.environment(),
+                time: now,
+                settled: !self.needs_layout(),
+            },
+        );
+        let physical_motion = scene.physical_in_motion(thing);
+        let chain_motion = physical_motion || (!fixed && parent.is_some_and(|parent| parent.in_motion));
         let retained = self.draws.get(node_id as usize).is_some_and(Option::is_some);
         let last =
             self.draws.get_mut(node_id as usize).and_then(Option::take).filter(|read| read.thing == thing);
@@ -387,23 +579,68 @@ impl Pipeline {
                 })
         });
         let mut tracked = Vec::new();
+        let native_values_enabled = scene.native_values_enabled(thing);
         let mut leaves = PaintLeaves {
             scene: SceneLeaves { scene: &mut *scene, geometry: &geometry, thing, read: Some(&mut tracked) },
             replay: last.as_ref().filter(|_| current).map(|read| read.values.as_slice()),
             next: 0,
             record: Vec::new(),
             missed: false,
+            native_bindings: native_values_enabled.then(Vec::new),
         };
+        if native_values_enabled {
+            for leaf in super::style::TRANSFORM_INPUTS {
+                leaves.consumes(leaf);
+            }
+            for leaf in super::style::IMAGE_INPUTS {
+                leaves.consumes(leaf);
+            }
+            leaves.consumes(leaf!("geometry.position.z"));
+        }
         let v = visuals(&mut leaves, rtl, frame.width, frame.height);
         let radii = fit_radii(frame.width, frame.height, v.radii);
         let mut node = Node::new(thing, Rect64::new(frame.x, frame.y, frame.width, frame.height));
-        node.transform = (!laid.transform.is_identity()).then_some(laid.transform.0);
+        let transform_motion = physical_motion && leaves.scene.scene.transform_in_motion(thing);
+        node.transform = (transform_motion || !laid.transform.is_identity()).then_some(laid.transform.0);
+        node.transform_in_motion = transform_motion;
         node.unscrolled = parent_scroller && entry.position == PositionMode::Absolute;
         node.fill_color = v.fill_color;
+        node.fill_gradient = v.fill_gradient;
+        node.shadows = &v.shadows;
+        node.filters = &v.filters;
+        node.blend = v.blend;
+        node.blur = v.blur;
+        node.backdrop = v.backdrop;
         node.radii = radii;
         node.border = v.border;
         node.clipping = v.clipping;
         node.opacity = v.opacity;
+        let fill_source = leaves.leaf(leaf!("appearance.fill.image.source"));
+        let density = self.layout.environment().density;
+        if let Ok(Some(image)) =
+            leaves.scene.scene.image(thing, leaf!("appearance.fill.image.source"), &fill_source, density)
+        {
+            node.fill_image = super::style::fill_image(
+                &mut leaves,
+                &image,
+                Rect64::new(0.0, 0.0, frame.width, frame.height),
+                rtl,
+            )
+            .ok()
+            .flatten();
+        }
+        let source = leaves.leaf(leaf!("content.image.source"));
+        if let Ok(Some(image)) =
+            leaves.scene.scene.image(thing, leaf!("content.image.source"), &source, density)
+        {
+            node.image = super::style::content_image(
+                &mut leaves,
+                &image,
+                Rect64::new(content.x, content.y, content.width, content.height),
+                rtl,
+            );
+        }
+
         if let Some(s) = scroll_state {
             node.scroll = Some(Scroll { offset: Point64::new(s.offset.x, s.offset.y), zoom: s.zoom });
             let hold = self.scroll.entry(thing).or_default();
@@ -431,75 +668,22 @@ impl Pipeline {
             && let Some(paragraph) =
                 measurer.place(node_id, TextBox::new(Some(content.width), Some(content.height)))
         {
-            let fill = leaves.leaf(leaf!("content.text.fill"));
-            ink = color(&fill).unwrap_or(ink);
-            let run_paint = if shown.placeholder {
-                match color(&leaves.leaf(leaf!("input.placeholder-fill"))) {
-                    Some(c) => Paint::Solid(c),
-                    // `none`: the text fill at 50% alpha.
-                    None => Paint::Solid(Rgba8 { a: ink.a / 2, ..ink }),
-                }
-            } else {
-                solid_paint(&fill).unwrap_or(Paint::Solid(ink))
-            };
-            if let Some(c) = color(&leaves.leaf(leaf!("content.text.selection.color"))) {
-                selection_color = c;
-            }
+            let text_style = super::text::TextPaintStyle::read(&mut leaves, shown.placeholder);
+            ink = text_style.ink;
+            selection_color = text_style.selection_color;
             let origin = Point64::new(content.x, content.y);
             let mine = editing.filter(|e| e.thing == thing);
             let scroll = mine.map_or(Point64::default(), |e| e.scroll);
             let caret_width = length_px(&leaves.leaf(leaf!("input.caret.width")), 2.0).max(0.0);
             let input = InputGeometry::new(paragraph, origin, scroll, caret_width);
             text_origin = input.text_origin();
-            paragraph.write_glyphs(text_origin, &mut glyphs, &mut lines);
-            let base_decoration = match symbol(&leaves.leaf(leaf!("content.text.decoration.line"))) {
-                Some("underline") => Some(DecorationLine::Underline),
-                Some("strikethrough") => Some(DecorationLine::Strikethrough),
-                Some("overline") => Some(DecorationLine::Overline),
-                _ => None,
-            };
-            let decoration_color = color(&leaves.leaf(leaf!("content.text.decoration.color")));
-            let decoration_thickness =
-                super::style::length(&leaves.leaf(leaf!("content.text.decoration.thickness")))
-                    .map(|l| l.px.max(0.0));
-            let stroke_width = length_px(&leaves.leaf(leaf!("content.text.stroke.width")), 0.0).max(0.0);
-            if stroke_width > 0.0 {
-                stroke = Some(TextStroke {
-                    width: stroke_width,
-                    paint: solid_paint(&leaves.leaf(leaf!("content.text.stroke.color")))
-                        .unwrap_or(Paint::Solid(Rgba8::new(0, 0, 0, 255))),
-                });
-            }
-            for line in &lines {
-                let range = line.span.and_then(|i| paragraph.spans().get(i));
-                let fill = range.and_then(|s| s.fill.as_ref()).cloned().unwrap_or_else(|| run_paint.clone());
-                let fill_color = match &fill {
-                    Paint::Solid(c) => *c,
-                    Paint::Gradient(g) => g.stops.first().map_or(ink, |s| s.color),
-                };
-                let mut decorations = Vec::new();
-                if let Some(kind) = range.and_then(|s| s.decoration).or(base_decoration) {
-                    let mut geometry = Vec::new();
-                    paragraph.glyph_decorations(line, kind, &mut geometry);
-                    for span in geometry {
-                        decorations.push(Decoration {
-                            x: span.x + text_origin.x,
-                            width: span.width,
-                            offset: span.offset,
-                            thickness: decoration_thickness.unwrap_or(span.thickness),
-                            color: decoration_color.unwrap_or(fill_color),
-                        });
-                    }
-                }
-                if let Some(color) = range.and_then(|s| s.background) {
-                    let mut rect = line.bounds;
-                    rect.x += text_origin.x;
-                    rect.y += text_origin.y;
-                    backgrounds.push(Highlight { rect, color });
-                }
-                line_paints.push(fill);
-                underlines.push(decorations);
-            }
+            let paint = super::text::paint_glyphs(paragraph, text_origin, &text_style);
+            glyphs = paint.glyphs;
+            lines = paint.lines;
+            backgrounds = paint.backgrounds;
+            underlines = paint.decorations;
+            line_paints = paint.paints;
+            stroke = paint.stroke;
             if shown.kind.is_input() || paragraph.clips() {
                 text_clip = Some(Rect64::new(content.x, content.y, content.width, content.height));
             }
@@ -534,6 +718,33 @@ impl Pipeline {
                 && !paragraph.text().is_empty()
                 && boolean(&leaves.leaf(leaf!("content.text.selection.enabled")));
         }
+        let native_text = if native_values_enabled {
+            let display = self.measurer.as_ref().and_then(|measurer| measurer.native_display(node_id));
+            let kind = shown.map_or_else(|| super::text::paragraph_kind(&mut leaves), |shown| shown.kind);
+            let secure = display.as_ref().is_some_and(|(_, _, secure)| *secure);
+            let captured = std::rc::Rc::new(super::text::CapturedText {
+                display: display.as_ref().map(|(text, _, _)| text.clone()),
+                kind,
+                placeholder: shown.is_some_and(|shown| shown.placeholder),
+                secure,
+                shown: shown.is_some(),
+            });
+            let value = leaves.leaf(leaf!("content.text.value"));
+            let text = display.as_ref().map(|(text, _, _)| text.as_ref()).or_else(|| match &value {
+                Value::Text(text) => Some(text.as_ref()),
+                _ => None,
+            });
+            let style = super::text::text_style(&mut leaves, entry.direction);
+            if let Some(text) = text {
+                let _ = super::text::text_spans(&mut leaves, &style, text);
+            }
+            if shown.is_none() {
+                let _ = super::text::TextPaintStyle::read(&mut leaves, false);
+            }
+            Some(captured)
+        } else {
+            None
+        };
         let editable_input =
             shown.is_some_and(|s| s.kind.is_input()) && boolean(&leaves.leaf(leaf!("input.editable")));
         let cursor = CursorFacts {
@@ -545,25 +756,38 @@ impl Pipeline {
             layer_root: is_root,
         };
         let passthrough = boolean(&leaves.leaf(leaf!("interaction.pointer.passthrough")));
-        let PaintLeaves { record, missed, replay, .. } = leaves;
+        let PaintLeaves { record, missed, replay, native_bindings, .. } = leaves;
         let replayed = replay.is_some();
         let read = match last {
-            // Every value came from the last paint: its handles stay.
-            Some(mut last) if replayed && !missed => {
+            // A complete replay keeps its record; a partial one adds its actual misses.
+            Some(mut last) if replayed => {
+                if missed {
+                    // The previous handles were validated before this draw;
+                    // only newly consumed leaves were read from this scene.
+                    last.values.extend(record);
+                    last.tracked.extend(tracked);
+                    scene.retain_presented_reads(thing, &mut last.tracked);
+                    last.tracked.sort_unstable();
+                    last.tracked.dedup();
+                    last.mark = scene.mark();
+                    last.resolved = scene.resolve_presented_reads(thing, &last.tracked);
+                }
                 last.touched = false;
                 last.era = era;
                 last.used = true;
                 Some(last)
             }
-            // A fresh read; a partly replayed one is not kept.
-            _ if !replayed => {
-                scene.retain_read_leaves(thing, &mut tracked);
+            // A fresh read records the actual current branch.
+            _ => {
+                scene.retain_presented_reads(thing, &mut tracked);
                 tracked.sort_unstable();
                 tracked.dedup();
                 let mark = scene.mark();
-                let resolved = scene.resolve_read_leaves(thing, &tracked);
+                let resolved = scene.resolve_presented_reads(thing, &tracked);
                 Some(Box::new(DrawRead {
                     thing,
+                    native: None,
+                    native_text: None,
                     mark,
                     resolved,
                     tracked,
@@ -573,7 +797,6 @@ impl Pipeline {
                     used: true,
                 }))
             }
-            _ => None,
         };
         if self.draws.len() <= node_id as usize && read.is_some() {
             self.draws.resize_with(node_id as usize + 1, || None);
@@ -615,8 +838,58 @@ impl Pipeline {
             .collect();
         // The hit node: the painted border box in viewport px.
         let local = layout::Rect::new(0.0, 0.0, frame.width, frame.height);
-        let Ok(matrix) = self.layout.local_to_viewport(&self.tree, node_id) else { return };
+        let parent_matrix = if fixed {
+            None
+        } else {
+            entry
+                .parent
+                .and_then(|parent| self.entries.get(parent))
+                .and_then(|parent| self.painted_boxes.get(&parent.node))
+                .map(|painted| painted.matrix)
+        };
+        let shifted = frame.x != settled_frame.x || frame.y != settled_frame.y || parent_matrix.is_some();
+        let matrix = if !shifted {
+            let Ok(matrix) = self.layout.local_to_viewport(&self.tree, node_id) else {
+                return;
+            };
+            matrix
+        } else {
+            let mut base = if fixed || is_root {
+                layout::Matrix::IDENTITY
+            } else {
+                match parent_matrix {
+                    Some(matrix) => matrix,
+                    None => {
+                        let Some(parent) = entry.parent.and_then(|parent| self.entries.get(parent)) else {
+                            return;
+                        };
+                        let Ok(matrix) = self.layout.local_to_viewport(&self.tree, parent.node) else {
+                            return;
+                        };
+                        matrix
+                    }
+                }
+            };
+            if !fixed
+                && matches!(entry.position, PositionMode::Relative | PositionMode::Sticky)
+                && let Some(scroll) = entry
+                    .parent
+                    .and_then(|parent| self.entries.get(parent))
+                    .and_then(|parent| self.layout.node(parent.node))
+                    .and_then(|parent| parent.scroll)
+            {
+                base = base
+                    .then_apply(&layout::Matrix::scale(scroll.zoom, scroll.zoom))
+                    .then_apply(&layout::Matrix::translate(-scroll.offset.x, -scroll.offset.y));
+            }
+            base.then_apply(&layout::Matrix::translate(frame.x, frame.y)).then_apply(&laid.transform)
+        };
         let Some(bounds) = matrix.apply_rect(&local) else { return };
+        if frame != settled_frame
+            || (shifted && self.layout.local_to_viewport(&self.tree, node_id).ok() != Some(matrix))
+        {
+            self.painted_boxes.insert(node_id, super::scene::PaintedBox { matrix, local, bounds });
+        }
         let scale = if frame.width > 0.0 { bounds.width / frame.width } else { 1.0 };
         let scaled = radii.map(|r| r * scale);
         // A `fixed` thing keeps its logical parent for the event path
@@ -698,7 +971,32 @@ impl Pipeline {
             self.live.text_handles = handles;
         }
         self.painted.push(Painted { thing, cursor });
-        placed.insert(index, Placed { paint: Some(paint_id), hit: Some(hit_index) });
+        if let Some(bindings) = native_bindings
+            && let Some(native) = scene.capture_native_values(
+                &self.geometry(),
+                thing,
+                &bindings,
+                crate::runtime::native_values::NativeGeometry {
+                    frame: frame.size(),
+                    content,
+                    density,
+                    padding,
+                    direction: entry.direction,
+                },
+            )
+        {
+            #[cfg(test)]
+            PAINT_READS.with(|reads| reads.set(reads.get() + native.pulls));
+            if let Some(read) = self.draws.get_mut(node_id as usize).and_then(Option::as_mut) {
+                read.native = Some(native);
+                read.native_text = native_text;
+            }
+        }
+        scene.appearance_painted(thing);
+        placed.insert(
+            index,
+            Placed { frozen: false, in_motion: chain_motion, paint: Some(paint_id), hit: Some(hit_index) },
+        );
     }
 }
 
@@ -740,4 +1038,16 @@ fn scrollbars(
             .unwrap_or(Rgba8::new(0x80, 0x80, 0x80, 0x99)),
         vertical_on_left: rtl,
     })
+}
+
+impl DrawRead {
+    pub(super) fn frozen_native(
+        &self,
+        thing: ThingId,
+    ) -> Option<std::rc::Rc<crate::runtime::native_values::NativeValues>> {
+        (self.thing == thing).then(|| self.native.clone()).flatten()
+    }
+    pub(super) fn frozen_text(&self, thing: ThingId) -> Option<std::rc::Rc<super::text::CapturedText>> {
+        (self.thing == thing).then(|| self.native_text.clone()).flatten()
+    }
 }

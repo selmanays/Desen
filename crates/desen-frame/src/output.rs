@@ -212,6 +212,14 @@ pub enum NavigationOperation {
 /// variants go at the end.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
+    MediaOpen(Box<crate::MediaOpen>),
+    MediaUpdate {
+        id: u64,
+        settings: crate::MediaSettings,
+    },
+    MediaClose {
+        id: u64,
+    },
     StorageWrite {
         key: [u8; 32],
         value: Vec<u8>,

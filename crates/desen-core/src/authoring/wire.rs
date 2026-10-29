@@ -398,6 +398,7 @@ pub(super) fn value_json(value: &Value) -> Result<Json> {
                 .collect::<Result<_>>()?,
         ),
         Value::File(file) => object(vec![
+            ("name", text(file.name())),
             (
                 "base64",
                 text(&base64::encode(
@@ -573,6 +574,24 @@ fn read_value(
             return read_value(value, inner, types, key, type_node, command_root);
         }
         _ => {}
+    }
+    if matches!(ty, Type::File) {
+        self::fields(value, &["name", "mime", "base64"])?;
+        let name = required_text(value, "name")?;
+        let mime = required_text(value, "mime")?;
+        let source = required_text(value, "base64")?;
+        let maximum = crate::syntax::folder::MAX_ASSET_BYTES.div_ceil(3) * 4;
+        if source.len() > maximum {
+            return Err(Error::new("invalid-request", "A command file is at most 16 MiB."));
+        }
+        let bytes = base64::decode(source)
+            .filter(|bytes| bytes.len() <= crate::syntax::folder::MAX_ASSET_BYTES)
+            .ok_or_else(|| {
+                Error::new("invalid-request", "File bytes must use canonical padded base64 within 16 MiB.")
+            })?;
+        limits::check_text(name).map_err(Error::eval)?;
+        limits::check_text(mime).map_err(Error::eval)?;
+        return Ok(Value::File(FileRef::new(name, mime, bytes)));
     }
     Ok(match value {
         Json::Null => Value::None,

@@ -485,6 +485,12 @@ export class WebShell {
       case 'file-save':
         this.saveFile(q);
         break;
+      case 'media-open':
+      case 'media-update':
+        this.data(q.id, { type: 'error', kind: 'unsupported', message: 'this shell has no media lifecycle adapter' });
+        break;
+      case 'media-close':
+        break;
       case 'image-fetch':
         this.fetchImage(q);
         break;
@@ -652,25 +658,44 @@ export class WebShell {
   }
 
   async fetchImage(q) {
+    this.fetches.get(q.id)?.abort();
     const controller = new AbortController();
     this.fetches.set(q.id, controller);
-    const respond = (part) => this.fetches.has(q.id) && this.post({ type: 'response', request: q.id, part });
+    const live = () => this.fetches.get(q.id) === controller;
+    const respond = (part) => live() && this.post({ type: 'response', request: q.id, part });
+    let reader;
+    let complete = false;
     try {
-      const response = await fetch(q.url, { signal: controller.signal, credentials: 'omit' });
+      const url = new URL(q.url);
+      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('image URL');
+      const response = await fetch(url, {
+        signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer',
+        cache: 'no-store', redirect: 'error',
+      });
+      if (!live()) return;
       const headers = [];
       response.headers.forEach((value, name) => headers.push({ name, value }));
       respond({ type: 'head', status: response.status, headers });
-      const reader = response.body?.getReader();
-      while (reader) {
+      reader = response.body?.getReader();
+      let bytes = 0;
+      while (reader && live()) {
         const { done, value } = await reader.read();
+        if (!live()) return;
         if (done) break;
+        bytes += value.length;
+        // Deliver the real offending chunk so core owns the R7303 decision.
         respond({ type: 'chunk', bytes: value });
+        if (bytes > 16_777_216) throw new Error('image response size');
       }
+      if (!live()) return;
       respond({ type: 'end' });
+      complete = true;
     } catch {
       respond({ type: 'error', reason: 'network' });
     } finally {
-      this.fetches.delete(q.id);
+      if (!complete) controller.abort();
+      reader?.releaseLock();
+      if (live()) this.fetches.delete(q.id);
     }
   }
 

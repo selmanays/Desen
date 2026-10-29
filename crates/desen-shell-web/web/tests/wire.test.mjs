@@ -3,7 +3,7 @@
 // Run: node crates/desen-shell-web/web/tests/wire.test.mjs
 
 import { readFileSync } from 'node:fs';
-import { deepStrictEqual, strictEqual, throws } from 'node:assert/strict';
+import { deepStrictEqual, strictEqual, throws, doesNotThrow } from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -351,3 +351,14 @@ test('trailing bytes and bad versions throw', () => {
 });
 
 console.log(`wire: ${passed} passed`);
+
+
+// Native cancellation has its own append-only phase code in both inputs.
+for (const input of [
+  { type: 'gesture', kind: 'pinch', phase: 'cancel', scale: 2, angle: 0, position: P },
+  { type: 'gesture', kind: 'rotate', phase: 'cancel', scale: 1, angle: 45, position: P },
+  { type: 'wheel', phase: 'cancel', momentum: false, position: P, delta: { x: 0, y: 0 }, unit: 'px', source: 'trackpad', modifiers: NO_MODS },
+]) {
+  const message = { type: 'input', t: 42, id: 991n, input };
+  doesNotThrow(() => deepStrictEqual(decodeMessage(encodeMessage(message)), message));
+}

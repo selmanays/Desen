@@ -40,6 +40,8 @@ struct Names {
 pub struct Running {
     runtime: Runtime,
     names: Names,
+    closed_focus_scopes: Vec<crate::interaction::focus::ClosedScope<ThingId>>,
+    exits: Vec<crate::motion::exit::Change>,
     listed: Vec<SceneThing>,
     listing_mark: Option<u64>,
     #[cfg(test)]
@@ -77,6 +79,8 @@ impl Running {
         Running {
             runtime,
             names: Names::default(),
+            closed_focus_scopes: Vec::new(),
+            exits: Vec::new(),
             listed: Vec::new(),
             listing_mark: None,
             #[cfg(test)]
@@ -88,6 +92,10 @@ impl Running {
             modality: None,
             pagination: Vec::new(),
         }
+    }
+
+    pub fn set_images(&mut self, images: crate::runtime::images::Catalog) {
+        self.runtime.set_images(images);
     }
 
     pub fn runtime(&self) -> &Runtime {
@@ -222,6 +230,23 @@ impl Readouts<'_> {
 }
 
 impl Host for Readouts<'_> {
+    fn payload_point(
+        &mut self,
+        thing: ThingRef,
+        point: (f64, f64),
+        space: &Value,
+    ) -> Option<EvalResult<Value>> {
+        Some((|| {
+            let id =
+                self.names.ids.get(&thing).copied().ok_or_else(|| not_laid_out("A payload coordinate"))?;
+            let point = self
+                .geometry
+                .painted_point(id, layout::Point::new(point.0, point.1), Space::Viewport, self.space(space)?)
+                .map_err(Readouts::error)?;
+            Ok(point_value(point.x, point.y))
+        })())
+    }
+
     fn payload_vector(
         &mut self,
         thing: ThingRef,
@@ -234,7 +259,7 @@ impl Host for Readouts<'_> {
             let space = self.space(space)?;
             let point = self
                 .geometry
-                .convert_vector(id, layout::Point::new(vector.0, vector.1), Space::Viewport, space)
+                .painted_vector(id, layout::Point::new(vector.0, vector.1), Space::Viewport, space)
                 .map_err(Readouts::error)?;
             Ok(point_value(point.x, point.y))
         })())
@@ -325,11 +350,17 @@ impl Host for Readouts<'_> {
     }
 }
 
-fn effects(result: TaskResult) -> Effects {
+fn effects(
+    result: TaskResult,
+    closed: &mut Vec<crate::interaction::focus::ClosedScope<ThingId>>,
+    exits: &mut Vec<crate::motion::exit::Change>,
+) -> Effects {
     let mut out = Effects::default();
     for effect in result.effects {
         match effect {
             Effect::Focus(target) => out.focus.push(target),
+            Effect::ClosedFocus(scope) => closed.push(scope),
+            Effect::Exit(exit) => exits.push(exit),
             Effect::StorageWrite { address, blob } => {
                 out.requests.push(desen_frame::Request::StorageWrite { key: address, value: blob });
             }
@@ -368,7 +399,7 @@ impl Running {
                 .retain(|id, _| self.names.refs.get(id).is_some_and(|&thing| self.runtime.is_mounted(thing)));
             self.refresh_names(&self.runtime.listing());
         }
-        effects(result)
+        effects(result, &mut self.closed_focus_scopes, &mut self.exits)
     }
 
     fn refresh_names(&mut self, things: &[runtime::ListedThing]) {
@@ -462,6 +493,25 @@ fn outcome(outcome: runtime::DispatchOutcome) -> Outcome {
 }
 
 impl Scene for Running {
+    fn take_exits(&mut self) -> Vec<crate::motion::exit::Change> {
+        std::mem::take(&mut self.exits)
+    }
+    fn restore_exit(
+        &mut self,
+        geometry: &Geometry<'_>,
+        id: ThingId,
+        from: Vec<(Leaf, Value)>,
+        exit: &crate::motion::exit::Exit,
+    ) {
+        if let Some(thing) = self.names.refs.get(&id).copied() {
+            let mut host = Readouts { names: &self.names, geometry };
+            self.runtime.restore_exit(&mut host, thing, from, exit);
+        }
+    }
+    fn motion_error(&mut self, code: &'static str, message: &str) {
+        self.runtime.motion_error(code, message);
+    }
+
     fn thing_id(&self, thing: ThingRef) -> Option<ThingId> {
         self.id_of(thing)
     }
@@ -522,6 +572,44 @@ impl Scene for Running {
         out.extend_from_slice(&self.listed);
     }
 
+    fn combine_content(
+        &mut self,
+        a: crate::layout::Content,
+        b: crate::layout::Content,
+        previous: Option<&crate::layout::Content>,
+    ) -> crate::layout::Content {
+        a.combine(b, previous, &self.runtime.allocation_memory())
+    }
+
+    fn finish_image_paint(&mut self, painted: &[ThingId]) {
+        self.runtime.finish_image_paint(painted);
+    }
+
+    fn image(
+        &mut self,
+        owner: ThingId,
+        leaf: Leaf,
+        source: &Value,
+        density: f64,
+    ) -> Result<Option<crate::paint::images::ResolvedImage>, crate::paint::images::DecodeError> {
+        self.runtime.resolve_image(owner, leaf, source, density)
+    }
+
+    fn native_values_enabled(&self, thing: ThingId) -> bool {
+        self.ref_of(thing).is_some_and(|thing| self.runtime.native_values_enabled(thing))
+    }
+    fn capture_native_values(
+        &mut self,
+        geometry: &Geometry<'_>,
+        thing: ThingId,
+        bindings: &[(Leaf, Option<Value>)],
+        painted: crate::runtime::native_values::NativeGeometry,
+    ) -> Option<Rc<crate::runtime::native_values::NativeValues>> {
+        let reference = self.ref_of(thing)?;
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.capture_native_values(&mut host, reference, bindings, painted)
+    }
+
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
         let Some(r) = self.ref_of(thing) else {
             let default = leaf.entry().map_or("none", |e| e.default);
@@ -535,6 +623,84 @@ impl Scene for Running {
         let Some(r) = self.ref_of(thing) else { return (self.leaf(geometry, thing, leaf), true) };
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.scene_leaf_read(&mut host, r, leaf)
+    }
+
+    fn read_presented_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {
+        let Some(r) = self.ref_of(thing) else {
+            return self.read_leaf(geometry, thing, leaf);
+        };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.scene_presented_leaf_read(&mut host, r, leaf)
+    }
+    fn resolve_presented_reads(
+        &mut self,
+        thing: ThingId,
+        leaves: &[Leaf],
+    ) -> Option<crate::runtime::ResolvedReads> {
+        let thing = self.ref_of(thing)?;
+        self.runtime.resolve_presented_reads(thing, leaves)
+    }
+    fn retain_presented_reads(&self, thing: ThingId, leaves: &mut Vec<Leaf>) {
+        if let Some(thing) = self.ref_of(thing) {
+            self.runtime.retain_presented_reads(thing, leaves);
+        }
+    }
+
+    fn prepare_appearances(&mut self, geometry: &Geometry<'_>, things: &[ThingId]) {
+        let things: Vec<_> = things.iter().filter_map(|id| self.names.refs.get(id).copied()).collect();
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.motion_prepare_appearances(&mut host, &things);
+    }
+    fn appearance_painted(&mut self, thing: ThingId) {
+        if let Some(thing) = self.names.refs.get(&thing).copied() {
+            self.runtime.motion_appeared(thing);
+        }
+    }
+    fn layout_settled(&mut self, geometry: &Geometry<'_>) -> bool {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.motion_layout_settled(&mut host)
+    }
+
+    fn painted_frame(
+        &mut self,
+        geometry: &Geometry<'_>,
+        thing: ThingId,
+        frame: crate::layout::Rect,
+        context: super::scene::FrameContext<'_>,
+    ) -> crate::layout::Rect {
+        let super::scene::FrameContext { reference, environment, time, settled } = context;
+        let Some(thing) = self.ref_of(thing) else {
+            return frame;
+        };
+        let mut host = Readouts { geometry, names: &self.names };
+        let rect =
+            crate::runtime::PaintedFrame { x: frame.x, y: frame.y, width: frame.width, height: frame.height };
+        let environment = crate::runtime::FrameEnvironment {
+            width: environment.viewport.width,
+            height: environment.viewport.height,
+            density: environment.density,
+            rtl: environment.direction == crate::layout::Direction::Rtl,
+        };
+        let result = self.runtime.motion_painted_frame(
+            &mut host,
+            thing,
+            rect,
+            crate::runtime::FrameContext {
+                reference: (reference.width, reference.height),
+                environment,
+                time,
+                settled,
+            },
+        );
+        crate::layout::Rect::new(result.x, result.y, result.width, result.height)
+    }
+
+    fn physical_in_motion(&self, thing: ThingId) -> bool {
+        self.ref_of(thing).is_some_and(|thing| self.runtime.physical_in_motion(thing))
+    }
+
+    fn transform_in_motion(&self, thing: ThingId) -> bool {
+        self.ref_of(thing).is_some_and(|thing| self.runtime.transform_in_motion(thing))
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
@@ -633,6 +799,21 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn begin_motion_frame(&mut self) {
+        self.runtime.motion_begin_frame();
+    }
+    fn motion_frame(&mut self, geometry: &Geometry<'_>, time: f64) -> bool {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.motion_frame(&mut host, time)
+    }
+    fn motion_schedule(&self) -> (bool, Option<f64>) {
+        self.runtime.motion_schedule()
+    }
+
+    fn take_closed_focus_scopes(&mut self) -> Vec<crate::interaction::focus::ClosedScope<ThingId>> {
+        std::mem::take(&mut self.closed_focus_scopes)
+    }
+
     fn source_system(&mut self, allow: bool) {
         self.runtime.configure_source_system(allow);
     }
@@ -661,6 +842,9 @@ impl Program for Running {
         self.runtime.retire_source_requests(owner)
     }
 
+    fn reload_state(&self) -> Result<runtime::ReloadState, Vec<Diagnostic>> {
+        self.runtime.reload_state()
+    }
     fn source_modes(&mut self, modes: crate::value::Record) {
         self.runtime.set_root_modes(modes);
     }
@@ -751,6 +935,10 @@ impl Program for Running {
 
     fn clock_due(&mut self) -> Option<f64> {
         self.runtime.clock_due()
+    }
+
+    fn input_files(&mut self, files: &[desen_frame::File]) -> EvalResult<Value> {
+        self.runtime.input_files(files)
     }
 
     fn clipboard_payload(&self, pasted: Option<&str>) -> Value {
@@ -857,6 +1045,10 @@ impl Program for Running {
 
     fn history_sync(&mut self, active: bool) {
         self.runtime.history_sync(active);
+    }
+
+    fn reload_layout_complete(&mut self) {
+        self.runtime.reload_layout_complete();
     }
 
     fn history_layout_complete(&mut self) {

@@ -18,15 +18,7 @@ thread_local! {
     static MASK_INITIALIZED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A directed line in device space. Rasterized edges lie inside the bounds
-/// the path was flattened against.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Edge {
-    pub(crate) x0: f32,
-    pub(crate) y0: f32,
-    pub(crate) x1: f32,
-    pub(crate) y1: f32,
-}
+pub(crate) use desen_render_geometry::raster::Edge;
 
 /// 8-bit coverage over a pixel rectangle.
 #[derive(Debug, Default)]

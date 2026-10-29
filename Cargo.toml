@@ -4,7 +4,9 @@ exclude = ["apps"]
 members = [
     "crates/desen-frame",
     "crates/desen-core",
+    "crates/desen-render-geometry",
     "crates/desen-render-cpu",
+    "crates/desen-render-gpu",
     "crates/desen-shell",
     "crates/desen-shell-web",
     "crates/desen-shell-native",
@@ -26,11 +28,13 @@ rust-version = "1.90"
 publish = false
 
 [workspace.dependencies]
+desen-render-geometry = { path = "crates/desen-render-geometry" }
 desen-store = { path = "crates/desen-store" }
 desen-frame = { path = "crates/desen-frame" }
 desen-core = { path = "crates/desen-core" }
 desen-agent = { path = "crates/desen-agent" }
 desen-render-cpu = { path = "crates/desen-render-cpu" }
+desen-render-gpu = { path = "crates/desen-render-gpu" }
 desen-shell = { path = "crates/desen-shell" }
 desen-shell-web = { path = "crates/desen-shell-web" }
 desen-shell-native = { path = "crates/desen-shell-native" }

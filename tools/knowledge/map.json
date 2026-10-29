@@ -116,11 +116,16 @@
       "sources": [
         "crates/desen-frame",
         "crates/desen-render-cpu",
-        "crates/desen-shell"
+        "crates/desen-shell",
+        "crates/desen-render-geometry",
+        "crates/desen-render-gpu"
       ],
       "checks": [
         "crates/desen-render-cpu/tests",
-        "crates/desen-shell-web/web/tests"
+        "crates/desen-shell-web/web/tests",
+        "crates/desen-render-cpu/tests/stroke_pixels.rs",
+        "crates/desen-shell-apple/examples/gpu_oracle.rs",
+        "crates/desen-shell-apple/tests/native_media.rs"
       ]
     },
     {

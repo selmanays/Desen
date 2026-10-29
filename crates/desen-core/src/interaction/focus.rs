@@ -78,6 +78,66 @@ pub trait FocusTree {
     fn rtl(&self, id: Self::Id) -> bool;
 }
 
+/// The logical facts Tab needs. A composed native tree need not invent
+/// geometry to provide traversal, links and scope entry.
+pub trait TabTree {
+    type Id: Copy + PartialEq;
+    fn tab_root(&self) -> Self::Id;
+    fn tab_parent(&self, id: Self::Id) -> Option<Self::Id>;
+    fn tab_child_count(&self, id: Self::Id) -> usize;
+    fn tab_child(&self, id: Self::Id, index: usize) -> Option<Self::Id>;
+    fn tab_focusable(&self, id: Self::Id) -> bool;
+    fn tab_order(&self, id: Self::Id) -> f64;
+    fn tab_scope(&self, id: Self::Id) -> Option<FocusScope<Self::Id>>;
+    fn tab_links(&self, id: Self::Id) -> u32;
+    fn tab_selected(&self, id: Self::Id) -> bool;
+    fn tab_remembered(&self, _scope: Self::Id, _members: &[Self::Id]) -> Option<Self::Id> {
+        None
+    }
+}
+
+impl<T: FocusTree> TabTree for T {
+    type Id = <T as FocusTree>::Id;
+    fn tab_root(&self) -> <T as FocusTree>::Id {
+        self.root()
+    }
+    fn tab_parent(&self, id: <T as FocusTree>::Id) -> Option<<T as FocusTree>::Id> {
+        self.parent(id)
+    }
+    fn tab_child_count(&self, id: <T as FocusTree>::Id) -> usize {
+        self.child_count(id)
+    }
+    fn tab_child(&self, id: <T as FocusTree>::Id, index: usize) -> Option<<T as FocusTree>::Id> {
+        self.child(id, index)
+    }
+    fn tab_focusable(&self, id: <T as FocusTree>::Id) -> bool {
+        self.focusable(id)
+    }
+    fn tab_order(&self, id: <T as FocusTree>::Id) -> f64 {
+        self.focus_order(id)
+    }
+    fn tab_scope(&self, id: <T as FocusTree>::Id) -> Option<FocusScope<<T as FocusTree>::Id>> {
+        self.scope(id)
+    }
+    fn tab_links(&self, id: <T as FocusTree>::Id) -> u32 {
+        self.link_stops(id)
+    }
+    fn tab_selected(&self, id: <T as FocusTree>::Id) -> bool {
+        self.selected(id)
+    }
+}
+
+fn tab_contains<T: TabTree>(tree: &T, ancestor: T::Id, id: T::Id) -> bool {
+    let mut at = Some(id);
+    while let Some(id) = at {
+        if id == ancestor {
+            return true;
+        }
+        at = tree.tab_parent(id);
+    }
+    false
+}
+
 /// What holds focus: a thing, or one of its link runs (06 §7.9 item 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FocusTarget<I> {
@@ -199,11 +259,11 @@ impl<I: Copy> Walk<I> {
         self.stack.pop()
     }
 
-    fn descend<T: FocusTree<Id = I>>(&mut self, tree: &T, id: I) {
+    fn descend<T: TabTree<Id = I>>(&mut self, tree: &T, id: I) {
         self.kids.clear();
-        for index in 0..tree.child_count(id) {
-            if let Some(child) = tree.child(id, index) {
-                self.kids.push((tree.focus_order(child), index, child));
+        for index in 0..tree.tab_child_count(id) {
+            if let Some(child) = tree.tab_child(id, index) {
+                self.kids.push((tree.tab_order(child), index, child));
             }
         }
         self.kids.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -323,19 +383,29 @@ impl<I: Copy + PartialEq> Focus<I> {
     /// Tab or shift+Tab (06 §7.9): the next stop in the top layer, or in
     /// the innermost trap around focus, wrapping. `None` when there are no
     /// stops.
-    pub fn tab<T: FocusTree<Id = I>>(&self, tree: &T, direction: TabDirection) -> Option<FocusTarget<I>> {
-        let focused = self.focused_thing();
-        let from = focused.and_then(|f| innermost_trap(tree, f)).unwrap_or_else(|| tree.root());
+    pub fn tab<T: TabTree<Id = I>>(&self, tree: &T, direction: TabDirection) -> Option<FocusTarget<I>> {
+        self.tab_from(tree, self.focused, direction)
+    }
+
+    /// Query the same traversal from an actual focus held by a composed tree.
+    pub fn tab_from<T: TabTree<Id = I>>(
+        &self,
+        tree: &T,
+        current: Option<FocusTarget<I>>,
+        direction: TabDirection,
+    ) -> Option<FocusTarget<I>> {
+        let focused = current.map(FocusTarget::thing);
+        let from = focused.and_then(|f| innermost_trap(tree, f)).unwrap_or_else(|| tree.tab_root());
         let (stops, probe) = self.stops(tree, from, focused);
         let n = stops.len();
         if n == 0 {
             return None;
         }
-        let exact = self.focused.and_then(|target| {
+        let exact = current.and_then(|target| {
             stops.iter().position(|stop| match (*stop, target) {
                 (Stop::Thing(a), FocusTarget::Thing(b)) => a == b,
                 (Stop::Link(a, i), FocusTarget::Link(b, j)) => a == b && i == j,
-                (Stop::Roving(scope, _), target) => contains(tree, scope, target.thing()),
+                (Stop::Roving(scope, _), target) => tab_contains(tree, scope, target.thing()),
                 _ => false,
             })
         });
@@ -356,7 +426,7 @@ impl<I: Copy + PartialEq> Focus<I> {
 
     /// The stops of `from`'s subtree in Tab order, and where `probe` sits
     /// among them (the number of stops before it).
-    fn stops<T: FocusTree<Id = I>>(
+    fn stops<T: TabTree<Id = I>>(
         &self,
         tree: &T,
         from: I,
@@ -370,18 +440,18 @@ impl<I: Copy + PartialEq> Focus<I> {
                 position = Some(stops.len());
             }
             if id != from
-                && let Some(scope) = tree.scope(id)
+                && let Some(scope) = tree.tab_scope(id)
                 && scope.navigation.is_some()
             {
-                if let Some(entry) = self.entry_member(tree, id, &scope) {
+                if let Some(entry) = self.tab_entry_member(tree, id, &scope) {
                     stops.push(Stop::Roving(id, entry));
                 }
                 continue;
             }
-            if tree.focusable(id) {
+            if tree.tab_focusable(id) {
                 stops.push(Stop::Thing(id));
             }
-            for run in 0..tree.link_stops(id) {
+            for run in 0..tree.tab_links(id) {
                 stops.push(Stop::Link(id, run));
             }
             walk.descend(tree, id);
@@ -393,13 +463,17 @@ impl<I: Copy + PartialEq> Focus<I> {
     /// things whose nearest scope ancestor is the scope. Nested scopes'
     /// insides belong to them.
     pub fn members<T: FocusTree<Id = I>>(tree: &T, scope: I, out: &mut Vec<I>) {
+        Self::tab_members(tree, scope, out);
+    }
+
+    fn tab_members<T: TabTree<Id = I>>(tree: &T, scope: I, out: &mut Vec<I>) {
         let mut walk = Walk::new(scope);
         while let Some(id) = walk.next() {
             if id != scope {
-                if tree.focusable(id) {
+                if tree.tab_focusable(id) {
                     out.push(id);
                 }
-                if tree.scope(id).is_some() {
+                if tree.tab_scope(id).is_some() {
                     continue;
                 }
             }
@@ -415,15 +489,23 @@ impl<I: Copy + PartialEq> Focus<I> {
         scope: I,
         config: &FocusScope<I>,
     ) -> Option<I> {
+        self.tab_entry_member(tree, scope, config)
+    }
+
+    pub fn remembered_member(&self, scope: I) -> Option<I> {
+        lookup(&self.last_focused, scope)
+    }
+
+    fn tab_entry_member<T: TabTree<Id = I>>(&self, tree: &T, scope: I, config: &FocusScope<I>) -> Option<I> {
         let mut members = Vec::new();
-        Self::members(tree, scope, &mut members);
+        Self::tab_members(tree, scope, &mut members);
         let chosen = match config.entry {
             Entry::First => None,
             Entry::Last => members.last().copied(),
-            Entry::Selected => members.iter().copied().find(|&m| tree.selected(m)),
-            Entry::LastFocused => {
-                lookup(&self.last_focused, scope).filter(|remembered| members.contains(remembered))
-            }
+            Entry::Selected => members.iter().copied().find(|&m| tree.tab_selected(m)),
+            Entry::LastFocused => lookup(&self.last_focused, scope)
+                .or_else(|| tree.tab_remembered(scope, &members))
+                .filter(|remembered| members.contains(remembered)),
         };
         chosen.or_else(|| members.first().copied())
     }
@@ -509,13 +591,13 @@ fn lookup<K: PartialEq, V: Copy>(list: &[(K, V)], key: K) -> Option<V> {
     list.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-fn innermost_trap<T: FocusTree>(tree: &T, id: T::Id) -> Option<T::Id> {
+fn innermost_trap<T: TabTree>(tree: &T, id: T::Id) -> Option<T::Id> {
     let mut at = Some(id);
     while let Some(x) = at {
-        if tree.scope(x).is_some_and(|scope| scope.trap) {
+        if tree.tab_scope(x).is_some_and(|scope| scope.trap) {
             return Some(x);
         }
-        at = tree.parent(x);
+        at = tree.tab_parent(x);
     }
     None
 }

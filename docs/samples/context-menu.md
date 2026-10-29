@@ -168,7 +168,7 @@ page target-area
 
 // The area that is right-clicked, e.g. the canvas.
 thing target-area
-  geometry.size: fill
+  geometry.size: 100%
   // right click, long press, the Menu key and Shift+F10 all arrive as this one event
   interaction.pointer.context: [
     set $menu = event.position(viewport),
@@ -415,7 +415,7 @@ Bu tabloya özel:
 | 4 | Hangi alan? (Choice) | `identity`, `existence`, `geometry`, `layout`, …: the domains with an offerable entry; `actions` and `responsive` have none | `geometry` | — |
 | 5 | Hangi grup? (Choice; `space`'in yazılabilir entry'si yok) | `position`, `size`, `transform` | `size` | — |
 | 6 | Hangi property? (Choice) | `size` (shorthand: `width`, `height`), `width`, `height`, `min`, `max`, `aspect-ratio` | `size` | — |
-| 7 | Hangi değer? (Choice) | `fill`, `fit`, size steps | `fill` | `set(geometry.size, fill)` |
+| 7 | Hangi değer? (Choice) | Screen root için `length` veya `fit`; viewport yüzdesi | `100%` | `set(geometry.size, 100%)` |
 | 8 | Hangi alan? (Choice) | domains, as in 4 | `state` | — |
 | 9 | Hangi property? (Choice) | `local`, `derived`, `persistence`, `history`, `mode` | `local` | — |
 | 10 | Sonraki entry? (Choice) | `add entry`, `finish` | `add entry` | — |

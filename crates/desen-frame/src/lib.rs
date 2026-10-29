@@ -16,3 +16,6 @@ pub use frame::*;
 pub use message::*;
 pub use output::*;
 pub use text_input::*;
+
+mod media;
+pub use media::{MediaKind, MediaOpen, MediaSettings, MediaSource};

@@ -33,6 +33,7 @@ version = "0.4.0"
 dependencies = [
  "desen-counting-allocator",
  "desen-frame",
+ "desen-render-cpu",
 ]
 
 [[package]]
@@ -57,6 +58,22 @@ name = "desen-render-cpu"
 version = "0.4.0"
 dependencies = [
  "desen-frame",
+ "desen-render-geometry",
+]
+
+[[package]]
+name = "desen-render-geometry"
+version = "0.1.0"
+dependencies = [
+ "desen-frame",
+]
+
+[[package]]
+name = "desen-render-gpu"
+version = "0.4.0"
+dependencies = [
+ "desen-frame",
+ "desen-render-geometry",
 ]
 
 [[package]]
@@ -74,6 +91,8 @@ version = "0.4.0"
 dependencies = [
  "desen-core",
  "desen-frame",
+ "desen-render-cpu",
+ "desen-render-gpu",
  "desen-shell",
  "desen-shell-native",
 ]

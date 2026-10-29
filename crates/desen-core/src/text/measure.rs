@@ -97,6 +97,11 @@ impl TextMeasurer {
         &self.fonts
     }
 
+    /// The actual displayed input and secure shaping fact, before unmount.
+    pub(crate) fn native_display(&self, node: NodeId) -> Option<(Rc<str>, ParagraphKind, bool)> {
+        self.nodes.get(&node).map(|entry| (entry.text.clone(), entry.kind, entry.style.secure))
+    }
+
     /// Sets what node `node` displays: `content.text.value`, or a text
     /// input's display text (its value with any preedit, or its placeholder
     /// when empty). Returns whether that changes its paragraph, which is

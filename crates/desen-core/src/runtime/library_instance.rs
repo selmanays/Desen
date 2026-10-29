@@ -18,6 +18,12 @@ pub(crate) struct Configuration {
     pub system: bool,
 }
 
+pub(crate) struct Start {
+    pub configuration: Configuration,
+    pub modes: Record,
+    pub reload: Option<super::ReloadState>,
+}
+
 pub struct Prepared {
     package: Package,
     dependencies: Vec<(String, Package)>,
@@ -186,12 +192,34 @@ impl Prepared {
         time: f64,
         depth: usize,
     ) -> Result<SourceEngine, Vec<Diagnostic>> {
-        let Configuration { samples, system } = configuration;
+        self.spawn_configured(
+            entry,
+            parameters,
+            Start { configuration, modes: Record::new(), reload: None },
+            launch,
+            time,
+            depth,
+        )
+    }
+
+    pub(crate) fn spawn_configured(
+        self: &Rc<Self>,
+        entry: Option<&str>,
+        parameters: Record,
+        start: Start,
+        launch: Launch,
+        time: f64,
+        depth: usize,
+    ) -> Result<SourceEngine, Vec<Diagnostic>> {
+        let Start { configuration: Configuration { samples, system }, modes, reload } = start;
         // Direct native callers cross the same world boundary as mounted
         // sources. Immutable File references keep their ordinary custody.
-        for (field, values) in
-            [("parameters", &parameters), ("data", &samples.data), ("statuses", &samples.statuses)]
-        {
+        for (field, values) in [
+            ("parameters", &parameters),
+            ("data", &samples.data),
+            ("statuses", &samples.statuses),
+            ("modes", &modes),
+        ] {
             if values.iter().any(|(_, value)| super::library_live::crosses_world(value)) {
                 return Err(vec![Diagnostic::new(
                     "R7006",
@@ -241,14 +269,19 @@ impl Prepared {
         // compiled runtime before Launch can create requests. It retains
         // dependencies, explicit entry, cached code and a fresh ledger.
         runtime.configure_source_samples(samples);
+        if let Some(reload) = reload {
+            runtime.install_reload(reload)?;
+        }
         runtime.configure_source_system(system);
         runtime.set_package_contents(&self.files);
         let running = crate::engine::running::Running::from_runtime(runtime);
         let mut engine = Engine::with_program(Box::new(running));
         engine.set_embedded_depth(depth);
         engine.set_embedded_sources(self.embedded.clone());
-        engine.send(Message { t: time, body: desen_frame::MessageBody::Launch(launch) });
-        Ok(SourceEngine { source: self.clone(), engine })
+        let mut source = SourceEngine { source: self.clone(), engine };
+        source.set_modes(modes);
+        source.send(Message { t: time, body: desen_frame::MessageBody::Launch(launch) });
+        Ok(source)
     }
 }
 
@@ -257,6 +290,18 @@ pub struct SourceEngine {
     engine: Engine,
 }
 impl SourceEngine {
+    pub(crate) fn pointer_active(&self, pointer: u64) -> bool {
+        self.engine.source_pointer_active(pointer)
+    }
+    pub(crate) fn input(
+        &mut self,
+        input: desen_frame::Input,
+        time: f64,
+        boundary: &mut dyn crate::engine::input_boundary::InputBoundary,
+    ) -> desen_frame::TickOutput {
+        self.engine.input_source(input, time, boundary)
+    }
+
     pub(crate) fn set_system(&mut self, allow: bool) {
         self.engine.set_source_system(allow);
     }

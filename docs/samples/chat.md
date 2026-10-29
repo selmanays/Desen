@@ -26,7 +26,7 @@ Kod Desen language 1'dir ve canonical formatter'ın yazdığı biçimdedir ([lan
 | `samples/<üye>.dsn` | her contract üyesi için editor'ün canvas'ında ve preview'ında backend'in yerine geçen cevap |
 | `package.dsn` | manifest |
 
-Gösterilmeyen vector asset'leri: `arrow-down`, `arrow-up`, `check`, `close`, `copy`, `document`, `more`, `paperclip`, `pencil`, `plus`, `refresh`, `sidebar`, `stop`; ayrıca button'ın `spinner`'ı, dropdown'ın `chevron-down`'ı ve menu'nün `chevron-right`'ı. Dosya icon'unun adı `document`'tır, çünkü `file` bir built-in type adıdır ve asset adı olamaz.
+Kaynakları [ortak vector dosyalarında](README.md#vector-dosyaları) bulunan ve burada kodları tekrarlanmayan vector asset'leri: `arrow-down`, `arrow-up`, `check`, `close`, `copy`, `document`, `more`, `paperclip`, `pencil`, `plus`, `refresh`, `sidebar`, `stop`; ayrıca button'ın `spinner`'ı, dropdown'ın `chevron-down`'ı ve menu'nün `chevron-right`'ı. Dosya icon'unun adı `document`'tır, çünkü `file` bir built-in type adıdır ve asset adı olamaz.
 
 Kullanılan template interface'leri:
 - `button`: `label`, `icon`, `size` (`sm | md | lg`), `variant` (`primary | secondary | ghost | danger`), `content` (`label | icon-label | label-icon | icon`), `loading`, `enabled`; event'i `press`. Instance ne olacağına `events.on.press` ile karar verir.
@@ -322,8 +322,8 @@ Shimmer bir thing'in gradient'ini `motion.animation.to` ile `-end` token'ına g�
 page chat-app
 
 thing chat-app
-  geometry.size.width: fill
-  geometry.size.height: fill
+  geometry.size.width: 100%
+  geometry.size.height: 100%
   layout.flow: horizontal
   appearance.fill.color: var(color.background)
   interaction.keyboard.key("Escape"): if $menu != none then set $menu = none else if $generating then cancel $generation
@@ -1404,8 +1404,8 @@ Bu tabloya özel:
 | 10 | Hangi grup? (Choice; `space`'in yazılabilir entry'si yok) | `position`, `size`, `transform` | `size` | – |
 | 11 | Hangi property? (Choice) | `size` (shorthand: `width`, `height`), `width`, `height`, `min`, `max`, `aspect-ratio` | `width` | – |
 | 12 | Değerin türü? (Choice) | `constant`, `design variable`, `state or parameter`, `runtime value`, `condition`, `match`, `operator`, `function` | `constant` | – |
-| 13 | Hangi değer? (Choice) | `fill`, `fit`, size steps | `fill` | `set(geometry.size.width, fill)` |
-| 14 | #9–13 zinciri (Choice ×5) | same lists | `geometry` → `size` → `height` → `constant` → `fill` | `set(geometry.size.height, fill)` |
+| 13 | Hangi değer? (Choice) | Screen root için `length` veya `fit`; viewport yüzdesi | `100%` | `set(geometry.size.width, 100%)` |
+| 14 | #9–13 zinciri (Choice ×5) | aynı Screen root seçenekleri | `geometry` → `size` → `height` → `constant` → `100%` | `set(geometry.size.height, 100%)` |
 | 15 | Alan → property → tür → değer (Choice ×4) | values: `horizontal`, `vertical`, `wrap`, `grid`, `overlay`, `free` | `layout` → `flow` → `constant` → `horizontal` | `set(layout.flow, horizontal)` |
 | 16 | Alan → grup → property → tür → değer (Choice ×5) | values: color variables `color.background`, `color.surface`, `color.sidebar`, … | `appearance` → `fill` → `color` → `design variable` → `color.background` | `set(appearance.fill.color, var(color.background))` |
 | 17 | Alan → property → axis → tür → capability (Choice ×7; thing `self` tek seçenek) | axes: `scheme`; kinds: see #12; capabilities: ontology tree | `state` → `mode` → `scheme` → `runtime value` → `responsive` → `preference` → `color-scheme` | `set(state.mode, { scheme: self.responsive.preference.color-scheme })` |

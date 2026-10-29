@@ -16,10 +16,13 @@
 
 pub mod cursor;
 pub mod draw;
+pub(crate) mod embedded_semantics;
 pub mod facts;
+mod frozen;
+mod ghost;
 pub mod hit;
 pub mod input;
-mod input_boundary;
+pub(crate) mod input_boundary;
 mod links;
 pub mod load;
 pub mod package;
@@ -34,6 +37,8 @@ pub mod style;
 pub mod text;
 mod text_handles;
 pub mod tree;
+pub(crate) mod window_focus;
+mod window_tab;
 
 use desen_frame::{
     Cursor, EnvironmentUpdate, EnvironmentValues, InputKind, InputResult, LoadFailure, LoadResult, Message,
@@ -116,13 +121,18 @@ impl Scene for Nothing {
     }
 }
 
+type ClockSnapshot = (Vec<crate::runtime::ClockTimer>, Option<(u64, f64)>);
+
 /// One engine instance: a running package behind the message stream.
 pub struct Engine {
     phase: Phase,
     embedded_depth: usize,
     embedded_sources: crate::runtime::library_sources::EmbeddedSources,
+    frame_context: Option<Box<crate::paint::FrameContext>>,
     embedded: crate::runtime::library_live::Instances,
     source_update: Option<(crate::value::Record, crate::value::Record)>,
+    source_clocks: Option<ClockSnapshot>,
+    source_contacts: std::collections::BTreeMap<u64, crate::runtime::library_live::SourceOwner>,
     stream: Stream,
     /// The document of the last successful `load`.
     document: Option<LoadedDocument>,
@@ -133,6 +143,9 @@ pub struct Engine {
     pipeline: Pipeline,
     input: InputState,
     semantics: Semantics,
+    embedded_semantics: Option<Box<embedded_semantics::Composition>>,
+    /// Independent source reports for tasks after the frame was painted.
+    after_paint_reports: crate::runtime::Reports,
     /// Something a frame shows may have changed since the last paint.
     dirty: bool,
     /// The cursor last requested (09 §5.8 item 1).
@@ -160,8 +173,11 @@ impl Engine {
             phase: Phase::Empty,
             embedded_depth: 0,
             embedded_sources: Default::default(),
+            frame_context: None,
             embedded: Default::default(),
             source_update: None,
+            source_clocks: None,
+            source_contacts: Default::default(),
             stream: Stream::new(),
             document: None,
             program: Box::new(Inert(Nothing)),
@@ -170,12 +186,144 @@ impl Engine {
             cursors: Vec::new(),
             pipeline: Pipeline::new(),
             semantics: Semantics::new(),
+            embedded_semantics: None,
+            after_paint_reports: crate::runtime::Reports::new(),
             dirty: false,
             cursor: None,
             drawn: None,
             repaint: false,
             dropped: Vec::new(),
             diagnostics: Vec::new(),
+        }
+    }
+
+    pub(crate) fn set_frame_context(&mut self, context: crate::paint::FrameContext) {
+        self.repaint |= self.pipeline.builder.set_context(Some(context));
+        match &mut self.frame_context {
+            Some(given) => **given = context,
+            None => self.frame_context = Some(Box::new(context)),
+        }
+    }
+
+    pub(crate) fn capture_frame(
+        &mut self,
+        frame: desen_frame::Frame,
+    ) -> Result<crate::paint::FrameSnapshot, crate::paint::CaptureError> {
+        self.pipeline.builder.capture(frame)
+    }
+
+    pub(crate) fn recontextualize_frame(
+        &mut self,
+        context: crate::paint::FrameContext,
+    ) -> Result<Option<crate::paint::FrameSnapshot>, crate::paint::CaptureError> {
+        if self.frame_context.as_deref() == Some(&context) {
+            return Ok(None);
+        }
+        let repaint = self.repaint;
+        self.set_frame_context(context);
+        for (thing, error) in self.embedded.recontextualize(context) {
+            self.frame_composition_error(thing, error);
+        }
+        let frame = self.pipeline.recontextualize_frames(&view_of(&self.environment), self.embedded.frames());
+        // The context-only rebuild consumed no pending source transaction or repaint task.
+        self.repaint = repaint;
+        frame.map(|frame| self.capture_frame(frame)).transpose()
+    }
+
+    fn frame_composition_error(&mut self, thing: ThingId, error: crate::paint::CaptureError) {
+        let mut diagnostic = Diagnostic::new("R7011", format!("Frame composition failed: {error:?}"));
+        diagnostic.identity = self.program.identity(thing).map(|identity| identity.to_string());
+        self.diagnostics.push(diagnostic);
+    }
+
+    fn source_frame_contexts(&mut self, prepared: &draw::PreparedPaint) {
+        let contexts: Vec<_> = self
+            .embedded
+            .frame_things()
+            .filter_map(|thing| {
+                self.pipeline.source_frame_context(prepared, thing).map(|context| (thing, context))
+            })
+            .collect();
+        for (thing, context) in contexts {
+            self.embedded.set_frame_context(thing, context);
+        }
+    }
+
+    pub(crate) fn share_frame_ids(&mut self, ids: &crate::paint::FrameIds) -> bool {
+        self.pipeline.builder.share_ids(ids)
+    }
+
+    pub(crate) fn set_window_context(
+        &mut self,
+        parent: &window_focus::Context,
+        owner: crate::runtime::library_live::SourceOwner,
+        enabled: bool,
+    ) {
+        self.input.window.bind_child(parent, owner, enabled);
+    }
+
+    pub(crate) fn project_window_path(
+        &mut self,
+        path: &[crate::runtime::library_live::SourceOwner],
+        cause: window_focus::Cause,
+        out: &mut TickOutput,
+    ) {
+        if self.input.window_projection_needed(&self.pipeline) {
+            let mut task = TaskOut::default();
+            {
+                let mut cx = Cx {
+                    program: &mut *self.program,
+                    pipeline: &self.pipeline,
+                    env: &self.environment,
+                    t: cause.time,
+                    out: &mut task,
+                    boundary: None,
+                };
+                self.input.project_window_task(&mut cx, cause);
+            }
+            self.dirty = true;
+            out.schedule.vsync = true;
+            self.finish_task(task, cause.time, out);
+        }
+        if let Some((owner, rest)) = path.split_first() {
+            self.embedded.project_window_path(*owner, rest, cause, out);
+        }
+    }
+
+    pub(crate) fn commit_window_path(
+        &mut self,
+        path: &[crate::runtime::library_live::SourceOwner],
+        time: f64,
+        out: &mut TickOutput,
+    ) {
+        if let Some((owner, rest)) = path.split_first() {
+            self.embedded.commit_window_path(*owner, rest, time, out);
+        } else {
+            let mut task = TaskOut::default();
+            {
+                let mut cx = Cx {
+                    program: &mut *self.program,
+                    pipeline: &self.pipeline,
+                    env: &self.environment,
+                    t: time,
+                    out: &mut task,
+                    boundary: None,
+                };
+                self.input.commit_window_task(&mut cx, program::TaskKind::Input { activation: true });
+            }
+            self.dirty = true;
+            self.finish_task(task, time, out);
+        }
+    }
+
+    fn project_window_changes(&mut self, out: &mut TickOutput) {
+        for change in self.input.window.take_changes() {
+            if let Some(old) = &change.old {
+                self.project_window_path(&old.scope, change.cause, out);
+            }
+            if let Some(new) = &change.new {
+                self.project_window_path(&new.scope, change.cause, out);
+            }
         }
     }
 
@@ -186,6 +334,9 @@ impl Engine {
         self.program.source_system(allow);
     }
 
+    pub(crate) fn source_reload_state(&self) -> Result<crate::runtime::ReloadState, Vec<Diagnostic>> {
+        self.program.reload_state()
+    }
     pub(crate) fn set_source_modes(&mut self, modes: crate::value::Record) {
         self.program.source_modes(modes);
     }
@@ -207,7 +358,7 @@ impl Engine {
         self.tick_core(t)
     }
     /// Native child frames for the compositor, keyed by the real host mount serial.
-    pub fn embedded_frames(&self) -> impl Iterator<Item = (ThingId, &std::rc::Rc<desen_frame::Frame>)> {
+    pub fn embedded_frames(&self) -> impl Iterator<Item = (ThingId, &crate::paint::FrameSnapshot)> {
         self.embedded.frames()
     }
     pub fn embedded_depth(&self) -> usize {
@@ -246,7 +397,7 @@ impl Engine {
 
     /// The focused thing (06 §7).
     pub fn focused(&self) -> Option<ThingId> {
-        self.input.focus.focused_thing()
+        self.input.window.focused().map(crate::interaction::focus::FocusTarget::thing)
     }
 
     /// The runtime identity of a listed thing (08 §6.2).
@@ -261,6 +412,9 @@ impl Engine {
 
     /// A thing's settled border box in viewport px (G13).
     pub fn bounds(&self, thing: ThingId) -> Option<layout::Rect> {
+        if self.program.mounted(thing) == Some(false) {
+            return None;
+        }
         self.pipeline.geometry().bounds(thing, scene::Space::Viewport).ok()
     }
 
@@ -385,6 +539,7 @@ impl Engine {
             reason: None,
             diagnostics: found.iter().map(load_diagnostic).collect(),
         };
+        running.set_images(std::mem::take(&mut document.images));
         running.runtime_mut().set_bindings(&document.package, load.bindings.as_deref());
         let contents =
             crate::runtime::library_sources::source_contents(&folder, std::mem::take(&mut document.files));
@@ -407,8 +562,10 @@ impl Engine {
         let mut out = TickOutput::default();
         self.program.begin_data_frame();
         self.embedded_notifications(t, &mut out);
-        let mut clocks = self.program.clock_timers();
-        let mut long_press = self.input.long_press_timer();
+        let (mut clocks, mut long_press) = self
+            .source_clocks
+            .take()
+            .unwrap_or_else(|| (self.program.clock_timers(), self.input.long_press_timer()));
         for queued in self.stream.take() {
             self.clock_tasks(&mut clocks, &mut long_press, queued.message.t, false, &mut out);
             self.scroll_activity_task(queued.message.t, &mut out);
@@ -515,17 +672,73 @@ impl Engine {
         }
     }
 
-    fn embedded_frame(&mut self, time: f64, out: &mut TickOutput) {
+    fn embedded_frame(&mut self, time: f64, out: &mut TickOutput, prepared: Option<&draw::PreparedPaint>) {
         let sites = self.program.source_sites(&self.pipeline.geometry());
+        let eligible = sites
+            .iter()
+            .filter(|site| {
+                input::source_can_receive(&self.pipeline, site.thing)
+                    && self.program.navigation_target(Some(site.thing)) == Some(site.thing)
+            })
+            .map(|site| site.thing);
+        self.embedded.set_window_context(self.input.window.clone(), eligible);
+        if !sites.is_empty() {
+            self.embedded.set_frame_ids(self.pipeline.builder.ids());
+        }
+        if let Some(owner) = self.input.window.descendant()
+            && !self.source_can_receive(owner)
+        {
+            self.input.window.retire(
+                owner,
+                window_focus::Cause {
+                    time,
+                    kind: Some(program::TaskKind::Layout),
+                    modality: self.input.focus_modality(),
+                },
+            );
+        }
+        if let Some(prepared) = prepared {
+            for site in &sites {
+                if let Some(context) = self.pipeline.source_frame_context(prepared, site.thing) {
+                    self.embedded.set_frame_context(site.thing, context);
+                }
+            }
+        }
+        let context = self
+            .frame_context
+            .as_deref()
+            .copied()
+            .unwrap_or_else(|| crate::paint::FrameContext::root(self.environment.density));
         let program = &mut self.program;
         let schedule = self.embedded.advance(
             sites,
             &self.embedded_sources,
-            &self.environment,
+            (&self.environment, context),
             time,
             self.embedded_depth + 1,
             || program.child_seed(),
         );
+        self.repaint |=
+            self.embedded.take_changed_frames().into_iter().any(|thing| self.pipeline.was_painted(thing));
+        let (local, embedded, program) = (&self.input, &self.embedded, &self.program);
+        self.source_contacts.retain(|pointer, owner| {
+            embedded.has_owner(*owner)
+                && program.identity(owner.thing).is_some()
+                && (local.owns_pointer(*pointer) || embedded.pointer_active(*owner, *pointer))
+        });
+        if let Some(owner) = self.input.window.descendant()
+            && !self.source_can_receive(owner)
+        {
+            self.input.window.retire(
+                owner,
+                window_focus::Cause {
+                    time,
+                    kind: Some(program::TaskKind::Layout),
+                    modality: self.input.focus_modality(),
+                },
+            );
+        }
+        self.project_window_changes(out);
         self.flush_source_requests(time, out);
         out.schedule.vsync |= schedule.vsync;
         if let Some(due) = schedule.due {
@@ -538,6 +751,14 @@ impl Engine {
     /// are allocated in the parent's existing native request ledger.
     fn flush_source_requests(&mut self, time: f64, out: &mut TickOutput) {
         for owner in self.embedded.take_retired() {
+            self.input.window.retire(
+                owner,
+                window_focus::Cause {
+                    time,
+                    kind: Some(program::TaskKind::Layout),
+                    modality: self.input.focus_modality(),
+                },
+            );
             out.requests.extend(
                 self.program
                     .retire_source_requests(owner)
@@ -719,6 +940,9 @@ impl Engine {
 
     /// Steps 5–8 of a frame: layout, paint and the outputs.
     fn frame(&mut self, t: f64, out: &mut TickOutput) {
+        self.program.begin_motion_frame();
+        self.dirty |= self.program.motion_frame(&self.pipeline.geometry(), t);
+        self.dirty |= self.pipeline.begin_ghost_frame(self.program.as_scene(), t);
         if self.program.data_animating() {
             let before = self.program.version();
             let effects = self.program.data_frame(&self.pipeline.geometry(), t);
@@ -783,10 +1007,23 @@ impl Engine {
         }
         out.schedule.vsync |= self.pipeline.needs_layout();
         out.schedule.vsync |= self.program.layout_completion_pending() || self.program.data_pending();
-        self.embedded_frame(t, out);
-        self.input.forget_unmounted(&self.pipeline, &*self.program);
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);
+        let editing = self.input.editing(&self.pipeline, t, blink);
+        let version = self.program.version();
+        let same = version.is_some() && self.drawn == Some((version, editing.clone()));
+        let ghost_paint = self.pipeline.ghost_schedule().0;
+        let host_paint = report.passes > 0
+            || animating
+            || ghost_paint
+            || self.repaint
+            || (self.dirty || caret_due.is_some()) && !same;
+        let mut prepared =
+            host_paint.then(|| self.pipeline.prepare_draw(&mut *self.program, t, editing.as_ref()));
+        let prepared_version = self.program.version();
+        let prepared_editing = editing;
+        self.embedded_frame(t, out, prepared.as_ref());
+        self.input.forget_unmounted(&self.pipeline, &*self.program);
         if let Some(due) = caret_due {
             out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
         }
@@ -802,22 +1039,86 @@ impl Engine {
         let editing = self.input.editing(&self.pipeline, t, blink);
         let version = self.program.version();
         let same = version.is_some() && self.drawn == Some((version, editing.clone()));
-        let paint =
-            report.passes > 0 || animating || self.repaint || (self.dirty || caret_due.is_some()) && !same;
+        // Preparation can consume the one visible step of a discrete exit.
+        // Keep that frame scheduled even when its next wake is now the deadline.
+        let paint = ghost_paint
+            || report.passes > 0
+            || animating
+            || self.pipeline.ghost_schedule().0
+            || self.repaint
+            || (self.dirty || caret_due.is_some()) && !same;
         if paint {
             self.repaint = false;
-            out.frame = self.pipeline.draw(&mut *self.program, &view, t, editing.as_ref());
+            // Child window projection can change host source fields. Its ordinary
+            // task/phase still runs once; only stale paint preparation is replaced.
+            let sources = self.embedded.frame_things().next().is_some();
+            if prepared.is_none()
+                || prepared_editing != editing
+                || sources && (prepared_version.is_none() || prepared_version != self.program.version())
+            {
+                prepared = Some(self.pipeline.prepare_draw(&mut *self.program, t, editing.as_ref()));
+            }
+            if let Some(prepared) = prepared {
+                self.source_frame_contexts(&prepared);
+                let context = self
+                    .frame_context
+                    .as_deref()
+                    .copied()
+                    .unwrap_or_else(|| crate::paint::FrameContext::root(self.environment.density));
+                for (thing, error) in self.embedded.recontextualize(context) {
+                    self.frame_composition_error(thing, error);
+                }
+                out.frame =
+                    self.pipeline.finish_draw(&mut *self.program, &view, prepared, self.embedded.frames());
+            }
+            for (thing, error) in self.pipeline.builder.take_frame_errors() {
+                self.frame_composition_error(thing, error);
+            }
+        }
+        let (ghost_vsync, ghost_due) = self.pipeline.ghost_schedule();
+        out.schedule.vsync |= ghost_vsync;
+        if let Some(due) = ghost_due {
+            out.schedule.due = Some(out.schedule.due.map_or(due, |other| other.min(due)));
+        }
+        let (motion_vsync, motion_due) = self.program.motion_schedule();
+        out.schedule.vsync |= motion_vsync;
+        if let Some(due) = motion_due {
+            out.schedule.due = Some(out.schedule.due.map_or(due, |other| other.min(due)));
         }
         // The semantics diff of the same layout (09 §5.9). It reads leaves,
         // so the paint is remembered with the scene version after it.
-        out.semantics = self.semantics.update_link_focus(
+        if self.embedded_semantics.is_none() && !self.embedded.is_empty() {
+            self.embedded_semantics = Some(Box::new(embedded_semantics::Composition::new(&self.semantics)));
+        }
+        let local_semantics = self.semantics.update_link_focus(
             &mut *self.program,
             &self.pipeline,
             view.density,
-            self.input.focus.focused_thing(),
+            self.input.window.focused().map(|target| target.thing()),
             self.input.focused_run(&self.pipeline),
             report.passes > 0,
         );
+        out.semantics = match &mut self.embedded_semantics {
+            Some(composition) => {
+                let pending = self.embedded.take_semantics();
+                composition.update(
+                    local_semantics,
+                    embedded_semantics::Host {
+                        semantics: &self.semantics,
+                        pipeline: &self.pipeline,
+                        program: &*self.program,
+                        density: view.density,
+                        focused_owner: self.input.window.descendant(),
+                    },
+                    self.embedded.semantic_views(),
+                    pending,
+                )
+            }
+            None => local_semantics,
+        };
+        if self.embedded.is_empty() {
+            self.embedded_semantics = None;
+        }
         if paint {
             self.drawn = Some((self.program.version(), editing));
         }
@@ -825,6 +1126,10 @@ impl Engine {
         out.schedule.vsync |= self.dirty;
         // Hover follows content that moved under a pointer at rest
         // (07 §7.3), on the geometry just painted.
+        let mark = self.program.mark();
+        let mut touched = Vec::new();
+        let tracker = self.program.take_touched(&self.after_paint_reports, &mut touched);
+        touched.clear();
         let mut task = TaskOut::default();
         let ran = {
             let mut cx = Cx {
@@ -839,10 +1144,21 @@ impl Engine {
         };
         self.finish_task(task, t, out);
         if ran {
-            self.dirty = true;
-            out.schedule.vsync = true;
+            let after = self.program.take_touched(&self.after_paint_reports, &mut touched);
+            // Unread hover/capture readouts have no presented reader. Keep
+            // their task, but request another frame only for observed work.
+            self.dirty |= !scene::same_tracker(tracker.as_ref(), after.as_ref())
+                || !touched.is_empty()
+                || mark.is_none_or(|mark| !self.program.structure_unchanged_since(mark))
+                || self.pipeline.needs_layout()
+                || self.repaint
+                || !self.input.focus_requests.is_empty()
+                || self.program.layout_completion_pending()
+                || self.program.data_pending();
+            out.schedule.vsync |= self.dirty;
         }
-        self.input.session_requests(&self.pipeline, &mut out.requests);
+        self.input.session_requests(&self.pipeline);
+        self.window_session_requests(&mut out.requests);
         self.input.close_menu(&self.pipeline, &mut out.requests);
         // Reads during layout and paint report their failures too (07 §15).
         self.diagnostics.extend(self.program.take_diagnostics());
@@ -871,6 +1187,7 @@ impl Engine {
                 if kind == LayoutTask::Completed {
                     program.history_layout_complete();
                 }
+                task.kind = Some(program::TaskKind::Layout);
                 program.begin_task(&geometry, program::TaskKind::Layout, t);
                 if kind == LayoutTask::Feedback {
                     program.history_sync(true);
@@ -895,6 +1212,10 @@ impl Engine {
                     program.layout_visibility(&geometry);
                 }
                 let effects = program.end_task(&geometry);
+                // A layout task can arm motion in this same actual frame.
+                // The pipeline sees any changed inputs in its remaining passes.
+                program.motion_frame(&geometry, t);
+
                 task.requests.extend(effects.requests);
                 task.focus.extend(effects.focus);
                 task.diagnostics.extend(program.take_diagnostics());
@@ -922,7 +1243,393 @@ impl Engine {
             });
         }
         self.finish_task(task, t, out);
+        // Keep native restoration through geometry-driven initial mounts.
+        // The existing phase limit bounds a failed stabilization attempt.
+        if report.overflowed || !self.pipeline.needs_layout() {
+            self.program.reload_layout_complete();
+        }
         report
+    }
+
+    /// The window and source scopes run the same native input task. A
+    /// child input does not tick layout/paint ahead of its host frame.
+    fn input_task(
+        &mut self,
+        input: desen_frame::Input,
+        input_ids: &[u64],
+        t: f64,
+        boundary: Option<&mut dyn input_boundary::InputBoundary>,
+        out: &mut TickOutput,
+    ) {
+        self.dirty = true;
+        self.input.prepare_input(&input.kind);
+        self.sync_pointer_readouts();
+        let plan = if self.input.window.is_root() && !self.embedded.is_empty() {
+            match &input.kind {
+                InputKind::Key(key) => crate::interaction::keys::tab_direction(key, self.environment.os)
+                    .map(|direction| (direction, window_tab::target(self, direction))),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let _tab_input = self.input.window.begin_tab(plan);
+        // A previous task can change the destination before layout.
+        // Physical hit testing waits for its real geometry; keyboard
+        // and address inputs can already target the current mount.
+        let destination = self.program.navigation_target(None);
+        let laid_out = self.pipeline.things().next();
+        if destination.is_some_and(|root| Some(root) != laid_out)
+            && !matches!(
+                input.kind,
+                InputKind::Key(_)
+                    | InputKind::Back
+                    | InputKind::HistoryBack { .. }
+                    | InputKind::DeepLink { .. }
+            )
+        {
+            out.inputs.extend(input_ids.iter().map(|&id| InputResult {
+                id,
+                consumed: false,
+                text_input: false,
+            }));
+            return;
+        }
+        if let InputKind::Assist(assist) = &input.kind
+            && let Some((owner, node)) =
+                self.embedded_semantics.as_ref().and_then(|composition| composition.route(&assist.node))
+            && self.source_can_receive(owner)
+        {
+            let mut native = input.clone();
+            if let InputKind::Assist(assist) = &mut native.kind {
+                assist.node = node;
+            }
+            self.source_input_task(owner, &native, input_ids, t, boundary, out);
+            return;
+        }
+        let pointer_owner = self.source_pointer_owner(&input.kind);
+        let routed_owner = pointer_owner.or_else(|| self.source_focused_owner(&input.kind));
+        if let InputKind::Pointer(pointer) = &input.kind
+            && pointer.kind == desen_frame::PointerPhase::Down
+            && pointer.pointer_type != desen_frame::PointerType::Touch
+            && pointer.button.unwrap_or(desen_frame::PointerButton::Primary)
+                == desen_frame::PointerButton::Primary
+            && let Some(path) = self.input.window.foreign_scope()
+            && path.first().copied() != pointer_owner
+        {
+            self.commit_window_path(&path, t, out);
+            self.flush_source_requests(t, out);
+        }
+        if let Some(owner) = routed_owner {
+            self.source_input_task(owner, &input, input_ids, t, boundary, out);
+            return;
+        }
+        let mut task = TaskOut::default();
+        {
+            let mut cx = Cx {
+                boundary,
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                env: &self.environment,
+                t,
+                out: &mut task,
+            };
+            match &input.kind {
+                InputKind::Pointer(pointer) => self.input.pointer_input(&mut cx, pointer, input.id),
+                InputKind::Wheel(wheel) => self.input.wheel_input(&mut cx, wheel),
+                InputKind::Key(key) => self.input.key_input(&mut cx, key),
+                InputKind::Text(event) => self.input.text_input(&mut cx, event),
+                InputKind::Clipboard(clipboard) => self.input.clipboard_input(&mut cx, clipboard),
+                InputKind::SelectAll { token } => self.input.select_all_input(&mut cx, *token),
+                InputKind::Gesture(gesture) => self.input.gesture_input(&mut cx, gesture),
+                InputKind::Assist(assist) => {
+                    if let Some(target) = self.semantics.link_target(&assist.node) {
+                        self.input.assist_link(&mut cx, assist, Some(target));
+                    } else {
+                        self.input.assist_node(&mut cx, assist, self.semantics.target(&assist.node));
+                    }
+                }
+                InputKind::Back => self.input.navigation_back(&mut cx),
+                InputKind::HistoryBack { url } => self.input.history_back(&mut cx, url),
+                InputKind::DeepLink { url } => self.input.deep_link(&mut cx, url),
+                InputKind::Drop(_) => {}
+            }
+        }
+        let consumed = task.consumed;
+        if let Some((target, revision)) = task.text_input {
+            self.input.record_text_input(input.id, target, revision);
+        }
+        for request in &mut task.requests {
+            if let Request::Navigation { input: owner, .. } = request {
+                *owner = Some(input.id);
+            }
+        }
+        self.finish_task(task, t, out);
+        out.inputs.extend(input_ids.iter().map(|&id| InputResult { id, consumed, text_input: false }));
+    }
+
+    pub(crate) fn input_source(
+        &mut self,
+        input: desen_frame::Input,
+        time: f64,
+        boundary: &mut dyn input_boundary::InputBoundary,
+    ) -> TickOutput {
+        let t = self.stream.clamp_time(time);
+        let mut out = TickOutput::default();
+        self.program.begin_data_frame();
+        let (mut clocks, mut long_press) = self
+            .source_clocks
+            .take()
+            .unwrap_or_else(|| (self.program.clock_timers(), self.input.long_press_timer()));
+        for queued in self.stream.take() {
+            self.clock_tasks(&mut clocks, &mut long_press, queued.message.t, false, &mut out);
+            self.scroll_activity_task(queued.message.t, &mut out);
+            self.task(queued, &mut out);
+        }
+        self.clock_tasks(&mut clocks, &mut long_press, t, false, &mut out);
+        let older = std::mem::take(&mut out.requests);
+        for reply in boundary.effects(older) {
+            self.stream.push(Message { t, body: MessageBody::Data(reply) });
+            out.schedule.vsync = true;
+        }
+        let id = input.id;
+        self.input_task(input, &[id], t, Some(boundary), &mut out);
+        self.source_clocks = Some((clocks, long_press));
+        self.input.settle_text_inputs(&self.pipeline, &*self.program, &mut out.inputs);
+        out
+    }
+
+    pub(crate) fn native_semantics_density(&self) -> f64 {
+        self.environment.density
+    }
+    pub(crate) fn native_semantics_mark(&self) -> (u64, u64) {
+        (
+            self.semantics.native_walk(),
+            self.embedded_semantics.as_ref().map_or(0, |composition| composition.revision),
+        )
+    }
+    pub(crate) fn native_semantics_focusable(&self, id: &str) -> bool {
+        if let Some(thing) = self.semantics.target(id) {
+            return self.semantics.link_target(id).is_some()
+                || self.pipeline.entry_of(thing).is_some_and(|entry| entry.facts.can_focus());
+        }
+        self.embedded_semantics
+            .as_ref()
+            .and_then(|projection| projection.route(id))
+            .and_then(|(owner, id)| {
+                self.embedded.input_engine(owner).map(|engine| engine.native_semantics_focusable(&id))
+            })
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn source_pointer_active(&self, pointer: u64) -> bool {
+        self.input.owns_pointer(pointer)
+            || self
+                .source_contacts
+                .get(&pointer)
+                .is_some_and(|owner| self.embedded.pointer_active(*owner, pointer))
+    }
+
+    pub(crate) fn scope_engine(&self, path: &[crate::runtime::library_live::SourceOwner]) -> Option<&Engine> {
+        match path.split_first() {
+            None => Some(self),
+            Some((owner, rest)) if self.source_can_receive(*owner) => {
+                self.embedded.input_engine(*owner)?.scope_engine(rest)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn source_rect(
+        &self,
+        path: &[crate::runtime::library_live::SourceOwner],
+        rect: desen_frame::Rect,
+    ) -> Option<desen_frame::Rect> {
+        let Some((owner, rest)) = path.split_first() else { return Some(rect) };
+        if !self.source_can_receive(*owner) {
+            return None;
+        }
+        let child = self.embedded.source_rect(*owner, rest, rect)?;
+        input_boundary::parent_rect(&self.pipeline.geometry(), owner.thing, child)
+    }
+
+    fn window_session_requests(&self, out: &mut Vec<Request>) {
+        if !self.input.window.is_root() {
+            return;
+        }
+        let session = self.input.window.take_session().and_then(|mut session| {
+            session.value.caret = self.source_rect(&session.owner.scope, session.value.caret)?;
+            Some(session)
+        });
+        out.extend(self.input.window.session_requests(session));
+    }
+
+    pub(crate) fn source_receives_target(
+        &self,
+        path: &[crate::runtime::library_live::SourceOwner],
+        target: ThingId,
+    ) -> bool {
+        match path.split_first() {
+            None => {
+                input::source_can_receive(&self.pipeline, target)
+                    && self.program.navigation_target(Some(target)) == Some(target)
+            }
+            Some((owner, rest)) => {
+                self.source_can_receive(*owner) && self.embedded.receives_target(*owner, rest, target)
+            }
+        }
+    }
+
+    pub(crate) fn source_escape_active(&self) -> bool {
+        self.input.escape_active()
+            || self
+                .source_contacts
+                .values()
+                .any(|owner| self.source_can_receive(*owner) && self.embedded.escape_active(*owner))
+    }
+
+    fn source_focused_owner(&self, kind: &InputKind) -> Option<crate::runtime::library_live::SourceOwner> {
+        if let InputKind::Key(key) = kind
+            && key.kind == desen_frame::KeyPhase::Down
+            && key.key == "Escape"
+        {
+            if self.input.escape_active() {
+                return None;
+            }
+            if let Some(owner) = self
+                .source_contacts
+                .values()
+                .copied()
+                .find(|owner| self.source_can_receive(*owner) && self.embedded.escape_active(*owner))
+            {
+                return Some(owner);
+            }
+        }
+        let target = match kind {
+            InputKind::Key(key) => self.input.window.key_target(key),
+            InputKind::Text(_) | InputKind::Clipboard(_) | InputKind::SelectAll { .. } => {
+                self.input.window.focus_target()
+            }
+            _ => return None,
+        };
+        let target = target
+            .filter(|target| {
+                self.input
+                    .window
+                    .relative_scope(target)
+                    .is_some_and(|path| self.source_receives_target(path, target.target.thing()))
+            })
+            .or_else(|| self.input.window.focus_target());
+        let target = target?;
+        self.input.window.route_to(&target).filter(|owner| self.source_can_receive(*owner))
+    }
+
+    fn source_can_receive(&self, owner: crate::runtime::library_live::SourceOwner) -> bool {
+        self.embedded.has_owner(owner)
+            && self.program.identity(owner.thing).is_some()
+            && self.program.navigation_target(Some(owner.thing)) == Some(owner.thing)
+            && input::source_can_receive(&self.pipeline, owner.thing)
+    }
+
+    fn source_pointer_owner(
+        &mut self,
+        kind: &InputKind,
+    ) -> Option<crate::runtime::library_live::SourceOwner> {
+        if self.embedded.is_empty() {
+            return None;
+        }
+        let InputKind::Pointer(pointer) = kind else { return None };
+        let saved = self.source_contacts.get(&pointer.pointer).copied().filter(|owner| {
+            self.source_can_receive(*owner)
+                && (self.input.owns_pointer(pointer.pointer)
+                    || self.embedded.pointer_active(*owner, pointer.pointer))
+        });
+        if saved.is_none() && self.input.capture_target().is_some() {
+            return None;
+        }
+        let owner = saved.or_else(|| {
+            let mut at = hit_test(
+                &self.pipeline.hits,
+                Point::new(f64::from(pointer.position.x), f64::from(pointer.position.y)),
+            );
+            while let Some(thing) = at {
+                if let Some(owner) =
+                    self.embedded.owner(thing).filter(|owner| self.source_can_receive(*owner))
+                {
+                    return Some(owner);
+                }
+                at = self
+                    .pipeline
+                    .entry_of(thing)
+                    .and_then(|entry| entry.parent)
+                    .and_then(|parent| self.pipeline.entries.get(parent))
+                    .map(|entry| entry.thing);
+            }
+            None
+        });
+        if pointer.kind == desen_frame::PointerPhase::Down {
+            if let Some(owner) = owner {
+                self.source_contacts.insert(pointer.pointer, owner);
+            }
+        } else if matches!(pointer.kind, desen_frame::PointerPhase::Up | desen_frame::PointerPhase::Cancel) {
+            self.source_contacts.remove(&pointer.pointer);
+        }
+        owner
+    }
+
+    fn source_input_task(
+        &mut self,
+        owner: crate::runtime::library_live::SourceOwner,
+        input: &desen_frame::Input,
+        ids: &[u64],
+        t: f64,
+        outer: Option<&mut dyn input_boundary::InputBoundary>,
+        out: &mut TickOutput,
+    ) {
+        let geometry = self.pipeline.geometry();
+        let given = input_boundary::child_input(&geometry, owner.thing, input.clone());
+        let content = geometry.content(owner.thing, scene::Space::Local).ok();
+        let (Some(given), Some(content)) = (given, content) else {
+            self.diagnostics.push(Diagnostic::new(
+                "R7011",
+                "The embedded input's actual content viewport is unavailable.",
+            ));
+            out.inputs.extend(ids.iter().map(|&id| InputResult { id, consumed: false, text_input: false }));
+            return;
+        };
+        let mut parent = TaskOut::default();
+        let child = {
+            let mut boundary = input_boundary::HostBoundary {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                input: &mut self.input,
+                environment: &self.environment,
+                raw: &input.kind,
+                input_id: input.id,
+                thing: owner.thing,
+                content,
+                owner,
+                time: t,
+                out: &mut parent,
+                outer,
+                events: Vec::new(),
+                bubbles: Vec::new(),
+                capture: program::Outcome::default(),
+                kind: None,
+                started: false,
+            };
+            self.embedded.input(owner, given, t, &mut boundary)
+        };
+        let result = child.as_ref().and_then(|child| child.inputs.last());
+        let consumed = parent.consumed || result.is_some_and(|result| result.consumed);
+        let text_input =
+            result.is_some_and(|result| result.text_input) && self.program.identity(owner.thing).is_some();
+        self.finish_task(parent, t, out);
+        self.flush_source_requests(t, out);
+        if let Some(child) = child {
+            out.schedule.vsync |= child.schedule.vsync;
+        }
+        out.inputs.extend(ids.iter().map(|&id| InputResult { id, consumed, text_input }));
     }
 
     /// One task (07 §3) for a queued message.
@@ -947,6 +1654,7 @@ impl Engine {
                 if self.apply_environment(&update) {
                     self.pipeline.invalidate();
                 }
+                self.embedded.environment(&self.environment, t);
                 self.input.environment(&self.environment);
                 let mut task = TaskOut::default();
                 {
@@ -982,72 +1690,7 @@ impl Engine {
                 }
             }
             MessageBody::Input(input) => {
-                self.dirty = true;
-                self.input.prepare_input(&input.kind);
-                self.sync_pointer_readouts();
-                // A previous task can change the destination before layout.
-                // Physical hit testing waits for its real geometry; keyboard
-                // and address inputs can already target the current mount.
-                let destination = self.program.navigation_target(None);
-                let laid_out = self.pipeline.things().next();
-                if destination.is_some_and(|root| Some(root) != laid_out)
-                    && !matches!(
-                        input.kind,
-                        InputKind::Key(_)
-                            | InputKind::Back
-                            | InputKind::HistoryBack { .. }
-                            | InputKind::DeepLink { .. }
-                    )
-                {
-                    out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult {
-                        id,
-                        consumed: false,
-                        text_input: false,
-                    }));
-                    return;
-                }
-                let mut task = TaskOut::default();
-                {
-                    let mut cx = Cx {
-                        boundary: None,
-                        program: &mut *self.program,
-                        pipeline: &self.pipeline,
-                        env: &self.environment,
-                        t,
-                        out: &mut task,
-                    };
-                    match &input.kind {
-                        InputKind::Pointer(pointer) => self.input.pointer_input(&mut cx, pointer, input.id),
-                        InputKind::Wheel(wheel) => self.input.wheel_input(&mut cx, wheel),
-                        InputKind::Key(key) => self.input.key_input(&mut cx, key),
-                        InputKind::Text(event) => self.input.text_input(&mut cx, event),
-                        InputKind::Clipboard(clipboard) => self.input.clipboard_input(&mut cx, clipboard),
-                        InputKind::SelectAll { token } => self.input.select_all_input(&mut cx, *token),
-                        InputKind::Gesture(gesture) => self.input.gesture_input(&mut cx, gesture),
-                        InputKind::Assist(assist) => {
-                            self.input.assist_link(&mut cx, assist, self.semantics.link_target(&assist.node))
-                        }
-                        InputKind::Back => self.input.navigation_back(&mut cx),
-                        InputKind::HistoryBack { url } => self.input.history_back(&mut cx, url),
-                        InputKind::DeepLink { url } => self.input.deep_link(&mut cx, url),
-                        InputKind::Drop(_) => {}
-                    }
-                }
-                let consumed = task.consumed;
-                if let Some((target, revision)) = task.text_input {
-                    self.input.record_text_input(input.id, target, revision);
-                }
-                for request in &mut task.requests {
-                    if let Request::Navigation { input: owner, .. } = request {
-                        *owner = Some(input.id);
-                    }
-                }
-                self.finish_task(task, t, out);
-                out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult {
-                    id,
-                    consumed,
-                    text_input: false,
-                }));
+                self.input_task(input, &queued.input_ids, t, None, out);
             }
             MessageBody::Data(reply) => {
                 let terminal = !matches!(&reply.part, desen_frame::DataPart::Update { .. });
@@ -1087,7 +1730,11 @@ impl Engine {
     }
 
     /// Takes a task's requests, diagnostics and scroll changes.
-    fn finish_task(&mut self, task: TaskOut, t: f64, out: &mut TickOutput) {
+    fn finish_task(&mut self, mut task: TaskOut, t: f64, out: &mut TickOutput) {
+        for reply in task.deferred_data.drain(..) {
+            self.stream.push(Message { t, body: MessageBody::Data(reply) });
+            out.schedule.vsync = true;
+        }
         self.input.queue_focus(task.focus, task.focus_activation);
         self.sync_pointer_readouts();
         out.requests.extend(task.requests);
@@ -1108,6 +1755,7 @@ impl Engine {
         for thing in task.anchoring_skips {
             self.pipeline.suppress_anchoring(thing);
         }
+        self.project_window_changes(out);
     }
 
     fn sync_pointer_readouts(&mut self) {
@@ -1316,3 +1964,23 @@ pub(crate) fn apply_update(env: &mut EnvironmentValues, update: &EnvironmentUpda
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl Engine {
+    pub(crate) fn native_frame_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        self.frame_context.as_ref().map_or(0, |_| std::mem::size_of::<crate::paint::FrameContext>())
+            + self.pipeline.native_paint_heap_bytes(count, seen)
+            + self.embedded.native_frame_heap_bytes(count, seen)
+    }
+    /// Source semantics output owners, separate from the native frame subtotal
+    /// and from Runtime World's drawing byte room.
+    #[cfg(test)]
+    pub(crate) fn native_source_semantics_heap_bytes(&self, count: crate::base::bytes::Count) -> usize {
+        self.embedded_semantics.as_ref().map_or(0, |composition| composition.heap_bytes(count))
+            + self.embedded.native_source_semantics_heap_bytes(count)
+    }
+}

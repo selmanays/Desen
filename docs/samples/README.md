@@ -21,6 +21,14 @@ Kod blokları Desen language 1 package dosyalarıdır (`.dsn`) ve canonical form
 
 Her sample aynı sırayla ilerler: package'ın dosya tablosu, dosyaların kodu, o sample'a özel Core ve Renderer ilkeleri, ontology'ye katkısı ve son olarak **Agent ile kurulum**. Bu son bölüm aynı tasarımı agent'ın Desen kodu yazmadan, editor komutları ve engine'in sunduğu sonlu seçeneklerle nasıl kurduğunu adım adım gösterir ([agent.md](../agent.md)). Bu bölümler typed choice sağlayıcısının döngüsünü anlatır; içlerindeki literal değerler ve ad adımları 23 Ekim [token](../decisions/design-tokens.md) ve [ortak agent hattı](../decisions/shared-agent-pipeline.md) kararlarından öncedir, o kararlara göre agent çıktısı tanımlı set'lerin token'larını ve anlamlı adları kullanır ([agent.md](../agent.md) madde 5).
 
+## Vector dosyaları
+
+Örneklerde adı geçen SVG çizimleri ortak `assets/vectors/` dizinindedir. Bir sample package'ı hazırlanırken bu gerçek dosyalar aynı yollarla pakete eklenir; checker testi de dosya byte'larını buradan okur. `currentColor`, tasarımın `content.vector.fill` rengini kullanır.
+
+[arrow-down](assets/vectors/arrow-down.svg), [arrow-up](assets/vectors/arrow-up.svg), [check](assets/vectors/check.svg), [chevron-down](assets/vectors/chevron-down.svg), [chevron-right](assets/vectors/chevron-right.svg), [close](assets/vectors/close.svg), [copy](assets/vectors/copy.svg), [cursor](assets/vectors/cursor.svg), [document](assets/vectors/document.svg), [more](assets/vectors/more.svg), [paperclip](assets/vectors/paperclip.svg), [pencil](assets/vectors/pencil.svg), [plus](assets/vectors/plus.svg), [refresh](assets/vectors/refresh.svg), [sidebar](assets/vectors/sidebar.svg), [spinner](assets/vectors/spinner.svg), [square](assets/vectors/square.svg), [stop](assets/vectors/stop.svg).
+
+Screen root'ları viewport'a yayılmak için `100%` kullanır; kökte `fill` yoktur ([G13/L13](../language/schema/01-geometry-layout.md)). Child ve template'lerin `fill` davranışı korunur.
+
 ## Tüm sample'lar için ilkeler
 
 Core:

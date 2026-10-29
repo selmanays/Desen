@@ -9,4 +9,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+desen-render-geometry.workspace = true
 desen-frame.workspace = true

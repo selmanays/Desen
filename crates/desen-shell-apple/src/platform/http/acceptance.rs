@@ -267,7 +267,7 @@ pub(super) fn pump(client: &mut HttpClient) {
             let live = !shared.closed
                 && shared.matches(&pending.ticket)
                 && shared.cookie_jar.as_ref().is_some_and(|jar| Arc::ptr_eq(jar, &pending.jar));
-            let expired = shared.active.get(&task).is_some_and(|active| Instant::now() >= active.deadline);
+            let expired = shared.active.get(&task).is_some_and(|active| active.expired(Instant::now()));
             let receipt = pending.receipt.status();
             if !live || expired {
                 if live {
@@ -369,7 +369,7 @@ fn publish_head(state: &Arc<Mutex<Replies>>, ticket: &TaskTicket, status: u16, h
         return false;
     }
     let Some(active) = shared.active.get_mut(&ticket.task) else { return false };
-    if Instant::now() >= active.deadline {
+    if active.expired(Instant::now()) {
         shared.terminal(ticket.task, ResponsePart::Error { reason: NetworkFailure::Timeout });
         return false;
     }

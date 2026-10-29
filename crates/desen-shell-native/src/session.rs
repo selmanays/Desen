@@ -375,6 +375,15 @@ impl Session {
         self.host.pixels()
     }
 
+    /// A platform decoder repaints its actual resource in the retained scene.
+    /// No message timestamp, input, runtime task or core Frame is fabricated.
+    pub fn accepts_media(&self, id: u64) -> bool {
+        self.host.accepts_media(id)
+    }
+    pub fn media(&mut self, image: desen_frame::ImageResource) -> Option<FrameReport> {
+        self.host.media(image)
+    }
+
     pub fn frame_size(&self) -> Size {
         self.host.size()
     }

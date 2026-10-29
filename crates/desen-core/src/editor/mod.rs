@@ -30,6 +30,7 @@
 //! A design that is an editor runs these commands through the language's
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
+mod assets;
 mod builder;
 mod collection;
 mod command;
@@ -320,6 +321,13 @@ pub enum Command {
     Place(ThingRef, CanvasPlacement),
     /// Explicitly chooses or clears the application entry screen.
     SetEntry(Option<String>),
+    /// Adds a user-supplied file to the package's authored assets (08 §8.3).
+    AddAsset {
+        folder: String,
+        name: String,
+        variant: Option<String>,
+        file: crate::value::FileRef,
+    },
 }
 
 /// The commands, in the order of 08 §8.3's table.
@@ -474,6 +482,7 @@ impl std::fmt::Debug for Admission {
 pub struct Editor {
     document: Rc<Package>,
     context: crate::check::Context,
+    assets: Option<Rc<assets::Assets>>,
     page: Option<Page>,
     selection: Option<SelectedNode>,
     source_nodes: Rc<selection::NodeIndex>,
@@ -494,6 +503,7 @@ thread_local! {
 struct Outcome {
     /// `None` when the command does not touch the document.
     document: Option<Package>,
+    assets: Option<Rc<assets::Assets>>,
     page: Option<Page>,
     selection: Option<SelectedNode>,
     source_nodes: Rc<selection::NodeIndex>,
@@ -538,6 +548,7 @@ impl Editor {
         Editor {
             document: Rc::new(document),
             context,
+            assets: None,
             page,
             selection: None,
             source_nodes: Rc::new(selection::NodeIndex::default()),
@@ -623,10 +634,12 @@ impl Editor {
     /// [`Editor::apply`], and how the command moved identities (08 §6.1).
     pub(crate) fn apply_traced(&self, command: &Command) -> Result<(Editor, IdentityMap), Rejection> {
         let outcome = self.run(command)?;
+        let context = self.asset_context(&outcome.assets);
         let Some(document) = outcome.document else {
             let editor = Editor {
                 document: self.document.clone(),
-                context: self.context.clone(),
+                context,
+                assets: outcome.assets,
                 page: outcome.page,
                 selection: outcome.selection,
                 source_nodes: outcome.source_nodes,
@@ -636,7 +649,7 @@ impl Editor {
             };
             return Ok((editor, outcome.map));
         };
-        let errors = Errors::of(&document, &self.context);
+        let errors = Errors::of(&document, &context);
         let local: Vec<Diagnostic> = errors
             .new_since(&self.errors, &outcome.map)
             .into_iter()
@@ -651,7 +664,8 @@ impl Editor {
         }
         let editor = Editor {
             document: Rc::new(document),
-            context: self.context.clone(),
+            context,
+            assets: outcome.assets,
             page: outcome.page,
             selection: outcome.selection,
             source_nodes: outcome.source_nodes,
@@ -712,7 +726,7 @@ impl Editor {
             }
             return unchanged();
         };
-        if document == self.document.as_ref() {
+        if document == self.document.as_ref() && assets::same(&self.assets, &outcome.assets) {
             return unchanged();
         }
         // The host's rule reads the candidate already made; one it refuses
@@ -722,7 +736,7 @@ impl Editor {
         {
             return Err(Rejection::new("The command makes a change its host does not admit."));
         }
-        let errors = Errors::of(document, &self.context);
+        let errors = Errors::of(document, &self.asset_context(&outcome.assets));
         let new = errors.new_since(&self.errors, &outcome.map);
         if !new.is_empty() {
             return Err(Rejection {
@@ -747,6 +761,7 @@ impl Editor {
     fn run(&self, command: &Command) -> Result<Outcome, Rejection> {
         let unchanged = |page: Option<Page>, selection: Option<SelectedNode>| Outcome {
             document: None,
+            assets: self.assets.clone(),
             page,
             selection,
             source_nodes: self.source_nodes.clone(),
@@ -754,6 +769,22 @@ impl Editor {
             written: Vec::new(),
         };
         match command {
+            Command::AddAsset { folder, name, variant, file } => {
+                let source = self
+                    .assets
+                    .as_ref()
+                    .ok_or_else(|| Rejection::new("Asset import needs the package's actual asset files."))?;
+                let (assets, path) = source.add(&self.document, folder, name, variant.as_deref(), file)?;
+                Ok(Outcome {
+                    document: Some((*self.document).clone()),
+                    assets: Some(Rc::new(assets)),
+                    page: self.page.clone(),
+                    selection: self.selection.clone(),
+                    source_nodes: self.source_nodes.clone(),
+                    map: IdentityMap::default(),
+                    written: vec![path],
+                })
+            }
             Command::Open(page) => {
                 if !tree::exists(&self.document, page) {
                     return Err(Rejection::new(format!("There is no page `{}`.", page.file())));
@@ -823,6 +854,14 @@ impl Editor {
                 .and_then(|node| map.map(&node.identity()))
                 .and_then(|identity| SelectedNode::resolve(&document, &identity, &source_nodes)),
         };
-        Outcome { document: Some(document), page, selection, source_nodes, map, written }
+        Outcome {
+            document: Some(document),
+            assets: self.assets.clone(),
+            page,
+            selection,
+            source_nodes,
+            map,
+            written,
+        }
     }
 }

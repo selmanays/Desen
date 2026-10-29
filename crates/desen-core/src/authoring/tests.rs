@@ -8411,3 +8411,6 @@ fn authoring_source_discovery_indexes_only_written_repeat_aliases() {
         assert_eq!(code(&refused), "command-refused");
     }
 }
+
+#[path = "asset_import_tests.rs"]
+mod asset_import;

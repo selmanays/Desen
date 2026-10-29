@@ -9,7 +9,7 @@ use desen_frame::{Point, Rect};
 use crate::interaction::focus::{FocusScope, FocusTree};
 use crate::interaction::pointer::{ClaimOffer, PointerTree};
 use crate::interaction::scroll::{ScrollAxis, ScrollTree, Scroller, pan_target};
-use crate::layout::{self, Direction, SpaceRef};
+use crate::layout::{self, Direction};
 
 use super::facts::ScrollSources;
 use super::pipeline::{Entry, Pipeline};
@@ -39,8 +39,7 @@ impl<'a> Tree<'a> {
     /// [`Tree::bounds_of`] in f64 px, as layout computes it (L14).
     pub fn viewport_bounds(&self, id: ThingId) -> Option<layout::Rect> {
         let node = self.entry(id)?.node;
-        let viewport = SpaceRef::Space(layout::Space::Viewport);
-        self.pipeline.layout.bounds(&self.pipeline.tree, node, viewport).ok()
+        self.pipeline.painted_bounds(id, node).ok()
     }
 
     /// A point in viewport px converted to the thing's local px.
@@ -52,10 +51,10 @@ impl<'a> Tree<'a> {
 
     /// [`Tree::to_local`] in f64 px.
     pub fn local_point(&self, id: ThingId, point: layout::Point) -> Option<layout::Point> {
-        let node = self.entry(id)?.node;
-        let local = SpaceRef::Space(layout::Space::Local);
-        let viewport = SpaceRef::Space(layout::Space::Viewport);
-        self.pipeline.layout.convert_point(&self.pipeline.tree, node, point, viewport, local).ok()
+        self.pipeline
+            .geometry()
+            .painted_point(id, point, super::scene::Space::Viewport, super::scene::Space::Local)
+            .ok()
     }
 
     /// The layer root: the first listed thing.

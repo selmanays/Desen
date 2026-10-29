@@ -140,6 +140,8 @@ pub enum GesturePhase {
     Begin,
     Change,
     End,
+    /// The platform cancelled the sequence; its last delta is not applied.
+    Cancel,
 }
 
 #[derive(Debug, Clone, PartialEq)]

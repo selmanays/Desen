@@ -207,6 +207,28 @@ pub struct GrantReader {
     source: Source,
     offset: u64,
 }
+impl GrantReader {
+    /// Takes ownership of actual immutable content without inventing a
+    /// picker/reference identity or copying its complete byte buffer.
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self { source: Source::Bytes(Arc::new(bytes)), offset: 0 }
+    }
+
+    /// A bounded positioned read of the same immutable source grant. The
+    /// caller's cursor and other active decoder/upload cursors stay independent.
+    pub fn read_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+        let size = match &self.source {
+            Source::Bytes(bytes) => bytes.len() as u64,
+            Source::Disk(disk) => disk.size,
+            Source::Unavailable => return Err(io::Error::other("file content is unavailable")),
+        };
+        if offset > size {
+            return Err(io::Error::other("file offset beyond grant"));
+        }
+        let mut reader = Self { source: self.source.clone(), offset };
+        reader.read(buffer)
+    }
+}
 impl Read for GrantReader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         match &self.source {

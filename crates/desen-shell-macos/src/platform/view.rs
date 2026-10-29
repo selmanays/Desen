@@ -37,8 +37,8 @@ use super::pasteboard::Pasteboard;
 use super::{cursor, edit, keyboard, picker, quartz, settings, text};
 use crate::cursors::{self, Native, Shown};
 use crate::events::{
-    ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields,
-    WheelTracker,
+    ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, RotateFields,
+    RotateTracker, ScrollFields, WheelTracker,
 };
 use crate::files::{Directory, Files};
 use crate::frame_bytes::FrameImage;
@@ -119,6 +119,7 @@ pub struct ViewState {
     pointer: RefCell<PointerTracker>,
     wheel: RefCell<WheelTracker>,
     magnify: RefCell<MagnifyTracker>,
+    rotate: RefCell<RotateTracker>,
     /// The key presses that went to the core.
     pub(super) keys: RefCell<KeysDown>,
     /// The focused text input's document for the input methods.
@@ -136,6 +137,8 @@ pub struct ViewState {
     save_picker: Cell<Option<u64>>,
     downloads: RefCell<super::http::HttpClient>,
     http: RefCell<super::http::HttpClient>,
+    media: RefCell<Option<desen_shell_apple::platform::media::MediaClient>>,
+    media_frames: RefCell<BTreeMap<u64, desen_shell_apple::platform::media::VideoFrame>>,
     /// The release check's own requests (09 §7.4).
     updates: Updates,
     cursor: RefCell<PointerCursor>,
@@ -180,6 +183,7 @@ impl ViewState {
             pointer: RefCell::new(PointerTracker::new()),
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
+            rotate: RefCell::new(RotateTracker::new()),
             keys: RefCell::new(KeysDown::new()),
             text: RefCell::new(TextInputClient::new()),
             secure: RefCell::new(SecureInput::default()),
@@ -192,6 +196,12 @@ impl ViewState {
             save_picker: Cell::new(None),
             downloads: RefCell::new(super::http::HttpClient::default()),
             http: RefCell::new(http),
+            media: RefCell::new(
+                desen_shell_apple::platform::media::MediaClient::new()
+                    .map_err(|error| report(&format!("native media unavailable: {error}")))
+                    .ok(),
+            ),
+            media_frames: RefCell::new(BTreeMap::new()),
             updates: Updates::default(),
             cursor: RefCell::new(PointerCursor::default()),
             edit_menu: RefCell::new(EditMenu::default()),
@@ -363,6 +373,7 @@ pub fn methods() -> Vec<Method> {
         method(c"mouseExited:", mouse_exited as Event),
         method(c"scrollWheel:", scroll_wheel as Event),
         method(c"magnifyWithEvent:", magnify_with_event as Event),
+        method(c"rotateWithEvent:", rotate_with_event as Event),
         method(c"cursorUpdate:", cursor_update as Event),
         method(c"updateTrackingAreas", update_tracking_areas as Plain),
         method(c"setFrameSize:", set_frame_size as extern "C" fn(Id_, Sel, NSSize)),
@@ -587,6 +598,7 @@ fn tick_now(state: &ViewState) {
     take_store_replies(state);
     take_save_replies(state);
     take_http_replies(state);
+    take_media_replies(state);
     state.updates.pump(&state.driver, &report);
     state.drain();
     let now = state.now();
@@ -610,6 +622,7 @@ fn tick_now(state: &ViewState) {
         }
     }
     apply_requests(state, ticked.requests);
+    paint_media(state);
 }
 
 /// Carries out the tick's requests, in order (09 §5.2); stored values are
@@ -622,6 +635,42 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             trace.requests.borrow_mut().push(request.clone());
         }
         match request {
+            ShellRequest::MediaOpen(request) => {
+                let id = request.id;
+                let prepared = {
+                    let files = state.files.borrow();
+                    desen_shell_apple::platform::media::PreparedMedia::new(*request, &files)
+                };
+                let result = prepared.and_then(|prepared| {
+                    state
+                        .media
+                        .borrow_mut()
+                        .as_mut()
+                        .ok_or(Error::Unavailable("native media owner"))
+                        .and_then(|media| media.open_prepared(prepared))
+                });
+                if let Err(error) = result {
+                    media_error(state, id, &error.to_string());
+                }
+            }
+            ShellRequest::MediaUpdate { id, settings } => {
+                let result = state
+                    .media
+                    .borrow_mut()
+                    .as_mut()
+                    .ok_or(Error::Unavailable("native media owner"))
+                    .and_then(|media| media.update(id, settings));
+                if let Err(error) = result {
+                    media_error(state, id, &error.to_string());
+                }
+            }
+            ShellRequest::MediaClose { id } => {
+                if let Some(media) = state.media.borrow_mut().as_mut() {
+                    media.close(id);
+                }
+                state.media_frames.borrow_mut().remove(&id);
+            }
+
             ShellRequest::TextInput(session) => {
                 let applied = state.text.borrow_mut().apply(&session);
                 text::applied(state, applied);
@@ -689,6 +738,11 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                 };
                 if let Err(error) = state.http.borrow_mut().send_prepared(request, body) {
                     report(&format!("HTTP request failed: {error}"));
+                }
+            }
+            ShellRequest::ImageFetch { id, url } => {
+                if let Err(error) = state.http.borrow_mut().send_image(id, url) {
+                    report(&format!("Image request failed: {error}"));
                 }
             }
             ShellRequest::HttpCancel { id } => state.http.borrow_mut().cancel(id),
@@ -1000,7 +1054,8 @@ fn secure_input_follows(state: &ViewState) {
 
 /// Arms the display link or the timer for the next owed tick (07 §2.3).
 fn schedule(state: &ViewState) {
-    let busy = state.file_stores.borrow().pending()
+    let busy = state.media.borrow().as_ref().is_some_and(|media| media.pending())
+        || state.file_stores.borrow().pending()
         || state.file_saves.borrow().pending()
         || state.downloads.borrow().pending()
         || state.http.borrow().pending()
@@ -1015,6 +1070,7 @@ fn tick_if_owed(state: &ViewState, vsync: bool) {
     take_store_replies(state);
     take_save_replies(state);
     take_http_replies(state);
+    take_media_replies(state);
     state.updates.pump(&state.driver, &report);
     let now = state.now();
     if state.with_session(|s| s.ticks(now, vsync)) == Some(true) {
@@ -1151,6 +1207,28 @@ extern "C" fn magnify_with_event(this: Id_, _cmd: Sel, event: Id_) {
             phase: event.phase(),
         };
         let gesture = state.magnify.borrow_mut().magnify(&fields);
+        if let Some(gesture) = gesture {
+            state.deliver(Pending::Input(InputKind::Gesture(gesture)));
+        }
+        after_messages(state);
+    })
+}
+
+extern "C" fn rotate_with_event(this: Id_, _cmd: Sel, event: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        // SAFETY: AppKit supplies the live rotate NSEvent for this callback.
+        let Some(event) = (unsafe { NSEvent::from_ptr(event) }) else { return };
+        // SAFETY: this is a live view on AppKit's main thread.
+        let Some(window) = (unsafe { appkit::view_window(this) }) else { return };
+        // SAFETY: view and event are live; use the same conversion as magnify.
+        let position = unsafe { event.location_in(this, &window) };
+        let fields = RotateFields {
+            position: Point { x: position.x as f32, y: position.y as f32 },
+            rotation: f64::from(event.rotation()),
+            phase: event.phase(),
+        };
+        let gesture = state.rotate.borrow_mut().rotate(&fields);
         if let Some(gesture) = gesture {
             state.deliver(Pending::Input(InputKind::Gesture(gesture)));
         }
@@ -1296,6 +1374,10 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         *state.keys.borrow_mut() = KeysDown::new();
         text::secure_input(state, false);
         state.frames.stop();
+        if let Some(media) = state.media.borrow_mut().as_mut() {
+            media.close_all();
+        }
+        state.media_frames.borrow_mut().clear();
         for (client, name) in [(&state.http, "the HTTP client"), (&state.downloads, "the download client")] {
             if !super::http::close_cell(client) {
                 report(&format!("close: {name} was busy and is not closed"));
@@ -1458,5 +1540,84 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
         // SAFETY: `-[NSView dealloc]` takes nothing; NSView is our direct
         // superclass.
         unsafe { send_super::<_, ()>(this, superclass, sel!(c"dealloc"), ()) }
+    }
+}
+
+fn media_error(state: &ViewState, id: u64, message: &str) {
+    if let Some(media) = state.media.borrow_mut().as_mut() {
+        media.close(id);
+    }
+    state.media_frames.borrow_mut().remove(&id);
+    report(&format!("native media {id}: {message}"));
+    state.deliver(Pending::Data(DataReply {
+        request: id,
+        part: DataPart::Update {
+            value: ReplyValue::Record(vec![
+                ("status".into(), ReplyValue::Text("error".into())),
+                ("duration".into(), ReplyValue::None),
+                ("natural-size".into(), ReplyValue::None),
+            ]),
+        },
+    }));
+}
+fn take_media_replies(state: &ViewState) {
+    if state.driver.is_closing() {
+        return;
+    }
+    let poll = state.media.borrow_mut().as_mut().map(|media| media.poll()).unwrap_or_default();
+    for reply in poll.data {
+        if reply.current() {
+            state.deliver(Pending::Data(reply.data));
+        }
+    }
+    for frame in poll.frames {
+        if frame.current() {
+            state.media_frames.borrow_mut().insert(frame.image.id, frame);
+        }
+    }
+    paint_media(state);
+}
+fn paint_media(state: &ViewState) {
+    if state.driver.is_closing() {
+        return;
+    }
+    let ids: Vec<u64> = state.media_frames.borrow().keys().copied().collect();
+    for id in ids {
+        let current = state.media_frames.borrow().get(&id).is_some_and(|frame| frame.current());
+        if !current {
+            state.media_frames.borrow_mut().remove(&id);
+            continue;
+        }
+        if state.driver.with_session(|session| session.accepts_media(id)) != Some(true) {
+            continue;
+        }
+        let Some(frame) = state.media_frames.borrow_mut().remove(&id) else { continue };
+        if !frame.current() {
+            continue;
+        }
+        let damage = state.driver.with_session(|session| session.media(frame.image)).flatten();
+        if let Some(frame) = damage {
+            // SAFETY: the layer is the actual retained view layer; this is
+            // a main-thread native callback. No core Frame is requested.
+            unsafe {
+                state.frames.present_again(&state.driver, state.layer(), &frame.damage, &report);
+            }
+        } else {
+            report("native media frame was rejected by the current renderer");
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_rotation_registration_regression {
+    use super::*;
+    #[test]
+    fn the_actual_native_view_registers_one_rotation_event_with_the_existing_event_callback_abi() {
+        let list = methods();
+        let rotate: Vec<_> = list.iter().filter(|method| method.sel == c"rotateWithEvent:").collect();
+        assert_eq!(rotate.len(), 1, "fd8497 has no actual native rotation callback");
+        let magnify = list.iter().find(|method| method.sel == c"magnifyWithEvent:").unwrap();
+        assert_eq!(rotate[0].types, magnify.types);
+        assert_ne!(rotate[0].imp as usize, 0);
     }
 }

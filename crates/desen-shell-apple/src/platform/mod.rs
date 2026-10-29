@@ -27,3 +27,7 @@ pub mod release;
 pub mod surface;
 pub mod system;
 pub mod url;
+
+pub mod metal;
+
+pub mod media;

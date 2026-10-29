@@ -1,0 +1,13 @@
+[package]
+name = "desen-render-gpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+desen-render-geometry.workspace = true
+desen-frame.workspace = true

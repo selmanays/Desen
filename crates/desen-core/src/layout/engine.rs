@@ -262,8 +262,7 @@ impl CacheKey {
         }
         let percent = |l: Option<super::style::Length>| l.is_some_and(|l| l.percent != 0.0);
         let reads_avail =
-            matches!(style.content, super::style::Content::Text | super::style::Content::Natural { .. })
-                || matches!(style.flow, super::style::Flow::Wrap { .. });
+            style.content.reads_available_width() || matches!(style.flow, super::style::Flow::Wrap { .. });
         let (wt, wv) = axis(w);
         let (ht, hv) = axis(h);
         let (at, av) = opt(ctx.avail[0], reads_avail);
@@ -399,12 +398,11 @@ pub(super) enum Reference {
     Plain,
 }
 
-pub(super) static FALLBACK_STYLE: Style = Style::DEFAULT;
-
 /// The per-layout solver: borrows the tree, the measurer and the results.
 /// Sizing and arrangement recurse once per tree level, which the tree
 /// bounds at [`MAX_DEPTH`](super::MAX_DEPTH).
 pub(super) struct Solver<'a> {
+    pub fallback: &'a Style,
     pub tree: &'a LayoutTree,
     pub measure: &'a mut dyn Measure,
     pub nodes: &'a mut Vec<NodeLayout>,
@@ -533,7 +531,9 @@ impl Layout {
         self.skip_anchoring.dedup();
         self.scratch.revealed.clear();
         let mut report = LayoutReport::default();
+        let fallback = Style::DEFAULT;
         let mut solver = Solver {
+            fallback: &fallback,
             tree,
             measure,
             nodes: &mut self.nodes,
@@ -620,7 +620,9 @@ impl Layout {
             return Size::ZERO;
         }
         self.sync_generations(tree);
+        let fallback = Style::DEFAULT;
         let mut solver = Solver {
+            fallback: &fallback,
             tree,
             measure,
             nodes: &mut self.nodes,
@@ -773,7 +775,7 @@ pub(super) fn nonneg(v: f64) -> f64 {
 
 /// Physical padding.
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Pads {
+pub(crate) struct Pads {
     pub left: f64,
     pub right: f64,
     pub top: f64,
@@ -789,7 +791,7 @@ impl Pads {
     }
 }
 
-pub(super) fn physical_pads(style: &Style, direction: Direction) -> Pads {
+pub(crate) fn physical_pads(style: &Style, direction: Direction) -> Pads {
     let p = &style.padding;
     let (start, end) = (nonneg(finite(p.start)), nonneg(finite(p.end)));
     let (left, right) = match direction {
@@ -811,7 +813,7 @@ pub(super) fn content_box(size: Size, pads: Pads, direction: Direction) -> Rect 
     Rect::new(x, pads.top, nonneg(width), nonneg(size.height - pads.top - pads.bottom))
 }
 
-pub(super) fn resolve_transform(transform: Option<&Transform>, size: Size) -> Matrix {
+pub(crate) fn resolve_transform(transform: Option<&Transform>, size: Size) -> Matrix {
     let Some(t) = transform else { return Matrix::IDENTITY };
     let ox = t.origin[0].resolve_or_px(Some(size.width));
     let oy = t.origin[1].resolve_or_px(Some(size.height));
@@ -822,7 +824,7 @@ pub(super) fn resolve_transform(transform: Option<&Transform>, size: Size) -> Ma
 
 impl<'a> Solver<'a> {
     pub fn style(&self, id: NodeId) -> &'a Style {
-        self.tree.style(id).unwrap_or(&FALLBACK_STYLE)
+        self.tree.style(id).unwrap_or(self.fallback)
     }
 
     pub fn info(&self, id: NodeId) -> Info {

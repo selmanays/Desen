@@ -17,7 +17,7 @@ pub(super) struct Bindings {
     namespaces: BTreeMap<Rc<str>, Namespace>,
     fonts: [AssetRef; 3],
 }
-fn package_name(package: &Package) -> Rc<str> {
+pub(crate) fn package_name(package: &Package) -> Rc<str> {
     let identity = format!("{}/{}", package.manifest.owner, package.manifest.name);
     let version = package.manifest.options.iter().find(|(key, _)| key == "version").and_then(
         |(_, member)| match &member.value {

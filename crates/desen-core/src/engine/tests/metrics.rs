@@ -1094,3 +1094,6 @@ fn active_text_selection_keeps_its_offscreen_layout_and_range() {
         );
     }
 }
+
+#[path = "metrics/motion.rs"]
+mod motion;

@@ -5,7 +5,7 @@ use super::engine::{
 };
 use super::geom::{Axis, Rect, Size};
 use super::style::{
-    Alignment, Content, Direction, Distribution, Flow, Justification, LineAlignment, SizeValue, finite,
+    Alignment, Direction, Distribution, Flow, Intrinsic, Justification, LineAlignment, SizeValue, finite,
 };
 use super::tree::NodeId;
 
@@ -191,9 +191,21 @@ impl Solver<'_> {
         inner_other: Option<f64>,
         avail_w: Option<f64>,
     ) -> f64 {
-        match self.style(id).content {
-            Content::None => 0.0,
-            Content::Text => {
+        let content = self.style(id).content.clone();
+        content.items().fold(0.0_f64, |largest, part| {
+            largest.max(self.intrinsic_fit(id, part, axis, inner_other, avail_w))
+        })
+    }
+    fn intrinsic_fit(
+        &mut self,
+        id: NodeId,
+        part: Intrinsic,
+        axis: Axis,
+        inner_other: Option<f64>,
+        avail_w: Option<f64>,
+    ) -> f64 {
+        match part {
+            Intrinsic::Text => {
                 let fit_width = |solver: &mut Self| {
                     let max = sane(solver.measure.max_content_width(id));
                     avail_w.map_or(max, |a| max.min(a))
@@ -209,7 +221,7 @@ impl Solver<'_> {
                     }
                 }
             }
-            Content::Natural { width, height } => {
+            Intrinsic::Natural { width, height } => {
                 let (w, h) = (sane(width), sane(height));
                 let scale = match avail_w {
                     Some(a) if w > a && w > 0.0 => a / w,
@@ -220,7 +232,7 @@ impl Solver<'_> {
                     Axis::Y => h * scale,
                 }
             }
-            Content::Fixed { width, height } => match axis {
+            Intrinsic::Fixed { width, height } => match axis {
                 Axis::X => sane(width),
                 Axis::Y => sane(height),
             },
@@ -844,11 +856,9 @@ impl Solver<'_> {
         }
         let pads = self.pads(id);
         let inner_other = other.map(|o| nonneg(o - pads.along(axis.other())));
-        let content = match (style.content, axis) {
-            (Content::Text, Axis::X) => sane(self.measure.min_content_width(id)),
-            (Content::Text, Axis::Y) => {
-                inner_other.map_or(0.0, |w| sane(self.measure.min_content_height(id, w)))
-            }
+        let content = match (style.content.has_text(), axis) {
+            (true, Axis::X) => sane(self.measure.min_content_width(id)),
+            (true, Axis::Y) => inner_other.map_or(0.0, |w| sane(self.measure.min_content_height(id, w))),
             _ => 0.0,
         };
         let children = self.child_minimum(id, axis, inner_other);
@@ -921,7 +931,7 @@ impl Solver<'_> {
 
     fn solve_baseline(&mut self, id: NodeId, size: Size) -> Option<f64> {
         let cb = content_box(size, self.pads(id), self.dir(id));
-        if self.style(id).content == Content::Text
+        if self.style(id).content.has_text()
             && let Some(b) = self.measure.first_baseline(id, cb.width)
         {
             return Some(cb.y + finite(b));

@@ -3308,21 +3308,20 @@ fn a_programs_allocations_are_weighed() {
     assert!(diagnostics > 2 * std::mem::size_of::<usize>(), "the document gave no warning");
 }
 
-/// 08 §9.1: a kept drawing's runtime holds allocations of its own beside
-/// its world and graph: its read owner and its list of retainers' reports.
-/// A kept drawing's runtime starts no reports, but the list is weighed all
-/// the same. Its weight counts at least what letting them go gives back.
+/// 08 §9.1: a kept drawing's runtime world owns its read owner and list
+/// of retainers' reports. Their moved source-reports subtotal still weighs
+/// the same actual allocations and at least what releasing them gives back.
 #[test]
 fn a_drawings_runtime_is_weighed() {
     let mut drawings = kept("thing home\n  content.text.value: \"home\"\n");
     let reports = crate::runtime::Reports::new();
     drawings.newest_runtime().take_touched(&reports);
-    let counted = drawings.newest_part("runtime");
+    let counted = drawings.newest_part("source reports");
     // Made before, so that only the drawing's own are measured.
     let spare = Rc::new(());
     let runtime = drawings.newest_runtime();
-    let owner = std::mem::replace(&mut runtime.read_owner, spare);
-    let list = std::mem::take(&mut runtime.reports);
+    let owner = std::mem::replace(&mut runtime.w.read_owner, spare);
+    let list = std::mem::take(&mut runtime.w.reports);
     assert_eq!(Rc::strong_count(&owner), 1, "something else holds the drawing's read owner");
     assert_eq!(list.len(), 1, "the retainer's reports were not started");
     let freed = freed(owner) + freed(list);
@@ -3629,7 +3628,7 @@ fn every_part_of_a_kept_drawing_weighs_at_least_what_it_holds() {
         "clocks",
         "budgets",
         "requests",
-        "runtime",
+        "source reports",
         "node",
         "opened",
         "mounted",

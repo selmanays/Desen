@@ -80,6 +80,7 @@ mod canvas;
 pub(crate) mod clocks;
 mod dispatch;
 mod evaluate;
+mod focus_closure;
 pub mod forwarded_system;
 mod history;
 pub(crate) mod library;
@@ -94,14 +95,22 @@ pub use samples::{SampleInvocation, SourceNotification, SourceRequest};
 pub const EMBED_DEPTH: usize = 4;
 mod mount;
 mod names;
+pub mod native_values;
 mod navigation;
 mod optimistic;
 mod pagination;
+mod presentation;
 mod props;
+pub(crate) use presentation::frame::{
+    Context as FrameContext, Environment as FrameEnvironment, Rect as PaintedFrame,
+};
+mod read_reports;
+mod reload;
 pub(crate) mod requests;
 mod samples;
 mod scope;
 mod source_snapshot;
+pub use reload::ReloadState;
 mod sources;
 pub use samples::SampleOptions;
 mod task;
@@ -152,6 +161,17 @@ use world::{Flags, G, Site, World};
 
 /// What the runtime needs from the engine stage while it evaluates.
 pub trait Host {
+    /// A positional payload point in viewport px, mapped by the physical
+    /// frame. The default preserves hosts that expose only settled readouts.
+    fn payload_point(
+        &mut self,
+        _thing: ThingRef,
+        _point: (f64, f64),
+        _space: &Value,
+    ) -> Option<EvalResult<Value>> {
+        None
+    }
+
     /// A positional payload vector in viewport px, transformed with the
     /// linear part of the painted geometry (06 §4.2). Hosts without a
     /// vector mapping use the point readout fallback.
@@ -439,12 +459,23 @@ pub struct Runtime {
     /// Mounts present at the last settled layout broadcast.
     layout_notified_mount_seq: u64,
     visibility_listeners: [bool; 2],
-    read_owner: Rc<()>,
-    /// The living retainers' reports (`take_touched`).
-    reports: Vec<Weak<RefCell<Places>>>,
 }
 
 impl Runtime {
+    pub(crate) fn restore_exit(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        from: Vec<(Leaf, Value)>,
+        exit: &crate::motion::exit::Exit,
+    ) {
+        let mut cx = Self::cx(&mut self.w, host);
+        presentation::transition::restore(&mut cx, &mut self.g, thing, from, exit);
+    }
+    pub(crate) fn motion_error(&mut self, code: &'static str, message: &str) {
+        self.w.report(code, message.to_string(), None);
+    }
+
     /// Lowers a package that passed `check` into a runtime ready to launch.
     pub fn new(package: &Package) -> Result<Runtime, CompileError> {
         let program = library_program::acquire(package, &[], None, None, || Program::new(package))?;
@@ -632,9 +663,12 @@ impl Runtime {
         nodes.insert(id_index, world::NodeKind::IdIndex);
         let fixed_leaves = vec![Vec::new(); program.defs.len()];
         let w = World {
+            read_owner: Rc::new(()),
+            reports: Vec::new(),
             program,
             things: Vec::new(),
             free_things: Vec::new(),
+            presentations: Default::default(),
             slots: Vec::new(),
             free_slots: Vec::new(),
             copies: Vec::new(),
@@ -653,6 +687,7 @@ impl Runtime {
             root_modes: None,
             source_entry: None,
             source_pending_entry: false,
+            reload: None,
             structure,
             id_structure,
             layout_epoch,
@@ -683,6 +718,7 @@ impl Runtime {
             live: world::Tally::default(),
             history: history::Histories::default(),
             requests: requests::Requests::default(),
+            images: images::Catalog::default(),
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
             budgets: Vec::new(),
@@ -696,14 +732,7 @@ impl Runtime {
             program_bytes: None,
             replaced: Vec::new(),
         };
-        Runtime {
-            g,
-            w,
-            layout_notified_mount_seq: 0,
-            visibility_listeners,
-            read_owner: Rc::new(()),
-            reports: Vec::new(),
-        }
+        Runtime { g, w, layout_notified_mount_seq: 0, visibility_listeners }
     }
 
     /// A preview/embedded execution with samples as its backend. The
@@ -780,6 +809,26 @@ impl Runtime {
             result.follow_ups = result.follow_ups.saturating_add(task.follow_ups);
         }
         result
+    }
+    pub(crate) fn allocation_memory(&self) -> crate::base::memory::Memory {
+        self.w.images.allocation_memory()
+    }
+
+    /// Installs the package's actual image owner before launch.
+    pub(crate) fn set_images(&mut self, images: images::Catalog) {
+        self.w.images = images;
+    }
+    pub(crate) fn resolve_image(
+        &mut self,
+        owner: u64,
+        leaf: Leaf,
+        source: &Value,
+        density: f64,
+    ) -> Result<Option<crate::raster::Resolved>, crate::raster::DecodeError> {
+        self.w.images.resolve(owner, leaf, source, density)
+    }
+    pub(crate) fn finish_image_paint(&mut self, painted: &[u64]) {
+        self.w.images.finish_paint(painted);
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -894,9 +943,20 @@ impl Runtime {
         let source_entry = cx.w.entry_arguments.is_some();
         let arguments = cx.w.entry_arguments.take().unwrap_or_default();
         let mounted = navigation::launch(&mut cx, g, options.deep_link.as_deref(), arguments);
+        if let Some(reload) = cx.w.reload.as_mut() {
+            reload.current = None;
+        }
         if source_entry {
-            cx.w.source_entry = cx.w.root;
-            cx.w.source_pending_entry = !mounted;
+            match reload::restored_source_entry(cx.w) {
+                Some((entry, pending)) => {
+                    cx.w.source_entry = entry;
+                    cx.w.source_pending_entry = pending;
+                }
+                None => {
+                    cx.w.source_entry = cx.w.destinations.first().map(|destination| destination.root);
+                    cx.w.source_pending_entry = !mounted;
+                }
+            }
         }
         dispatch::drain(&mut cx, g);
         task::end(&mut cx, g)
@@ -1137,6 +1197,11 @@ impl Runtime {
         self.w.task.as_ref().map(|t| (t.seq, t.kind, t.time))
     }
 
+    /// Convert only files actually carried by the current input.
+    pub(crate) fn input_files(&mut self, files: &[desen_frame::File]) -> EvalResult<Value> {
+        requests::input_files(&mut self.w, files)
+    }
+
     /// Private payload for a paste input carrying the shell's current text.
     pub fn clipboard_payload(&self, pasted: Option<&str>) -> Value {
         requests::clipboard_payload(&self.w, pasted)
@@ -1361,16 +1426,86 @@ impl Runtime {
             .thing(thing)
             .and_then(|t| self.w.program.def(t.def))
             .is_some_and(|def| def.leaves.slot(leaf).is_none());
+        let resource =
+            self.w.thing(thing).is_some_and(|t| !self.w.images.read_nodes(t.mount_seq, leaf).is_empty());
         if fixed {
             let mut cx = Self::cx(&mut self.w, host);
-            (props::leaf_info(&mut cx, leaf).default.clone(), leaf.is_bind())
+            (props::leaf_info(&mut cx, leaf).default.clone(), leaf.is_bind() || resource)
         } else {
             let mut cx = Self::cx(&mut self.w, host);
             match props::fixed_leaf(&mut cx, thing, leaf) {
-                Some(value) => (value, false),
+                Some(value) => (value, resource),
                 None => (props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None), true),
             }
         }
+    }
+
+    /// Presentation is a separate consumer of the same source graph. It
+    /// never changes what `leaf` or a source expression reads.
+    pub(crate) fn scene_presented_leaf_read(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        leaf: Leaf,
+    ) -> (Value, bool) {
+        if !presentation::enabled(&self.w, thing, leaf) {
+            return self.scene_leaf_read(host, thing, leaf);
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        (presentation::read(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None), true)
+    }
+    pub(crate) fn resolve_presented_reads(
+        &mut self,
+        thing: ThingRef,
+        leaves: &[Leaf],
+    ) -> Option<ResolvedReads> {
+        let owner = self.read_tracker();
+        presentation::resolve(&self.w, &mut self.g, owner, thing, leaves)
+    }
+
+    pub(crate) fn motion_prepare_appearances(&mut self, host: &mut dyn Host, things: &[ThingRef]) {
+        let mut cx = Self::cx(&mut self.w, host);
+        presentation::transition::prepare_appearances(&mut cx, &mut self.g, things);
+    }
+    pub(crate) fn motion_appeared(&mut self, thing: ThingRef) {
+        presentation::transition::appeared(&mut self.w, thing);
+    }
+    pub(crate) fn motion_layout_settled(&mut self, host: &mut dyn Host) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        presentation::transition::layout_settled(&mut cx, &mut self.g)
+    }
+    pub(crate) fn motion_begin_frame(&mut self) {
+        presentation::frame::begin(&mut self.w.presentations.frames);
+    }
+    pub(crate) fn motion_painted_frame(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        rect: presentation::frame::Rect,
+        context: presentation::frame::Context,
+    ) -> presentation::frame::Rect {
+        let mut cx = Self::cx(&mut self.w, host);
+        match presentation::frame::painted(&mut cx, &mut self.g, thing, rect, context) {
+            Ok(rect) => rect,
+            Err(error) => {
+                let origin = cx.w.thing_origin(thing);
+                cx.w.report(error.code, error.message, origin);
+                rect
+            }
+        }
+    }
+    pub(crate) fn motion_frame(&mut self, host: &mut dyn Host, time: f64) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        presentation::frame(&mut cx, &mut self.g, time)
+    }
+    pub(crate) fn physical_in_motion(&self, thing: ThingRef) -> bool {
+        presentation::physical_in_motion(&self.w, thing)
+    }
+    pub(crate) fn transform_in_motion(&self, thing: ThingRef) -> bool {
+        presentation::transform_in_motion(&self.w, thing)
+    }
+    pub(crate) fn motion_schedule(&self) -> (bool, Option<f64>) {
+        presentation::schedule(&self.w)
     }
 
     /// A leaf's effective value (schema/00 §10.2); `none` for an unmounted
@@ -1595,9 +1730,11 @@ impl Runtime {
     /// and neither has one whose first read since it mounted, or since its
     /// nodes were last removed, came after the mark.
     pub fn leaves_unchanged_since(&self, thing: ThingRef, mark: u64) -> bool {
-        self.w
-            .thing(thing)
-            .is_some_and(|t| t.leaves.read() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark)))
+        self.w.thing(thing).is_some_and(|t| {
+            t.leaves.read()
+                && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark))
+                && self.w.images.owner_reads(t.mount_seq).all(|id| self.g.unchanged_since(id, mark))
+        })
     }
 
     #[cfg(test)]
@@ -1617,6 +1754,10 @@ impl Runtime {
         leaves.iter().all(|&leaf| {
             #[cfg(test)]
             READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
+            if self.w.images.read_nodes(t.mount_seq, leaf).iter().any(|&id| !self.g.unchanged_since(id, mark))
+            {
+                return false;
+            }
             match def.leaves.slot(leaf) {
                 Some(slot) => {
                     let fixed = self
@@ -1652,6 +1793,7 @@ impl Runtime {
         for &leaf in leaves {
             #[cfg(test)]
             READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
+            nodes.extend_from_slice(self.w.images.read_nodes(t.mount_seq, leaf));
             let Some(slot) = def.leaves.slot(leaf) else { continue };
             if fixed.and_then(|leaves| leaves.get(slot)).and_then(Option::as_ref).is_some_and(Option::is_some)
             {
@@ -1665,13 +1807,13 @@ impl Runtime {
         for &id in nodes.iter().chain(&presence) {
             self.g.set_owner(id, thing.index);
         }
-        Some(ResolvedReads { owner: self.read_owner.clone(), thing, presence, nodes })
+        Some(ResolvedReads { owner: self.w.read_owner.clone(), thing, presence, nodes })
     }
 
     /// Which reads `take_touched` reports for: this runtime's own. While
     /// a holder keeps it, no other runtime's tracker is the same.
     pub fn read_tracker(&self) -> Rc<()> {
-        self.read_owner.clone()
+        self.w.read_owner.clone()
     }
 
     /// The place (`ThingRef::index`) of every thing some of whose
@@ -1680,22 +1822,7 @@ impl Runtime {
     /// now. Every living retainer hears every report, wherever the runtime
     /// moves; a retainer's first call starts its reports.
     pub fn take_touched(&mut self, reports: &Reports) -> Vec<u32> {
-        let mut owners = Vec::new();
-        self.g.take_touched(&mut owners);
-        let mut known = false;
-        self.reports.retain(|handle| {
-            let Some(places) = handle.upgrade() else { return false };
-            known |= reports.is(&places);
-            let mut places = places.borrow_mut();
-            for &owner in &owners {
-                places.insert(owner);
-            }
-            true
-        });
-        if !known {
-            self.reports.push(reports.downgrade());
-        }
-        reports.take()
+        read_reports::take_touched(&mut self.w, &mut self.g, reports)
     }
 
     /// The `lifecycle.layout` candidates the world keeps.
@@ -1713,7 +1840,7 @@ impl Runtime {
     /// The retainers whose reports `take_touched` keeps.
     #[cfg(test)]
     pub(crate) fn report_count(&self) -> usize {
-        self.reports.len()
+        self.w.reports.len()
     }
 
     /// The mounted thing at a place, if any.
@@ -1727,7 +1854,7 @@ impl Runtime {
     pub fn resolved_reads_unchanged_since(&self, reads: &ResolvedReads, thing: ThingRef, mark: u64) -> bool {
         #[cfg(test)]
         RESOLVED_CHECKS.with(|checks| checks.set(checks.get() + 1));
-        if !Rc::ptr_eq(&self.read_owner, &reads.owner) || reads.thing != thing {
+        if !Rc::ptr_eq(&self.w.read_owner, &reads.owner) || reads.thing != thing {
             return false;
         }
         let Some(t) = self.w.thing(thing) else { return false };
@@ -1756,11 +1883,19 @@ impl Runtime {
     /// Keeps consumer dependencies except immutable defaults and successful
     /// fixed scene resolutions. Binds and unproven resolutions stay reactive.
     pub(crate) fn retain_read_leaves(&self, thing: ThingRef, leaves: &mut Vec<Leaf>) {
+        self.retain_read_inputs(thing, leaves, false);
+    }
+    pub(crate) fn retain_presented_reads(&self, thing: ThingRef, leaves: &mut Vec<Leaf>) {
+        self.retain_read_inputs(thing, leaves, true);
+    }
+    fn retain_read_inputs(&self, thing: ThingRef, leaves: &mut Vec<Leaf>, presented: bool) {
         let Some(t) = self.w.thing(thing) else { return };
         let Some(def) = self.w.program.def(t.def) else { return };
         let fixed = self.w.fixed_leaves.get(t.def.0 as usize);
         leaves.retain(|leaf| {
-            let tracked = leaf.is_bind()
+            let tracked = (presented && presentation::has_node(&self.w, thing, *leaf))
+                || leaf.is_bind()
+                || !self.w.images.read_nodes(t.mount_seq, *leaf).is_empty()
                 || def.leaves.slot(*leaf).is_some_and(|slot| {
                     !fixed
                         .and_then(|leaves| leaves.get(slot))
@@ -1929,3 +2064,5 @@ fn apply_update(env: &mut EnvironmentValues, update: &EnvironmentUpdate) {
 
 #[cfg(test)]
 mod tests;
+
+pub mod images;

@@ -12,9 +12,9 @@
 //!   shows world point `offset + p ÷ zoom`. With no scroller it is the
 //!   viewport.
 
-use super::engine::{FALLBACK_STYLE, Layout, content_box, physical_pads};
+use super::engine::{Layout, content_box, physical_pads};
 use super::geom::{Matrix, Point, Rect};
-use super::style::{Direction, PositionMode};
+use super::style::{Direction, PositionMode, Style};
 use super::tree::{LayoutTree, NodeId};
 
 /// `desen::Space`.
@@ -222,7 +222,8 @@ impl Layout {
         let origin = match self.state(tree, parent).filter(|n| n.seen) {
             Some(node) => node.content_box.origin(),
             None => {
-                let style = tree.style(parent).unwrap_or(&FALLBACK_STYLE);
+                let fallback = Style::DEFAULT;
+                let style = tree.style(parent).unwrap_or(&fallback);
                 let pads = physical_pads(style, self.effective_direction(tree, parent));
                 Point::new(pads.left, pads.top)
             }
@@ -238,7 +239,8 @@ impl Layout {
         match self.state(tree, id).filter(|n| n.seen) {
             Some(node) if !node.culled => node.content_box,
             Some(node) => {
-                let style = tree.style(id).unwrap_or(&FALLBACK_STYLE);
+                let fallback = Style::DEFAULT;
+                let style = tree.style(id).unwrap_or(&fallback);
                 let direction = self.effective_direction(tree, id);
                 content_box(node.frame.size(), physical_pads(style, direction), direction)
             }

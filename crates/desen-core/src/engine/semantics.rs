@@ -658,7 +658,104 @@ pub struct Semantics {
     touched: Vec<ThingId>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SourceAnchor {
+    pub parent: Option<String>,
+    pub index: u32,
+    pub order: usize,
+    pub presentational: bool,
+}
+
 impl Semantics {
+    pub(super) fn native_nodes(&self) -> Vec<SemanticsNode> {
+        self.kept
+            .iter()
+            .flatten()
+            .filter_map(|kept| kept.sent.as_ref().map(Sent::node))
+            .chain(self.link_nodes.values().cloned())
+            .collect()
+    }
+    pub(super) fn native_focus(&self) -> Option<&String> {
+        self.focus.as_ref()
+    }
+    pub(super) fn native_walk(&self) -> u64 {
+        self.walks
+    }
+    pub(super) fn target(&self, id: &str) -> Option<ThingId> {
+        self.link_targets.get(id).map(|(thing, _)| *thing).or_else(|| {
+            self.kept
+                .iter()
+                .flatten()
+                .find(|kept| kept.sent.as_ref().is_some_and(|sent| sent.id.as_ref() == id))
+                .map(|kept| kept.thing)
+        })
+    }
+    pub(super) fn source_anchor(&self, pipeline: &Pipeline, thing: ThingId) -> Option<SourceAnchor> {
+        let entries = &pipeline.entries;
+        let index = entries.iter().position(|entry| entry.thing == thing)?;
+        let place = self.places.get(index)?;
+        if !place.shown || !place.inside || place.hidden {
+            return None;
+        }
+        let mut roots: Vec<_> =
+            entries.iter().enumerate().filter(|(_, entry)| entry.parent.is_none()).map(|(i, _)| i).collect();
+        by_reading_order(&mut roots, &self.places);
+        let mut stack: Vec<_> = roots.into_iter().rev().map(|index| (index, false)).collect();
+        let mut starts = vec![0; entries.len()];
+        let mut ends = vec![0; entries.len()];
+        let mut order = 0;
+        while let Some((at, exit)) = stack.pop() {
+            if exit {
+                ends[at] = order;
+                order += 1;
+                continue;
+            }
+            starts[at] = order;
+            order += 1;
+            stack.push((at, true));
+            stack.extend(self.sorted.children(pipeline, at).iter().rev().map(|&child| (child, false)));
+        }
+        let own = self.built.iter().find(|built| built.entry == index);
+        let mut ancestor = entries.get(index).and_then(|entry| entry.parent);
+        let mut holder = own;
+        while holder.is_none() {
+            let Some(at) = ancestor else { break };
+            holder = self.built.iter().find(|built| built.entry == at);
+            ancestor = entries.get(at).and_then(|entry| entry.parent);
+        }
+        let parent = holder.map(|built| built.id.to_string());
+        let sent = self.kept.iter().flatten().filter_map(|kept| kept.sent.as_ref());
+        let last = sent
+            .filter(|node| node.parent.as_deref() == parent.as_deref())
+            .map(|node| node.index.saturating_add(1))
+            .chain(
+                self.link_nodes
+                    .values()
+                    .filter(|node| node.parent == parent)
+                    .map(|node| node.index.saturating_add(1)),
+            )
+            .max()
+            .unwrap_or(0);
+        let next = if own.is_some() {
+            last
+        } else {
+            self.built
+                .iter()
+                .filter(|built| starts[built.entry] > ends[index])
+                .filter_map(|built| {
+                    entries
+                        .get(built.entry)
+                        .and_then(|entry| self.kept.get(entry.node as usize))
+                        .and_then(Option::as_ref)
+                        .and_then(|kept| kept.sent.as_ref())
+                        .filter(|node| node.parent.as_deref() == parent.as_deref())
+                        .map(|node| (starts[built.entry], node.index))
+                })
+                .min_by_key(|(at, _)| *at)
+                .map_or(last, |(_, index)| index)
+        };
+        Some(SourceAnchor { parent, index: next, order: ends[index], presentational: place.presentational })
+    }
     pub fn new() -> Self {
         Semantics::default()
     }
@@ -915,7 +1012,7 @@ impl Semantics {
                 None => continue,
             };
             let bounds = pipeline
-                .viewport_bounds(entry.thing, entry.node)
+                .painted_bounds(entry.thing, entry.node)
                 .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |r| device(r, density));
             // A node made from the same reads, facts, place and bounds as
             // the one sent is that node, unless its name may come from its

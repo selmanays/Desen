@@ -19,6 +19,13 @@ use desen_frame::{
 };
 use std::collections::BTreeMap;
 
+#[path = "image_area.rs"]
+mod image_area;
+
+#[path = "media.rs"]
+mod media;
+pub use media::MediaError;
+
 #[cfg(test)]
 thread_local! {
     static PART_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -187,6 +194,7 @@ fn part_bounds(kind: &PartKind, m: &Mat3, glyphs: &BTreeMap<u64, Glyph>) -> Opti
 pub struct Renderer {
     glyphs: BTreeMap<u64, Glyph>,
     images: BTreeMap<u64, ImageResource>,
+    media: BTreeMap<u64, Size>,
     cache: GlyphCache,
     last_size: Option<Size>,
     frame_rect: PixelRect,
@@ -246,11 +254,13 @@ impl Renderer {
         self.skipped = Skipped::NONE;
         self.opaque.clear();
         for resource in &frame.resources.add {
+            media::register(self, resource);
             self.add_resource(resource);
         }
         let result = self.paint_frame(frame, pixels);
         for id in &frame.resources.remove {
             self.images.remove(id);
+            self.media.remove(id);
             self.glyphs.remove(id);
             self.cache.remove_glyph(*id);
         }
@@ -281,6 +291,15 @@ impl Renderer {
     }
 
     fn paint_frame(&mut self, frame: &Frame, pixels: &mut [u8]) -> Result<RenderReport, RenderError> {
+        self.paint_frame_damage(frame, pixels, &frame.damage)
+    }
+
+    fn paint_frame_damage(
+        &mut self,
+        frame: &Frame,
+        pixels: &mut [u8],
+        damage: &[desen_frame::Rect],
+    ) -> Result<RenderReport, RenderError> {
         let Size { width, height } = frame.size;
         if width > MAX_SIDE || height > MAX_SIDE {
             return Err(RenderError::TooLarge);
@@ -296,7 +315,7 @@ impl Renderer {
         self.frame_rect = full;
         let mut rects = std::mem::take(&mut self.damage);
         if self.last_size == Some(frame.size) {
-            damage_region(&frame.damage, full, &mut rects, &mut self.region);
+            damage_region(damage, full, &mut rects, &mut self.region);
         } else {
             rects.clear();
             rects.push(full);
@@ -433,9 +452,6 @@ impl Renderer {
         if layer.blur > 0.0 {
             self.skipped.insert(Skipped::LAYER_BLUR);
         }
-        if !layer.filters.is_empty() {
-            self.skipped.insert(Skipped::FILTER);
-        }
         if layer.backdrop.is_some() {
             self.skipped.insert(Skipped::BACKDROP);
         }
@@ -458,8 +474,11 @@ impl Renderer {
             }
         }
 
-        let isolated =
-            opacity < 255 || clip_mask.is_some() || layer.mask.is_some() || layer.blend != Blend::Normal;
+        let isolated = opacity < 255
+            || clip_mask.is_some()
+            || layer.mask.is_some()
+            || layer.blend != Blend::Normal
+            || !layer.filters.is_empty();
         let (target, isolation) = if isolated {
             let data = self.take_surface(clip);
             let target = targets.push(data, clip);
@@ -480,6 +499,12 @@ impl Renderer {
     /// the target below it.
     fn close_layer(&mut self, done: Open<'_>, targets: &mut Targets<'_>) {
         let Some(isolation) = done.isolation else { return };
+        if !done.layer.filters.is_empty()
+            && let Some(mut source) = targets.get(done.target)
+            && !crate::filters::apply(&mut source, &done.layer.filters)
+        {
+            self.skipped.insert(Skipped::FILTER);
+        }
         if let MaskStep::Painted = isolation.mask
             && let Some((mut mask_data, rect)) = targets.pop()
         {
@@ -563,7 +588,12 @@ impl Renderer {
                 let v = ((ly - dest[1]) / (dest[3] - dest[1])).clamp(0.0, 1.0);
                 let sx = source[0] + u * (source[2] - source[0]);
                 let sy = source[1] + v * (source[3] - source[1]);
-                let color = sample_image(image, source, sx, sy, part.sampling);
+                let color = if part.sampling == Sampling::Smooth {
+                    image_area::sample(image, part, m, &inverse, x, y)
+                        .unwrap_or_else(|| sample_image(image, source, sx, sy, part.sampling))
+                } else {
+                    sample_image(image, source, sx, sy, part.sampling)
+                };
                 if let Some(pixel) = dst.pixel_mut(x, y) {
                     over(pixel, color, coverage);
                 }
@@ -613,17 +643,85 @@ impl Renderer {
     }
 
     fn paint_path(&mut self, p: &PathPart, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
-        if p.stroke.is_some() {
-            self.skipped.insert(Skipped::STROKE);
+        if let Some(fill) = &p.fill
+            && !outside(m, path::command_bounds(&p.commands), clip)
+            && let Some(shader) = self.shader(fill, m)
+        {
+            self.flattener.begin(m, self.frame_rect);
+            self.flattener.commands(&p.commands);
+            self.fill_edges(p.fill_rule, &shader, dst, clip);
         }
-        let Some(fill) = &p.fill else { return };
-        if outside(m, path::command_bounds(&p.commands), clip) {
+        if let Some(stroke) = &p.stroke {
+            self.paint_stroke(&p.commands, stroke, (m, 1.0), m, dst, clip);
+        }
+    }
+
+    fn paint_stroke(
+        &mut self,
+        commands: &[Command],
+        stroke: &desen_frame::Stroke,
+        geometry: (&Mat3, f64),
+        paint: &Mat3,
+        dst: &mut Surface<'_>,
+        clip: PixelRect,
+    ) {
+        let (geometry, scale) = geometry;
+        let outline = match desen_render_geometry::stroke::outline_scaled(commands, stroke, scale, geometry) {
+            Ok(outline) => outline,
+            Err(_) => {
+                self.skipped.insert(Skipped::NON_FINITE);
+                return;
+            }
+        };
+        let Some(shader) = self.shader(&stroke.paint, paint) else {
             return;
+        };
+        self.flattener.begin(geometry, self.frame_rect);
+        self.flattener.commands(&outline);
+        let dash = match desen_render_geometry::stroke::Dash::new(commands, stroke, geometry) {
+            Ok(dash) => dash,
+            Err(_) => {
+                self.skipped.insert(Skipped::NON_FINITE);
+                return;
+            }
+        };
+        if let Some(dash) = dash {
+            let mut mask = self.take_mask();
+            self.raster.fill(
+                &self.flattener.edges,
+                self.flattener.extent(),
+                FillRule::NonZero,
+                clip,
+                &mut mask,
+            );
+            for y in mask.rect.y0..mask.rect.y1 {
+                for x in mask.rect.x0..mask.rect.x1 {
+                    let (mut coverage, mut samples) = (0.0, 0u32);
+                    for dy in 0..4 {
+                        for dx in 0..4 {
+                            let point = [
+                                f64::from(x) + (f64::from(dx) + 0.5) / 4.0,
+                                f64::from(y) + (f64::from(dy) + 0.5) / 4.0,
+                            ];
+                            if dash.covers(point) {
+                                samples += 1;
+                                coverage += dash.coverage(point, 0.25);
+                            }
+                        }
+                    }
+                    let at = (y - mask.rect.y0) as usize * mask.rect.width() as usize
+                        + (x - mask.rect.x0) as usize;
+                    // The exact-area mask already owns edge AA. Only the dash's
+                    // conditional phase fraction attenuates it, not a second edge.
+                    let fraction = if samples == 0 { 0.0 } else { coverage / f64::from(samples) };
+                    mask.data[at] = (f64::from(mask.data[at]) * fraction).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            fill_mask(dst, &mask, (0, 0), clip, &shader, &mut self.colors);
+            self.masks.push(mask);
+        } else {
+            self.fill_edges(FillRule::NonZero, &shader, dst, clip);
         }
-        let Some(shader) = self.shader(fill, m) else { return };
-        self.flattener.begin(m, self.frame_rect);
-        self.flattener.commands(&p.commands);
-        self.fill_edges(p.fill_rule, &shader, dst, clip);
     }
 
     /// Outer shadows, fill, inset shadows, borders (schema/02 PA3–PA5).
@@ -884,9 +982,6 @@ impl Renderer {
     }
 
     fn paint_text(&mut self, t: &TextPart, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
-        if t.stroke.is_some() {
-            self.skipped.insert(Skipped::STROKE);
-        }
         let size = f64::from(t.size);
         if !size.is_finite() {
             self.skipped.insert(Skipped::NON_FINITE);
@@ -896,7 +991,7 @@ impl Renderer {
             return;
         }
         // Transparent paints stay: colour glyph layers have their own colours.
-        let Some(paint) = Shader::new(&t.paint, m) else { return };
+        let paint = Shader::new(&t.paint, m);
         let glyphs = std::mem::take(&mut self.glyphs);
         for g in &t.glyphs {
             let Some(glyph) = glyphs.get(&g.glyph) else {
@@ -914,7 +1009,10 @@ impl Renderer {
                     for (i, (layer, shape)) in layers.iter().zip(&glyph.layers).enumerate() {
                         let shader = match layer.color {
                             LayerColor::Foreground => paint,
-                            LayerColor::Rgba(c) => Shader::Solid(crate::paint::premultiply(c)),
+                            LayerColor::Rgba(c) => Some(Shader::Solid(crate::paint::premultiply(c))),
+                        };
+                        let Some(shader) = shader else {
+                            continue;
                         };
                         let Ok(index) = u32::try_from(i + 1) else { break };
                         if !shader.is_transparent() {
@@ -931,7 +1029,9 @@ impl Renderer {
                     }
                 }
                 _ => {
-                    if !paint.is_transparent() {
+                    if let Some(paint) = paint
+                        && !paint.is_transparent()
+                    {
                         let placed = Placed {
                             commands: &resource.commands,
                             shape: glyph.outline,
@@ -941,6 +1041,30 @@ impl Renderer {
                             at,
                         };
                         self.draw_glyph(&placed, m, &paint, dst, clip);
+                    }
+                }
+            }
+        }
+        if let Some(text_stroke) = &t.stroke {
+            let stroke = desen_frame::Stroke {
+                paint: text_stroke.paint.clone(),
+                width: text_stroke.width,
+                cap: desen_frame::LineCap::Butt,
+                join: desen_frame::LineJoin::Miter,
+                miter: 4.0,
+                dash: Vec::new(),
+                offset: 0.0,
+            };
+            for g in &t.glyphs {
+                let Some(glyph) = glyphs.get(&g.glyph) else {
+                    continue;
+                };
+                let geometry = m.mul(&Mat3::scale_translate(1.0, 1.0, f64::from(g.x), f64::from(g.y)));
+                if !glyph.resource.commands.is_empty() {
+                    self.paint_stroke(&glyph.resource.commands, &stroke, (&geometry, size), m, dst, clip);
+                } else if let Some(layers) = &glyph.resource.color_layers {
+                    for layer in layers {
+                        self.paint_stroke(&layer.commands, &stroke, (&geometry, size), m, dst, clip);
                     }
                 }
             }

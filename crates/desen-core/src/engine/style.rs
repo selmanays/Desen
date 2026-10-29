@@ -9,8 +9,8 @@
 use desen_frame::Rgba8;
 
 use crate::layout::{
-    Align, Alignment, Content, Direction, Distribution, Flow, Justification, Length, LineAlignment, Matrix,
-    Padding, PanBounds, PositionMode, Scroll, ScrollAxis, SizeValue, Style, Track, Transform,
+    Align, Alignment, Content, Direction, Distribution, Flow, HAlign, Justification, Length, LineAlignment,
+    Matrix, Padding, PanBounds, PositionMode, Scroll, ScrollAxis, SizeValue, Style, Track, Transform, VAlign,
 };
 use crate::leaf;
 use crate::paint::{Border, BorderPlacement, Paint, Sides};
@@ -20,6 +20,8 @@ use crate::value::Value;
 /// Reads a thing's resolved leaves.
 pub trait Leaves {
     fn leaf(&mut self, leaf: Leaf) -> Value;
+    /// Declares a conditional native field without evaluating its value.
+    fn consumes(&mut self, _leaf: Leaf) {}
 
     fn bind_source(&mut self, _leaf: Leaf) -> crate::runtime::BindSource {
         crate::runtime::BindSource::Uncontrolled
@@ -154,19 +156,21 @@ pub struct ScrollState {
     pub zoom: Option<f64>,
 }
 
-/// The layout input of one thing. `text` says whether the thing shows text
-/// (its `content.text.value` or a text input), which layout measures.
-pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bool) -> Style {
-    let mut style = Style::DEFAULT;
-    style.visible = boolean(&leaves.leaf(leaf!("existence.visible")), true);
-    style.position = match symbol(&leaves.leaf(leaf!("geometry.position"))) {
-        Some("absolute") => PositionMode::Absolute,
-        Some("fixed") => PositionMode::Fixed,
-        Some("sticky") => PositionMode::Sticky,
-        _ => PositionMode::Relative,
-    };
-    style.x = length(&leaves.leaf(leaf!("geometry.position.x"))).unwrap_or(Length::ZERO);
-    style.y = length(&leaves.leaf(leaf!("geometry.position.y"))).unwrap_or(Length::ZERO);
+/// Actual input fields of the existing native transform owner. A potential
+/// exit capture declares these bindings without evaluating unused live paint.
+pub(crate) const TRANSFORM_INPUTS: [Leaf; 9] = [
+    leaf!("geometry.transform.rotate.z"),
+    leaf!("geometry.transform.skew.x"),
+    leaf!("geometry.transform.skew.y"),
+    leaf!("geometry.transform.scale.x"),
+    leaf!("geometry.transform.scale.y"),
+    leaf!("geometry.transform.translate.x"),
+    leaf!("geometry.transform.translate.y"),
+    leaf!("geometry.transform.origin.x"),
+    leaf!("geometry.transform.origin.y"),
+];
+/// The ordinary typed native 2D transform; layout and frozen paint share it.
+pub(crate) fn transform(leaves: &mut dyn Leaves) -> Option<Transform> {
     let angle = |value: Value| match value {
         Value::Angle(a) | Value::Number(a) => a,
         _ => 0.0,
@@ -200,8 +204,28 @@ pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bo
     ];
     let matrix = rotate.then_apply(&skew).then_apply(&scale);
     if !matrix.is_identity() || translate != [Length::ZERO; 2] || origin != [Length::percent(50.0); 2] {
-        style.transform = Some(Transform { translate, origin, matrix });
+        return Some(Transform { translate, origin, matrix });
     }
+    None
+}
+pub(crate) fn z(leaves: &mut dyn Leaves) -> f64 {
+    number(&leaves.leaf(leaf!("geometry.position.z")), 0.0)
+}
+
+/// The layout input of one thing. `text` says whether the thing shows text
+/// (its `content.text.value` or a text input), which layout measures.
+pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bool) -> Style {
+    let mut style = Style::DEFAULT;
+    style.visible = boolean(&leaves.leaf(leaf!("existence.visible")), true);
+    style.position = match symbol(&leaves.leaf(leaf!("geometry.position"))) {
+        Some("absolute") => PositionMode::Absolute,
+        Some("fixed") => PositionMode::Fixed,
+        Some("sticky") => PositionMode::Sticky,
+        _ => PositionMode::Relative,
+    };
+    style.x = length(&leaves.leaf(leaf!("geometry.position.x"))).unwrap_or(Length::ZERO);
+    style.y = length(&leaves.leaf(leaf!("geometry.position.y"))).unwrap_or(Length::ZERO);
+    style.transform = transform(leaves);
     style.alignment = symbol(&leaves.leaf(leaf!("geometry.position.alignment"))).and_then(align);
     style.width = size(&leaves.leaf(leaf!("geometry.size.width")));
     style.height = size(&leaves.leaf(leaf!("geometry.size.height")));
@@ -268,7 +292,9 @@ pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bo
                 Some("unbounded") => PanBounds::Unbounded,
                 _ => PanBounds::Content,
             },
-            virtualization: boolean(&leaves.leaf(leaf!("scroll.virtualization")), false),
+            // Culling follows every scroller; legacy authored opt-in cannot
+            // disable the engine's general visible-work policy.
+            virtualization: true,
         });
     }
     style.text_input = matches!(symbol(&leaves.leaf(leaf!("input.type"))), Some("line" | "multiline"));
@@ -290,21 +316,20 @@ pub fn solid_paint(value: &Value) -> Option<Paint> {
 }
 
 /// The box visuals of a thing (schema/02 PA1, PA3, PA4) in physical terms.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Visuals {
-    pub fill_color: Option<Rgba8>,
-    /// Physical radii (top-left, top-right, bottom-right, bottom-left) in px;
-    /// PA1's reduction is left to paint.
-    pub radii: [f64; 4],
-    pub border: Option<Border>,
-    pub clipping: bool,
-    pub opacity: f64,
-}
+pub use crate::paint::VisualStyle as Visuals;
 
 /// Maps the appearance leaves; `rtl` is the effective direction (logical
 /// edges and corners mirror in `rtl`, schema/00 §7.6) and `width`,
 /// `height` the laid-out border box (`%` radii use its shorter side, PA1).
 pub fn visuals(leaves: &mut dyn Leaves, rtl: bool, width: f64, height: f64) -> Visuals {
+    // The typed owner declares conditional fields even while their channel
+    // is absent. This does not pull or diagnose an unused live expression.
+    leaves.consumes(leaf!("appearance.border.color"));
+    leaves.consumes(leaf!("appearance.border.style"));
+    leaves.consumes(leaf!("appearance.border.alignment"));
+    leaves.consumes(leaf!("appearance.effect.backdrop-blur"));
+    leaves.consumes(leaf!("scroll.scrollable"));
+
     let shorter = width.min(height).max(0.0);
     let radius = |leaves: &mut dyn Leaves, corner: Leaf| {
         length(&leaves.leaf(corner)).map_or(0.0, |l| (l.px + l.percent / 100.0 * shorter).max(0.0))
@@ -330,31 +355,146 @@ pub fn visuals(leaves: &mut dyn Leaves, rtl: bool, width: f64, height: f64) -> V
         Sides { top, right: end, bottom, left: start }
     };
     let border = if widths.top > 0.0 || widths.right > 0.0 || widths.bottom > 0.0 || widths.left > 0.0 {
-        solid_paint(&leaves.leaf(leaf!("appearance.border.color"))).map(|paint| Border {
-            widths,
-            paint,
-            style: match symbol(&leaves.leaf(leaf!("appearance.border.style"))) {
-                Some("dashed") => desen_frame::BorderStyle::Dashed,
-                Some("dotted") => desen_frame::BorderStyle::Dotted,
-                _ => desen_frame::BorderStyle::Solid,
+        crate::paint::resolve_paint(&leaves.leaf(leaf!("appearance.border.color")), width, height).map(
+            |paint| Border {
+                widths,
+                paint,
+                style: match symbol(&leaves.leaf(leaf!("appearance.border.style"))) {
+                    Some("dashed") => desen_frame::BorderStyle::Dashed,
+                    Some("dotted") => desen_frame::BorderStyle::Dotted,
+                    _ => desen_frame::BorderStyle::Solid,
+                },
+                placement: match symbol(&leaves.leaf(leaf!("appearance.border.alignment"))) {
+                    Some("center") => BorderPlacement::Center,
+                    Some("outside") => BorderPlacement::Outside,
+                    _ => BorderPlacement::Inside,
+                },
             },
-            placement: match symbol(&leaves.leaf(leaf!("appearance.border.alignment"))) {
-                Some("center") => BorderPlacement::Center,
-                Some("outside") => BorderPlacement::Outside,
-                _ => BorderPlacement::Inside,
-            },
-        })
+        )
     } else {
         None
     };
     Visuals {
         fill_color: color(&leaves.leaf(leaf!("appearance.fill.color"))),
+        fill_gradient: match crate::paint::resolve_paint(
+            &leaves.leaf(leaf!("appearance.fill.gradient")),
+            width,
+            height,
+        ) {
+            Some(Paint::Gradient(g)) => Some(*g),
+            _ => None,
+        },
+        shadows: crate::paint::resolve_shadows(&leaves.leaf(leaf!("appearance.effect.shadow"))),
+        filters: crate::paint::resolve_filters(&leaves.leaf(leaf!("appearance.effect.filter"))),
+        blend: crate::paint::resolve_blend(&leaves.leaf(leaf!("appearance.effect.blend"))),
+        blur: length(&leaves.leaf(leaf!("appearance.effect.blur"))).map_or(0.0, |l| l.px.max(0.0)),
+        backdrop: {
+            let material = leaves.leaf(leaf!("appearance.fill.material"));
+            let material = match symbol(&material) {
+                Some("thin") => Some(10.0),
+                Some("regular") => Some(20.0),
+                Some("thick") => Some(30.0),
+                _ => None,
+            };
+            match material {
+                Some(blur) => Some(crate::paint::Backdrop { blur, saturation: 1.8 }),
+                None => length(&leaves.leaf(leaf!("appearance.effect.backdrop-blur")))
+                    .filter(|l| l.px > 0.0)
+                    .map(|l| crate::paint::Backdrop { blur: l.px, saturation: 1.0 }),
+            }
+        },
         radii,
         border,
         clipping: boolean(&leaves.leaf(leaf!("appearance.clipping")), false)
             || boolean(&leaves.leaf(leaf!("scroll.scrollable")), false),
         opacity: number(&leaves.leaf(leaf!("existence.opacity")), 1.0).clamp(0.0, 1.0),
     }
+}
+
+/// Inputs of the two actual native raster placement channels. Conditional
+/// inputs stay captured even when today's source is empty or not ready.
+pub(crate) const IMAGE_INPUTS: [Leaf; 8] = [
+    leaf!("content.image.source"),
+    leaf!("content.image.crop"),
+    leaf!("content.image.fit"),
+    leaf!("content.image.alignment"),
+    leaf!("content.image.sampling"),
+    leaf!("appearance.fill.image.source"),
+    leaf!("appearance.fill.image.fit"),
+    leaf!("appearance.fill.image.alignment"),
+];
+fn image_alignment(leaves: &mut dyn Leaves, leaf: Leaf, rtl: bool) -> [f64; 2] {
+    let value = leaves.leaf(leaf);
+    let alignment = symbol(&value).and_then(align).unwrap_or(Align::Center);
+    let x = match alignment.horizontal() {
+        HAlign::Left => 0.0,
+        HAlign::Right => 1.0,
+        HAlign::Start => {
+            if rtl {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        HAlign::End => {
+            if rtl {
+                0.0
+            } else {
+                1.0
+            }
+        }
+        HAlign::Center => 0.5,
+    };
+    let y = match alignment.vertical() {
+        VAlign::Top => 0.0,
+        VAlign::Bottom => 1.0,
+        VAlign::Center => 0.5,
+    };
+    [x, y]
+}
+pub(crate) fn content_image(
+    leaves: &mut dyn Leaves,
+    image: &crate::raster::Resolved,
+    content: crate::paint::Rect64,
+    rtl: bool,
+) -> Option<crate::paint::images::Image> {
+    let crop = crate::paint::images::crop(&leaves.leaf(leaf!("content.image.crop")));
+    let fit = match symbol(&leaves.leaf(leaf!("content.image.fit"))) {
+        Some("contain") => crate::paint::images::Fit::Contain,
+        Some("stretch") => crate::paint::images::Fit::Stretch,
+        Some("natural") => crate::paint::images::Fit::Natural,
+        _ => crate::paint::images::Fit::Cover,
+    };
+    let alignment = image_alignment(leaves, leaf!("content.image.alignment"), rtl);
+    let sampling = if symbol(&leaves.leaf(leaf!("content.image.sampling"))) == Some("pixelated") {
+        desen_frame::Sampling::Pixelated
+    } else {
+        desen_frame::Sampling::Smooth
+    };
+    image.place(content, crop, fit, alignment, sampling)
+}
+pub(crate) fn fill_image(
+    leaves: &mut dyn Leaves,
+    image: &crate::raster::Resolved,
+    frame: crate::paint::Rect64,
+    rtl: bool,
+) -> crate::eval::EvalResult<Option<crate::paint::images::Image>> {
+    let fit = match symbol(&leaves.leaf(leaf!("appearance.fill.image.fit"))) {
+        Some("contain") => crate::paint::images::Fit::Contain,
+        Some("stretch") => crate::paint::images::Fit::Stretch,
+        Some("tile") => {
+            return Err(crate::eval::EvalError::not_implemented("Native tiled fill-image placement"));
+        }
+        _ => crate::paint::images::Fit::Cover,
+    };
+    let alignment = image_alignment(leaves, leaf!("appearance.fill.image.alignment"), rtl);
+    Ok(image.place(
+        crate::paint::Rect64::new(0.0, 0.0, frame.width, frame.height),
+        None,
+        fit,
+        alignment,
+        desen_frame::Sampling::Smooth,
+    ))
 }
 
 #[cfg(test)]

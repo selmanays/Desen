@@ -273,6 +273,11 @@ fn push(cx: &mut Cx<'_>, g: &mut G, screen: DefId, args: Record, replace: bool) 
         remove(cx, g, old);
     }
     cx.w.destinations.push(Destination { root, slot, screen, arguments: args });
+    if let Some(reload) = cx.w.reload.as_mut()
+        && let Some(index) = reload.current
+    {
+        reload.roots.insert(root, index);
+    }
     if cx.w.destinations.len() > DESTINATIONS {
         let oldest = cx.w.destinations.remove(0);
         remove(cx, g, oldest);
@@ -343,10 +348,68 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
     }
 }
 
+pub(crate) fn reload_destinations(w: &World) -> Vec<super::reload::Destination> {
+    w.destinations
+        .iter()
+        .map(|destination| super::reload::Destination {
+            identity: w.program.runtime_identity(destination.screen),
+            arguments: destination.arguments.clone(),
+        })
+        .collect()
+}
+
+/// Rebuild through the ordinary argument validation and root mount path.
+/// Destination ordinals distinguish repeated copies of the same screen.
+fn launch_reloaded(cx: &mut Cx<'_>, g: &mut G, entry: DefId, given: &Record) -> Option<bool> {
+    let reload = cx.w.reload.as_ref()?;
+    let program = cx.w.program.clone();
+    if reload.destinations.is_empty()
+        || reload.configured_entry.as_deref() != Some(program.runtime_identity(entry).as_str())
+    {
+        return None;
+    }
+    let saved = reload.destinations.clone();
+    let source_entry = reload.source_entry;
+    let definitions: BTreeMap<_, _> = program
+        .screens
+        .values()
+        .copied()
+        .chain([entry])
+        .map(|definition| (program.runtime_identity(definition), definition))
+        .collect();
+    if let Some(reload) = cx.w.reload.as_mut() {
+        reload.navigation_restored = true;
+    }
+    let mut mounted = false;
+    for (index, destination) in saved.into_iter().enumerate() {
+        let Some(&definition) = definitions.get(&destination.identity) else { continue };
+        let given = if Some(index) == source_entry { given.clone() } else { destination.arguments };
+        if let Some(reload) = cx.w.reload.as_mut() {
+            reload.current = Some(index);
+        }
+        match arguments(cx, g, definition, &given) {
+            Ok(arguments) => {
+                mounted |= push(cx, g, definition, arguments, false);
+            }
+            Err(error) => {
+                let origin = cx.w.site_origin(Site::Definition(definition));
+                cx.w.report(error.code, error.message, Some(origin));
+            }
+        }
+    }
+    if !cx.w.destinations.is_empty() {
+        address(cx, g, NavigationOperation::Replace);
+    }
+    Some(mounted)
+}
+
 pub(crate) fn launch(cx: &mut Cx<'_>, g: &mut G, link: Option<&str>, given: Record) -> bool {
     let cell = g.cell(Value::list(Vec::new()));
     cx.w.globals.insert("navigation.history", cell);
     let Some(entry) = cx.w.program.entry else { return false };
+    if let Some(restored) = launch_reloaded(cx, g, entry, &given) {
+        return restored;
+    }
     let matched = link.and_then(|link| matched(cx, g, link));
     let mut entry_args = matched
         .as_ref()

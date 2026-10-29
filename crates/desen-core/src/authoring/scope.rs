@@ -211,6 +211,56 @@ pub(crate) fn scope_allows(
     judged(provenance, accepted, candidate, moves, scope, &OnceCell::new())
 }
 
+/// Asset files are whole source nodes (08 §7). The current scope contract
+/// has no asset addition kind; an import outside explicit roots therefore
+/// needs an existing whole-package scope. It never inherits a page's scope.
+pub(super) fn asset_files_allows(
+    accepted: &[(String, Content)],
+    candidate: &[(String, Content)],
+    scope: &WorkScope,
+) -> Vec<ScopeFinding> {
+    if scope.mode == ScopeMode::Existing {
+        return Vec::new();
+    }
+    fn assets(files: &[(String, Content)]) -> BTreeMap<&str, &Content> {
+        files
+            .iter()
+            .filter(|(path, _)| path.starts_with("assets/"))
+            .map(|(path, file)| (path.as_str(), file))
+            .collect()
+    }
+    let (before, after) = (assets(accepted), assets(candidate));
+    let paths: BTreeSet<&str> = before.keys().chain(after.keys()).copied().collect();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let (old, new) = (before.get(path), after.get(path));
+            let equal = old == new
+                || old.zip(new).is_some_and(|(old, new)| {
+                    old.bytes().zip(new.bytes()).is_some_and(|(old, new)| old == new)
+                });
+            if equal || scope.roots.iter().any(|root| within(path, root)) {
+                return None;
+            }
+            let change = if old.is_none() {
+                Change::Added
+            } else if new.is_none() {
+                Change::Removed
+            } else {
+                Change::Changed
+            };
+            Some(ScopeFinding {
+                code: ScopeCode::OutOfScope,
+                identity: path.to_string(),
+                change,
+                reason:
+                    "The asset file is outside this scope's roots; this scope declares no asset additions."
+                        .into(),
+            })
+        })
+        .collect()
+}
+
 /// The rule of [`scope_allows`] for an editor's options: it admits the
 /// candidates the function finds nothing in. The baseline's nodes are read
 /// once for all of them; the provenance does not change while the editor

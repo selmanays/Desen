@@ -7,7 +7,10 @@
 //! stages add functions as further variants; code that must work on every value
 //! matches them with a final `_` arm.
 
-use std::cell::{Cell, RefCell};
+mod image;
+pub use image::ImageRef;
+
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -29,6 +32,90 @@ pub struct Color {
     pub a: u8,
 }
 
+/// The real immutable declaration environment of a reference carried over
+/// a program replacement. Its identity and payload remain unchanged.
+struct ReferenceTypes(Rc<crate::compile::Program>);
+
+impl std::fmt::Debug for ReferenceTypes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReferenceTypes")
+    }
+}
+
+impl ReferenceTypes {
+    fn bytes(&self, seen: &mut crate::base::hash::WordSet<usize>, count: Count) -> usize {
+        if count == Count::Least && Rc::strong_count(&self.0) != 1 {
+            return 0;
+        }
+        if !seen.insert(Rc::as_ptr(&self.0) as usize) {
+            return 0;
+        }
+        2 * std::mem::size_of::<usize>()
+            + std::mem::size_of::<crate::compile::Program>()
+            + self.0.heap_bytes(seen, count)
+    }
+}
+
+impl SourceRef {
+    fn retain_types(&self, program: &Rc<crate::compile::Program>) {
+        self.0.types.get_or_init(|| ReferenceTypes(program.clone()));
+    }
+    pub(crate) fn result_fits(&self, expected: &Type, types: &dyn crate::types::TypeEnv) -> bool {
+        let actual = Type::Source(Box::new(self.result_type().clone()));
+        let expected = Type::Source(Box::new(expected.clone()));
+        match self.0.types.get() {
+            Some(owner) => crate::types::assignable_across(&actual, &expected, &owner.0.types, types),
+            None => crate::types::assignable(&actual, &expected, types),
+        }
+    }
+}
+
+impl HandleRef {
+    pub(crate) fn retain_types(&self, program: &Rc<crate::compile::Program>) {
+        self.0.types.get_or_init(|| ReferenceTypes(program.clone()));
+    }
+    pub(crate) fn result_fits(&self, expected: &Type, types: &dyn crate::types::TypeEnv) -> bool {
+        match self.0.types.get() {
+            Some(owner) => {
+                crate::types::equivalent_across(self.result_type(), expected, &owner.0.types, types)
+            }
+            None => crate::types::equivalent(self.result_type(), expected, types),
+        }
+    }
+    pub(crate) fn retained_heap_bytes(
+        &self,
+        seen: &mut crate::base::hash::WordSet<usize>,
+        count: Count,
+    ) -> usize {
+        if count == Count::Least && Rc::strong_count(&self.0) != 1 {
+            return 0;
+        }
+        if !seen.insert(Rc::as_ptr(&self.0) as usize) {
+            return 0;
+        }
+        2 * std::mem::size_of::<usize>()
+            + std::mem::size_of::<HandleData>()
+            + self.0.result.heap_bytes(seen, count)
+            + self.0.types.get().map_or(0, |types| types.bytes(seen, count))
+    }
+}
+
+impl Value {
+    pub(crate) fn retain_reference_types(&self, program: &Rc<crate::compile::Program>) {
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Value::Source(source) => source.retain_types(program),
+                Value::Handle(handle) => handle.retain_types(program),
+                Value::List(values) => pending.extend(values.iter()),
+                Value::Record(values) => pending.extend(values.iter().map(|(_, value)| value)),
+                Value::Expr(node) => for_each_child(node, &mut |child| child.retain_reference_types(program)),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A reference to a runtime thing (05 §3.6 item 2). The running package
 /// owns the arena these indices point into; a stale generation is a detached
 /// thing (07 §8.5). Things compare by identity.
@@ -48,10 +135,11 @@ struct SourceData {
     owner: Rc<()>,
     node: crate::reactive::NodeId,
     result: Type,
+    types: OnceCell<ReferenceTypes>,
 }
 impl SourceRef {
     pub(crate) fn new(owner: Rc<()>, node: crate::reactive::NodeId, result: Type) -> Self {
-        Self(Rc::new(SourceData { owner, node, result }))
+        Self(Rc::new(SourceData { owner, node, result, types: OnceCell::new() }))
     }
     pub fn result_type(&self) -> &Type {
         &self.0.result
@@ -78,11 +166,12 @@ struct HandleData {
     id: u64,
     result: Type,
     released: Rc<RefCell<BTreeSet<u64>>>,
+    types: OnceCell<ReferenceTypes>,
 }
 
 impl HandleRef {
     pub(crate) fn new(id: u64, result: Type, released: Rc<RefCell<BTreeSet<u64>>>) -> Self {
-        Self(Rc::new(HandleData { id, result, released }))
+        Self(Rc::new(HandleData { id, result, released, types: OnceCell::new() }))
     }
 
     pub fn id(&self) -> u64 {
@@ -655,6 +744,8 @@ pub enum Value {
     /// A `file`, compared by identity (05 §3.6 item 1). Never a document
     /// value: it has no literal form.
     File(FileRef),
+    /// An immutable validated PNG/JPEG value, compared by original content.
+    Image(ImageRef),
     /// A live request, compared by identity (05 §3.5).
     Handle(HandleRef),
     /// A live source; identity is independent of its changing payload.
@@ -743,7 +834,9 @@ impl Value {
 
     fn reference_facts(&self) -> References {
         match self {
-            Value::Thing(_) | Value::File(_) | Value::Handle(_) | Value::Source(_) => References::Runtime,
+            Value::Thing(_) | Value::File(_) | Value::Image(_) | Value::Handle(_) | Value::Source(_) => {
+                References::Runtime
+            }
             Value::Asset(asset) if !asset.is_bound() => References::PendingAsset,
             Value::Record(record) => cached_references(&record.references, || {
                 joined_references(record.iter().map(|(_, value)| value))
@@ -877,8 +970,10 @@ impl Value {
                 }
                 Value::Source(source) => {
                     if seen.insert(Rc::as_ptr(&source.0) as usize) {
-                        total +=
-                            RC + std::mem::size_of::<SourceData>() + source.0.result.heap_bytes(seen, count);
+                        total += RC
+                            + std::mem::size_of::<SourceData>()
+                            + source.0.result.heap_bytes(seen, count)
+                            + source.0.types.get().map_or(0, |types| types.bytes(seen, count));
                         if seen.insert(Rc::as_ptr(&source.0.owner) as usize) {
                             total += RC;
                         }
@@ -890,6 +985,9 @@ impl Value {
                         total += asset.0.package.as_ref().map_or(0, |p| text(p, seen));
                         total += text(&asset.0.stem, seen) + text(&asset.0.reference, seen);
                     }
+                }
+                Value::Image(image) => {
+                    total += image.heap_bytes(count, seen);
                 }
                 Value::File(file) => {
                     if seen.insert(Rc::as_ptr(&file.0) as *const u8 as usize) {
@@ -937,7 +1035,8 @@ impl Value {
                     let mut seen = crate::base::hash::WordSet::default();
                     total += RC
                         + std::mem::size_of::<SourceData>()
-                        + source.0.result.heap_bytes(&mut seen, Count::Least);
+                        + source.0.result.heap_bytes(&mut seen, Count::Least)
+                        + source.0.types.get().map_or(0, |types| types.bytes(&mut seen, Count::Least));
                     if Rc::strong_count(&source.0.owner) == 1 {
                         total += RC;
                     }
@@ -946,6 +1045,9 @@ impl Value {
                     total += RC + std::mem::size_of::<AssetData>();
                     total += asset.0.package.as_ref().map_or(0, text);
                     total += text(&asset.0.stem) + text(&asset.0.reference);
+                }
+                Value::Image(image) => {
+                    total += image.sole_bytes();
                 }
                 Value::File(file) if Rc::strong_count(&file.0) == 1 => {
                     total +=
@@ -968,6 +1070,7 @@ impl Value {
             Value::Expr(expr) => Some(Rc::as_ptr(&expr.0) as *const u8 as usize),
             Value::Asset(asset) => Some(Rc::as_ptr(&asset.0) as usize),
             Value::File(file) => Some(Rc::as_ptr(&file.0) as *const u8 as usize),
+            Value::Image(image) => Some(image.allocation()),
             Value::Source(source) => Some(Rc::as_ptr(&source.0) as usize),
             _ => None,
         }
@@ -982,6 +1085,7 @@ impl Value {
             Value::Expr(expr) => Rc::strong_count(&expr.0),
             Value::Asset(asset) => Rc::strong_count(&asset.0),
             Value::File(file) => Rc::strong_count(&file.0),
+            Value::Image(image) => image.holders(),
             Value::Source(source) => Rc::strong_count(&source.0),
             _ => 1,
         }
@@ -996,6 +1100,7 @@ impl Value {
             Value::Expr(expr) => Rc::strong_count(&expr.0) == 1,
             Value::Asset(asset) => Rc::strong_count(&asset.0) == 1,
             Value::File(file) => Rc::strong_count(&file.0) == 1,
+            Value::Image(image) => image.holders() == 1,
             Value::Source(source) => Rc::strong_count(&source.0) == 1,
             _ => true,
         }
@@ -1146,6 +1251,10 @@ impl Value {
             // Files compare by identity; like `expr` nodes they hash only as
             // their kind, so the hash stays deterministic.
             Value::File(_) => state.write_u8(15),
+            Value::Image(image) => {
+                state.write_u8(18);
+                image.content_key().hash(state);
+            }
             Value::Handle(_) => state.write_u8(16),
             Value::Source(source) => {
                 state.write_u8(17);
@@ -1282,6 +1391,7 @@ impl PartialEq for Value {
             (Value::Thing(a), Value::Thing(b)) => a == b,
             (Value::Time(a), Value::Time(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
+            (Value::Image(a), Value::Image(b)) => a == b,
             (Value::Handle(a), Value::Handle(b)) => a == b,
             (Value::Source(a), Value::Source(b)) => a == b,
             _ => false,

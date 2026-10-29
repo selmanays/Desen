@@ -34,7 +34,9 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 |---|---|---|
 | `desen-frame` | sınır type'ları: Frame, draw part'lar, mesajlar, request'ler | yok |
 | `desen-core` | dilin tamamı ve runtime | `desen-frame` |
-| `desen-render-cpu` | bir Frame'i piksele çevirir | `desen-frame` |
+| `desen-render-geometry` | ortak saf Frame geometri/boya hazırlığı; piksel veya platform sahibi değildir | `desen-frame` |
+| `desen-render-cpu` | bir Frame'i CPU piksellerine çevirir | `desen-frame`, `desen-render-geometry` |
+| `desen-render-gpu` | Frame komut/geometri/efekt planı; native GPU yürütmesi platform köprüsündedir | `desen-frame`, `desen-render-geometry` |
 | `desen-shell` | shell'lerin ortak parçası: core'u mesaj akışıyla sürer, Frame'leri piksel buffer'ına çizer, damage'ı piksel dikdörtgenlerine çevirir | `desen-core`, `desen-render-cpu` |
 | `desen-shell-web` | web shell: WebAssembly ve küçük bir JavaScript katmanı | `desen-shell` |
 | `desen-shell-native` | native shell'lerin platformdan bağımsız ortak parçası: yükleme politikası, oturum, environment okumaları, saklanan değerler, tick planı, dosya deposu | `desen-shell`, `desen-store` |
@@ -45,8 +47,8 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-cli` | `desen` komutları (§11) | `desen-agent`, `desen-core` |
 | `desen-store` | Genel sürümlü dosya deposu ve güvenli native dosya erişimi | `desen-core` |
 
-1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
-2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. `desen-shell-native`'de `unsafe` yalnız `platform` modülündeki C kütüphanesi çağrılarındadır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı, CLI işletim sistemi ağ/atomik klasör erişimi ve `desen-store` dosya descriptor erişimi. Ürün derlemelerine girmeyen geliştirme crate'i `desen-counting-allocator` da testlerde sistem ayırıcısını sarar. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
+1. Renderer crate'leri yalnız `desen-frame` ile ona bağlı saf `desen-render-geometry` matematiğini kullanır. Ortak geometri ne dili/core'u ne de platform/App'i görür; CPU piksel yürütmesi GPU için bir fallback değildir. Renderer'ın dili görmediğini derleyici garanti eder.
+2. `desen-frame`, `desen-core`, `desen-render-geometry`, `desen-render-cpu`, `desen-render-gpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. `desen-shell-native`'de `unsafe` yalnız `platform` modülündeki C kütüphanesi çağrılarındadır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı, CLI işletim sistemi ağ/atomik klasör erişimi ve `desen-store` dosya descriptor erişimi. Ürün derlemelerine girmeyen geliştirme crate'i `desen-counting-allocator` da testlerde sistem ayırıcısını sarar. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
 3. Bu bölümdeki Frame, mesaj ve request type'ları `desen-frame`'in Rust type'larıdır. Dilde görünmezler ve `desen::` namespace'inde değildirler. Aşağıdaki type gösterimleri Desen kodu değil, bu verinin şemasıdır. Alanlarda geçen `Blend`, `Filter`, `Cursor`, `Environment`, `PointerButton` ve `Permission` dilin `desen::` type'larıdır ve aynı üyeleri taşır ([05](05-expressions-types-functions.md)).
 
 ## 2. Sınır kuralı

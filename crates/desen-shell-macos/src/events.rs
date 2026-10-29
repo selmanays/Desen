@@ -217,8 +217,8 @@ pub struct ScrollFields {
 /// - `delta` is positive toward the end of the content, so it is minus
 ///   AppKit's scrolling delta;
 /// - a trackpad (an event with a phase or a momentum phase) reports its
-///   gesture phases: began, changed and ended (or cancelled) become
-///   `begin`, `change` and `end`; may-begin and stationary carry nothing;
+///   gesture phases: began, changed, ended and cancelled become
+///   `begin`, `change`, `end` and `cancel`; may-begin and stationary carry nothing;
 ///   an `end` without movement is still sent, it ends the sequence;
 /// - an `end` that ends nothing is dropped: fingers resting on the
 ///   trackpad send may-begin, then cancelled, and never began;
@@ -242,8 +242,9 @@ impl WheelTracker {
         let input = wheel(e)?;
         match input.phase {
             Some(GesturePhase::Begin | GesturePhase::Change) => self.open = true,
-            Some(GesturePhase::End) if !std::mem::take(&mut self.open) => return None,
-            Some(GesturePhase::End) | None => {}
+            Some(GesturePhase::Cancel) if e.momentum_phase == PHASE_CANCELLED => self.open = false,
+            Some(GesturePhase::End | GesturePhase::Cancel) if !std::mem::take(&mut self.open) => return None,
+            Some(GesturePhase::End | GesturePhase::Cancel) | None => {}
         }
         Some(input)
     }
@@ -254,8 +255,15 @@ fn wheel(e: &ScrollFields) -> Option<WheelInput> {
     let delta = Point { x: -e.delta.0 as f32, y: -e.delta.1 as f32 };
     let still = delta.x == 0.0 && delta.y == 0.0;
     let trackpad = e.phase != 0 || e.momentum_phase != 0;
-    let momentum = e.momentum_phase != 0;
-    let phase = if momentum || e.phase == 0 { None } else { Some(gesture_phase(e.phase)?) };
+    let cancelled_momentum = e.momentum_phase == PHASE_CANCELLED;
+    let momentum = e.momentum_phase != 0 && !cancelled_momentum;
+    let phase = if cancelled_momentum {
+        Some(GesturePhase::Cancel)
+    } else if momentum || e.phase == 0 {
+        None
+    } else {
+        Some(gesture_phase(e.phase)?)
+    };
     if still && (momentum || !trackpad) {
         return None;
     }
@@ -275,7 +283,8 @@ fn gesture_phase(phase: u64) -> Option<GesturePhase> {
     match phase {
         PHASE_BEGAN => Some(GesturePhase::Begin),
         PHASE_CHANGED => Some(GesturePhase::Change),
-        PHASE_ENDED | PHASE_CANCELLED => Some(GesturePhase::End),
+        PHASE_ENDED => Some(GesturePhase::End),
+        PHASE_CANCELLED => Some(GesturePhase::Cancel),
         PHASE_STATIONARY | PHASE_MAY_BEGIN => None,
         _ => None,
     }
@@ -293,7 +302,8 @@ pub struct MagnifyFields {
 /// A trackpad pinch as `gesture` inputs (09 §4.4 item 4). `scale`
 /// accumulates since the begin and is 1 there: each event multiplies it by
 /// `1 + magnification`. The begin's own magnification counts from the next
-/// input on. A change or end without a begin is dropped; a factor that is
+/// input on. Cancellation keeps the last scale and drops its unused delta.
+/// A change or terminal event without a begin is dropped; a factor that is
 /// not positive (a magnification of −1 or less) is ignored.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MagnifyTracker {
@@ -313,6 +323,7 @@ impl MagnifyTracker {
                 self.scale = Some(factor);
                 1.0
             }
+            GesturePhase::Cancel => self.scale.take()?,
             GesturePhase::Change | GesturePhase::End => {
                 let scale = self.scale? * factor;
                 self.scale = (phase == GesturePhase::Change).then_some(scale);
@@ -504,7 +515,7 @@ mod tests {
 
     #[test]
     fn a_trackpad_reports_its_phases_and_momentum() {
-        use GesturePhase::{Begin, Change, End};
+        use GesturePhase::{Begin, Cancel, Change, End};
         use WheelSource::Trackpad;
         let px = WheelUnit::Px;
         // One gesture after another, in order.
@@ -516,7 +527,7 @@ mod tests {
             (still(PHASE_STATIONARY, 0), None),
             (still(PHASE_ENDED, 0), Some((0.0, 0.0, px, Trackpad, Some(End), false))),
             (scroll(-3.0, true, PHASE_BEGAN, 0), Some((-0.5, 3.0, px, Trackpad, Some(Begin), false))),
-            (scroll(-1.0, true, PHASE_CANCELLED, 0), Some((-0.5, 1.0, px, Trackpad, Some(End), false))),
+            (scroll(-1.0, true, PHASE_CANCELLED, 0), Some((-0.5, 1.0, px, Trackpad, Some(Cancel), false))),
             (scroll(-8.0, true, 0, PHASE_BEGAN), Some((-0.5, 8.0, px, Trackpad, None, true))),
             (scroll(-6.0, true, 0, PHASE_CHANGED), Some((-0.5, 6.0, px, Trackpad, None, true))),
             (still(0, PHASE_CHANGED), None),
@@ -569,7 +580,7 @@ mod tests {
         .iter()
         .filter_map(|e| t.magnify(e).map(|g| (g.phase, g.scale)))
         .collect();
-        use GesturePhase::{Begin, Change, End};
+        use GesturePhase::{Begin, Cancel, Change, End};
         assert_eq!(seen, [(Begin, 1.0), (Change, 1.5), (Change, 3.0), (End, 1.5)]);
         assert_eq!(t.magnify(&magnify(0.5, PHASE_CHANGED)), None, "the end ended it");
         let begin = t.magnify(&magnify(0.25, PHASE_BEGAN)).unwrap();
@@ -587,6 +598,156 @@ mod tests {
             Some(1.25),
             "a factor ≤ 0 is ignored"
         );
-        assert_eq!(t.magnify(&magnify(0.0, PHASE_CANCELLED)).map(|g| (g.phase, g.scale)), Some((End, 1.25)));
+        assert_eq!(
+            t.magnify(&magnify(0.0, PHASE_CANCELLED)).map(|g| (g.phase, g.scale)),
+            Some((Cancel, 1.25))
+        );
+    }
+}
+
+#[cfg(test)]
+mod cancellation_regressions {
+    use super::*;
+    fn pinch(delta: f64, phase: u64) -> MagnifyFields {
+        MagnifyFields { position: Point { x: 10.0, y: 20.0 }, magnification: delta, phase }
+    }
+    #[test]
+    fn native_pinch_cancellation_is_not_a_successful_end_or_a_final_zoom_delta() {
+        let mut tracker = MagnifyTracker::new();
+        tracker.magnify(&pinch(0.0, PHASE_BEGAN)).unwrap();
+        assert_eq!(tracker.magnify(&pinch(0.5, PHASE_CHANGED)).unwrap().scale, 1.5);
+        let cancelled = tracker.magnify(&pinch(99.0, PHASE_CANCELLED)).unwrap();
+        assert_eq!(
+            cancelled.scale, 1.5,
+            "the cancelled native event must not apply an unaccepted final delta"
+        );
+        assert_ne!(cancelled.phase, GesturePhase::End, "BASE flattens cancel into a successful end");
+        assert!(tracker.magnify(&pinch(1.0, PHASE_CHANGED)).is_none());
+    }
+    #[test]
+    fn native_wheel_cancellation_keeps_its_distinct_terminal_reason() {
+        let mut tracker = WheelTracker::new();
+        let event = |phase| ScrollFields {
+            position: Point { x: 1.0, y: 2.0 },
+            delta: (0.0, -5.0),
+            precise: true,
+            phase,
+            momentum_phase: 0,
+            modifier_flags: 0,
+        };
+        tracker.wheel(&event(PHASE_BEGAN)).unwrap();
+        let cancelled = tracker.wheel(&event(PHASE_CANCELLED)).unwrap();
+        assert_ne!(
+            cancelled.phase,
+            Some(GesturePhase::End),
+            "BASE changes the actual cancelled phase to End"
+        );
+        assert!(cancelled.phase.is_some());
+        assert!(tracker.wheel(&event(PHASE_ENDED)).is_none());
+    }
+    #[test]
+    fn cancelled_native_momentum_does_not_remain_an_unphased_inertia_delta() {
+        let mut tracker = WheelTracker::new();
+        let cancelled = tracker
+            .wheel(&ScrollFields {
+                position: Point { x: 1.0, y: 2.0 },
+                delta: (0.0, -5.0),
+                precise: true,
+                phase: 0,
+                momentum_phase: PHASE_CANCELLED,
+                modifier_flags: 0,
+            })
+            .unwrap();
+        assert!(cancelled.phase.is_some(), "BASE loses momentum cancellation as phase:none");
+        assert!(!cancelled.momentum);
+    }
+}
+
+/// The actual fields of one AppKit rotateWithEvent: callback.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RotateFields {
+    pub position: Point,
+    /// NSEvent.rotation is a relative counterclockwise delta in degrees.
+    pub rotation: f64,
+    pub phase: u64,
+}
+
+/// Accumulates the native event stream in the existing shell event owner.
+/// Desen angles are clockwise and relative to the start, whose reported
+/// angle is zero; the begin's own native delta is retained for the next event.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RotateTracker {
+    angle: Option<f64>,
+}
+impl RotateTracker {
+    pub fn new() -> Self {
+        Self { angle: None }
+    }
+    pub fn rotate(&mut self, event: &RotateFields) -> Option<GestureInput> {
+        let phase = gesture_phase(event.phase)?;
+        let angle = match phase {
+            GesturePhase::Begin => {
+                self.angle = (event.rotation.is_finite() && (event.rotation as f32).is_finite())
+                    .then_some(-event.rotation);
+                self.angle?;
+                0.0
+            }
+            GesturePhase::Cancel => self.angle.take()?,
+            GesturePhase::Change | GesturePhase::End => {
+                let previous = self.angle?;
+                let next = previous - event.rotation;
+                let angle = if next.is_finite() && (next as f32).is_finite() { next } else { previous };
+                self.angle = (phase == GesturePhase::Change).then_some(angle);
+                angle
+            }
+        };
+        Some(GestureInput {
+            kind: GestureKind::Rotate,
+            phase,
+            scale: 1.0,
+            angle: angle as f32,
+            position: event.position,
+        })
+    }
+}
+
+#[cfg(test)]
+mod native_rotation_regressions {
+    use super::*;
+    fn event(rotation: f64, phase: u64) -> RotateFields {
+        RotateFields { position: Point { x: 12.0, y: 24.0 }, rotation, phase }
+    }
+    #[test]
+    fn native_rotation_accumulates_clockwise_angle_from_actual_deltas_and_keeps_begin_part() {
+        let mut tracker = RotateTracker::new();
+        let begin = tracker.rotate(&event(2.0, PHASE_BEGAN)).unwrap();
+        assert_eq!((begin.kind, begin.phase, begin.angle), (GestureKind::Rotate, GesturePhase::Begin, 0.0));
+        let changed = tracker.rotate(&event(3.0, PHASE_CHANGED)).unwrap();
+        assert_eq!(changed.angle, -5.0);
+        assert_eq!(tracker.rotate(&event(-1.0, PHASE_CHANGED)).unwrap().angle, -4.0);
+        let ended = tracker.rotate(&event(0.5, PHASE_ENDED)).unwrap();
+        assert_eq!((ended.phase, ended.angle, ended.position), (GesturePhase::End, -4.5, begin.position));
+        assert!(tracker.rotate(&event(1.0, PHASE_CHANGED)).is_none());
+    }
+    #[test]
+    fn native_rotation_cancel_keeps_accepted_angle_ignores_the_cancel_delta_and_releases() {
+        let mut tracker = RotateTracker::new();
+        assert!(tracker.rotate(&event(1.0, PHASE_CHANGED)).is_none());
+        tracker.rotate(&event(0.0, PHASE_BEGAN)).unwrap();
+        assert_eq!(tracker.rotate(&event(-15.0, PHASE_CHANGED)).unwrap().angle, 15.0);
+        let cancelled = tracker.rotate(&event(99.0, PHASE_CANCELLED)).unwrap();
+        assert_eq!((cancelled.phase, cancelled.angle), (GesturePhase::Cancel, 15.0));
+        assert!(tracker.rotate(&event(0.0, PHASE_ENDED)).is_none());
+        assert!(tracker.rotate(&event(0.0, PHASE_CANCELLED)).is_none());
+    }
+    #[test]
+    fn native_rotation_ignores_nonmovement_phases_and_never_emits_nonfinite_angle() {
+        let mut tracker = RotateTracker::new();
+        assert!(tracker.rotate(&event(0.0, PHASE_MAY_BEGIN)).is_none());
+        assert!(tracker.rotate(&event(f64::NAN, PHASE_BEGAN)).is_none());
+        tracker.rotate(&event(0.0, PHASE_BEGAN)).unwrap();
+        assert!(tracker.rotate(&event(100.0, PHASE_STATIONARY)).is_none());
+        assert_eq!(tracker.rotate(&event(f64::INFINITY, PHASE_CHANGED)).unwrap().angle, 0.0);
+        assert_eq!(tracker.rotate(&event(-5.0, PHASE_ENDED)).unwrap().angle, 5.0);
     }
 }

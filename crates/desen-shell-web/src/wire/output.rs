@@ -9,9 +9,9 @@
 
 use desen_frame::{
     BodyPart, CredentialHeader, CredentialValue, Cursor, EditCommand, EditMenuKind, HttpBody, HttpMethod,
-    HttpRequest, HttpStream, InputResult, LoadFailure, LoadResult, NavigationOperation, PartContent, Rect,
-    RuntimeDiagnostic, Schedule, Severity, StoreFile, StoreOperation, TextInputPhase, TextInputSession,
-    TextInputType,
+    HttpRequest, HttpStream, InputResult, LoadFailure, LoadResult, MediaKind, MediaOpen, MediaSettings,
+    MediaSource, NavigationOperation, PartContent, Rect, RuntimeDiagnostic, Schedule, Severity, StoreFile,
+    StoreOperation, TextInputPhase, TextInputSession, TextInputType,
 };
 pub use desen_shell::host::{Bitmap, CursorBitmap, FrameReport, ShellRequest, TickReport};
 pub use desen_shell::pixels::PixelRect;
@@ -28,6 +28,7 @@ impl_code!(EditCommand, "edit command", [Cut, Copy, Paste, SelectAll]);
 impl_code!(TextInputPhase, "text input phase", [Open, Update, Close]);
 impl_code!(TextInputType, "text input type", [Line, Multiline]);
 impl_code!(HttpMethod, "http method", [Get, Post, Put, Patch, Delete]);
+impl_code!(MediaKind, "media kind", [Video, Audio]);
 impl_code!(HttpStream, "http stream", [Sse, Ndjson, WebSocket]);
 impl_code!(StoreOperation, "store operation", [Create, Open, Read, Write, History, Export]);
 impl_code!(NavigationOperation, "navigation operation", [Push, Replace, Back]);
@@ -215,6 +216,23 @@ fn read_session(r: &mut Reader<'_>) -> WireResult<TextInputSession> {
 
 fn write_request(w: &mut Writer, request: &ShellRequest) {
     match request {
+        ShellRequest::MediaOpen(request) => {
+            w.u8(21);
+            w.varint(request.id);
+            w.code(request.kind);
+            write_media_source(w, &request.source);
+            write_media_settings(w, request.settings);
+        }
+        ShellRequest::MediaUpdate { id, settings } => {
+            w.u8(22);
+            w.varint(*id);
+            write_media_settings(w, *settings);
+        }
+        ShellRequest::MediaClose { id } => {
+            w.u8(23);
+            w.varint(*id);
+        }
+
         ShellRequest::StorageWrite { key, value } => {
             w.u8(0);
             w.raw(key);
@@ -476,6 +494,59 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
             persist: r.bool()?,
         },
         20 => ShellRequest::CredentialClear { slots: r.list(Reader::string)? },
+        21 => ShellRequest::MediaOpen(Box::new(MediaOpen {
+            id: r.varint()?,
+            kind: r.code()?,
+            source: read_media_source(r)?,
+            settings: read_media_settings(r)?,
+        })),
+        22 => ShellRequest::MediaUpdate { id: r.varint()?, settings: read_media_settings(r)? },
+        23 => ShellRequest::MediaClose { id: r.varint()? },
         tag => return Err(WireError::Tag { what: "request", tag }),
+    })
+}
+
+fn write_media_settings(w: &mut Writer, settings: MediaSettings) {
+    w.bool(settings.playing);
+    w.option(settings.time, Writer::f64);
+    w.bool(settings.looping);
+    w.bool(settings.muted);
+    w.f64(settings.volume);
+    w.f64(settings.rate);
+}
+fn read_media_settings(r: &mut Reader<'_>) -> WireResult<MediaSettings> {
+    Ok(MediaSettings {
+        playing: r.bool()?,
+        time: r.option(Reader::f64)?,
+        looping: r.bool()?,
+        muted: r.bool()?,
+        volume: r.f64()?,
+        rate: r.f64()?,
+    })
+}
+fn write_media_source(w: &mut Writer, source: &MediaSource) {
+    match source {
+        MediaSource::File(file) => {
+            w.u8(0);
+            write_file(w, file);
+        }
+        MediaSource::Url(url) => {
+            w.u8(1);
+            w.str(url);
+        }
+        MediaSource::Content { name, mime_type, bytes } => {
+            w.u8(2);
+            w.str(name);
+            w.str(mime_type);
+            w.bytes(bytes);
+        }
+    }
+}
+fn read_media_source(r: &mut Reader<'_>) -> WireResult<MediaSource> {
+    Ok(match r.u8()? {
+        0 => MediaSource::File(read_file(r)?),
+        1 => MediaSource::Url(r.string()?),
+        2 => MediaSource::Content { name: r.string()?, mime_type: r.string()?, bytes: r.bytes()? },
+        tag => return Err(WireError::Tag { what: "media source", tag }),
     })
 }

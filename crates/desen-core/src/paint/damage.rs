@@ -57,6 +57,7 @@ pub(crate) struct LayerProps {
     filters: Vec<Filter>,
     backdrop: Option<Backdrop>,
     clip: Option<Clip>,
+    mask: Option<Box<Layer>>,
 }
 
 impl LayerProps {
@@ -69,6 +70,7 @@ impl LayerProps {
             filters: layer.filters.clone(),
             backdrop: layer.backdrop,
             clip: layer.clip,
+            mask: layer.mask.clone(),
         }
     }
 }
@@ -281,6 +283,30 @@ fn longest_increasing(seq: &[usize]) -> Vec<bool> {
         at = previous.get(at).copied().unwrap_or(NO);
     }
     member
+}
+
+// Inline entries are stored in their Vec buffers.
+#[cfg(test)]
+impl Records {
+    pub(crate) fn retained_heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        self.layers.capacity() * size_of::<LayerRecord>()
+            + self.parts.capacity() * size_of::<PartRecord>()
+            + self
+                .layers
+                .iter()
+                .filter_map(|layer| layer.props.as_ref())
+                .map(|props| props.filters.capacity() * size_of::<Filter>())
+                .sum::<usize>()
+            + self
+                .parts
+                .iter()
+                .map(|part| match &part.leaf {
+                    Leaf::Part(kind) => super::frames::bytes::part_heap_bytes(kind),
+                    Leaf::Backdrop(_) => 0,
+                })
+                .sum::<usize>()
+    }
 }
 
 #[cfg(test)]

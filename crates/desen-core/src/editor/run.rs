@@ -24,7 +24,7 @@ use super::{
     CanvasPlacement, Command, CreateKind, Editor, IdentityMap, LineRef, Page, Placement, Rejection, Target,
     ThingRef, names,
 };
-use crate::eval::package_map::{Unfit, has_snapshot, with_package_from, written_value};
+use crate::eval::package_map::{Unfit, has_snapshot, with_package_assets_from, written_value};
 use crate::eval::{EvalError, EvalResult, diagnostic_value};
 use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
@@ -97,7 +97,7 @@ fn prepared_with(
     };
     before(&written.package, None)?;
     let context = crate::check::document_context(document, &written.files);
-    let editor = Editor::with_context(&written.package, context);
+    let editor = Editor::with_context(&written.package, context).with_asset_files(&written.files);
     editor.canonical_bytes().ok_or_else(unprintable)?;
     let source = match document {
         Value::Record(input) if has_snapshot(input) => Some(Rc::new(written.package)),
@@ -219,6 +219,7 @@ pub(crate) fn run_command_traced(
     };
     let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
     let command = command_record(command)?;
+    bytes += import_work(&editor, &command);
     let selection = optional_text(selection, "selection")?;
     let page = optional_text(page, "page")?;
     let editor = selected(opened(editor, page), selection);
@@ -243,7 +244,7 @@ pub(crate) fn run_command_traced(
                 } else {
                     // The editor writes only nodes with a normal form (08 §8.4).
                     bytes += next.canonical_bytes().unwrap_or(0);
-                    let document = with_package_from(original, source.as_deref(), next.document());
+                    let document = document_value(original, source.as_deref(), &editor, &next);
                     remember(&document, &next, Some(next.document.clone()));
                     document
                 };
@@ -321,7 +322,9 @@ pub(crate) fn run_commands_traced(
     let mut map = IdentityMap::default();
     let mut written = Vec::<String>::new();
     let mut refusal = None;
+    let mut asset_work = 0_u64;
     for (index, record) in records.into_iter().enumerate() {
+        asset_work += import_work(&candidate, &record);
         let outcome = read(&record, candidate.document()).and_then(|command| candidate.run(&command));
         let outcome = match outcome {
             Ok(outcome) => outcome,
@@ -334,6 +337,8 @@ pub(crate) fn run_commands_traced(
         written.extend(outcome.written);
         map.then(&outcome.map);
         let before = candidate.document.clone();
+        candidate.context = candidate.asset_context(&outcome.assets);
+        candidate.assets = outcome.assets;
         if let Some(document) = outcome.document {
             candidate.document = Rc::new(document);
         }
@@ -352,7 +357,7 @@ pub(crate) fn run_commands_traced(
             },
         );
     }
-    let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
+    let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)? + asset_work;
     let mut draft = Value::None;
     if refusal.is_none() {
         candidate.errors = super::validity::Errors::of(candidate.document(), &candidate.context);
@@ -365,16 +370,18 @@ pub(crate) fn run_commands_traced(
             .cloned()
             .collect::<Vec<_>>();
         if !diagnostics.is_empty() {
-            draft = with_package_from(original, source.as_deref(), candidate.document());
+            draft = document_value(original, source.as_deref(), &editor, &candidate);
             refusal =
                 Some(Rejection { message: "The command transaction would add errors.".into(), diagnostics });
         }
     }
     let (next_document, next, moves) = if refusal.is_none() {
-        if Rc::ptr_eq(&candidate.document, &editor.document) {
+        if Rc::ptr_eq(&candidate.document, &editor.document)
+            && super::assets::same(&candidate.assets, &editor.assets)
+        {
             (document.clone(), &candidate, map)
         } else {
-            let document = with_package_from(original, source.as_deref(), candidate.document());
+            let document = document_value(original, source.as_deref(), &editor, &candidate);
             remember(&document, &candidate, Some(candidate.document.clone()));
             (document, &candidate, map)
         }
@@ -396,6 +403,30 @@ pub(crate) fn run_commands_traced(
         bytes,
         moves,
     ))
+}
+
+fn import_work(editor: &Editor, command: &Record) -> u64 {
+    if symbol(command, "op").as_deref() != Some("add-asset") {
+        return 0;
+    }
+    let file_bytes = match command.get("file") {
+        Some(Value::File(file)) => file.bytes().map_or(0, |bytes| bytes.len() as u64),
+        _ => 0,
+    };
+    // Charge actual source input even when import is refused. Existing
+    // canonical-check charges remain in the caller, as for every command.
+    file_bytes
+        + editor.assets.as_ref().map_or(0, |assets| assets.validated_bytes())
+        + editor.canonical_bytes().unwrap_or(0)
+}
+
+fn document_value(original: &Record, previous: Option<&Package>, before: &Editor, next: &Editor) -> Value {
+    let assets = (!super::assets::same(&before.assets, &next.assets))
+        .then(|| next.assets.as_ref().map(|assets| assets.values()))
+        .flatten();
+    let document = with_package_assets_from(original, previous, next.document(), assets);
+    crate::check::remember_folder(&document, &next.context);
+    document
 }
 
 /// The command as a `desen::Command`: a record with every field the type
@@ -600,6 +631,15 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
         }
     }
     match &*op {
+        "add-asset" => {
+            let folder = symbol(command, "folder").ok_or_else(|| needs("add-asset", "a folder"))?;
+            let name = text(command, "name").ok_or_else(|| needs("add-asset", "an explicit asset name"))?;
+            let variant = text(command, "variant");
+            let Some(Value::File(file)) = command.get("file") else {
+                return Err(needs("add-asset", "the actual supplied file"));
+            };
+            Ok(Command::AddAsset { folder: folder.to_string(), name, variant, file: file.clone() })
+        }
         "open" => {
             let target = target(command, "open")?;
             Page::from_file(&target).map(Command::Open).ok_or_else(|| {

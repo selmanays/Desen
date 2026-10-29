@@ -434,8 +434,31 @@ pub(crate) enum NodeKind {
         thing: ThingRef,
         leaf: Leaf,
     },
+    PresentedLeaf {
+        thing: ThingRef,
+        leaf: Leaf,
+    },
+    MotionEnabled {
+        thing: ThingRef,
+    },
+    MotionStops {
+        thing: ThingRef,
+        leaf: Leaf,
+    },
+    TransitionSource {
+        thing: ThingRef,
+        leaf: Leaf,
+    },
+    AnimationGate {
+        thing: ThingRef,
+        leaf: Leaf,
+    },
     /// What a bind leaf's sources assign, `none` when none does.
     Held {
+        thing: ThingRef,
+        leaf: Leaf,
+    },
+    ImageInput {
         thing: ThingRef,
         leaf: Leaf,
     },
@@ -553,6 +576,7 @@ pub(crate) struct Mark {
 /// besides the cell writes its graph savepoint holds.
 #[derive(Debug, Default)]
 pub(crate) struct Txn {
+    pub images: super::images::Checkpoint,
     /// The shell result being committed in a data transaction.
     pub data: Option<u64>,
     pub source_data: Option<NodeId>,
@@ -671,8 +695,11 @@ pub(crate) enum Budget {
 /// An effect for the shell or the engine stage, in commit order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
+    Exit(crate::motion::exit::Change),
     /// A committed focus request, applied after the first layout pass.
     Focus(FocusRequest),
+    /// A committed closing scope, captured before source unmount.
+    ClosedFocus(crate::interaction::focus::ClosedScope<u64>),
     /// `storage-write` (09 §5.5): a new blob for an address.
     StorageWrite {
         address: [u8; 32],
@@ -754,6 +781,8 @@ pub(crate) struct DirtyParents {
 }
 
 pub(crate) struct World {
+    pub read_owner: Rc<()>,
+    pub reports: Vec<std::rc::Weak<std::cell::RefCell<super::Places>>>,
     pub program: Rc<Program>,
     pub things: Vec<ThingEntry>,
     pub free_things: Vec<u32>,
@@ -764,6 +793,7 @@ pub(crate) struct World {
     pub watchers: Vec<Option<Watcher>>,
     pub free_watchers: Vec<u32>,
     pub nodes: NodeKinds,
+    pub presentations: super::presentation::Presentations,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
     pub destinations: Vec<super::navigation::Destination>,
@@ -778,6 +808,7 @@ pub(crate) struct World {
     pub root_modes: Option<NodeId>,
     pub source_entry: Option<ThingRef>,
     pub source_pending_entry: bool,
+    pub reload: Option<Box<super::reload::ReloadState>>,
     /// Bumped whenever a thing mounts or unmounts.
     pub structure: NodeId,
     /// Bumped with `structure` when the thing may carry an id, and when an
@@ -824,6 +855,7 @@ pub(crate) struct World {
     pub live: Tally,
     pub history: super::history::Histories,
     pub requests: super::requests::Requests,
+    pub images: super::images::Catalog,
     pub diagnostics: Vec<Diagnostic>,
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.
@@ -1061,7 +1093,8 @@ impl World {
     /// as last weighed; then its thing tables; then the results that
     /// changed since they were weighed.
     pub(crate) fn room(&mut self, g: &mut G, held: usize) -> usize {
-        let mut room = g.slot_bytes() + self.program_bytes() + g.sole_bytes();
+        let mut room =
+            g.slot_bytes() + self.program_bytes() + g.sole_bytes() + self.images.allocation_bounds().0;
         if held > room {
             room += self.thing_bytes(Count::Least);
         }
@@ -1104,7 +1137,7 @@ impl World {
     /// drawing's runtime is weighed this way.
     pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
         let mut total = 0usize;
-        self.weigh_parts(seen, &mut |_, bytes| total += bytes);
+        self.weigh_parts(seen, &mut |_, bytes| total = total.saturating_add(bytes));
         total
     }
 
@@ -1120,6 +1153,8 @@ impl World {
     ) {
         use std::mem::size_of;
         let World {
+            read_owner,
+            reports,
             program: _,
             things,
             free_things,
@@ -1130,6 +1165,7 @@ impl World {
             watchers,
             free_watchers,
             nodes,
+            presentations,
             root: _,
             root_slot: _,
             destinations,
@@ -1141,6 +1177,7 @@ impl World {
             root_modes: _,
             source_entry: _,
             source_pending_entry: _,
+            reload,
             structure: _,
             id_structure: _,
             layout_epoch: _,
@@ -1171,6 +1208,7 @@ impl World {
             live,
             history,
             requests,
+            images,
             diagnostics,
             reported,
             budgets,
@@ -1271,7 +1309,13 @@ impl World {
             })
             .sum::<usize>();
         part("watchers", watchers.capacity() * size_of::<Option<Watcher>>() + watchers_held);
+        let owner = if seen.insert(Rc::as_ptr(read_owner) as usize) { 2 * size_of::<usize>() } else { 0 };
+        part(
+            "source reports",
+            owner + reports.capacity() * size_of::<std::rc::Weak<std::cell::RefCell<super::Places>>>(),
+        );
         part("nodes", nodes.bytes());
+        part("presentations", presentations.heap_bytes(seen));
         let mut infos = leaf_info.capacity() * size_of::<Option<Rc<LeafInfo>>>();
         for info in leaf_info.iter().flatten() {
             if seen.insert(Rc::as_ptr(info) as *const u8 as usize) {
@@ -1299,6 +1343,7 @@ impl World {
         part("package owners", package_owners.capacity() * size_of::<ThingRef>());
         // Root modes live in their native graph cell and are weighed there.
         part("entry arguments", entry_arguments.as_ref().map_or(0, |arguments| arguments.heap_bytes(seen)));
+        part("reload state", reload.as_ref().map_or(0, |reload| reload.heap_bytes(seen)));
         part(
             "diagnostics",
             diagnostics.capacity() * size_of::<Diagnostic>()
@@ -1388,6 +1433,7 @@ impl World {
         part("budgets", budgets.capacity() * size_of::<Budget>());
         part("history", history.heap_bytes(seen));
         part("requests", requests.heap_bytes());
+        part("image resources", images.allocation_bounds().1);
         part("drawings", drawings.held());
         let replaced_held = replaced.iter().map(|value| value.heap_bytes(seen)).sum::<usize>();
         part("replaced", replaced.capacity() * size_of::<Value>() + replaced_held);
@@ -1409,7 +1455,11 @@ impl World {
             "slots" => let_go(&mut self.slots, Vec::new()),
             "copies" => let_go(&mut self.copies, Vec::new()),
             "watchers" => let_go(&mut self.watchers, Vec::new()),
+            "source reports" => {
+                let_go(&mut self.reports, Vec::new()) + let_go(&mut self.read_owner, Rc::new(()))
+            }
             "nodes" => let_go(&mut self.nodes, NodeKinds::default()),
+            "presentations" => let_go(&mut self.presentations, super::presentation::Presentations::default()),
             "leaf info" => let_go(&mut self.leaf_info, Vec::new()),
             "fixed leaves" => let_go(&mut self.fixed_leaves, Vec::new()),
             "globals" => let_go(&mut self.globals, BTreeMap::new()),
@@ -1419,6 +1469,7 @@ impl World {
             "layout handlers" => let_go(&mut self.layout_handlers, Vec::new()),
             "package owners" => let_go(&mut self.package_owners, Vec::new()),
             "entry arguments" => let_go(&mut self.entry_arguments, None),
+            "reload state" => let_go(&mut self.reload, None),
             "diagnostics" => let_go(&mut self.diagnostics, Vec::new()),
             "reported" => let_go(&mut self.reported, BTreeSet::new()),
             "persisted" => let_go(&mut self.persisted, Vec::new()),
@@ -1437,6 +1488,7 @@ impl World {
             "budgets" => let_go(&mut self.budgets, Vec::new()),
             "history" => let_go(&mut self.history, super::history::Histories::default()),
             "requests" => let_go(&mut self.requests, super::requests::Requests::default()),
+            "image resources" => let_go(&mut self.images, super::images::Catalog::default()),
             "drawings" => let_go(&mut self.drawings, super::canvas::Drawings::default()),
             "replaced" => let_go(&mut self.replaced, Vec::new()),
             _ => panic!("the world has no part {name}"),

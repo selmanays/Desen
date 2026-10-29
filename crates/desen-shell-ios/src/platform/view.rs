@@ -10,10 +10,11 @@
 //! the driver's queue.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_void};
 use std::sync::OnceLock;
 
-use desen_frame::{DataErrorKind, DataPart, DataReply, InputKind, Point};
+use desen_frame::{DataErrorKind, DataPart, DataReply, InputKind, Point, ReplyValue};
 use desen_shell::host::ShellRequest;
 use desen_shell_apple::platform::frames::Frames;
 use desen_shell_apple::platform::http::{HttpClient, close_cell};
@@ -53,6 +54,9 @@ pub struct ViewState {
     frames: Frames,
     touches: RefCell<TouchTracker>,
     http: RefCell<HttpClient>,
+    files: RefCell<desen_shell_native::files::Files>,
+    media: RefCell<Option<desen_shell_apple::platform::media::MediaClient>>,
+    media_frames: RefCell<BTreeMap<u64, desen_shell_apple::platform::media::VideoFrame>>,
     /// The release check's own requests (09 §7.4).
     updates: Updates,
     /// What the on-screen keyboard covers of the view's bottom, in points.
@@ -108,6 +112,13 @@ impl ViewState {
             frames: Frames::new(),
             touches: RefCell::new(TouchTracker::new()),
             http: RefCell::new(http),
+            files: RefCell::new(desen_shell_native::files::Files::new()),
+            media: RefCell::new(
+                desen_shell_apple::platform::media::MediaClient::new()
+                    .map_err(|error| report(&format!("native media unavailable: {error}")))
+                    .ok(),
+            ),
+            media_frames: RefCell::new(BTreeMap::new()),
             updates: Updates::default(),
             keyboard_overlap: Cell::new(0.0),
             active: Cell::new(false),
@@ -322,6 +333,10 @@ impl DesenView {
             report("close: the text input was busy and is not closed");
         }
         state.frames.stop();
+        if let Some(media) = state.media.borrow_mut().as_mut() {
+            media.close_all();
+        }
+        state.media_frames.borrow_mut().clear();
         if !close_cell(&state.http) {
             report("close: the HTTP client was busy and is not closed");
         }
@@ -550,6 +565,7 @@ pub(super) fn after_messages(state: &ViewState) {
 /// Runs a tick now and shows its frame, then carries out its requests.
 pub(super) fn tick_now(state: &ViewState) {
     take_http_replies(state);
+    take_media_replies(state);
     state.updates.pump(&state.driver, &report);
     state.driver.drain(|_, _, _| {});
     // SAFETY: the layer is the view's own, retained by its state, which
@@ -559,6 +575,7 @@ pub(super) fn tick_now(state: &ViewState) {
     state.observed.ticked(&state.driver, &ticked);
     report_diagnostics(&ticked.diagnostics);
     apply_requests(state, ticked.requests);
+    paint_media(state);
     #[cfg(feature = "native-tests")]
     super::observation::text(state);
 }
@@ -574,6 +591,7 @@ fn view_of(state: &ViewState) -> Id_ {
 /// from the timer.
 fn tick_if_owed(state: &ViewState, vsync: bool) {
     take_http_replies(state);
+    take_media_replies(state);
     state.updates.pump(&state.driver, &report);
     let now = state.driver.now();
     if state.driver.with_session(|s| s.ticks(now, vsync)) == Some(true) {
@@ -583,7 +601,9 @@ fn tick_if_owed(state: &ViewState, vsync: bool) {
 }
 
 fn schedule(state: &ViewState) {
-    let busy = state.http.borrow().pending() || state.updates.pending();
+    let busy = state.media.borrow().as_ref().is_some_and(|media| media.pending())
+        || state.http.borrow().pending()
+        || state.updates.pending();
     state.frames.schedule(&state.driver, busy, &report);
     #[cfg(feature = "native-tests")]
     state.observed.scheduled(&state.frames);
@@ -619,6 +639,42 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
     // the rest unapplied.
     state.driver.apply(requests, |request| {
         match request {
+            ShellRequest::MediaOpen(request) => {
+                let id = request.id;
+                let prepared = {
+                    let files = state.files.borrow();
+                    desen_shell_apple::platform::media::PreparedMedia::new(*request, &files)
+                };
+                let result = prepared.and_then(|prepared| {
+                    state
+                        .media
+                        .borrow_mut()
+                        .as_mut()
+                        .ok_or(Error::Unavailable("native media owner"))
+                        .and_then(|media| media.open_prepared(prepared))
+                });
+                if let Err(error) = result {
+                    media_error(state, id, &error.to_string());
+                }
+            }
+            ShellRequest::MediaUpdate { id, settings } => {
+                let result = state
+                    .media
+                    .borrow_mut()
+                    .as_mut()
+                    .ok_or(Error::Unavailable("native media owner"))
+                    .and_then(|media| media.update(id, settings));
+                if let Err(error) = result {
+                    media_error(state, id, &error.to_string());
+                }
+            }
+            ShellRequest::MediaClose { id } => {
+                if let Some(media) = state.media.borrow_mut().as_mut() {
+                    media.close(id);
+                }
+                state.media_frames.borrow_mut().remove(&id);
+            }
+
             ShellRequest::TextInput(session) => {
                 let view = view_of(state);
                 // UIKit hears of a change while the document it reads is
@@ -662,6 +718,11 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             ShellRequest::Http(request) => {
                 if let Err(error) = state.http.borrow_mut().send(request) {
                     report(&format!("HTTP request failed: {error}"));
+                }
+            }
+            ShellRequest::ImageFetch { id, url } => {
+                if let Err(error) = state.http.borrow_mut().send_image(id, url) {
+                    report(&format!("Image request failed: {error}"));
                 }
             }
             ShellRequest::HttpCancel { id } => state.http.borrow_mut().cancel(id),
@@ -949,5 +1010,70 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
         // SAFETY: `-[UIView dealloc]` takes nothing; `this` is not used
         // after it.
         unsafe { send_super::<_, ()>(this, parent, sel!(c"dealloc"), ()) };
+    }
+}
+
+fn media_error(state: &ViewState, id: u64, message: &str) {
+    if let Some(media) = state.media.borrow_mut().as_mut() {
+        media.close(id);
+    }
+    state.media_frames.borrow_mut().remove(&id);
+    report(&format!("native media {id}: {message}"));
+    state.deliver(Pending::Data(DataReply {
+        request: id,
+        part: DataPart::Update {
+            value: ReplyValue::Record(vec![
+                ("status".into(), ReplyValue::Text("error".into())),
+                ("duration".into(), ReplyValue::None),
+                ("natural-size".into(), ReplyValue::None),
+            ]),
+        },
+    }));
+}
+fn take_media_replies(state: &ViewState) {
+    if state.driver.is_closing() {
+        return;
+    }
+    let poll = state.media.borrow_mut().as_mut().map(|media| media.poll()).unwrap_or_default();
+    for reply in poll.data {
+        if reply.current() {
+            state.deliver(Pending::Data(reply.data));
+        }
+    }
+    for frame in poll.frames {
+        if frame.current() {
+            state.media_frames.borrow_mut().insert(frame.image.id, frame);
+        }
+    }
+    paint_media(state);
+}
+fn paint_media(state: &ViewState) {
+    if state.driver.is_closing() {
+        return;
+    }
+    let ids: Vec<u64> = state.media_frames.borrow().keys().copied().collect();
+    for id in ids {
+        let current = state.media_frames.borrow().get(&id).is_some_and(|frame| frame.current());
+        if !current {
+            state.media_frames.borrow_mut().remove(&id);
+            continue;
+        }
+        if state.driver.with_session(|session| session.accepts_media(id)) != Some(true) {
+            continue;
+        }
+        let Some(frame) = state.media_frames.borrow_mut().remove(&id) else { continue };
+        if !frame.current() {
+            continue;
+        }
+        let damage = state.driver.with_session(|session| session.media(frame.image)).flatten();
+        if let Some(frame) = damage {
+            // SAFETY: the layer is the actual retained view layer; this is
+            // a main-thread native callback. No core Frame is requested.
+            unsafe {
+                state.frames.present_again(&state.driver, state.layer(), &frame.damage, &report);
+            }
+        } else {
+            report("native media frame was rejected by the current renderer");
+        }
     }
 }

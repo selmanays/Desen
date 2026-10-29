@@ -91,9 +91,13 @@ Genel kirli layout senkronizasyonu, görünmeyen çizim payload’ının bırak�
 - **Maddeleşme engine'in önbelleğidir.** Engine bir thing için kurduğu her şeyi (hücreler, graph node'ları, layout node'u, şekillenmiş metin, draw part'lar, semantics node'u) istediği an atıp yeniden kurabilir. Yeni kural (07 §5.9): kurmak hiçbir değer çalıştırmaz, başarısız olabilecek hiçbir şeyi değerlendirmez, `uid()` ya da sıra numarası tüketmez. Her message akışı için sonuç, her şeyi her an maddeleşmiş tutan bir engine'inkiyle bit bit aynıdır.
 - **Yerleşim terimleri** (schema/03 S7): her scroller'ın içindeki `each` kopyaları her layout'ta ya *yerleşir* ya da *ayıklanır*. Ayıklanan öğe yerini tutar ama yerleşmez, çizilmez, isabet almaz ve semantics diff'ine girmez. Focus, erişilebilirlik imleci, bir capture ya da metin seçimi tutan öğe *tutulur* ve nerede olursa olsun yerleşir.
 
+## 29 Ekim — Tutulan görünür çizim sınırı
+
+Yerleşim/sıra/ghost değişiminde hazırlanan sparse paint frontier, görünümün yalnız renk gibi boya değeri değişirken ayıklanmış sibling’leri yeniden dolaşmasını önler. Gerçek `DRAW_VISITS` yerinde kaldı; hazırlık işi `PAINT_ORDER_WORK`, yeni kapasite Pipeline’ın kendi heap hesabındadır. Mevcut 32/128/512 ölçekli üç modlu hareket/iş/bellek kontrolü [239 kontrolün](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a5-library-and-embedded/current-critical-exact239-exec0-2/receipt.json) içinde geçti. Bu optimizasyonsuz tanı doğrulamasıdır; normal profil/son kapılar ve aşağıdaki geniş yol haritası bütünü henüz kapanmadı.
+
 ## Kararlar
 
-1. **Her scroller ayıklar; `scroll.virtualization` kalkar.** Sadece hız için var olan bir ayar tasarımcıya açılmaz (#18, #15).
+1. **Her scroller ayıklar; tasarımcı performans ayarı yapmaz.** Mevcut güvenli ayıklama yolu artık her scroller tarafından kullanılır; eski `scroll.virtualization` satırı geçiş uyumluluğu için okunur, optimizasyonu açıp kapatmaz ([S7](language/schema/03-interaction-input.md#09--scroll--viewport)). Satırın dil yüzeyinden kaldırılması ve aşağıdaki daha geniş boyut ağacı/kenar bütçesi adımları ayrı kalan işlerdir. Üç modlu hareket/iş/bellek doğrulaması bu kaynak için henüz tamamlanmadı (#18, #15).
 2. **Spec'in değişen yerleri sadece geometri ve erişilebilirliktir.** Tasarımın davranışı değişmez. Değişiklikler aşağıdaki listededir.
 3. **Kaydırma ekseninde boyutlar 1/64 px'e yuvarlanır.** Böylece öğe konumları O(log N)'lik bir ağaçla toplanır ve determinizm bozulmaz (07 §14).
 4. **Pencere kenarındaki öğeler kare başına bütçeyle doldurulur.** Görünen alan her zaman tamdır.
@@ -142,3 +146,11 @@ Yol haritasının 3. adımında girer.
 - `existence.mounted` ile süzülen bir listede `set-size` kaynağı mı, mount edilenleri mi sayar?
 - Kaydırmayan ama kesen kapsayıcılarda ayıklama.
 - 1 milyon ve üstü öğe: `bindings.json`'dan bilinen bir toplam ve sayfaların bellekten düşmesi.
+
+## Native kaynak karelerinin bellek sahipliği
+
+FrameSnapshot/FrameStore, native Layer, glyph/image katalogları ve builder buffer’ları bir ortak seen kümesiyle sayılır. Gerçek alias/COW/son kullanıcı bırakma ve builder capture/release ölçümleri alt/üst sınırları doğrular; var olan eşik veya tolerans büyütülmedi. Bu, native paint/frame sahiplerinin alt toplamıdır; bütün Engine/World veya RSS bütçesi değildir. [Doğrulama](tests.md#29-ekim--native-kaynak-kare-bileşimi).
+
+## Native source semantics sahipliği — 29 Ekim
+
+Native kare alt toplamı semantics cache'ini içermez. `native_source_semantics_heap_bytes` yalnız Engine → Instances → child Engine projection/cache ve bekleyen SemanticsDiff payload kapasitelerinin gerçek sahipliğini sayar; tam Engine room veya süreç RSS'i değildir. Cache ilk gerçek child çıktısında kurulur, son owner kalkınca bırakılır. [281 ilgili kontroldeki](tests.md#29-ekim--kaynak-yenileme-ve-native-semantics) mevcut glyph ömrü kontrolü bu alt/üst ölçümü gerçek ayırıcı farkıyla karşılaştırdı.

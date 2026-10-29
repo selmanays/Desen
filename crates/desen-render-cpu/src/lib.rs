@@ -1,6 +1,6 @@
 //! The CPU renderer: turns a `desen_frame::Frame` into pixels (spec 09 §3).
 //!
-//! It depends only on `desen-frame`, so it can never see the language.
+//! It depends only on `desen-frame` and shared renderer geometry, never the language.
 //!
 //! A [`Renderer`] keeps image and glyph resources and cached glyph coverage across
 //! frames and paints each frame into a caller-owned premultiplied RGBA8
@@ -16,6 +16,7 @@ mod border;
 #[cfg(test)]
 mod clear_preflight_tests;
 mod composite;
+mod filters;
 mod geom;
 mod glyph;
 mod paint;
@@ -27,7 +28,7 @@ mod region;
 mod render;
 
 pub use geom::PixelRect;
-pub use render::Renderer;
+pub use render::{MediaError, Renderer};
 
 /// Frame content this renderer leaves out. Everything else in the frame is
 /// still painted.
@@ -43,7 +44,7 @@ impl Skipped {
     pub const SHADOW: Skipped = Skipped(1 << 1);
     /// Reserved border-style flag; all current border styles are supported.
     pub const BORDER_STYLE: Skipped = Skipped(1 << 2);
-    /// Path and text strokes.
+    /// Reserved stroke flag; resolved path and text strokes are supported.
     pub const STROKE: Skipped = Skipped(1 << 3);
     /// Layer blur.
     pub const LAYER_BLUR: Skipped = Skipped(1 << 4);

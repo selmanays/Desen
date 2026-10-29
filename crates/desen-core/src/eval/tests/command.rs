@@ -265,11 +265,15 @@ fn a_refused_command_changes_nothing_and_says_why() {
 #[test]
 fn what_this_build_does_not_implement_is_refused_not_ignored() {
     let start = document();
-    for op in ["duplicate", "add-asset", "fix", "undo", "redo"] {
+    for op in ["duplicate", "fix", "undo", "redo"] {
         let command = format!("{{ op: {op}, target: \"{FRAME}\" }}");
         let (refusal, _) = refused(&start, &command, None);
         assert_eq!(refusal, format!("The command `{op}` is not implemented by this engine build."));
     }
+    // `add-asset` is implemented and validates its required file placement (08 §8.3).
+    let command = format!("{{ op: add-asset, target: \"{FRAME}\" }}");
+    let (refusal, _) = refused(&start, &command, None);
+    assert_eq!(refusal, "`add-asset` needs a folder.");
     // `create` of a collection is implemented and takes its type (08 §8.3).
     let (refusal, _) = refused(&start, "{ op: create, kind: collection, name: \"spacing\" }", None);
     assert_eq!(refusal, "`create` needs a type node.");

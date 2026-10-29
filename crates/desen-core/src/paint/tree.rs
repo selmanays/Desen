@@ -8,6 +8,7 @@
 use desen_frame::{Blend, BorderStyle, FilterKind, Rgba8};
 
 use super::geom::{Matrix, Point64, Rect64};
+use super::images::Image;
 use super::scrollbar::{ScrollbarAxis, Scrollbars};
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -24,6 +25,7 @@ impl NodeId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeError {
+    UnknownNode,
     /// The parent is not a node of this tree.
     UnknownParent,
     /// A table would outgrow u32 indices.
@@ -233,6 +235,9 @@ pub struct Node<'a> {
     pub unscrolled: bool,
     pub fill_color: Option<Rgba8>,
     pub fill_gradient: Option<Gradient>,
+    pub image: Option<Image>,
+    pub fill_image: Option<Image>,
+    pub frame: Option<super::FrameContent>,
     /// Physical corner radii in px (top-left, top-right, bottom-right,
     /// bottom-left), `%` resolved; PA1's reduction is applied here.
     pub radii: [f64; 4],
@@ -265,6 +270,9 @@ impl<'a> Node<'a> {
             unscrolled: false,
             fill_color: None,
             fill_gradient: None,
+            image: None,
+            fill_image: None,
+            frame: None,
             radii: [0.0; 4],
             border: None,
             shadows: &[],
@@ -330,6 +338,9 @@ pub(crate) struct NodeData {
     pub unscrolled: bool,
     pub fill_color: Option<Rgba8>,
     pub fill_gradient: Option<Gradient>,
+    pub image: Option<u32>,
+    pub fill_image: Option<u32>,
+    pub frame: Option<u32>,
     pub radii: [f64; 4],
     pub border: Option<Border>,
     pub shadows: Span,
@@ -354,6 +365,8 @@ pub(crate) struct NodeData {
 #[derive(Debug, Clone, Default)]
 pub struct PaintTree {
     nodes: Vec<NodeData>,
+    images: Vec<Image>,
+    frames: Vec<super::FrameContent>,
     shadows: Vec<Shadow>,
     filters: Vec<Filter>,
     highlights: Vec<Highlight>,
@@ -373,6 +386,8 @@ impl PaintTree {
     /// Empties the tree and keeps its buffers.
     pub fn clear(&mut self) {
         self.nodes.clear();
+        self.images.clear();
+        self.frames.clear();
         self.shadows.clear();
         self.filters.clear();
         self.highlights.clear();
@@ -382,6 +397,43 @@ impl PaintTree {
         self.decorations.clear();
         self.first_root = None;
         self.last_root = None;
+    }
+
+    fn push_image(&mut self, image: Option<Image>) -> Result<Option<u32>, TreeError> {
+        let Some(image) = image else { return Ok(None) };
+        let index =
+            u32::try_from(self.images.len()).ok().filter(|&i| i != NONE).ok_or(TreeError::TooLarge)?;
+        self.images.push(image);
+        Ok(Some(index))
+    }
+    pub(crate) fn frame(&self, index: u32) -> Option<&super::FrameContent> {
+        self.frames.get(index as usize)
+    }
+
+    pub fn set_frame(&mut self, node: NodeId, frame: super::FrameContent) -> Result<(), TreeError> {
+        let target = self.nodes.get_mut(node.0 as usize).ok_or(TreeError::UnknownNode)?;
+        let index = u32::try_from(self.frames.len()).map_err(|_| TreeError::TooLarge)?;
+        self.frames.push(frame);
+        target.frame = Some(index);
+        Ok(())
+    }
+
+    pub(crate) fn refresh_frames<'a>(
+        &mut self,
+        frames: impl IntoIterator<Item = (u64, &'a super::FrameSnapshot)>,
+    ) {
+        let frames: std::collections::BTreeMap<_, _> = frames.into_iter().collect();
+        for node in &self.nodes {
+            if let Some(slot) = node.frame.and_then(|slot| self.frames.get_mut(slot as usize))
+                && let Some(frame) = frames.get(&node.key)
+            {
+                slot.frame = (**frame).clone();
+            }
+        }
+    }
+
+    pub(crate) fn image(&self, index: u32) -> Option<&Image> {
+        self.images.get(index as usize)
     }
 
     pub fn len(&self) -> usize {
@@ -414,12 +466,25 @@ impl PaintTree {
             Some(text) => Some(self.push_text(text)?),
             None => None,
         };
+        let image = self.push_image(node.image)?;
+        let fill_image = self.push_image(node.fill_image)?;
+        let frame = match node.frame {
+            Some(frame) => {
+                let index = u32::try_from(self.frames.len()).map_err(|_| TreeError::TooLarge)?;
+                self.frames.push(frame);
+                Some(index)
+            }
+            None => None,
+        };
         self.nodes.push(NodeData {
             key: node.key,
             rect: sanitize_box(node.rect),
             unscrolled: node.unscrolled,
             fill_color: node.fill_color,
             fill_gradient: node.fill_gradient.map(sanitize_gradient),
+            image,
+            fill_image,
+            frame,
             radii: node.radii.map(length),
             border: node.border.map(|b| Border {
                 widths: Sides {
@@ -657,6 +722,339 @@ fn sanitize_scrollbars(b: Scrollbars) -> Scrollbars {
         horizontal: b.horizontal.map(axis),
         thickness: length(b.thickness),
         ..b
+    }
+}
+
+// An owned subtree copies only its real variable-length spans. Clone node
+// data before remapping spans so opaque asset/media owners survive unchanged.
+impl PaintTree {
+    /// One lookup pass over the actual painted tree for this committed
+    /// batch, with scratch storage only for requested exit roots. Frozen
+    /// branches keep the existing opaque/resource/span-copy owner path.
+    pub(crate) fn freeze_many(
+        &self,
+        keys: &std::collections::BTreeSet<u64>,
+    ) -> std::collections::BTreeMap<u64, Result<Self, TreeError>> {
+        if keys.is_empty() {
+            return std::collections::BTreeMap::new();
+        }
+        let mut roots = std::collections::BTreeMap::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            if keys.contains(&node.key) {
+                roots.entry(node.key).or_insert(index as u32);
+            }
+        }
+        roots
+            .into_iter()
+            .map(|(key, root)| {
+                let mut frozen = Self::new();
+                let result = frozen.append_branch(self, root, None, None, None).map(|_| frozen);
+                (key, result)
+            })
+            .collect()
+    }
+    pub(crate) fn frozen_keys(&self) -> impl Iterator<Item = u64> + '_ {
+        self.nodes.iter().map(|node| node.key)
+    }
+    pub(crate) fn frozen_root(&self) -> Option<&NodeData> {
+        self.nodes.first()
+    }
+    pub(crate) fn edit_frozen_root(&mut self, edit: impl FnOnce(&mut NodeData)) {
+        if let Some(root) = self.nodes.first_mut() {
+            edit(root);
+        }
+    }
+    /// Replace only the frozen root's two real raster references. Child
+    /// image indices/spans remain untouched, and subsequent samples reuse
+    /// the root's existing slot instead of growing a per-frame image list.
+    pub(crate) fn set_frozen_images(
+        &mut self,
+        image: Option<Image>,
+        fill: Option<Image>,
+    ) -> Result<(), TreeError> {
+        fn replace(
+            images: &mut Vec<Image>,
+            old: Option<u32>,
+            next: Option<Image>,
+        ) -> Result<Option<u32>, TreeError> {
+            let Some(next) = next else { return Ok(None) };
+            if let Some(index) = old {
+                let slot = images.get_mut(index as usize).ok_or(TreeError::UnknownNode)?;
+                *slot = next;
+                return Ok(Some(index));
+            }
+            let index = u32::try_from(images.len()).map_err(|_| TreeError::TooLarge)?;
+            images.push(next);
+            Ok(Some(index))
+        }
+        let Some(root) = self.nodes.first_mut() else { return Err(TreeError::UnknownNode) };
+        root.image = replace(&mut self.images, root.image, image)?;
+        root.fill_image = replace(&mut self.images, root.fill_image, fill)?;
+        Ok(())
+    }
+    pub(crate) fn append_frozen(
+        &mut self,
+        source: &Self,
+        parent: Option<NodeId>,
+        visuals: Option<&super::VisualStyle>,
+        text: Option<&Text<'_>>,
+    ) -> Result<Option<NodeId>, TreeError> {
+        if source.nodes.is_empty() {
+            return Ok(None);
+        }
+        self.append_branch(source, 0, parent, visuals, text).map(Some)
+    }
+    fn append_branch(
+        &mut self,
+        source: &Self,
+        root: u32,
+        parent: Option<NodeId>,
+        visuals: Option<&super::VisualStyle>,
+        text_override: Option<&Text<'_>>,
+    ) -> Result<NodeId, TreeError> {
+        let mut stack = vec![(root, parent)];
+        let mut first = None;
+        while let Some((index, parent)) = stack.pop() {
+            let Some(original) = source.nodes.get(index as usize) else {
+                return Err(TreeError::UnknownParent);
+            };
+            let parent_index = match parent {
+                None => NONE,
+                Some(parent) if (parent.0 as usize) < self.nodes.len() => parent.0,
+                _ => return Err(TreeError::UnknownParent),
+            };
+            let id =
+                u32::try_from(self.nodes.len()).ok().filter(|id| *id != NONE).ok_or(TreeError::TooLarge)?;
+            let mut node = original.clone();
+            if index == root
+                && let Some(visuals) = visuals
+            {
+                node.fill_color = visuals.fill_color;
+                node.fill_gradient = visuals.fill_gradient.clone();
+                node.border = visuals.border.clone();
+                node.radii = visuals.radii;
+                let scale = [
+                    (node.rect.width / (node.radii[0] + node.radii[1])),
+                    (node.rect.width / (node.radii[3] + node.radii[2])),
+                    (node.rect.height / (node.radii[0] + node.radii[3])),
+                    (node.rect.height / (node.radii[1] + node.radii[2])),
+                ]
+                .into_iter()
+                .fold(1.0_f64, f64::min);
+                if scale < 1.0 {
+                    node.radii = node.radii.map(|radius| radius * scale);
+                }
+                node.clipping = visuals.clipping;
+                node.opacity = visuals.opacity;
+                node.blend = visuals.blend;
+                node.blur = visuals.blur;
+                node.backdrop = visuals.backdrop;
+            }
+
+            let image = original
+                .image
+                .map(|index| source.image(index).cloned().ok_or(TreeError::UnknownParent))
+                .transpose()?;
+            let fill_image = original
+                .fill_image
+                .map(|index| source.image(index).cloned().ok_or(TreeError::UnknownParent))
+                .transpose()?;
+            node.image = self.push_image(image)?;
+            node.fill_image = self.push_image(fill_image)?;
+            node.frame = match original.frame {
+                Some(index) => {
+                    let frame = source.frame(index).cloned().ok_or(TreeError::UnknownNode)?;
+                    let index = u32::try_from(self.frames.len()).map_err(|_| TreeError::TooLarge)?;
+                    self.frames.push(frame);
+                    Some(index)
+                }
+                None => None,
+            };
+            node.parent = parent_index;
+            node.first_child = NONE;
+            node.last_child = NONE;
+            node.next_sibling = NONE;
+            node.shadows = extend(
+                &mut self.shadows,
+                (if index == root {
+                    visuals.map_or_else(
+                        || source.shadows(original.shadows),
+                        |visuals| visuals.shadows.as_slice(),
+                    )
+                } else {
+                    source.shadows(original.shadows)
+                })
+                .iter()
+                .copied(),
+            )?;
+            node.filters = extend(
+                &mut self.filters,
+                (if index == root {
+                    visuals.map_or_else(
+                        || source.filters(original.filters),
+                        |visuals| visuals.filters.as_slice(),
+                    )
+                } else {
+                    source.filters(original.filters)
+                })
+                .iter()
+                .copied(),
+            )?;
+            if index == root
+                && let Some(replacement) = text_override
+            {
+                let mut text = self.push_text(replacement)?;
+                // Selection/caret marks are the last actual painted inert
+                // snapshot, never another live editing session after unmount.
+                if let Some(previous) = &original.text {
+                    text.selection =
+                        extend(&mut self.rects, source.rects(previous.selection).iter().copied())?;
+                    text.caret = previous.caret;
+                    text.touch_handles = extend(
+                        &mut self.highlights,
+                        source.highlights(previous.touch_handles).iter().copied(),
+                    )?;
+                    text.touch_carets = extend(
+                        &mut self.highlights,
+                        source.highlights(previous.touch_carets).iter().copied(),
+                    )?;
+                }
+                node.text = Some(text);
+            } else if let Some(text) = node.text.as_mut() {
+                text.backgrounds =
+                    extend(&mut self.highlights, source.highlights(text.backgrounds).iter().copied())?;
+                text.selection = extend(&mut self.rects, source.rects(text.selection).iter().copied())?;
+                text.touch_handles =
+                    extend(&mut self.highlights, source.highlights(text.touch_handles).iter().copied())?;
+                text.touch_carets =
+                    extend(&mut self.highlights, source.highlights(text.touch_carets).iter().copied())?;
+                let mut runs = Vec::new();
+                for original in source.runs(text.runs) {
+                    let mut run = original.clone();
+                    run.glyphs = extend(&mut self.glyphs, source.glyphs(run.glyphs).iter().copied())?;
+                    run.decorations =
+                        extend(&mut self.decorations, source.decorations(run.decorations).iter().copied())?;
+                    runs.push(run);
+                }
+                text.runs = extend(&mut self.runs, runs.into_iter())?;
+            }
+            self.nodes.push(node);
+            if parent_index == NONE {
+                match self.last_root {
+                    Some(last) => self.set_next_sibling(last, id),
+                    None => self.first_root = Some(id),
+                }
+                self.last_root = Some(id);
+            } else {
+                let previous = self.nodes[parent_index as usize].last_child;
+                self.nodes[parent_index as usize].last_child = id;
+                if previous == NONE {
+                    self.nodes[parent_index as usize].first_child = id;
+                } else {
+                    self.set_next_sibling(previous, id);
+                }
+            }
+            let current = NodeId(id);
+            first.get_or_insert(current);
+            let mut children = Vec::new();
+            let mut child = original.first_child;
+            while child != NONE {
+                children.push(child);
+                child = source.nodes.get(child as usize).ok_or(TreeError::UnknownParent)?.next_sibling;
+            }
+            stack.extend(children.into_iter().rev().map(|child| (child, Some(current))));
+        }
+        first.ok_or(TreeError::UnknownParent)
+    }
+}
+
+#[cfg(test)]
+impl PaintTree {
+    pub(crate) fn frozen_heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        fn paint(value: &Paint) -> usize {
+            match value {
+                Paint::Solid(_) => 0,
+                Paint::Gradient(gradient) => {
+                    size_of::<Gradient>() + gradient.stops.capacity() * size_of::<GradientStop>()
+                }
+            }
+        }
+        let Self {
+            nodes,
+            images,
+            frames,
+            shadows,
+            filters,
+            highlights,
+            rects,
+            runs,
+            glyphs,
+            decorations,
+            first_root: _,
+            last_root: _,
+        } = self;
+        // Pixels carry their shared allocation through Image's Rc. Count
+        // this tree's image slots here; the common Memory ledger owns pixels.
+        let mut bytes = nodes.capacity() * size_of::<NodeData>()
+            + images.capacity() * size_of::<Image>()
+            + frames.capacity() * size_of::<super::FrameContent>()
+            + shadows.capacity() * size_of::<Shadow>()
+            + filters.capacity() * size_of::<Filter>()
+            + highlights.capacity() * size_of::<Highlight>()
+            + rects.capacity() * size_of::<Rect64>()
+            + runs.capacity() * size_of::<RunData>()
+            + glyphs.capacity() * size_of::<Glyph>()
+            + decorations.capacity() * size_of::<Decoration>();
+        for node in nodes {
+            let NodeData {
+                key: _,
+                rect: _,
+                unscrolled: _,
+                fill_color: _,
+                fill_gradient,
+                image: _,
+                fill_image: _,
+                frame: _,
+                radii: _,
+                border,
+                shadows: _,
+                clipping: _,
+                opacity: _,
+                blend: _,
+                blur: _,
+                filters: _,
+                backdrop: _,
+                transform: _,
+                transform_in_motion: _,
+                scroll: _,
+                scrollbars: _,
+                text: _,
+                parent: _,
+                first_child: _,
+                last_child: _,
+                next_sibling: _,
+            } = node;
+            bytes += fill_gradient
+                .as_ref()
+                .map_or(0, |gradient| gradient.stops.capacity() * size_of::<GradientStop>())
+                + border.as_ref().map_or(0, |border| paint(&border.paint));
+        }
+        for run in runs {
+            bytes += paint(&run.paint) + run.stroke.as_ref().map_or(0, |stroke| paint(&stroke.paint));
+        }
+        bytes
+    }
+}
+
+#[cfg(test)]
+impl PaintTree {
+    pub(crate) fn snapshot_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        self.frames.iter().map(|content| content.retained_heap_bytes(count, seen)).sum()
     }
 }
 

@@ -156,6 +156,7 @@ impl Caster<'_> {
                     _ => AssetKind::Font,
                 };
                 match value {
+                    Value::Image(_) if kind == AssetKind::Image => same(),
                     Value::Asset(asset) if asset.kind() == kind => {
                         if asset.is_bound() || fits_only {
                             same()
@@ -175,17 +176,11 @@ impl Caster<'_> {
             Type::File => keep(matches!(value, Value::File(_))),
             // A source is a live capability, never a forged field record.
             Type::Source(inner) => match value {
-                Value::Source(source) => keep(crate::types::assignable(
-                    &Type::Source(Box::new(source.result_type().clone())),
-                    &Type::Source(inner.clone()),
-                    self.types,
-                )),
+                Value::Source(source) => keep(source.result_fits(inner, self.types)),
                 _ => None,
             },
             Type::Handle(inner) => match value {
-                Value::Handle(handle) => {
-                    keep(crate::types::equivalent(handle.result_type(), inner, self.types))
-                }
+                Value::Handle(handle) => keep(handle.result_fits(inner, self.types)),
                 _ => self.cast(value, &handle_record(inner), depth + 1),
             },
             // No runtime values of these kinds reach the evaluator.

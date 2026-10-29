@@ -38,7 +38,7 @@ pub(crate) struct GlyphCache {
 
 pub(crate) struct Use<'a> {
     pub serial: u64,
-    pub next_id: &'a mut u64,
+    pub next_id: &'a super::ids::Ids,
     pub source: &'a mut dyn GlyphSource,
     pub added: &'a mut Vec<Resource>,
 }
@@ -80,7 +80,7 @@ impl GlyphCache {
     }
 }
 
-fn bounds(commands: &[Command]) -> Option<Aabb> {
+pub(super) fn bounds(commands: &[Command]) -> Option<Aabb> {
     let mut b: Option<Aabb> = None;
     let mut add = |p: &Point| {
         let (x, y) = (p.x as f64, p.y as f64);
@@ -104,4 +104,12 @@ fn bounds(commands: &[Command]) -> Option<Aabb> {
         }
     }
     b
+}
+
+// Append in paint/glyphs.rs; Entry has no further owning allocation.
+#[cfg(test)]
+impl GlyphCache {
+    pub(crate) fn retained_heap_bytes(&self, count: crate::base::bytes::Count) -> usize {
+        count.map(self.entries.len(), std::mem::size_of::<(u32, u32)>(), std::mem::size_of::<Entry>())
+    }
 }

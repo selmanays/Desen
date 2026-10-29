@@ -35,6 +35,7 @@ pub(crate) fn take_runtime_code_work() -> (usize, usize) {
 }
 
 mod assets;
+pub(crate) use assets::package_name;
 pub mod faulty;
 mod leaves;
 mod library;

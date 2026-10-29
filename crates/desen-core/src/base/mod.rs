@@ -14,3 +14,5 @@ pub mod math;
 pub mod number;
 pub mod rng;
 pub mod sha256;
+
+pub(crate) mod memory;
