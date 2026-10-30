@@ -397,6 +397,10 @@ pub fn methods() -> Vec<Method> {
             outgoing::mask as extern "C" fn(Id_, Sel, Id_, isize) -> usize,
         ),
         method(
+            c"draggingSession:willBeginAtPoint:",
+            outgoing::will_begin as extern "C" fn(Id_, Sel, Id_, super::objc::NSPoint),
+        ),
+        method(
             c"draggingSession:endedAtPoint:operation:",
             outgoing::ended as extern "C" fn(Id_, Sel, Id_, super::objc::NSPoint, usize),
         ),
@@ -544,6 +548,8 @@ impl DesenView {
             .unwrap_or(false);
         if launched {
             self.with_state(|s| {
+                // Only a real successful load/launch changes this epoch.
+                s.outgoing_drag.borrow_mut().reset();
                 tick_now(s);
                 s.updates.start(&s.driver, &report);
                 schedule(s);
@@ -1183,12 +1189,12 @@ fn mouse(this: Id_, event: Id_, kind: MouseKind, cmd: Sel) {
             _ => inside,
         };
         for input in inputs {
-            state.deliver(Pending::Input(InputKind::Pointer(input)));
+            outgoing::deliver_pointer(state, event, input, fields.position);
         }
         after_messages(state);
         if kind == MouseKind::Dragged && !inside {
-            // The genuine current NSEvent, never a retained/synthetic gesture.
-            outgoing::start(state, event.as_object(), fields.position);
+            // The actual dragged callback hands off its retained real Down.
+            outgoing::start(state, event.as_object());
         }
     })
 }
@@ -1850,12 +1856,22 @@ mod native_outgoing_drag_registration_regression {
         let methods = methods();
         for selector in [
             c"draggingSession:sourceOperationMaskForDraggingContext:",
+            c"draggingSession:willBeginAtPoint:",
             c"draggingSession:endedAtPoint:operation:",
             c"ignoreModifierKeysForDraggingSession:",
         ] {
             let actual: Vec<_> = methods.iter().filter(|method| method.sel == selector).collect();
             assert_eq!(actual.len(), 1, "missing actual outgoing native drag callback {selector:?}");
             assert_ne!(actual[0].imp as usize, 0);
+            if selector == c"draggingSession:willBeginAtPoint:" {
+                let declared =
+                    super::super::objc::protocol_method_types(c"NSDraggingSource", selector, false);
+                assert_eq!(
+                    declared.map(|types| super::super::objc::strip_offsets(&types)),
+                    Some(actual[0].types.clone()),
+                    "actual optional AppKit willBegin ABI",
+                );
+            }
         }
         assert_eq!(outgoing::ensure_promise_protocol(), Ok(()), "installed file-promise protocol anchor");
         let promises = outgoing::promise_methods();

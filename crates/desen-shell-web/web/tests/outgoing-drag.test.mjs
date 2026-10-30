@@ -34,13 +34,15 @@ const transfer = { items: { add(value) { added.push(value); return {}; }, clear(
 let prevented = 0;
 strictEqual(shell.outgoingDrag.start({ isTrusted: false, dataTransfer: transfer, preventDefault() { prevented++; } }), false);
 strictEqual(added.length, 0);
-strictEqual(shell.outgoingDrag.start({ isTrusted: true, dataTransfer: transfer, preventDefault() { prevented++; } }), true);
+strictEqual(shell.outgoingDrag.start({ isTrusted: true, dataTransfer: transfer, preventDefault() { prevented++; } },
+  () => shell.prepareOutgoingDrag(offer)), true);
 strictEqual(added[0], file, 'same actual browser grant, not a fabricated file');
 strictEqual(transfer.effectAllowed, 'copy');
 strictEqual(images, 1);
 strictEqual(preview.length, 1);
 deepStrictEqual(preview[0].slice(1), [3, 4]);
-strictEqual(messages.filter((m) => m.type === 'data' && m.request === 41n && m.part.type === 'update').length, 1);
+deepStrictEqual(messages.filter((m) => m.type === 'data' && m.request === 41n && m.part.type === 'update')
+  .map((m) => m.part.value), [false, true], 'one preview refresh precedes the one genuine platform start');
 strictEqual(shell.outgoingDrag.end({ isTrusted: true, dataTransfer: transfer }), true);
 strictEqual(shell.outgoingDrag.end({ isTrusted: true, dataTransfer: transfer }), false);
 strictEqual(messages.filter((m) => m.type === 'data' && m.request === 41n && m.part.type === 'end').length, 1);

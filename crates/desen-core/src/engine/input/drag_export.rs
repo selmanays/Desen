@@ -6,6 +6,8 @@ use desen_frame::{DataPart, DataReply, DragOffer, ReplyValue};
 pub(super) struct NativeDrag {
     pub(super) id: u64,
     pointer: u64,
+    input: u64,
+    effect: desen_frame::DragEffect,
     offer: Option<DragOffer>,
     started: bool,
 }
@@ -32,6 +34,8 @@ impl InputState {
                     drag.export = Some(Box::new(NativeDrag {
                         id: offer.id,
                         pointer,
+                        input,
+                        effect,
                         offer: Some(offer),
                         started: false,
                     }));
@@ -57,6 +61,13 @@ impl InputState {
             offer.image = Some(Box::new(pipeline.drag_export_image(view, position)?));
         }
         export.offer.take().map(|offer| Request::DragOffer(Box::new(offer)))
+    }
+
+    pub(in crate::engine) fn drag_export_frame_pending(&self) -> bool {
+        self.internal_drag.as_ref().is_some_and(|drag| {
+            matches!(drag.projection.kind, crate::engine::pipeline::DragKind::Payload { visible: true })
+                && drag.export.as_ref().is_some_and(|export| !export.started && export.offer.is_some())
+        })
     }
 
     pub(in crate::engine) fn owns_drag_reply(&self, id: u64) -> bool {
@@ -85,6 +96,30 @@ impl InputState {
                 self.internal_drag = Some(drag);
                 self.set_drop_target(cx, None);
                 cx.out.drag_projection = Some(None);
+            }
+            self.end_task(cx);
+            self.follow_ups(cx);
+            return;
+        }
+        if matches!(&reply.part, DataPart::Update { value: ReplyValue::Bool(false) })
+            && !self.platform_drag_started()
+        {
+            if let Some(drag) = &mut self.internal_drag
+                && let Some(export) = &mut drag.export
+                && export.offer.is_none()
+            {
+                // Only the image is renewed. This is the same captured M2
+                // value and grant ledger, not another ClaimStart or request.
+                match cx.program.refresh_drag_offer(
+                    export.id,
+                    &drag.payload,
+                    export.input,
+                    export.pointer,
+                    export.effect,
+                ) {
+                    Ok(offer) => export.offer = offer,
+                    Err(error) => cx.out.diagnostics.push(Diagnostic::new(error.code, error.message)),
+                }
             }
             self.end_task(cx);
             self.follow_ups(cx);

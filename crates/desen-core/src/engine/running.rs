@@ -1233,6 +1233,16 @@ impl Program for Running {
     ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
         self.runtime.drag_offer(payload, input, pointer, effect)
     }
+    fn refresh_drag_offer(
+        &mut self,
+        id: u64,
+        payload: &Value,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+    ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
+        self.runtime.refresh_drag_offer(id, payload, input, pointer, effect)
+    }
     fn close_drag_offer(&mut self, id: u64) {
         self.runtime.close_drag_offer(id);
     }

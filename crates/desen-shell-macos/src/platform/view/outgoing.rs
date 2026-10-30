@@ -1,4 +1,4 @@
-//! Real AppKit drag sessions, begun only by the current mouseDragged callback.
+//! Real AppKit drag sessions use the matching genuine mouseDown at mouseDragged handoff.
 use super::super::foundation::{NSArray, NSString};
 use super::super::objc::{Encode, NSPoint};
 use super::*;
@@ -6,6 +6,7 @@ use desen_frame::{DragEffect, DragFile, PartContent, PointerButton, PointerPhase
 use desen_shell::host::DragBitmap;
 use desen_shell_native::files::GrantReader;
 use std::io::{Read, Write};
+use std::rc::Rc;
 
 pub(super) struct Offer {
     pub id: u64,
@@ -20,33 +21,74 @@ pub(super) struct Offer {
 #[derive(Default)]
 pub(super) struct Outgoing {
     press: Option<(u64, u64)>,
+    down_generation: u64,
+    // A source/load lifetime token, owned only by this platform view.
+    epoch: Rc<()>,
+    native_down: Option<NativeDown>,
     prepared: Option<Offer>,
+    refreshing: Option<(u64, u64, u64)>,
+    refused_refresh: Option<(u64, u64, u64)>,
     active: Option<Active>,
     /// One serial Foundation writer queue for this native session's promises.
     promise_writes: Option<Id<Object>>,
 }
+struct NativeDown {
+    input: u64,
+    pointer: u64,
+    epoch: Rc<()>,
+    event: Id<NSEvent>,
+    position: Point,
+}
+#[derive(Clone, Copy)]
+enum Notice {
+    Began,
+    Ended(usize),
+}
 struct Active {
+    // These are only observed native facts until the returned session matches.
+    pending: Vec<(Id<Object>, Notice)>,
+    epoch: Rc<()>,
+    // AppKit's real initiating event stays owned until terminal/cancel/close.
+    _down: Id<NSEvent>,
     id: u64,
     effect: DragEffect,
     session: Option<Id<Object>>,
     started: bool,
-    ended: Option<bool>,
 }
 impl Outgoing {
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
     pub(super) fn input(&mut self, id: u64, pointer: &desen_frame::PointerInput) {
         match (pointer.kind, pointer.button) {
             (PointerPhase::Down, Some(PointerButton::Primary)) => {
+                self.down_generation = self.down_generation.wrapping_add(1);
                 self.press = Some((id, pointer.pointer));
+                self.native_down = None;
                 self.prepared = None;
+                self.refreshing = None;
+                self.refused_refresh = None;
             }
             (PointerPhase::Up, Some(PointerButton::Primary)) | (PointerPhase::Cancel, _) => {
                 self.press = None;
+                self.native_down = None;
+                self.refreshing = None;
                 self.prepared = None;
             }
             _ => {}
         }
     }
     pub(super) fn cancel(&mut self, id: u64) {
+        if self.prepared.as_ref().is_some_and(|offer| offer.id == id)
+            || self.active.as_ref().is_some_and(|active| active.id == id)
+            || self.refreshing.is_some_and(|key| key.0 == id)
+        {
+            self.native_down = None;
+        }
+        if let Some(key) = self.refreshing.filter(|key| key.0 == id) {
+            self.refused_refresh = Some(key);
+            self.refreshing = None;
+        }
         if self.prepared.as_ref().is_some_and(|offer| offer.id == id) {
             self.prepared = None;
         }
@@ -57,15 +99,82 @@ impl Outgoing {
         }
     }
 }
+/// Associates a genuine AppKit Down only with its synchronously observed
+/// normal Driver receipt. Busy/deferred inputs still run locally; their
+/// native event is never guessed onto a later delivery.
+pub(super) fn deliver_pointer(
+    state: &ViewState,
+    event: &NSEvent,
+    input: desen_frame::PointerInput,
+    position: Point,
+) {
+    // NSEventTypeLeftMouseDown=1 in the installed AppKit NSEvent.h.
+    let primary_down = input.kind == PointerPhase::Down
+        && input.button == Some(PointerButton::Primary)
+        && event.event_type() == 1;
+    let binding = if primary_down {
+        state.outgoing_drag.borrow_mut().native_down = None;
+        // Drain older receipts before recording this one; Pending remains
+        // platform-independent and carries no Objective-C object.
+        state.drain();
+        if state.with_session(|session| session.launched()) == Some(true) {
+            let outgoing = state.outgoing_drag.borrow();
+            Some((outgoing.epoch.clone(), outgoing.press, outgoing.down_generation))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let pointer = input.pointer;
+    state.deliver(Pending::Input(InputKind::Pointer(input)));
+    let Some((epoch, previous, generation)) = binding else { return };
+    let receipt = {
+        let outgoing = state.outgoing_drag.borrow();
+        outgoing.press.filter(|press| {
+            Some(*press) != previous
+                && press.1 == pointer
+                && outgoing.down_generation == generation.wrapping_add(1)
+                && Rc::ptr_eq(&outgoing.epoch, &epoch)
+        })
+    };
+    let Some((input, pointer)) = receipt else { return };
+    // SAFETY: this is the actual live NSEvent received by mouseDown, retained
+    // only after the same ordinary queued input received its real Driver id.
+    let Some(event) = (unsafe { Id::<NSEvent>::retain(std::ptr::from_ref(event).cast_mut()) }) else {
+        return;
+    };
+    let mut outgoing = state.outgoing_drag.borrow_mut();
+    if !state.closing()
+        && outgoing.press == Some((input, pointer))
+        && outgoing.down_generation == generation.wrapping_add(1)
+        && Rc::ptr_eq(&outgoing.epoch, &epoch)
+    {
+        outgoing.native_down = Some(NativeDown { input, pointer, epoch, event, position });
+    }
+}
+
 fn reply(state: &ViewState, id: u64, part: DataPart) {
     state.deliver(Pending::Data(DataReply { request: id, part }));
     after_messages(state);
 }
 fn refused(state: &ViewState, id: u64, message: &str) {
+    {
+        let mut outgoing = state.outgoing_drag.borrow_mut();
+        if let Some(key) = outgoing.refreshing.filter(|key| key.0 == id) {
+            if outgoing.refused_refresh == Some(key) {
+                return;
+            }
+            outgoing.refused_refresh = Some(key);
+        }
+    }
     reply(state, id, DataPart::Error { kind: DataErrorKind::Unsupported, message: message.into() });
 }
 pub(super) fn prepare(state: &ViewState, offer: Offer) {
     let id = offer.id;
+    if state.outgoing_drag.borrow().refused_refresh == Some((id, offer.input, offer.pointer)) {
+        return;
+    }
     let valid = {
         let outgoing = state.outgoing_drag.borrow();
         outgoing.active.is_none() && outgoing.press == Some((offer.input, offer.pointer))
@@ -86,10 +195,96 @@ pub(super) fn prepare(state: &ViewState, offer: Offer) {
     }
 }
 
-/// `event` is the live NSEvent delivered to this mouseDragged callback.
-pub(super) fn start(state: &ViewState, event: Id_, position: Point) {
-    let mut offer = {
+/// Uses only the replacement captured by this same native callback's tick.
+fn refreshed_offer(state: &ViewState, offer: Offer) -> Option<Offer> {
+    let key = (offer.id, offer.input, offer.pointer);
+    {
         let mut outgoing = state.outgoing_drag.borrow_mut();
+        if outgoing.refreshing.is_some() {
+            return None;
+        }
+        outgoing.refreshing = Some(key);
+        outgoing.refused_refresh = None;
+    }
+    // Release the old captured bitmap before any reentrant engine/platform work.
+    drop(offer);
+    reply(state, key.0, DataPart::Update { value: ReplyValue::Bool(false) });
+    tick_now(state);
+    let (fresh, current, already_refused) = {
+        let mut outgoing = state.outgoing_drag.borrow_mut();
+        let current = outgoing.refreshing == Some(key)
+            && outgoing.press == Some((key.1, key.2))
+            && outgoing.active.is_none();
+        let fresh = if current
+            && outgoing.refused_refresh != Some(key)
+            && outgoing.prepared.as_ref().is_some_and(|offer| (offer.id, offer.input, offer.pointer) == key)
+        {
+            outgoing.prepared.take()
+        } else {
+            None
+        };
+        (fresh, current, outgoing.refused_refresh == Some(key))
+    };
+    if current
+        && !state.closing()
+        && let Some(fresh) = fresh
+    {
+        state.outgoing_drag.borrow_mut().refreshing = None;
+        return Some(fresh);
+    }
+    if current && !state.closing() && !already_refused {
+        refused(state, key.0, "the current drag preview did not refresh synchronously");
+    }
+    let mut outgoing = state.outgoing_drag.borrow_mut();
+    if outgoing.refreshing == Some(key) {
+        outgoing.refused_refresh = Some(key);
+        outgoing.refreshing = None;
+    }
+    None
+}
+
+/// The real dragged callback triggers handoff; AppKit receives its matching
+/// retained mouseDown, as beginDraggingSessionWithItems:event:source: requires.
+pub(super) fn start(state: &ViewState, event: Id_) {
+    // SAFETY: the caller is the genuine AppKit mouseDragged handler.
+    let Some(dragged) = (unsafe { NSEvent::from_ptr(event) }) else { return };
+    // NSEventTypeLeftMouseDragged=6: another button cannot initiate this press.
+    if dragged.event_type() != 6 {
+        return;
+    }
+    let (press, epoch) = {
+        let outgoing = state.outgoing_drag.borrow();
+        let Some(press) = outgoing.press else { return };
+        if state.closing() || outgoing.active.is_some() {
+            return;
+        }
+        (press, outgoing.epoch.clone())
+    };
+    let pending = {
+        let outgoing = state.outgoing_drag.borrow();
+        outgoing.press.is_some()
+            && outgoing.prepared.is_none()
+            && outgoing.active.is_none()
+            && outgoing.refreshing.is_none()
+    };
+    if pending {
+        // The first dragged event can already be outside. Settle its queued
+        // real input before asking for the offer; a later tick is too late
+        // for this NSEvent's native handoff.
+        tick_now(state);
+    }
+    let offer = {
+        let mut outgoing = state.outgoing_drag.borrow_mut();
+        // Settling can reenter this view. An old dragged callback must not
+        // consume an offer belonging to a newer press or loaded source.
+        if state.closing()
+            || outgoing.press != Some(press)
+            || !Rc::ptr_eq(&outgoing.epoch, &epoch)
+            || outgoing.prepared.as_ref().is_some_and(|offer| (offer.input, offer.pointer) != press)
+            || outgoing.refreshing.is_some()
+        {
+            return;
+        }
         let Some(offer) = outgoing.prepared.take() else { return };
         if outgoing.press != Some((offer.input, offer.pointer)) || outgoing.active.is_some() {
             drop(outgoing);
@@ -98,7 +293,23 @@ pub(super) fn start(state: &ViewState, event: Id_, position: Point) {
         }
         offer
     };
+    let Some(mut offer) = refreshed_offer(state, offer) else { return };
     let id = offer.id;
+    let down = {
+        let mut outgoing = state.outgoing_drag.borrow_mut();
+        let current = outgoing.native_down.as_ref().is_some_and(|down| {
+            (down.input, down.pointer) == (offer.input, offer.pointer)
+                && outgoing.press == Some((down.input, down.pointer))
+                && Rc::ptr_eq(&down.epoch, &outgoing.epoch)
+                && Rc::ptr_eq(&outgoing.epoch, &epoch)
+                && down.event.window_ptr() == dragged.window_ptr()
+        });
+        if current { outgoing.native_down.take() } else { None }
+    };
+    let Some(down) = down else {
+        refused(state, id, "the matching genuine mouse-down event is unavailable");
+        return;
+    };
     let Some(density) = state
         .with_session(|session| session.frame_density())
         .filter(|density| density.is_finite() && *density > 0.0)
@@ -106,7 +317,9 @@ pub(super) fn start(state: &ViewState, event: Id_, position: Point) {
         refused(state, id, "the current window raster density is unavailable");
         return;
     };
-    let result = items(state, &mut offer, position, density);
+    // AppKit derives the drag icon offset from its initiating Down. Pair the
+    // same actual Down point with the current bitmap's physical hotspot.
+    let result = items(state, &mut offer, down.position, density);
     let (items, keep) = match result {
         Ok(value) => value,
         Err(error) => {
@@ -114,23 +327,67 @@ pub(super) fn start(state: &ViewState, event: Id_, position: Point) {
             return;
         }
     };
-    state.outgoing_drag.borrow_mut().active =
-        Some(Active { id, effect: offer.effect, session: None, started: false, ended: None });
-    // SAFETY: current view/event and actual NSPasteboardWriting drag items;
+    {
+        let outgoing = state.outgoing_drag.borrow();
+        if state.closing()
+            || outgoing.active.is_some()
+            || outgoing.press != Some((down.input, down.pointer))
+            || !Rc::ptr_eq(&outgoing.epoch, &down.epoch)
+        {
+            return;
+        }
+    }
+    let event = down.event.clone();
+    let epoch = down.epoch.clone();
+    state.outgoing_drag.borrow_mut().active = Some(Active {
+        pending: Vec::new(),
+        epoch: epoch.clone(),
+        _down: down.event,
+        id,
+        effect: offer.effect,
+        session: None,
+        started: false,
+    });
+    // SAFETY: current view and its genuinely retained matching mouseDown,
+    // with actual NSPasteboardWriting drag items;
     // no Rust RefCell borrow survives this potentially reentrant AppKit call.
     let session: Id_ = unsafe {
         send(
             state.view,
             sel!(c"beginDraggingSessionWithItems:event:source:"),
-            (items.as_object(), event, state.view),
+            (items.as_object(), event.as_object(), state.view),
         )
     };
     // SAFETY: beginDraggingSession returns a live +0 session or nil.
     let session = unsafe { Id::<Object>::retain(session) };
     let Some(session) = session else {
-        state.outgoing_drag.borrow_mut().active = None;
-        refused(state, id, "AppKit did not begin a dragging session");
+        let current = {
+            let mut outgoing = state.outgoing_drag.borrow_mut();
+            let current = outgoing
+                .active
+                .as_ref()
+                .is_some_and(|active| active.id == id && Rc::ptr_eq(&active.epoch, &epoch));
+            if current {
+                outgoing.active = None;
+            }
+            current
+        };
+        if current && !state.closing() {
+            refused(state, id, "AppKit did not return a dragging session");
+        }
         return;
+    };
+    let pending = {
+        let mut outgoing = state.outgoing_drag.borrow_mut();
+        let Some(active) =
+            outgoing.active.as_mut().filter(|active| active.id == id && Rc::ptr_eq(&active.epoch, &epoch))
+        else {
+            return;
+        };
+        // A callback before return was only a recorded observation. Only this
+        // exact returned object authorizes its observed begin/end notices.
+        active.session = Some(session.clone());
+        std::mem::take(&mut active.pending)
     };
     // Keep the single real preview at its declared point; AppKit's default
     // multi-item pile must not duplicate/reposition the composited source.
@@ -141,29 +398,29 @@ pub(super) fn start(state: &ViewState, event: Id_, position: Point) {
     // Items retain their provider; provider.userInfo retains its real source
     // delegate until promised file transfer ends, including after drag-ended.
     drop(keep);
-    let ended = {
-        let mut outgoing = state.outgoing_drag.borrow_mut();
-        let Some(active) = outgoing.active.as_mut().filter(|active| active.id == id) else { return };
-        active.session = Some(session);
-        active.started = true;
-        active.ended.take()
-    };
-    reply(state, id, DataPart::Update { value: ReplyValue::Bool(true) });
-    if let Some(accepted) = ended {
-        finish(state, id, accepted);
+    for (observed, notice) in pending {
+        if observed.as_object() == session.as_object() {
+            apply_notice(state, id, session.as_object(), notice);
+        }
     }
+    // A nonnil object is not a native start. willBegin owns Update(true).
 }
 fn finish(state: &ViewState, id: u64, accepted: bool) {
-    {
+    let started = {
         let mut outgoing = state.outgoing_drag.borrow_mut();
-        if outgoing.active.as_ref().is_none_or(|active| active.id != id) {
-            return;
-        }
+        let Some(active) = outgoing.active.as_ref().filter(|active| active.id == id) else { return };
+        let started = active.started;
         outgoing.active = None;
         outgoing.press = None;
-    }
+        outgoing.native_down = None;
+        started
+    };
     {
-        reply(state, id, DataPart::End { value: ReplyValue::Bool(accepted) });
+        reply(
+            state,
+            id,
+            if started { DataPart::End { value: ReplyValue::Bool(accepted) } } else { DataPart::Cancelled },
+        );
         // AppKit owns physical release during its drag. Retire the same native
         // press tracker only after the actual terminal reached the Core ledger.
         let cancel = state.pointer.borrow_mut().resign_key();
@@ -184,31 +441,69 @@ pub(super) extern "C" fn mask(this: Id_, _: Sel, _: Id_, _: isize) -> usize {
 pub(super) extern "C" fn ignore_modifiers(_: Id_, _: Sel, _: Id_) -> BOOL {
     YES
 }
-pub(super) extern "C" fn ended(this: Id_, _: Sel, session: Id_, _: NSPoint, operation: usize) {
-    let Some(state) = state_of(this) else { return };
-    let terminal = {
+/// Do not adopt an unknown callback identity while the AppKit begin call
+/// has not returned. Retain its fact, then match the actual returned object.
+fn observe_notice(state: &ViewState, session: Id_, notice: Notice) {
+    let current = {
         let mut outgoing = state.outgoing_drag.borrow_mut();
         let Some(active) = outgoing.active.as_mut() else { return };
-        if active.session.as_ref().is_some_and(|live| live.as_object() != session) {
-            return;
-        }
-        let accepted = operation
-            & match active.effect {
-                DragEffect::Copy => 1,
-                DragEffect::Link => 2,
-                DragEffect::Move => 16,
+        if let Some(live) = &active.session {
+            if live.as_object() != session {
+                return;
             }
-            != 0;
-        if !active.started {
-            active.ended = Some(accepted);
-            None
+            Some(active.id)
         } else {
-            Some((active.id, accepted))
+            // SAFETY: AppKit supplied this live NSDraggingSession callback arg.
+            if let Some(session) = unsafe { Id::<Object>::retain(session) } {
+                active.pending.push((session, notice));
+            }
+            None
         }
     };
-    if let Some((id, accepted)) = terminal {
-        finish(state, id, accepted);
+    if let Some(id) = current {
+        apply_notice(state, id, session, notice);
     }
+}
+fn apply_notice(state: &ViewState, id: u64, session: Id_, notice: Notice) {
+    let action = {
+        let mut outgoing = state.outgoing_drag.borrow_mut();
+        let epoch = outgoing.epoch.clone();
+        let Some(active) = outgoing.active.as_mut().filter(|active| {
+            active.id == id
+                && Rc::ptr_eq(&active.epoch, &epoch)
+                && active.session.as_ref().is_some_and(|live| live.as_object() == session)
+        }) else {
+            return;
+        };
+        match notice {
+            Notice::Began if !active.started => {
+                active.started = true;
+                None
+            }
+            Notice::Began => return,
+            Notice::Ended(operation) => Some(
+                operation
+                    & match active.effect {
+                        DragEffect::Copy => 1,
+                        DragEffect::Link => 2,
+                        DragEffect::Move => 16,
+                    }
+                    != 0,
+            ),
+        }
+    };
+    match action {
+        None => reply(state, id, DataPart::Update { value: ReplyValue::Bool(true) }),
+        Some(accepted) => finish(state, id, accepted),
+    }
+}
+pub(super) extern "C" fn will_begin(this: Id_, _: Sel, session: Id_, _: NSPoint) {
+    let Some(state) = state_of(this) else { return };
+    observe_notice(state, session, Notice::Began);
+}
+pub(super) extern "C" fn ended(this: Id_, _: Sel, session: Id_, _: NSPoint, operation: usize) {
+    let Some(state) = state_of(this) else { return };
+    observe_notice(state, session, Notice::Ended(operation));
 }
 
 fn item(writer: Id_, rect: NSRect, image: Id_) -> Result<Id<Object>, Error> {

@@ -517,6 +517,7 @@ impl Runtime {
         })?;
         let mut runtime = Self::with_program(program);
         runtime.g.track_sole();
+        runtime.w.requests.admit_source_files(&arguments);
         runtime.w.entry_arguments = Some(arguments);
         runtime.w.requests.system_allowed = Some(false);
         runtime.set_bindings(package, None);
@@ -537,6 +538,7 @@ impl Runtime {
         })?;
         let mut runtime = Self::with_program(program);
         runtime.g.track_sole();
+        runtime.w.requests.admit_source_files(&arguments);
         runtime.w.entry_arguments = Some(arguments);
         runtime.w.requests.system_allowed = Some(false);
         runtime.set_bindings(package, None);
@@ -628,6 +630,8 @@ impl Runtime {
     }
 
     pub(crate) fn configure_source_samples(&mut self, options: SampleOptions) {
+        self.w.requests.admit_source_files(&options.data);
+        self.w.requests.admit_source_files(&options.statuses);
         if let Some(samples) = self.w.requests.samples.as_mut() {
             samples.pending_options = Some(options);
         } else {
@@ -880,6 +884,7 @@ impl Runtime {
         modes: Record,
         time: f64,
     ) -> TaskResult {
+        self.w.requests.admit_source_files(&parameters);
         self.begin_task(host, TaskKind::Environment, time);
         self.set_root_modes(modes);
         let mut cx = Self::cx(&mut self.w, host);
@@ -1290,6 +1295,16 @@ impl Runtime {
         effect: desen_frame::DragEffect,
     ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
         self.w.requests.drag_offer(payload, input, pointer, effect)
+    }
+    pub(crate) fn refresh_drag_offer(
+        &mut self,
+        id: u64,
+        payload: &Value,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+    ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
+        self.w.requests.refresh_drag_offer(id, payload, input, pointer, effect)
     }
     pub(crate) fn close_drag_offer(&mut self, id: u64) {
         self.w.requests.close_drag_offer(id);

@@ -282,6 +282,8 @@ pub struct Host {
     cursor_raster: Box<dyn Raster>,
     last_t: f64,
     media_resources: BTreeSet<u64>,
+    pending_drag_images: BTreeSet<u64>,
+    // One actual scene owner shared by decoder repaints and pending M2 images.
     media_frame: Option<Frame>,
     target: Target,
     cursor_target: Target,
@@ -297,6 +299,7 @@ impl Host {
             cursor_raster,
             last_t: 0.0,
             media_resources: BTreeSet::new(),
+            pending_drag_images: BTreeSet::new(),
             media_frame: None,
             target: Target::empty(),
             cursor_target: Target::empty(),
@@ -306,6 +309,22 @@ impl Host {
     /// Sends one message and renders what the core answers.
     pub fn send(&mut self, mut message: Message) -> HostOutput {
         message.t = self.clamp_time(message.t);
+        match &message.body {
+            desen_frame::MessageBody::Load(_) => self.pending_drag_images.clear(),
+            desen_frame::MessageBody::Data(reply)
+                if matches!(
+                    reply.part,
+                    desen_frame::DataPart::Update { value: desen_frame::ReplyValue::Bool(true) }
+                        | desen_frame::DataPart::End { .. }
+                        | desen_frame::DataPart::Error { .. }
+                        | desen_frame::DataPart::Cancelled
+                ) =>
+            {
+                self.pending_drag_images.remove(&reply.request);
+            }
+            _ => {}
+        }
+        self.release_repaint_frame();
         let reply = self.core.send(message);
         self.answer(reply)
     }
@@ -333,24 +352,51 @@ impl Host {
         self.last_t
     }
 
+    fn release_repaint_frame(&mut self) {
+        if self.media_resources.is_empty() && self.pending_drag_images.is_empty() {
+            self.media_frame = None;
+        }
+    }
+
     fn answer(&mut self, reply: Reply) -> HostOutput {
         match reply {
             Reply::None => HostOutput::None,
             Reply::Load(result) => {
                 if result.ok {
                     self.media_resources.clear();
+                    self.pending_drag_images.clear();
                     self.media_frame = None;
                 }
                 HostOutput::Load(result)
             }
             Reply::Tick(tick) => {
                 let tick = *tick;
+                for request in &tick.requests {
+                    match request {
+                        Request::DragOffer(offer) if offer.image.is_some() => {
+                            self.pending_drag_images.insert(offer.id);
+                        }
+                        Request::DragOffer(offer) => {
+                            self.pending_drag_images.remove(&offer.id);
+                        }
+                        Request::RequestCancel { id } => {
+                            self.pending_drag_images.remove(id);
+                        }
+                        _ => {}
+                    }
+                }
+                self.release_repaint_frame();
                 let requested = tick.requests.iter().find_map(|request| match request {
-                    Request::DragOffer(offer) => offer.image.as_deref().cloned(),
+                    Request::DragOffer(offer) if self.pending_drag_images.contains(&offer.id) => {
+                        offer.image.as_deref().cloned()
+                    }
                     _ => None,
                 });
                 let mut captured = None;
-                let frame = tick.frame.and_then(|frame| {
+                // A refresh may have no new Core Frame: consume the last actual
+                // rendered scene, with its already-consumed resource stream.
+                let source = tick.frame.or_else(|| requested.as_ref().and_then(|_| self.media_frame.take()));
+                let frame = source.and_then(|frame| {
                     if let Some(layer) = requested {
                         self.render_capturing(frame, Some(&layer)).map(|(report, snapshot)| {
                             captured = snapshot;
@@ -459,7 +505,8 @@ impl Host {
         // Resource uploads were consumed already; retaining them would copy
         // or prolong encoded image/glyph buffers for no rendering purpose.
         frame.resources = Default::default();
-        self.media_frame = (!self.media_resources.is_empty()).then_some(frame);
+        self.media_frame =
+            (!self.media_resources.is_empty() || !self.pending_drag_images.is_empty()).then_some(frame);
         Some((FrameReport { width: size.width, height: size.height, damage }, snapshot))
     }
 
@@ -729,5 +776,83 @@ mod tests {
                 ShellRequest::ClipboardWrite { text: "x".into() },
             ]
         );
+    }
+
+    #[test]
+    fn native_drag_refresh_without_a_new_frame_captures_the_latest_actual_scene() {
+        let painted = |color| {
+            let mut preview = Layer::plain(20);
+            preview.opacity = 0.6;
+            preview.parts.push(Part {
+                id: 21,
+                kind: PartKind::Rect(RectPart {
+                    bounds: Rect::new(0.0, 0.0, 2.0, 2.0),
+                    radii: NO_RADII,
+                    fill: Some(Paint::Solid(color)),
+                    borders: Borders::none(),
+                    shadows: Vec::new(),
+                }),
+            });
+            let mut root = Layer::plain(1);
+            root.parts.push(Part { id: 19, kind: PartKind::Layer(Box::new(preview)) });
+            Frame {
+                size: Size { width: 2, height: 2 },
+                root,
+                resources: Resources::default(),
+                damage: vec![Rect::new(0.0, 0.0, 2.0, 2.0)],
+            }
+        };
+        let offer = || {
+            Request::DragOffer(Box::new(DragOffer {
+                id: 41,
+                input: 5,
+                pointer: 3,
+                effect: DragEffect::Copy,
+                text: Some("same captured payload".into()),
+                files: Vec::new(),
+                image: Some(Box::new(DragImage {
+                    layer: 20,
+                    bounds: [0.0, 0.0, 2.0, 2.0],
+                    position: Point { x: 1.0, y: 1.0 },
+                })),
+            }))
+        };
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let core = ScriptedCore {
+            seen: seen.clone(),
+            replies: vec![
+                tick_with(Some(painted(Rgba8::new(255, 0, 0, 255))), vec![offer()]),
+                tick_with(Some(painted(Rgba8::new(0, 0, 255, 255))), Vec::new()),
+                Reply::None,
+                tick_with(None, vec![offer()]),
+            ],
+        };
+        let mut host = Host::new(
+            Box::new(core),
+            Box::new(desen_render_cpu::Renderer::new()),
+            Box::new(desen_render_cpu::Renderer::new()),
+        );
+        let pixels = |report: TickReport| {
+            report.requests.into_iter().find_map(|request| match request {
+                ShellRequest::DragOffer { id: 41, image: Some(image), .. } => Some(image.bitmap.pixels),
+                _ => None,
+            })
+        };
+        assert_eq!(pixels(tick(&mut host, 1.0)), Some([153, 0, 0, 153].repeat(4)));
+        tick(&mut host, 2.0);
+        assert_eq!(host.pixels(), [0, 0, 153, 153].repeat(4));
+        host.send(Message {
+            t: 3.0,
+            body: MessageBody::Data(DataReply {
+                request: 41,
+                part: DataPart::Update { value: ReplyValue::Bool(false) },
+            }),
+        });
+        assert_eq!(
+            pixels(tick(&mut host, 4.0)),
+            Some([0, 0, 153, 153].repeat(4)),
+            "same-id frame=None refresh uses the latest actual blue scene, never the first red bitmap"
+        );
+        assert_eq!(seen.borrow().len(), 4, "capture never invents another Core task/message");
     }
 }

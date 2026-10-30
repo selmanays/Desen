@@ -4395,3 +4395,134 @@ thing inner
     assert_eq!(timer_store_names(&tick(&mut engine, 223.0)), ["every-223-twice"]);
     assert!(errors(&mut engine, "errors").is_empty());
 }
+
+#[test]
+fn an_opaque_host_file_keeps_its_real_grant_in_source_parameters_and_data_drag_exports() {
+    for via_data in [false, true] {
+        let app = manifest("test/app", Some("app"), "");
+        let source = manifest("acme/widget", Some("inner"), "");
+        let binding = if via_data {
+            "    structure.package.data: { items: [$file] }"
+        } else {
+            "    structure.package.parameters: { bundle: { items: [$file] } }"
+        };
+        let host = format!(
+            r#"page app
+
+thing app
+  structure.screen: true
+  geometry.size.width: 400
+  geometry.size.height: 300
+  state.local: {{ $open: handle<list<file>>?, $file: file? }}
+  interaction.keyboard.key("f"): set $open = invoke system.file.open()
+  network.response($open): if event.status == success then set $file = event.result[0]
+
+  thing portal
+    existence.mounted: $file != none
+    geometry.size.width: 80
+    geometry.size.height: 40
+    structure.package.source: "acme/widget@0.1.0"
+    structure.package.system: allow
+{binding}
+"#
+        );
+        let payload = if via_data { "$feed.value[0]" } else { "$bundle.items[0]" };
+        let declaration = if via_data {
+            "  data.binding: { $feed = items() }"
+        } else {
+            "  structure.parameters: { $bundle: any }"
+        };
+        let child = format!(
+            r#"page inner
+
+thing inner
+  structure.screen: true
+  geometry.size.width: 80
+  geometry.size.height: 40
+  accessibility.label: "Actual file source"
+  appearance.fill.color: #0000FF
+{declaration}
+  manipulation.draggable.effect: copy
+  manipulation.draggable.preview: hidden
+  manipulation.payload: {payload}
+"#
+        );
+        let mut engine = loaded(&[
+            ("package.dsn", &app),
+            ("pages/app.dsn", &host),
+            ("embedded/acme/widget@0.1.0/package.dsn", &source),
+            ("embedded/acme/widget@0.1.0/pages/inner.dsn", &child),
+            ("embedded/acme/widget@0.1.0/contract.dsn", "data items(): list<file>\n"),
+        ]);
+        tick(&mut engine, 3.0);
+        engine.send(key(4.0, 100, "f", false));
+        let request = tick(&mut engine, 4.0)
+            .requests
+            .into_iter()
+            .find_map(|request| match request {
+                desen_frame::Request::FileOpen { id, .. } => Some(id),
+                _ => None,
+            })
+            .expect("the host must really request its shell grant");
+        engine.send(Message {
+            t: 5.0,
+            body: MessageBody::Data(desen_frame::DataReply {
+                request,
+                part: desen_frame::DataPart::End {
+                    value: desen_frame::ReplyValue::List(vec![desen_frame::ReplyValue::File(
+                        desen_frame::File {
+                            reference: 5401,
+                            name: "actual-source.bin".into(),
+                            mime_type: "application/octet-stream".into(),
+                            size: 19,
+                            bytes: None,
+                        },
+                    )]),
+                },
+            }),
+        });
+        tick(&mut engine, 5.0);
+        tick(&mut engine, 6.0);
+        let root = root_identity(&engine);
+        let Some(Value::File(original)) = engine.state(&root, "file") else {
+            panic!("the actual host result is an immutable File");
+        };
+        assert_eq!(original.bytes(), None, "the test cannot substitute copied file bytes");
+        engine.send(pointer(10.0, 11, PointerPhase::Down, 10.0, 10.0));
+        tick(&mut engine, 10.0);
+        engine.send(pointer(12.0, 12, PointerPhase::Move, 30.0, 10.0));
+        let out = tick(&mut engine, 12.0);
+        assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+        let offers: Vec<_> = out
+            .requests
+            .iter()
+            .filter_map(|request| match request {
+                desen_frame::Request::DragOffer(offer) => Some(offer),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            offers.len(),
+            1,
+            "an actual source File capability must export once, via_data={via_data}: {:?}",
+            out.requests
+        );
+        let offer = offers[0];
+        assert_eq!((offer.input, offer.pointer), (11, 1));
+        assert_eq!(offer.files.len(), 1);
+        let file = &offer.files[0];
+        let desen_frame::PartContent::File(grant) = &file.source else {
+            panic!("a metadata-only native File must retain its shell grant");
+        };
+        assert_eq!((grant.reference, grant.size, grant.bytes.as_ref()), (5401, 19, None));
+        assert_eq!((&grant.name, &grant.mime_type), (&file.name, &file.mime_type));
+        assert_eq!(file.name, original.name());
+        assert_eq!(file.mime_type, original.mime_type());
+        assert_eq!(file.size, original.size());
+        let Some(Value::File(held)) = engine.state(&root, "file") else { panic!("host File remains") };
+        assert!(
+            crate::value::FileRef::ptr_eq(&original, &held),
+            "admission must not mint or replace the actual immutable owner"
+        );
+    }
+}

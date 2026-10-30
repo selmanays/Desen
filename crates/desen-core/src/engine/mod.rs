@@ -1893,6 +1893,9 @@ impl Engine {
                         };
                         self.input.drag_export_reply(&mut cx, &reply);
                     }
+                    // A real pre-start refresh needs one current normal paint,
+                    // even when no authored value changed since the last Frame.
+                    self.repaint |= self.input.drag_export_frame_pending();
                     self.finish_task(task, t, out);
                     return;
                 }

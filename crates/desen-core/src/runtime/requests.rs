@@ -112,6 +112,43 @@ impl Requests {
         self.next_id = self.next_id.max(cursor);
     }
 
+    /// Source options can lend actual immutable File values, never a map
+    /// shaped like a file. Keep only weak identity, so the original grant's
+    /// last real owner remains responsible for its ordinary shell release.
+    pub(crate) fn admit_source_files(&mut self, values: &Record) {
+        self.files.retain(|_, file| file.upgrade().is_some());
+        for (_, value) in values.iter() {
+            self.admit_source_file_value(value);
+        }
+    }
+
+    fn admit_source_file_value(&mut self, value: &Value) {
+        if !value.has_runtime_references() {
+            return;
+        }
+        match value {
+            Value::File(file) => {
+                if let Some(id) = file.shell_reference() {
+                    self.files.insert(id, file.downgrade());
+                }
+            }
+            Value::List(values) => {
+                for value in values.iter() {
+                    self.admit_source_file_value(value);
+                }
+            }
+            Value::Record(values) => {
+                for (_, value) in values.iter() {
+                    self.admit_source_file_value(value);
+                }
+            }
+            Value::Expr(node) => {
+                crate::syntax::normal::for_each_child(node, &mut |value| self.admit_source_file_value(value));
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn close_drag_offer(&mut self, id: u64) {
         self.active.remove(&id);
     }
@@ -123,8 +160,32 @@ impl Requests {
         pointer: u64,
         effect: desen_frame::DragEffect,
     ) -> EvalResult<Option<desen_frame::DragOffer>> {
+        self.drag_offer_for(payload, input, pointer, effect, None)
+    }
+
+    pub(crate) fn refresh_drag_offer(
+        &mut self,
+        id: u64,
+        payload: &Value,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+    ) -> EvalResult<Option<desen_frame::DragOffer>> {
+        self.drag_offer_for(payload, input, pointer, effect, Some(id))
+    }
+
+    fn drag_offer_for(
+        &mut self,
+        payload: &Value,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+        pending: Option<u64>,
+    ) -> EvalResult<Option<desen_frame::DragOffer>> {
         use desen_frame::{DragFile, PartContent};
-        if self.system_allowed == Some(false) {
+        if pending.is_some_and(|id| !self.active.contains(&id))
+            || pending.is_none() && self.system_allowed == Some(false)
+        {
             return Ok(None);
         }
         let file = |value: &FileRef| -> EvalResult<DragFile> {
@@ -178,11 +239,16 @@ impl Requests {
             }
             _ => return Ok(None),
         };
-        if self.active.len() >= OPEN_HANDLES {
-            return Err(EvalError::new("R7005", "Too many open native requests."));
-        }
-        let id = self.allocate_id();
-        self.active.insert(id);
+        let id = if let Some(id) = pending {
+            id
+        } else {
+            if self.active.len() >= OPEN_HANDLES {
+                return Err(EvalError::new("R7005", "Too many open native requests."));
+            }
+            let id = self.allocate_id();
+            self.active.insert(id);
+            id
+        };
         Ok(Some(desen_frame::DragOffer { id, input, pointer, effect, text, files, image: None }))
     }
 

@@ -8,6 +8,7 @@ export class OutgoingDrag {
     this.epoch = 0;
     this.press = null;
     this.prepared = null;
+    this.refreshing = null;
     this.active = null;
     this.retired = 0n;
   }
@@ -84,23 +85,35 @@ export class OutgoingDrag {
   }
 
   // Called synchronously INSIDE a genuine trusted dragstart, never after await.
-  start(event) {
-    const prepared = this.prepared;
-    if (event.isTrusted !== true || !event.dataTransfer || this.active || !prepared
-        || prepared.id <= this.retired
-        || prepared.press !== this.press || prepared.press.epoch !== this.epoch) {
+  start(event, refresh) {
+    const previous = this.prepared;
+    if (event.isTrusted !== true || !event.dataTransfer || this.active || this.refreshing || !previous
+        || previous.id <= this.retired
+        || previous.press !== this.press || previous.press.epoch !== this.epoch) {
       event.preventDefault();
       return false;
     }
+    const request = { id: previous.id, press: previous.press };
+    this.prepared = null;
+    previous.image.element.remove?.();
+    this.refreshing = request;
     try {
+      this.respond(request.id, { type: 'update', value: false });
+      const ready = typeof refresh === 'function' && refresh() === true;
+      const prepared = this.prepared;
+      if (!ready || this.refreshing !== request || !prepared || prepared.id !== request.id
+          || prepared.press !== request.press || this.press !== request.press
+          || request.press.epoch !== this.epoch || prepared.id <= this.retired || this.active) {
+        throw Error('the current drag preview did not refresh synchronously');
+      }
+      this.refreshing = null;
       const transfer = event.dataTransfer;
       transfer.effectAllowed = prepared.effect;
       if (prepared.text !== null) transfer.setData('text/plain', prepared.text);
       for (const file of prepared.files) {
         if (!transfer.items?.add(file)) throw Error('browser cannot offer the actual native file');
       }
-      // This is the actual prepared bitmap, or the intentional empty authored
-      // hidden preview. Required-but-unavailable never reaches this path.
+      // Only this callback's real refreshed image, or authored hidden, is used.
       prepared.image.mount();
       transfer.setDragImage(prepared.image.element, prepared.image.x, prepared.image.y);
       this.prepared = null;
@@ -110,9 +123,13 @@ export class OutgoingDrag {
     } catch (error) {
       event.preventDefault();
       try { event.dataTransfer.items?.clear(); event.dataTransfer.clearData(); } catch { /* event is cancelled */ }
-      this.prepared = null;
-      prepared.image.element.remove?.();
-      this.fail(prepared.id, String(error));
+      if (this.refreshing === request) this.refreshing = null;
+      if (this.prepared?.id === request.id && this.prepared.press === request.press) {
+        this.prepared.image.element.remove?.();
+        this.prepared = null;
+      }
+      // A callback that reloaded Core must not retire the new request sequence.
+      if (this.epoch === request.press.epoch) this.fail(request.id, String(error));
       return false;
     }
   }
@@ -143,6 +160,10 @@ export class OutgoingDrag {
   }
   cancel(id) {
     id = BigInt(id);
+    if (this.refreshing?.id === id) {
+      this.refreshing = null;
+      this.retired = id > this.retired ? id : this.retired;
+    }
     for (const key of ['prepared', 'active']) {
       const entry = this[key];
       if (entry?.id !== id) continue;
@@ -153,6 +174,7 @@ export class OutgoingDrag {
   }
   reset() {
     this.epoch++;
+    this.refreshing = null;
     this.press = null;
     for (const key of ['prepared', 'active']) {
       const entry = this[key];

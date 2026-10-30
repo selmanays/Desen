@@ -949,3 +949,7 @@ Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti norm
 - Bir şeyin bir thing'den oluşması, onun canvas'a eklenen bir thing gibi davranacağı anlamına gelmez.
 
 **Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([playground-v1.md](../apps/desen-app/docs/version-1.md), Pages panel).
+
+## 30 Ekim — Native olay sözleşmesini ABI testinden çıkarmama
+
+AppKit’e gerçek basış yerine o anki dragged olayını vermiştim. Callback ABI testlerinin geçmesi, API’nin olay/offset/lifecycle sözleşmesini veya gerçek alıcıya aktarımı kanıtlamadı. Native bridge’de önce resmi olay sözleşmesini oku; aynı gerçek basışın sahipliğini, terminalini ve alıcı sonucunu ayrıca doğrula. [Apple sözleşmesi](https://developer.apple.com/documentation/appkit/nsview/begindraggingsession%28with%3Aevent%3Asource%3A%29).

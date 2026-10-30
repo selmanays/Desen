@@ -291,6 +291,17 @@ pub trait Program: Scene {
     ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
         Ok(None)
     }
+    /// Refreshes only a pending native offer's image on the same captured value.
+    fn refresh_drag_offer(
+        &mut self,
+        _id: u64,
+        _payload: &Value,
+        _input: u64,
+        _pointer: u64,
+        _effect: desen_frame::DragEffect,
+    ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
+        Ok(None)
+    }
     fn close_drag_offer(&mut self, _id: u64) {}
 
     /// Package-owned data matching the shell's current clipboard text.

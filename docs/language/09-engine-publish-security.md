@@ -352,7 +352,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `credential-clear` | `slots: list<text>` | — |
 | `clipboard-write` | `text` | — |
 | `clipboard-read` | `id` | `end { text: text?, files: list<File> }` |
-| `drag-offer` | `id`, gerçek basışın `input`/`pointer` kimliği, `effect: move \| copy \| link`, `text: text?`, dosya adı/türü/boyutu ve gerçek `bytes \| File` kaynakları, `image: { layer, bounds, position }?` (device px) | native başlangıçta `update true`; bitişte `end boolean`, hata ya da `cancelled` |
+| `drag-offer` | `id`, gerçek basışın `input`/`pointer` kimliği, `effect: move \| copy \| link`, `text: text?`, dosya adı/türü/boyutu ve gerçek `bytes \| File` kaynakları, `image: { layer, bounds, position }?` (device px) | başlangıç öncesi aynı görüntüyü yenilemek için `update false`; native başlangıçta `update true`; bitişte `end boolean`, hata ya da `cancelled` |
 | `file-open` | `id`, `multiple`, `accept: list<text>` | `end list<File>`, ya da `cancelled` |
 | `directory-open` | `id` | seçilen klasöre göre `/` ayrımlı dosya yolundan `File`'a map: `end map<File>`, `error` ya da `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
 | `store` | `id`, `operation: create \| open \| read \| write \| history \| export`, `store: text?`, `prefix: text?`, `revision: text?`, `label: text?`, `files: list<{ path: text, bytes: bytes }>` | S7'deki makbuz, dosya map'i veya revision listesiyle `end`; hata veya `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
@@ -391,6 +391,8 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 3. Bir request'in hangi platform API'siyle yapıldığı shell'in işidir. Platformda karşılığı olmayan bir request'i shell `unsupported` hatasıyla cevaplar. `haptics` ve `window { fullscreen }` için karşılığı olmayan platform etkisiz bir `end` verir ([schema/05](schema/05-motion-responsive-system-structure.md)).
 
 4. `drag-offer`, M2’nin aynı çalışan sürüklemesinin platform teklifidir; yeni bir tasarım action’ı veya document değildir. Kaynak gerçek request/file ledger’ında kalır. Preview istenmişse shell aynı pencerenin mevcut renderer/resource sahibinden gerçek katmanı yakalar; bulunamayan gerekli görüntü `unsupported` verir. Native `update true` aynı jestin capture’ını shell’e geçirir; başarılı terminal kaynağa `dropped: true, target: none` verir. Başlamadan reddedilen teklif yerel sürüklemeyi bitirmez. Yerel bitiş kullanılmayan teklifi kapatır; kapanmış id’nin geç cevabı yeni jesti değiştirmez.
+
+Başlangıç öncesi `update false`, aynı yakalanmış payload/effect ve request id için yalnız güncel preview’ı ister; yeni gesture, handler, izin veya handle üretmez. Shell tek gerçek son Frame sahibini pending preview/media ihtiyacı kadar korur; tüketilmiş resource yüklerini yeniden oynatmaz. Aynı callback’e yetişmeyen gerekli görüntü eski bitmap ile başarı sayılmaz. Source parametre/data/status alanlarındaki gerçek değişmez `File` değerleri aynı zayıf kimlik ledger’ına katılır; dosya biçimli record yetki üretmez, son gerçek File sahibi normal serbest bırakmadan sorumludur.
 
 ### 5.4 HTTP
 

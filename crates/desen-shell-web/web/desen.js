@@ -951,7 +951,13 @@ export class WebShell {
       event.preventDefault();
       return false;
     }
-    return this.outgoingDrag.start(event);
+    return this.outgoingDrag.start(event, () => {
+      // Refresh is a request reply, never a synthetic pointer/ClaimStart input.
+      if (busy()) return false;
+      if (this.dirty) this.runTick(false);
+      return !busy() && !this.dirty && this.outgoingDrag.press === press
+        && press.epoch === this.outgoingDrag.epoch;
+    });
   }
 
   // Capture and window loss end a press without a release (06 §5.5).

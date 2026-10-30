@@ -574,3 +574,104 @@ fn native_drag_preview_captures_actual_painted_size_during_a_size_transition() {
     dnd_pointer(&mut engine, 65.0, 4, PointerPhase::Cancel, 60.0, 70.0, false);
     assert_eq!(engine.find(CARD), id);
 }
+
+#[test]
+fn native_drag_refreshes_only_the_current_preview_on_the_same_captured_offer() {
+    let source = payload_source("snapshot")
+        .replace("$show = true", "$show = true, $different = false")
+        .replace(
+            "  interaction.keyboard.key(\"l\")",
+            "  interaction.keyboard.key(\"g\"): set $different = true\n  interaction.keyboard.key(\"l\")",
+        )
+        .replace("appearance.fill.color: #0000FF", "appearance.fill.color: $different ? #FF0000 : #0000FF")
+        .replace(
+            "manipulation.draggable.effect: copy",
+            "manipulation.draggable.effect: $different ? move : copy",
+        )
+        .replace(
+            "manipulation.payload: \"Card value\"",
+            "manipulation.payload: $different ? \"Later value\" : \"Card value\"",
+        );
+    let mut engine = running_app(&source);
+    let identity = engine.find(CARD).expect("actual mounted source");
+    dnd_pointer(&mut engine, 10.0, 1, PointerPhase::Down, 20.0, 20.0, false);
+    let claimed = dnd_pointer(&mut engine, 12.0, 2, PointerPhase::Move, 120.0, 20.0, false);
+    let first = claimed
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::DragOffer(offer) => Some(offer.as_ref().clone()),
+            _ => None,
+        })
+        .expect("the genuine ClaimStart offer");
+    let first_image = first.image.as_ref().expect("the real initial preview");
+    assert_eq!(first.text.as_deref(), Some("Card value"));
+    assert_eq!(first.effect, desen_frame::DragEffect::Copy);
+    let moved = dnd_pointer(&mut engine, 14.0, 3, PointerPhase::Move, 180.0, 60.0, false);
+    assert!(!moved.requests.iter().any(|request| matches!(request, desen_frame::Request::DragOffer(_))));
+    engine.send(key(16.0, 4, "g", false));
+    let changed = tick(&mut engine, 16.5);
+    assert!(changed.diagnostics.is_empty(), "{:?}", changed.diagnostics);
+    assert_eq!(engine.state(APP, "different"), Some(Value::Boolean(true)));
+    assert_eq!(engine.state(APP, "events"), Some(texts(&["start"])));
+    assert!(!changed.requests.iter().any(|request| matches!(request, desen_frame::Request::DragOffer(_))));
+    engine.send(Message {
+        t: 18.0,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request: first.id,
+            part: desen_frame::DataPart::Update { value: desen_frame::ReplyValue::Bool(false) },
+        }),
+    });
+    let refreshed = tick(&mut engine, 18.5);
+    assert!(refreshed.diagnostics.is_empty(), "{:?}", refreshed.diagnostics);
+    let offers: Vec<_> = refreshed
+        .requests
+        .iter()
+        .filter_map(|request| match request {
+            desen_frame::Request::DragOffer(offer) => Some(offer.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offers.len(), 1, "a pre-start refresh must return the same real offer once");
+    let current = offers[0];
+    assert_eq!((current.id, current.input, current.pointer), (first.id, first.input, first.pointer));
+    assert_eq!(current.effect, desen_frame::DragEffect::Copy, "captured effect is not reread");
+    assert_eq!(current.text.as_deref(), Some("Card value"), "captured payload is not reread");
+    assert_eq!(current.files, first.files);
+    let image = current.image.as_ref().expect("fresh real preview pose");
+    assert_eq!(image.position, Point { x: 180.0, y: 60.0 });
+    assert_ne!(image.bounds, first_image.bounds, "native start must not use the first bitmap's old pose");
+    let actual = refreshed
+        .frame
+        .as_ref()
+        .or(changed.frame.as_ref())
+        .or(moved.frame.as_ref())
+        .expect("the current or last retained real Frame");
+    let mut ids = Vec::new();
+    frame_ids(&actual.root, &mut ids);
+    assert!(ids.contains(&image.layer), "the renewed image refers to this actual Frame owner");
+    assert_eq!(engine.find(CARD), Some(identity));
+    assert_eq!(
+        engine.state(APP, "events"),
+        Some(texts(&["start"])),
+        "refresh dispatches no new user handler"
+    );
+    assert_eq!(engine.state(CARD, "dragging"), Some(Value::Boolean(true)));
+    let quiet = tick(&mut engine, 19.0);
+    assert!(!quiet.requests.iter().any(|request| matches!(request, desen_frame::Request::DragOffer(_))));
+    assert!(quiet.frame.is_none(), "a completed refresh does not force continuous repaint");
+    // Refresh is not native start: the original local pointer still owns release.
+    let ended = dnd_pointer(&mut engine, 20.0, 5, PointerPhase::Up, 180.0, 60.0, false);
+    assert_eq!(
+        ended
+            .requests
+            .iter()
+            .filter(|request| matches!(request,
+        desen_frame::Request::RequestCancel { id } if *id == first.id))
+            .count(),
+        1
+    );
+    assert_eq!(engine.state(APP, "events"), Some(texts(&["start", "drop", "end"])));
+    assert_eq!(engine.state(APP, "value"), Some(text("Card value")));
+    assert_eq!(engine.state(CARD, "dragging"), Some(Value::Boolean(false)));
+}
