@@ -47,8 +47,9 @@ impl Run<'_> {
             cx.w.step(1)?;
             return self.invoke(cx, g, locals, target, arguments);
         }
-        if let Some(node) = handle_maker(value) {
-            return Err(not_implemented(node.op()));
+        if let Some(node @ Node::Timer { .. }) = handle_maker(value) {
+            cx.w.step(1)?;
+            return self.timer(cx, g, locals, node, 0);
         }
         if !matches!(value, Value::Expr(_)) {
             return Ok(value.clone());
@@ -72,6 +73,45 @@ impl Run<'_> {
         super::requests::invoke(cx, g, self.site, target, args)
     }
 
+    fn timer(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        locals: &mut Locals,
+        node: &Node,
+        depth: u32,
+    ) -> EvalResult<Value> {
+        let Node::Timer { op, delay, body } = node else {
+            return Err(EvalError::new("R7005", "The deferred action has no timer body."));
+        };
+        let Value::Duration(delay) = self.eval(cx, g, locals, delay)? else {
+            return Err(EvalError::new("R7006", "A timer delay must be a duration."));
+        };
+        let key = if matches!(
+            op,
+            crate::syntax::node::TimerOp::Debounce | crate::syntax::node::TimerOp::Throttle
+        ) {
+            Some(super::clocks::timer_key(cx, self.site, node)?)
+        } else {
+            None
+        };
+        let action = super::clocks::TimerAction {
+            site: self.site,
+            op: *op,
+            delay,
+            key,
+            body: body.clone(),
+            locals: locals.clone(),
+            event: self.event.cloned(),
+        };
+        let (value, inline) = super::clocks::schedule(cx, g, action)?;
+        if inline {
+            let mut captured = locals.clone();
+            self.run(cx, g, &mut captured, body, depth + 1)?;
+        }
+        Ok(value)
+    }
+
     /// Runs an action slot's value.
     pub fn run(
         &self,
@@ -90,9 +130,7 @@ impl Run<'_> {
                 match &**word {
                     "stop" => cx.w.flags.stop = true,
                     "prevent" => cx.w.flags.prevent = true,
-                    // `close` needs overlay layers, which this build has not;
-                    // another symbol is D2707.
-                    "close" => return Err(not_implemented(word)),
+                    "close" => super::navigation::close(cx, self.site),
                     _ => return Err(EvalError::new("D2707", format!("`{word}` is not an action."))),
                 }
                 cx.w.flags.acted = true;
@@ -324,6 +362,25 @@ impl Run<'_> {
                 }
                 Ok(())
             }
+            Node::Open { url: false, target, arguments } => {
+                let Value::Text(name) = target else {
+                    return Err(EvalError::new("D6203", "The overlay target is an unfilled hole."));
+                };
+                let screen =
+                    cx.w.program
+                        .screens
+                        .get(name)
+                        .copied()
+                        .ok_or_else(|| EvalError::new("R7101", "No such overlay screen."))?;
+                let arguments = match arguments {
+                    Some(value) => match self.eval(cx, g, locals, value)? {
+                        Value::Record(arguments) => (*arguments).clone(),
+                        _ => return Err(EvalError::new("R7006", "Overlay arguments must be a record.")),
+                    },
+                    None => Record::new(),
+                };
+                super::navigation::open(cx, g, screen, arguments)
+            }
             Node::Open { url: true, target, .. } => {
                 let value = self.eval(cx, g, locals, target)?;
                 let Value::Text(url) = value else {
@@ -385,6 +442,7 @@ impl Run<'_> {
                 super::sources::reload(scope.cx, scope.g, cell)
             }
             // `scroll`, `open` and the timers.
+            Node::Timer { .. } => self.timer(cx, g, locals, node, depth).map(|_| ()),
             other => Err(not_implemented(other.op())),
         }
     }

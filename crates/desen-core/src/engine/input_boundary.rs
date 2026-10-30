@@ -99,7 +99,7 @@ impl HostBoundary<'_, '_> {
             ("position", PayloadCall::Point { x, y }) => Some(Point::new(*x, *y)),
             _ => None,
         }) {
-            let over = super::hit::hit_test(&self.pipeline.hits, point);
+            let over = self.pipeline.hit(point);
             if let Some(fields) = &mut payload.fields {
                 for (name, field) in fields {
                     if &**name == "over" {

@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use desen_frame::{GestureKind, GesturePhase};
+
 use super::world::{G, LayerKind, TaskKind, World};
 use crate::base::bytes::Count;
 use crate::interaction::constants::{HISTORY_STEPS, TYPING_MERGE_MS};
@@ -17,6 +19,11 @@ pub enum HistoryInput<I = ThingRef> {
     PointerPress(u64),
     PointerEnd(u64),
     PointerCancelAll,
+    /// A real recognized gesture; its kind is never a synthetic pointer id.
+    Gesture {
+        kind: GestureKind,
+        phase: GesturePhase,
+    },
     Keyboard,
     MoveKey {
         thing: I,
@@ -190,6 +197,7 @@ impl Context {
             task_group: _,
             mode: _,
             pointer: _,
+            gesture,
             typing: _,
             typing_target: _,
             typing_accepted: _,
@@ -199,6 +207,7 @@ impl Context {
             initial_layout: _,
         } = self;
         moving.as_ref().map_or(0, |(_, name, _)| Value::text_bytes(name, seen))
+            + gesture.as_ref().map_or(0, |(_, kinds)| kinds.capacity() * std::mem::size_of::<GestureKind>())
     }
 }
 
@@ -209,6 +218,7 @@ struct Context {
     task_group: u64,
     mode: Mode,
     pointer: Option<(u64, u64)>,
+    gesture: Option<(u64, Vec<GestureKind>)>,
     typing: Option<(ThingRef, u64, f64)>,
     typing_target: Option<ThingRef>,
     typing_accepted: bool,
@@ -382,9 +392,13 @@ pub(crate) fn begin(w: &mut World, g: &mut G, _kind: TaskKind) {
         w.history.context.typing = None;
     }
     let task_group = w.history.next();
-    let (mode, group) = match w.history.context.pointer {
-        Some((_, group)) => (Mode::Pointer, group),
-        None => (Mode::Task, task_group),
+    let (mode, group) = if let Some((group, _)) = &w.history.context.gesture {
+        (Mode::Pointer, *group)
+    } else {
+        match w.history.context.pointer {
+            Some((_, group)) => (Mode::Pointer, group),
+            None => (Mode::Task, task_group),
+        }
     };
     w.history.context.task_group = task_group;
     w.history.context.mode = mode;
@@ -421,6 +435,13 @@ pub(crate) fn layout_complete(w: &mut World) {
 }
 
 pub(crate) fn input(w: &mut World, g: &mut G, input: HistoryInput) {
+    if matches!(&input, HistoryInput::Keyboard | HistoryInput::Typing { .. } | HistoryInput::MoveKey { .. })
+        && let Some((group, kinds)) = w.history.context.gesture.take()
+    {
+        close_group(w, g, group);
+        let continuation = w.history.next();
+        w.history.context.gesture = Some((continuation, kinds));
+    }
     match input {
         HistoryInput::PointerPress(id) => {
             close_all(w, g);
@@ -441,10 +462,53 @@ pub(crate) fn input(w: &mut World, g: &mut G, input: HistoryInput) {
             }
         }
         HistoryInput::PointerCancelAll => {
-            if let Some((_, group)) = w.history.context.pointer {
+            let group = w
+                .history
+                .context
+                .gesture
+                .as_ref()
+                .map(|(group, _)| *group)
+                .or_else(|| w.history.context.pointer.map(|(_, group)| group));
+            if let Some(group) = group {
                 w.history.context.group = group;
                 w.history.context.mode = Mode::Pointer;
                 w.history.context.ending = true;
+            }
+        }
+        HistoryInput::Gesture { kind, phase } => {
+            if phase == GesturePhase::Begin {
+                if w.history.context.gesture.as_ref().is_some_and(|(_, kinds)| kinds.is_empty())
+                    && let Some((group, _)) = w.history.context.gesture.take()
+                {
+                    close_group(w, g, group);
+                }
+                w.history.context.ending = false;
+                if w.history.context.gesture.is_none() {
+                    let group = match w.history.context.pointer.take() {
+                        Some((_, group)) => group,
+                        None => {
+                            close_all(w, g);
+                            w.history.next()
+                        }
+                    };
+                    w.history.context.gesture = Some((group, Vec::new()));
+                    w.history.context.typing = None;
+                    w.history.context.moving = None;
+                }
+                if let Some((group, kinds)) = &mut w.history.context.gesture {
+                    if !kinds.contains(&kind) {
+                        kinds.push(kind);
+                    }
+                    w.history.context.group = *group;
+                    w.history.context.mode = Mode::Pointer;
+                }
+            } else if matches!(phase, GesturePhase::End | GesturePhase::Cancel)
+                && let Some((group, kinds)) = &mut w.history.context.gesture
+            {
+                kinds.retain(|active| *active != kind);
+                w.history.context.group = *group;
+                w.history.context.mode = Mode::Pointer;
+                w.history.context.ending = kinds.is_empty();
             }
         }
         HistoryInput::Keyboard => {
@@ -543,7 +607,8 @@ pub(crate) fn end(w: &mut World, g: &mut G) {
         }
         let open = stack(w, owner).and_then(|s| s.open.as_ref()).map(|(group, _)| *group);
         let keep = !c.ending
-            && (c.pointer.is_some_and(|(_, group)| Some(group) == open)
+            && (c.gesture.as_ref().is_some_and(|(group, _)| Some(*group) == open)
+                || c.pointer.is_some_and(|(_, group)| Some(group) == open)
                 || c.typing.is_some_and(|(_, group, _)| Some(group) == open)
                 || c.moving.as_ref().is_some_and(|(_, _, group)| Some(*group) == open));
         if open.is_some() && !keep {
@@ -558,7 +623,10 @@ pub(crate) fn end(w: &mut World, g: &mut G) {
     }
     if w.history.context.ending {
         match w.history.context.mode {
-            Mode::Pointer => w.history.context.pointer = None,
+            Mode::Pointer => {
+                w.history.context.pointer = None;
+                w.history.context.gesture = None;
+            }
             Mode::Move => w.history.context.moving = None,
             _ => {}
         }
@@ -715,6 +783,9 @@ pub(crate) fn undo(w: &mut World, g: &mut G, owner: Owner, redo: bool) -> bool {
     let group = w.history.next();
     if let Some((id, _)) = w.history.context.pointer {
         w.history.context.pointer = Some((id, group));
+    }
+    if let Some((active, _)) = &mut w.history.context.gesture {
+        *active = group;
     }
     w.history.context.group = group;
     w.history.context.task_group = group;

@@ -90,3 +90,8 @@ Agent yeni projede renk, boşluk, radius ve tipografi collection’larını auth
 
 - Library'ler arası token paylaşımı ve override'lar ([02](language/02-package.md) §8.9).
 - Localization stratejisi.
+
+
+### İncelemede collection türü
+
+Scope kapsamı ile değerin token türüne uygunluğu birlikte değerlendirilir. Length collection kapsamındaki geometry union alternatifleri (`fill`, `fit`) length tokenı değildir; gerçek sayısal veya yüzde length literalleri incelemede engelleyici kalır. Açık sembol collection kendi değerlerini kapsar. Denetim genel yerel tür dönüşümünü kullanır; App veya property adına özel istisna yoktur.

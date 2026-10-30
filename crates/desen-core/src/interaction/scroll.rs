@@ -263,6 +263,12 @@ impl<I: Copy + PartialEq> WheelRouter<I> {
         ongoing.then(|| self.latched()).flatten()
     }
 
+    /// The real native momentum packets of the still-running wheel sequence.
+    pub fn momentum(&self, t: f64) -> Option<I> {
+        self.sequence.filter(|sequence| sequence.momentum)?;
+        self.active(t)
+    }
+
     /// The existing wheel sequence's next activity boundary.
     pub fn activity_due(&self, t: f64) -> Option<f64> {
         let seq = self.sequence?;

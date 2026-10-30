@@ -40,7 +40,7 @@ Desen App’in tüketici paketi, backend'i, belgeleri, başlatıcıları ve kabu
 crates/
   desen-frame        boundary types: draw parts, Frame, input messages, requests
   desen-core         lexer, parser, formatter, checker, data.schema, compiler, runtime, layout, text
-  desen-render-geometry shared Frame-only curve, stroke and boolean boundary math
+  desen-render-geometry shared Frame-only curve, stroke, Gaussian and boolean boundary math
   desen-render-cpu   turns a Frame into pixels
   desen-render-gpu   prepares the same Frame geometry for the GPU
   desen-shell        the shells' shared part: drives the core, rasterizes Frames, turns damage into pixel rects

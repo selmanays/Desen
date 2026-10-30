@@ -33,6 +33,30 @@ pub(crate) fn blend(dst: &mut [u8], src: Px, cov: u8, mode: Blend) {
     dst[3] = alpha;
 }
 
+/// Source-over with real backdrop replacement coverage, never inferred from colour alpha.
+pub(crate) fn replacement(dst: &mut [u8], src: Px, cov: u8, mode: Blend, replacement: f32) {
+    let c = f32::from(cov) / 255.0;
+    let a_s = f32::from(src[3]) / 255.0 * c;
+    let a_b = f32::from(dst[3]) / 255.0;
+    let cs = [src[0], src[1], src[2]].map(|value| f32::from(value) / 255.0 * c);
+    let cb = [dst[0], dst[1], dst[2]].map(|value| f32::from(value) / 255.0);
+    let mixed = mix(
+        cb.map(|value| if a_b > 0.0 { (value / a_b).min(1.0) } else { 0.0 }),
+        cs.map(|value| if a_s > 0.0 { (value / a_s).min(1.0) } else { 0.0 }),
+        mode,
+    );
+    let alpha = a_s + a_b * (1.0 - replacement);
+    for i in 0..3 {
+        let color = if mode == Blend::Normal {
+            cs[i] + cb[i] * (1.0 - replacement)
+        } else {
+            cs[i] * (1.0 - a_b) + cb[i] * (1.0 - replacement) + a_s * a_b * mixed[i]
+        };
+        dst[i] = (color.clamp(0.0, alpha) * 255.0).round() as u8;
+    }
+    dst[3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+}
+
 /// `B(Cb, Cs)` on unpremultiplied colours.
 fn mix(b: [f32; 3], s: [f32; 3], mode: Blend) -> [f32; 3] {
     let sep = |f: fn(f32, f32) -> f32| [f(b[0], s[0]), f(b[1], s[1]), f(b[2], s[2])];

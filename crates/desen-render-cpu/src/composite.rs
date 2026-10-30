@@ -24,6 +24,8 @@ pub(crate) struct Surface<'a> {
     pub(crate) data: &'a mut [u8],
     pub(crate) rect: PixelRect,
     pub(crate) opaque: Option<&'a mut Opaque>,
+    /// Replacement coverage above stored alpha, only for real backdrops.
+    pub(crate) excess: Option<&'a mut [f32]>,
 }
 
 pub(crate) struct Opaque {
@@ -58,6 +60,45 @@ impl Surface<'_> {
         (row.len() == 4).then_some(row)
     }
 
+    pub(crate) fn excess_at(&self, x: i32, y: i32) -> f32 {
+        if x < self.rect.x0 || x >= self.rect.x1 || y < self.rect.y0 || y >= self.rect.y1 {
+            return 0.0;
+        }
+        let i = (y - self.rect.y0) as usize * self.rect.width() as usize + (x - self.rect.x0) as usize;
+        self.excess.as_deref().and_then(|values| values.get(i)).copied().unwrap_or(0.0)
+    }
+
+    pub(crate) fn over_pixel(&mut self, x: i32, y: i32, source: Px, coverage: u8) {
+        if x < self.rect.x0 || x >= self.rect.x1 || y < self.rect.y0 || y >= self.rect.y1 {
+            return;
+        }
+        let i = (y - self.rect.y0) as usize * self.rect.width() as usize + (x - self.rect.x0) as usize;
+        if let Some(pixel) = self.pixel_mut(x, y) {
+            over(pixel, source, coverage);
+        } else {
+            return;
+        }
+        if let Some(excess) = self.excess.as_deref_mut().and_then(|values| values.get_mut(i)) {
+            *excess *= 1.0 - f32::from(covered_source(source, coverage)[3]) / 255.0;
+        }
+    }
+
+    pub(crate) fn clip_to(&mut self, mask: &Mask) {
+        for y in self.rect.y0..self.rect.y1 {
+            for x in self.rect.x0..self.rect.x1 {
+                let i =
+                    (y - self.rect.y0) as usize * self.rect.width() as usize + (x - self.rect.x0) as usize;
+                let coverage = u32::from(mask.at(x, y));
+                for value in &mut self.data[i * 4..i * 4 + 4] {
+                    *value = div255(u32::from(*value) * coverage) as u8;
+                }
+                if let Some(excess) = self.excess.as_deref_mut() {
+                    excess[i] *= coverage as f32 / 255.0;
+                }
+            }
+        }
+    }
+
     /// Copies a fully overwritten row span without re-evaluating its coverage.
     fn copy_row_span(&mut self, from_y: i32, to_y: i32, x0: i32, x1: i32) -> bool {
         let length = self.row(from_y, x0, x1).len();
@@ -68,6 +109,11 @@ impl Surface<'_> {
         let offset = |y: i32| ((y - r.y0) as usize * r.width() as usize + (x0 - r.x0) as usize) * 4;
         let from = offset(from_y);
         self.data.copy_within(from..from + length, offset(to_y));
+        if let Some(excess) = self.excess.as_deref_mut() {
+            let from = from / 4;
+            let to = offset(to_y) / 4;
+            excess.copy_within(from..from + length / 4, to);
+        }
         true
     }
 
@@ -85,6 +131,11 @@ impl Surface<'_> {
                 cleared_bytes += row.len();
             }
             row.fill(0);
+            if let Some(excess) = self.excess.as_deref_mut() {
+                let start = (y - self.rect.y0) as usize * self.rect.width() as usize
+                    + (rect.x0 - self.rect.x0) as usize;
+                excess[start..start + rect.width() as usize].fill(0.0);
+            }
         }
         #[cfg(test)]
         CLEARED_BYTES.with(|bytes| bytes.set(bytes.get() + cleared_bytes as u64));
@@ -249,6 +300,14 @@ fn paint_row(
     shader: &Shader<'_>,
     colors: &mut Vec<Px>,
 ) {
+    if dst.excess.is_some() {
+        colors.resize(cov.len(), [0; 4]);
+        shader.row(y, x0, colors);
+        for (i, (color, coverage)) in colors.iter().zip(cov).enumerate() {
+            dst.over_pixel(x0 + i as i32, y, *color, *coverage);
+        }
+        return;
+    }
     let row = dst.row_mut(y, x0, x1);
     match shader {
         Shader::Solid(px) => {
@@ -330,6 +389,28 @@ pub(crate) fn composite_layer(
     blend: Blend,
 ) {
     let area = area.intersect(&dst.rect).intersect(&src.rect);
+    if src.excess.is_some() || dst.excess.is_some() {
+        for y in area.y0..area.y1 {
+            for x in area.x0..area.x1 {
+                let at = (y - src.rect.y0) as usize * src.rect.width() as usize + (x - src.rect.x0) as usize;
+                let source: Px = std::array::from_fn(|c| src.data[at * 4 + c]);
+                let coverage = coverage
+                    .map_or(opacity, |mask| div255(u32::from(mask.at(x, y)) * u32::from(opacity)) as u8);
+                let c = f32::from(coverage) / 255.0;
+                let alpha = f32::from(source[3]) / 255.0 * c;
+                let replacement = (alpha + src.excess_at(x, y) * c).clamp(alpha, 1.0);
+                let excess = replacement - alpha + dst.excess_at(x, y) * (1.0 - replacement);
+                if let Some(pixel) = dst.pixel_mut(x, y) {
+                    crate::blend::replacement(pixel, source, coverage, blend, replacement);
+                }
+                let i = (y - dst.rect.y0) as usize * dst.rect.width() as usize + (x - dst.rect.x0) as usize;
+                if let Some(values) = dst.excess.as_deref_mut() {
+                    values[i] = excess.max(0.0);
+                }
+            }
+        }
+        return;
+    }
     for y in area.y0..area.y1 {
         let s_row = src.row(y, area.x0, area.x1);
         let cov = coverage.map(|m| m.row(y, area.x0, area.x1));
@@ -462,6 +543,15 @@ pub(crate) fn apply_alpha_mask(surface: &mut Surface<'_>, mask: &Surface<'_>) {
             }
         }
     }
+    if let Some(excess) = surface.excess.as_deref_mut() {
+        for y in r.y0..r.y1 {
+            for x in r.x0..r.x1 {
+                let i = (y - r.y0) as usize * r.width() as usize + (x - r.x0) as usize;
+                excess[i] *=
+                    mask.row(y, x, x + 1).get(3).copied().map_or(0.0, |alpha| f32::from(alpha) / 255.0);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -550,9 +640,15 @@ mod tests {
                     {
                         let mut actual = initial.clone();
                         let mut expected = initial.clone();
-                        let src = Surface { data: &mut source, rect: source_rect, opaque: None };
+                        let src =
+                            Surface { data: &mut source, rect: source_rect, opaque: None, excess: None };
                         let original = oracle(
-                            &mut Surface { data: &mut expected, rect: destination_rect, opaque: None },
+                            &mut Surface {
+                                data: &mut expected,
+                                rect: destination_rect,
+                                opaque: None,
+                                excess: None,
+                            },
                             &src,
                             area,
                             coverage,
@@ -561,7 +657,12 @@ mod tests {
                         );
                         LAYER_SCALAR_CALLS.with(|n| n.set(0));
                         composite_layer(
-                            &mut Surface { data: &mut actual, rect: destination_rect, opaque: None },
+                            &mut Surface {
+                                data: &mut actual,
+                                rect: destination_rect,
+                                opaque: None,
+                                excess: None,
+                            },
                             &src,
                             area,
                             coverage,
@@ -606,7 +707,12 @@ mod tests {
             }
             BLEND_CALLS.with(|n| n.set(0));
             paint_row(
-                &mut Surface { data: &mut actual, rect: PixelRect::new(0, 0, 2048, 1), opaque: None },
+                &mut Surface {
+                    data: &mut actual,
+                    rect: PixelRect::new(0, 0, 2048, 1),
+                    opaque: None,
+                    excess: None,
+                },
                 0,
                 0,
                 2048,
@@ -639,7 +745,7 @@ mod tests {
         }
         fn draw(data: &mut [u8], bounds: PixelRect, clip: PixelRect, r: [f64; 4], color: Px) {
             fill_box(
-                &mut Surface { data, rect: bounds, opaque: None },
+                &mut Surface { data, rect: bounds, opaque: None, excess: None },
                 r,
                 clip,
                 &Shader::Solid(color),

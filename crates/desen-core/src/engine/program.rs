@@ -256,6 +256,18 @@ pub trait Program: Scene {
         Effects::default()
     }
 
+    fn action_timers(&mut self, _time: f64) -> Vec<crate::runtime::ActionTimer> {
+        Vec::new()
+    }
+
+    fn action_timer_task(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _timer: crate::runtime::ActionTimer,
+    ) -> Effects {
+        Effects::default()
+    }
+
     fn clock_due(&mut self) -> Option<f64> {
         None
     }

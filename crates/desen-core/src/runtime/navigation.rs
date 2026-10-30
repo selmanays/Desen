@@ -13,6 +13,7 @@ use crate::types::Type;
 use crate::value::{Record, ThingRef, Value};
 
 const DESTINATIONS: usize = 64;
+const OVERLAY_LAYERS: usize = 16;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Destination {
@@ -20,12 +21,15 @@ pub(crate) struct Destination {
     slot: SlotId,
     screen: DefId,
     arguments: Record,
+    pub(crate) overlay: bool,
+    entering: Option<crate::motion::navigation::Entering>,
 }
 
 impl Destination {
     /// About how many heap bytes its arguments hold.
     pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
         self.arguments.heap_bytes(seen)
+            + self.entering.as_ref().map_or(0, |entering| entering.config.easing.heap_bytes(seen))
     }
 }
 
@@ -35,6 +39,8 @@ pub(crate) struct Command {
     arguments: Record,
     replace: bool,
     history_back: bool,
+    overlay: bool,
+    close: Option<ThingRef>,
 }
 
 impl Command {
@@ -177,7 +183,24 @@ pub(crate) fn commit(w: &mut World, from: usize) {
     for effect in task.effects.drain(from..) {
         match effect {
             Effect::Navigate { screen, arguments, replace, history_back } => {
-                w.pending_navigation.push_back(Command { screen, arguments, replace, history_back });
+                w.pending_navigation.push_back(Command {
+                    screen,
+                    arguments,
+                    replace,
+                    history_back,
+                    overlay: false,
+                    close: None,
+                });
+            }
+            Effect::Overlay { screen, arguments, close } => {
+                w.pending_navigation.push_back(Command {
+                    screen,
+                    arguments,
+                    replace: false,
+                    history_back: false,
+                    overlay: true,
+                    close,
+                });
             }
             effect => retained.push(effect),
         }
@@ -185,15 +208,15 @@ pub(crate) fn commit(w: &mut World, from: usize) {
     task.effects.extend(retained);
 }
 
-fn descriptor(program: &Program, screen: DefId, args: &Record, overlay: bool) -> Value {
+fn descriptor(program: &Program, screen: DefId, args: &Record, overlay: Option<bool>) -> Value {
     let mut fields: Record = [
         (Rc::from("screen"), Value::text(program.def(screen).map_or("", |d| &d.name))),
         (Rc::from("arguments"), Value::record(args.clone())),
     ]
     .into_iter()
     .collect();
-    if overlay {
-        fields.insert(Rc::from("overlay"), Value::Boolean(false));
+    if let Some(overlay) = overlay {
+        fields.insert(Rc::from("overlay"), Value::Boolean(overlay));
     }
     Value::record(fields)
 }
@@ -202,7 +225,8 @@ fn history(w: &World) -> Value {
     Value::list(
         w.destinations
             .iter()
-            .map(|d| descriptor(&w.program, d.screen, &d.arguments, false))
+            .filter(|d| !d.overlay)
+            .map(|d| descriptor(&w.program, d.screen, &d.arguments, None))
             .collect::<Vec<_>>(),
     )
 }
@@ -230,7 +254,7 @@ pub(crate) fn current(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> EvalResult
         cx.read(g, cell)?;
     }
     if let Some(dest) = cx.w.destinations.iter().find(|d| d.root == root) {
-        return Ok(descriptor(&cx.w.program, dest.screen, &dest.arguments, true));
+        return Ok(descriptor(&cx.w.program, dest.screen, &dest.arguments, Some(dest.overlay)));
     }
     // The mount's create/mount handlers run before the mount is added
     // to the stack; its root slot already carries its frozen arguments.
@@ -240,12 +264,12 @@ pub(crate) fn current(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> EvalResult
         &cx.w.program,
         t.def,
         slot.and_then(|s| s.arguments.as_ref()).unwrap_or(&Record::new()),
-        true,
+        Some(slot.is_some_and(|slot| slot.overlay)),
     ))
 }
 
 fn address(cx: &mut Cx<'_>, g: &mut G, operation: NavigationOperation) {
-    let dest = cx.w.destinations.last().cloned();
+    let dest = cx.w.destinations.iter().rev().find(|d| !d.overlay).cloned();
     let url = dest.and_then(|d| url(cx, g, d.screen, &d.arguments));
     if let Some(task) = &mut cx.w.task {
         task.effects.push(Effect::Request(Request::Navigation { operation, url, input: None }));
@@ -253,14 +277,33 @@ fn address(cx: &mut Cx<'_>, g: &mut G, operation: NavigationOperation) {
 }
 
 fn remove(cx: &mut Cx<'_>, g: &mut G, dest: Destination) {
+    if dest.overlay {
+        super::focus_closure::record(cx, g, dest.root, true);
+    }
     mount::unmount(cx, g, dest.root);
     mount::bury_slot(cx, g, dest.slot);
 }
 
 fn push(cx: &mut Cx<'_>, g: &mut G, screen: DefId, args: Record, replace: bool) -> bool {
+    mount_layer(cx, g, screen, args, replace, false, false)
+}
+
+fn mount_layer(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    screen: DefId,
+    args: Record,
+    replace: bool,
+    overlay: bool,
+    animate: bool,
+) -> bool {
     let old_root = cx.w.root;
     let old_slot = cx.w.root_slot;
-    let slot = mount::add_root(cx, g, screen, args.clone());
+    let slot = if overlay {
+        mount::add_overlay_root(cx, g, screen, args.clone())
+    } else {
+        mount::add_root(cx, g, screen, args.clone())
+    };
     let root =
         cx.w.slot(slot).and_then(|s| s.copies.first()).and_then(|c| cx.w.copy(*c)).and_then(|c| c.thing);
     let Some(root) = root else {
@@ -269,16 +312,34 @@ fn push(cx: &mut Cx<'_>, g: &mut G, screen: DefId, args: Record, replace: bool) 
         cx.w.root_slot = old_slot;
         return false;
     };
+    let config = animate.then(|| transition(cx, g, root)).flatten();
+    let outgoing = cx.w.destinations.last().map(|destination| destination.root);
+    let incoming_mount = cx.w.thing(root).map(|thing| thing.mount_seq);
     if replace && let Some(old) = cx.w.destinations.pop() {
+        let exit = config.as_ref().and_then(|config| {
+            super::presentation::exit::navigation(cx, old.root, config, false, incoming_mount)
+        });
         remove(cx, g, old);
+        if let Some(exit) = exit
+            && let Some(task) = cx.w.task.as_mut()
+        {
+            task.effects.push(Effect::Exit(exit));
+        }
     }
-    cx.w.destinations.push(Destination { root, slot, screen, arguments: args });
+    let entering = config.map(|config| crate::motion::navigation::Entering {
+        config,
+        start: None,
+        now: cx.w.task.as_ref().map_or(cx.w.last_time, |task| task.time),
+        outgoing: (!replace).then_some(outgoing).flatten(),
+        extent: None,
+    });
+    cx.w.destinations.push(Destination { root, slot, screen, arguments: args, overlay, entering });
     if let Some(reload) = cx.w.reload.as_mut()
         && let Some(index) = reload.current
     {
         reload.roots.insert(root, index);
     }
-    if cx.w.destinations.len() > DESTINATIONS {
+    if cx.w.destinations.iter().filter(|d| !d.overlay).count() > DESTINATIONS {
         let oldest = cx.w.destinations.remove(0);
         remove(cx, g, oldest);
         cx.w.report(
@@ -291,6 +352,76 @@ fn push(cx: &mut Cx<'_>, g: &mut G, screen: DefId, args: Record, replace: bool) 
     true
 }
 
+/// Actual mounted layer facts shared with paint, input and semantics.
+pub(crate) fn is_overlay(w: &World, root: ThingRef) -> bool {
+    w.thing(root)
+        .and_then(|thing| w.copy(thing.copy))
+        .and_then(|copy| w.slot(copy.slot))
+        .is_some_and(|slot| slot.parent.is_none() && slot.overlay)
+}
+fn paint_chain(w: &World) -> impl Iterator<Item = &Destination> {
+    let mut destinations = w.destinations.iter().rev();
+    let mut wanted = w
+        .destinations
+        .iter()
+        .rev()
+        .find(|destination| !destination.overlay)
+        .map(|destination| destination.root);
+    std::iter::from_fn(move || {
+        wanted?;
+        for destination in destinations.by_ref() {
+            if Some(destination.root) == wanted {
+                wanted = destination.entering.as_ref().and_then(|entering| entering.outgoing);
+                return Some(destination);
+            }
+        }
+        None
+    })
+}
+pub(crate) fn painted_root(w: &World, root: ThingRef) -> bool {
+    if w.destinations.is_empty() {
+        return w.root == Some(root);
+    }
+    paint_chain(w).any(|destination| destination.root == root) || is_overlay(w, root)
+}
+
+pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G, screen: DefId, given: Record) -> EvalResult<()> {
+    let arguments = arguments(cx, g, screen, &given)?;
+    if let Some(task) = cx.w.task.as_mut() {
+        task.effects.push(Effect::Overlay { screen: Some(screen), arguments, close: None });
+    }
+    Ok(())
+}
+pub(crate) fn close(cx: &mut Cx<'_>, site: Site) {
+    let mut root = cx.w.site_thing(site);
+    while let Some(parent) = root.and_then(|r| cx.w.thing(r)).and_then(|t| t.parent) {
+        root = Some(parent);
+    }
+    if let Some(root) = root.filter(|r| is_overlay(cx.w, *r)) {
+        if let Some(task) = cx.w.task.as_mut() {
+            task.effects.push(Effect::Overlay { screen: None, arguments: Record::new(), close: Some(root) });
+        }
+    } else {
+        let origin = cx.w.site_origin(site);
+        cx.w.report("R7105", "The closing thing is not in an overlay layer.".into(), Some(origin));
+    }
+}
+fn close_from(cx: &mut Cx<'_>, g: &mut G, root: ThingRef) {
+    let Some(index) = cx.w.destinations.iter().position(|d| d.root == root && d.overlay) else { return };
+    while cx.w.destinations.len() > index {
+        let Some(layer) = cx.w.destinations.pop() else { break };
+        remove(cx, g, layer);
+    }
+    sync(cx, g);
+}
+fn close_overlays(cx: &mut Cx<'_>, g: &mut G) {
+    while cx.w.destinations.last().is_some_and(|d| d.overlay) {
+        let Some(layer) = cx.w.destinations.pop() else { break };
+        remove(cx, g, layer);
+    }
+    sync(cx, g);
+}
+
 pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
     // The fixed queue belongs to committed transactions. Lifecycle actions
     // join the next maintenance after this transaction commits.
@@ -299,6 +430,19 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
         cx.w.dirty_parents.full = true;
     }
     for command in commands {
+        if let Some(root) = command.close {
+            close_from(cx, g, root);
+            continue;
+        }
+        if command.overlay {
+            if cx.w.destinations.iter().filter(|d| d.overlay).count() >= OVERLAY_LAYERS {
+                cx.w.report("R7212", format!("The overlay stack already has {OVERLAY_LAYERS} layers."), None);
+            } else if let Some(screen) = command.screen {
+                mount_layer(cx, g, screen, command.arguments, false, true, false);
+            }
+            continue;
+        }
+        close_overlays(cx, g);
         match command.screen {
             Some(screen) if command.history_back => {
                 let found =
@@ -310,19 +454,29 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
                         .find(|(_, d)| d.screen == screen && d.arguments == command.arguments)
                         .map(|(i, _)| i);
                 if let Some(index) = found {
+                    let top = cx.w.destinations.last().map(|destination| destination.root);
+                    let config = top.and_then(|root| transition(cx, g, root));
+                    let exit = top.zip(config.as_ref()).and_then(|(root, config)| {
+                        super::presentation::exit::navigation(cx, root, config, true, None)
+                    });
                     while cx.w.destinations.len() > index + 1 {
                         if let Some(old) = cx.w.destinations.pop() {
                             remove(cx, g, old);
                         }
                     }
+                    if let Some(exit) = exit
+                        && let Some(task) = cx.w.task.as_mut()
+                    {
+                        task.effects.push(Effect::Exit(exit));
+                    }
                     sync(cx, g);
                     address(cx, g, NavigationOperation::Back);
-                } else if push(cx, g, screen, command.arguments, true) {
+                } else if mount_layer(cx, g, screen, command.arguments, true, false, true) {
                     address(cx, g, NavigationOperation::Back);
                 }
             }
             Some(screen) => {
-                if push(cx, g, screen, command.arguments, command.replace) {
+                if mount_layer(cx, g, screen, command.arguments, command.replace, false, true) {
                     address(
                         cx,
                         g,
@@ -336,7 +490,16 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
             }
             None if cx.w.destinations.len() > 1 => {
                 if let Some(old) = cx.w.destinations.pop() {
+                    let config = transition(cx, g, old.root);
+                    let exit = config.as_ref().and_then(|config| {
+                        super::presentation::exit::navigation(cx, old.root, config, true, None)
+                    });
                     remove(cx, g, old);
+                    if let Some(exit) = exit
+                        && let Some(task) = cx.w.task.as_mut()
+                    {
+                        task.effects.push(Effect::Exit(exit));
+                    }
                 }
                 sync(cx, g);
                 address(cx, g, NavigationOperation::Back);
@@ -354,6 +517,7 @@ pub(crate) fn reload_destinations(w: &World) -> Vec<super::reload::Destination> 
         .map(|destination| super::reload::Destination {
             identity: w.program.runtime_identity(destination.screen),
             arguments: destination.arguments.clone(),
+            overlay: destination.overlay,
         })
         .collect()
 }
@@ -389,7 +553,7 @@ fn launch_reloaded(cx: &mut Cx<'_>, g: &mut G, entry: DefId, given: &Record) -> 
         }
         match arguments(cx, g, definition, &given) {
             Ok(arguments) => {
-                mounted |= push(cx, g, definition, arguments, false);
+                mounted |= mount_layer(cx, g, definition, arguments, false, destination.overlay, false);
             }
             Err(error) => {
                 let origin = cx.w.site_origin(Site::Definition(definition));
@@ -465,6 +629,12 @@ pub(crate) fn history_back(cx: &mut Cx<'_>, g: &mut G, link: &str) -> bool {
 }
 
 pub(crate) fn back(cx: &mut Cx<'_>, g: &mut G) -> bool {
+    if let Some(root) = cx.w.destinations.last().filter(|d| d.overlay).map(|d| d.root)
+        && let Some(task) = cx.w.task.as_mut()
+    {
+        task.effects.push(Effect::Overlay { screen: None, arguments: Record::new(), close: Some(root) });
+        return true;
+    }
     if cx.w.destinations.len() <= 1 {
         return super::requests::observe(cx, "navigation.back", &Record::new());
     }
@@ -696,4 +866,158 @@ fn url(cx: &mut Cx<'_>, g: &mut G, screen: DefId, args: &Record) -> Option<Strin
         path.push_str(&query.join("&"));
     }
     Some(path)
+}
+
+fn transition(cx: &mut Cx<'_>, g: &mut G, root: ThingRef) -> Option<crate::motion::navigation::Config> {
+    use crate::{
+        leaf,
+        motion::navigation::{Config, Kind},
+    };
+    let result = (|| -> EvalResult<Option<Config>> {
+        let kind = match super::props::leaf(cx, g, root, leaf!("navigation.transition"))? {
+            Value::Symbol(name) if &*name == "instant" => return Ok(None),
+            Value::Symbol(name) if &*name == "fade" => Kind::Fade,
+            _ => match super::props::leaf(cx, g, root, leaf!("navigation.transition.push.from"))? {
+                Value::Symbol(name) if &*name == "bottom" => Kind::Bottom,
+                _ => Kind::End,
+            },
+        };
+        let duration = match super::props::leaf(cx, g, root, leaf!("navigation.transition.duration"))? {
+            Value::Duration(value) | Value::Number(value) if value.is_finite() && value >= 0.0 => value,
+            _ => return Err(EvalError::new("R7004", "Navigation duration must be finite and nonnegative.")),
+        };
+        if duration == 0.0 {
+            return Ok(None);
+        }
+        if duration / 1000.0 == 0.0 {
+            return Err(EvalError::new("R7004", "Navigation duration is not representable."));
+        }
+        let easing = super::props::leaf(cx, g, root, leaf!("navigation.transition.easing"))?;
+        let bounce = match super::props::leaf(cx, g, root, leaf!("motion.spring.bounce"))? {
+            Value::Number(value) if value.is_finite() => value,
+            _ => return Err(EvalError::new("R7004", "Navigation spring bounce must be finite.")),
+        };
+        Ok(Some(Config { kind, duration, easing, bounce }))
+    })();
+    match result {
+        Ok(config) => config,
+        Err(error) => {
+            let origin = cx.w.thing_origin(root);
+            cx.w.report(error.code, error.message, origin);
+            None
+        }
+    }
+}
+fn root_of(w: &World, mut thing: ThingRef) -> ThingRef {
+    while let Some(parent) = w.thing(thing).and_then(|thing| thing.parent) {
+        thing = parent;
+    }
+    thing
+}
+pub(crate) fn covered(w: &World, thing: ThingRef) -> bool {
+    let mut chain = paint_chain(w);
+    if chain.next().is_none() {
+        return false;
+    }
+    let Some(first) = chain.next() else { return false };
+    let root = root_of(w, thing);
+    first.root == root || chain.any(|destination| destination.root == root)
+}
+
+pub(crate) fn project(
+    w: &mut World,
+    thing: ThingRef,
+    mut rect: crate::layout::Rect,
+    rtl: bool,
+    now: f64,
+) -> (crate::layout::Rect, f64) {
+    let root = root_of(w, thing);
+    let Some(destination) = w.destinations.iter_mut().find(|destination| destination.root == root) else {
+        return (rect, 1.0);
+    };
+    let Some(entering) = destination.entering.as_mut() else { return (rect, 1.0) };
+    let start = *entering.start.get_or_insert(now);
+    entering.now = now;
+    if root == thing {
+        entering.extent = Some((rect.width, rect.height, rtl));
+    }
+    let Some((width, height, rtl)) = entering.extent else { return (rect, 1.0) };
+    let (u, _) = entering.config.sample(now - start);
+    match entering.config.kind {
+        crate::motion::navigation::Kind::Fade => (rect, u),
+        crate::motion::navigation::Kind::End => {
+            rect.x += (1.0 - u) * width * if rtl { -1.0 } else { 1.0 };
+            (rect, 1.0)
+        }
+        crate::motion::navigation::Kind::Bottom => {
+            rect.y += (1.0 - u) * height;
+            (rect, 1.0)
+        }
+    }
+}
+pub(crate) fn frame(cx: &mut Cx<'_>, g: &mut G, now: f64) -> bool {
+    let mut wanted =
+        cx.w.destinations
+            .iter()
+            .rev()
+            .find(|destination| !destination.overlay)
+            .map(|destination| destination.root);
+    let mut changed = false;
+    let mut listing_changed = false;
+    for destination in cx.w.destinations.iter_mut().rev() {
+        if wanted.is_none() {
+            break;
+        }
+        if Some(destination.root) != wanted {
+            continue;
+        }
+        let Some(entering) = destination.entering.as_mut() else { break };
+        wanted = entering.outgoing;
+        if let Some(start) = entering.start {
+            let (before, _) = entering.config.sample(entering.now - start);
+            let (current, done) = entering.config.sample(now - start);
+            changed |= before != current;
+            entering.now = now;
+            if done {
+                destination.entering = None;
+                wanted = None;
+                listing_changed = true;
+            }
+        } else {
+            changed = true;
+        }
+    }
+    if listing_changed {
+        mount::bump_structure(cx, g, false);
+    }
+    changed || listing_changed
+}
+pub(crate) fn schedule(w: &World) -> (bool, Option<f64>) {
+    let mut vsync = false;
+    let mut due: Option<f64> = None;
+    for destination in paint_chain(w) {
+        if let Some(entering) = &destination.entering {
+            let (active, next) = entering.config.schedule(entering.start, entering.now);
+            vsync |= active;
+            if let Some(next) = next {
+                due = Some(due.map_or(next, |due| due.min(next)));
+            }
+        }
+    }
+    (vsync, due)
+}
+
+pub(crate) fn destination_covered(w: &World, thing: ThingRef) -> bool {
+    if w.destinations.len() < 2 {
+        return false;
+    }
+    let root = root_of(w, thing);
+    let top = w
+        .destinations
+        .iter()
+        .rev()
+        .find(|destination| !destination.overlay)
+        .map(|destination| destination.root);
+    Some(root) != top
+        && w.destinations.iter().any(|destination| destination.root == root && !destination.overlay)
 }

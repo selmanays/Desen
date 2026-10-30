@@ -27,7 +27,10 @@ impl<'a> Tree<'a> {
     }
 
     fn entry(&self, id: ThingId) -> Option<&'a Entry> {
-        self.pipeline.entry_of(id)
+        self.pipeline
+            .index_of(id)
+            .filter(|&index| self.pipeline.input_allowed(index))
+            .and_then(|index| self.pipeline.entries.get(index))
     }
 
     /// The thing's painted border box in viewport px, if it was laid out.
@@ -59,7 +62,7 @@ impl<'a> Tree<'a> {
 
     /// The layer root: the first listed thing.
     pub fn root_thing(&self) -> Option<ThingId> {
-        self.pipeline.entries.first().map(|e| e.thing)
+        self.pipeline.input_root.or_else(|| self.pipeline.entries.first().map(|e| e.thing))
     }
 
     /// Whether the thing is listed and every ancestor resolves to visible.

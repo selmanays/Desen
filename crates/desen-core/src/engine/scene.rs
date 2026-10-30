@@ -73,6 +73,16 @@ pub struct SceneThing {
 
 /// The running package, as the frame pipeline reads and writes it.
 pub trait Scene: AsScene {
+    /// The actual top mounted layer; independent/fake scenes can have none.
+    fn input_root(&self) -> Option<ThingId> {
+        None
+    }
+    fn overlay_root(&self, _thing: ThingId) -> bool {
+        false
+    }
+    fn overlay_trap_default(&mut self, _geometry: &Geometry<'_>, _thing: ThingId) -> Option<bool> {
+        None
+    }
     fn vector_document(
         &mut self,
         source: &Value,
@@ -171,11 +181,15 @@ pub trait Scene: AsScene {
     fn native_values_enabled(&self, _thing: ThingId) -> bool {
         false
     }
+    fn navigation_snapshot_owner(&self, _thing: ThingId) -> bool {
+        false
+    }
     fn capture_native_values(
         &mut self,
         _geometry: &Geometry<'_>,
         _thing: ThingId,
         _bindings: &[(Leaf, Option<Value>)],
+        _previous: Option<&crate::runtime::native_values::NativeValues>,
         _painted: crate::runtime::native_values::NativeGeometry,
     ) -> Option<Rc<crate::runtime::native_values::NativeValues>> {
         None
@@ -190,6 +204,17 @@ pub trait Scene: AsScene {
         _context: FrameContext<'_>,
     ) -> Rect {
         frame
+    }
+
+    /// Native destination presentation never writes authored/settled geometry.
+    fn navigation_projection(&mut self, _thing: ThingId, frame: Rect, _rtl: bool, _now: f64) -> (Rect, f64) {
+        (frame, 1.0)
+    }
+    fn navigation_covered(&self, _thing: ThingId) -> bool {
+        false
+    }
+    fn navigation_visible(&mut self, _geometry: &Geometry<'_>, _thing: ThingId) -> bool {
+        true
     }
 
     /// Whether this mounted thing's frame or transform has running presentation motion.
@@ -219,6 +244,12 @@ pub trait Scene: AsScene {
     /// Finalizes source-owned initial layout baselines at convergence.
     /// True means the ordinary remaining-pass loop must validate changed inputs.
     fn layout_settled(&mut self, _geometry: &Geometry<'_>) -> bool {
+        false
+    }
+
+    /// An existing laid-out thing changed its real border box in its
+    /// parent's space. Returns whether its update needs a layout task.
+    fn layout_updated(&mut self, _thing: ThingId) -> bool {
         false
     }
 

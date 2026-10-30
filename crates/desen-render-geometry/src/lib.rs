@@ -8,3 +8,6 @@ pub mod paint;
 pub mod path;
 pub mod raster;
 pub mod stroke;
+
+/// Deterministic finite-support Gaussian weights shared by native renderers.
+pub mod gaussian;

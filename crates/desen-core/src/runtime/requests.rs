@@ -769,12 +769,52 @@ fn cancelled_fields(reference: &HandleRef, before: &Value, types: &crate::compil
     cancelled
 }
 
+pub(crate) fn timer_handle(cx: &mut Cx<'_>, g: &mut G, repeating: bool) -> HandleRef {
+    cx.w.requests.next_id += 1;
+    let id = cx.w.requests.next_id;
+    let reference = HandleRef::new(id, Type::None, cx.w.requests.released.clone());
+    let cell = g.cell(fields(id, if repeating { "streaming" } else { "pending" }, Value::None, Value::None));
+    cx.w.requests.handles.insert(
+        id,
+        Handle {
+            reference: reference.clone(),
+            cell,
+            sent: false,
+            references: 0,
+            cells: 0,
+            http: None,
+            updates_progress: false,
+            member: None,
+        },
+    );
+    reference
+}
+
+pub(crate) fn timer_status(cx: &mut Cx<'_>, g: &mut G, reference: &HandleRef, status: &str, kept: bool) {
+    let Some(handle) =
+        cx.w.requests.handles.get(&reference.id()).filter(|handle| handle.reference == *reference)
+    else {
+        return;
+    };
+    let cell = handle.cell;
+    let value = fields(reference.id(), status, Value::None, Value::None);
+    if kept {
+        super::transaction::write_kept(cx.w, g, cell, value);
+    } else {
+        g.write(cell, value);
+    }
+    follow_up(cx.w, reference.clone(), None);
+}
+
 pub(crate) fn cancel(cx: &mut Cx<'_>, g: &mut G, value: Value) -> EvalResult<()> {
     let reference = match value {
         Value::None => return Ok(()),
         Value::Handle(reference) => reference,
         _ => return Err(EvalError::new("R7006", "`cancel` needs a handle.")),
     };
+    if super::clocks::cancel(cx, g, &reference) {
+        return Ok(());
+    }
     let Some(handle) = cx.w.requests.handles.get(&reference.id()).filter(|h| h.reference == reference) else {
         return Ok(());
     };

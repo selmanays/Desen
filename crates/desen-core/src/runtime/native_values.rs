@@ -144,6 +144,9 @@ pub struct NativeValues {
     pub(crate) pulls: usize,
 }
 impl NativeValues {
+    pub(crate) fn contains_inputs(&self, bindings: &[(Leaf, Option<Value>)]) -> bool {
+        bindings.iter().all(|(leaf, _)| self.values.contains_key(leaf))
+    }
     pub(crate) fn vector_document(
         &self,
         source: &Value,
@@ -232,14 +235,24 @@ impl Runtime {
             .and_then(|thing| self.w.program.def(thing.def))
             .is_some_and(|def| !def.leaves.of(crate::leaf!("motion.transition.exit.to")).is_empty())
     }
+    /// Destination replacement/pop may retain each actual physical paint
+    /// root even without an authored M4 exit. Source lifetime/identity still
+    /// belongs to the existing destination mount, never a new namespace.
+    pub(crate) fn navigation_snapshot_owner(&self, mut thing: crate::value::ThingRef) -> bool {
+        while let Some(parent) = self.w.thing(thing).and_then(|thing| thing.parent) {
+            thing = parent;
+        }
+        self.w.destinations.iter().any(|destination| !destination.overlay && destination.root == thing)
+    }
     pub(crate) fn capture_native_values(
         &mut self,
         host: &mut dyn Host,
         thing: crate::value::ThingRef,
         bindings: &[(Leaf, Option<Value>)],
+        previous: Option<&NativeValues>,
         painted: NativeGeometry,
     ) -> Option<Rc<NativeValues>> {
-        if !self.native_values_enabled(thing) {
+        if !self.native_values_enabled(thing) && !self.navigation_snapshot_owner(thing) {
             return None;
         }
         let mut values = BTreeMap::new();
@@ -253,6 +266,12 @@ impl Runtime {
         }
         for (leaf, _) in bindings {
             if values.contains_key(leaf) {
+                continue;
+            }
+            // The paint record validates these actual conditional inputs too.
+            // Preserve a captured error just as faithfully as a typed value.
+            if let Some(value) = previous.and_then(|previous| previous.values.get(leaf)) {
+                values.insert(*leaf, value.clone());
                 continue;
             }
             let presented = presentation::enabled(&self.w, thing, *leaf);

@@ -8600,3 +8600,100 @@ fn authoring_bind_runtime_forwarded_arguments_keep_the_host_alias_boundary() {
     );
     assert_bind_alias_runtime_isolation(engine, target);
 }
+
+/// A length scope covers the size union but cannot supply its structural
+/// symbols. The same native boundary still admits numeric lengths and
+/// symbols for a collection whose own type contains those symbols.
+#[test]
+fn authoring_review_matches_literals_to_the_covering_token_type() {
+    const PAGE: &str = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  state.local: { $wide: boolean = false }\n\n  thing plain\n    geometry.size: 20\n\n  thing fitted\n    geometry.size: 20\n\n  thing branch\n    geometry.size: 20\n\n  thing arm\n    geometry.size: 20\n";
+    const SIZES: &str = "variables sizes: length\n  scope geometry.size\n  sm: 4\n";
+    let files = |sizes: &str| {
+        vec![
+            ("package.dsn", text(MANIFEST)),
+            ("pages/home.dsn", text(PAGE)),
+            ("variables/sizes.dsn", text(sizes)),
+        ]
+    };
+    let scoped = |session: &mut Session, sizes: &str| {
+        result(&open_scoped(session, work_scope("existing", None, None), files(sizes)));
+    };
+    let literal_lines = |review: &Json| -> BTreeSet<String> {
+        findings(review)
+            .iter()
+            .filter(|finding| finding.get("code") == Some(&text("token-literal")))
+            .map(|finding| {
+                assert_eq!(finding.get("blocking"), Some(&Json::Bool(true)), "{}", finding.to_text());
+                word(finding.get("identity"))
+            })
+            .collect()
+    };
+    let mut session = Session::new();
+    scoped(&mut session, SIZES);
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![
+            set("pages/home.dsn#home/plain@geometry.size", desen("fill")),
+            remove("pages/home.dsn#home/fitted@geometry.size"),
+            set("pages/home.dsn#home/fitted@geometry.size.width", desen("fit")),
+            remove("pages/home.dsn#home/branch@geometry.size"),
+            set("pages/home.dsn#home/branch@geometry.size.height", desen("$wide ? fill : fit")),
+            remove("pages/home.dsn#home/arm@geometry.size"),
+            set(
+                "pages/home.dsn#home/arm@geometry.size.height",
+                desen("match $wide { true: fill, false: fit }"),
+            ),
+        ],
+    ));
+    let structural = reviewed(&mut session);
+    assert!(literal_lines(&structural).is_empty(), "{}", structural.to_text());
+
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![
+            set("pages/home.dsn#home/plain@geometry.size", desen("100%")),
+            set("pages/home.dsn#home/fitted@geometry.size.width", desen("$wide ? fill : 40")),
+            set(
+                "pages/home.dsn#home/branch@geometry.size.height",
+                desen("match $wide { true: 50, false: fit }"),
+            ),
+            set("pages/home.dsn#home/arm@geometry.size.height", desen("var(sizes.sm)")),
+        ],
+    ));
+    let numeric = reviewed(&mut session);
+    let expected: BTreeSet<String> = [
+        "pages/home.dsn#home/plain@geometry.size",
+        "pages/home.dsn#home/fitted@geometry.size.width",
+        "pages/home.dsn#home/branch@geometry.size.height",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .collect();
+    assert_eq!(literal_lines(&numeric), expected, "{}", numeric.to_text());
+
+    let mut symbolic = Session::new();
+    scoped(&mut symbolic, "variables sizes: fill | fit\n  scope geometry.size\n  sm: fill\n");
+    result(&edit(
+        &mut symbolic,
+        "apply",
+        vec![set("pages/home.dsn#home/plain@geometry.size", desen("fill"))],
+    ));
+    let explicit_symbols = reviewed(&mut symbolic);
+    assert_eq!(
+        literal_lines(&explicit_symbols),
+        ["pages/home.dsn#home/plain@geometry.size".to_owned()].into_iter().collect(),
+        "{}",
+        explicit_symbols.to_text()
+    );
+
+    let mut strict = Session::new();
+    result(&call(&mut strict, "open", vec![("files", object(token_files(STRICT_RADIUS)))]));
+    let refused = edit(
+        &mut strict,
+        "apply",
+        vec![set("pages/home.dsn#home@appearance.border.radius", Json::Number(6.0))],
+    );
+    assert_eq!(code(&refused), "command-refused", "{}", refused.to_text());
+}

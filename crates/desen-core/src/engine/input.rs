@@ -8,7 +8,12 @@
 //! here lays out. Scroll changes and the text-input session reach the
 //! pipeline and the shell after the task.
 
+mod drag;
+mod scroll_motion;
 mod selection;
+mod touch;
+
+use touch::TouchRotation;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -56,7 +61,6 @@ use crate::value::Value;
 
 use super::draw::Editing;
 use super::facts;
-use super::hit::hit_test;
 use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
 use super::resizing::{self, HandleZone, ResizeZone};
@@ -70,6 +74,7 @@ const UNICODE: EngineUnicode = EngineUnicode;
 /// A follow-up task (07 §3.3, 06 §4.9 item 6).
 #[derive(Debug, Clone, PartialEq)]
 enum Next {
+    NavigationBack,
     Pointer(FollowUp<ThingId>),
     DoubleClick(PointerEvent<ThingId>),
     Context {
@@ -152,6 +157,7 @@ struct Rotating {
     last: f64,
     raw: f64,
     angle: f64,
+    pointer: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -253,6 +259,7 @@ pub(super) struct TaskOut {
 #[derive(Debug, Default)]
 struct Written {
     scroll_active: Vec<ThingId>,
+    scroll_momentum: Option<ThingId>,
     hovered: Vec<ThingId>,
     captured: Vec<ThingId>,
     pressed: Vec<ThingId>,
@@ -300,6 +307,7 @@ pub(super) struct InputState {
     focus_modality: TaskModality,
     wheel: WheelRouter<ThingId>,
     pinch: PinchRouter<ThingId>,
+    scroll_motion: scroll_motion::ScrollMotion,
     /// The editing models of text inputs that have had focus, while they
     /// stay mounted (the last selection returns with focus, I3).
     texts: BTreeMap<ThingId, TextInput>,
@@ -328,7 +336,11 @@ pub(super) struct InputState {
     /// The first two contacts' reference distance, and whether their pinch
     /// has started: the distance when the second began, then at `start`.
     touch_pinch: Option<(f32, bool)>,
+    touch_rotation: Option<TouchRotation>,
+    rotation_target: Option<ThingId>,
+    rotation_value: Option<(f32, Point)>,
     bar_drag: Option<BarDrag>,
+    external_drop: drag::ExternalDrop,
     moving: Option<Moving>,
     resizing: Option<Resizing>,
     rotating: Option<Rotating>,
@@ -376,6 +388,7 @@ impl InputState {
             focus_modality: task_modality(env.modality),
             wheel: WheelRouter::new(),
             pinch: PinchRouter::new(),
+            scroll_motion: Default::default(),
             texts: BTreeMap::new(),
             text_scroll: Point64::default(),
             touch_handles: None,
@@ -389,7 +402,11 @@ impl InputState {
             committed: None,
             touches: Vec::new(),
             touch_pinch: None,
+            touch_rotation: None,
+            rotation_target: None,
+            rotation_value: None,
             bar_drag: None,
+            external_drop: drag::ExternalDrop::default(),
             moving: None,
             resizing: None,
             rotating: None,
@@ -975,10 +992,11 @@ impl InputState {
         }
         let owns_press = self.pointer.sequence_pointer() == Some(input.pointer);
         let at = if touch { Some(input.position) } else { self.position };
-        let pinch = if touch { self.touch_pinch(input, cx.env.density) } else { None };
+        let gestures = if touch { self.touch_gestures(input, cx.env.density) } else { Vec::new() };
         let (mut hit, zone) = at.map_or((None, None), |p| {
             resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density)
         });
+        self.observe_scroll_contact(cx, input, hit);
         let handle = (touch && input.kind == PointerPhase::Down && self.pointer.capture_target().is_none())
             .then(|| {
                 super::text_handles::hit(
@@ -1194,78 +1212,14 @@ impl InputState {
         {
             self.text_handle_drag = None;
         }
-        if let Some(gesture) = pinch {
-            self.pinch(cx, &gesture, true);
-        }
-    }
-
-    /// Keeps the touch contacts and turns the first two into a pinch once
-    /// their distance changes by more than the touch SLOP (06 §5.8 item 4):
-    /// `start`, `change` as they move, `end` when either lifts. Its scale is
-    /// 1 at `start` and then the distance over the distance at `start`
-    /// (schema/03); a third contact is ignored.
-    fn touch_pinch(&mut self, input: &PointerInput, density: f64) -> Option<GestureInput> {
-        fn pair(touches: &[(u64, Point)]) -> (f32, Point) {
-            let (a, b) = (touches[0].1, touches[1].1);
-            ((a.x - b.x).hypot(a.y - b.y), Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 })
-        }
-        let index = self.touches.iter().position(|&(id, _)| id == input.pointer);
-        let gesture = |phase, scale, position| GestureInput {
-            kind: GestureKind::Pinch,
-            phase,
-            scale,
-            angle: 0.0,
-            position,
-        };
-        match input.kind {
-            PointerPhase::Down => {
-                if index.is_none() {
-                    self.touches.push((input.pointer, input.position));
+        self.release_scroll_contact(cx, input);
+        for gesture in gestures {
+            match gesture.kind {
+                GestureKind::Pinch => self.pinch(cx, &gesture, true),
+                GestureKind::Rotate => {
+                    self.rotate_gesture(cx, &gesture, true, gesture.phase == GesturePhase::Cancel)
                 }
-                if self.touches.len() == 2 {
-                    self.touch_pinch = Some((pair(&self.touches).0, false));
-                }
-                None
             }
-            PointerPhase::Move => {
-                let i = index.filter(|&i| i < 2)?;
-                self.touches[i].1 = input.position;
-                let (reference, started) = self.touch_pinch?;
-                let (distance, middle) = pair(&self.touches);
-                let slop = SLOP_TOUCH_SCREEN_PX / if density > 0.0 { density as f32 } else { 1.0 };
-                if !started {
-                    if (distance - reference).abs() <= slop || distance <= 0.0 {
-                        return None;
-                    }
-                    self.touch_pinch = Some((distance, true));
-                    return Some(gesture(GesturePhase::Begin, 1.0, middle));
-                }
-                (reference > 0.0).then(|| gesture(GesturePhase::Change, distance / reference, middle))
-            }
-            PointerPhase::Up | PointerPhase::Cancel => {
-                let i = index?;
-                let mut ended = None;
-                if i < 2 {
-                    if let Some((reference, true)) = self.touch_pinch
-                        && reference > 0.0
-                    {
-                        let (distance, middle) = pair(&self.touches);
-                        ended = Some(gesture(
-                            if input.kind == PointerPhase::Cancel {
-                                GesturePhase::Cancel
-                            } else {
-                                GesturePhase::End
-                            },
-                            distance / reference,
-                            middle,
-                        ));
-                    }
-                    self.touch_pinch = None;
-                }
-                self.touches.remove(i);
-                ended
-            }
-            PointerPhase::Leave => None,
         }
     }
 
@@ -1285,6 +1239,9 @@ impl InputState {
                     let (name, payload) = pointer_event(&event, cx.os());
                     let outcome = cx.dispatch(event.target, &name, &payload);
                     if event.kind == PointerEventKind::Press {
+                        if outcome.prevented {
+                            self.scroll_motion.contact = None;
+                        }
                         self.pointer.press_dispatched(outcome.prevented, steps);
                     }
                 }
@@ -1316,6 +1273,7 @@ impl InputState {
                     }
                     cx.out.builtins = true;
                     cx.out.consumed = true;
+                    self.start_scroll_claim(claim.kind, claim.thing);
                     if claim.kind == ClaimKind::Move {
                         self.start_move(cx, claim.thing, None);
                     } else if claim.kind == ClaimKind::Resize {
@@ -1342,6 +1300,9 @@ impl InputState {
                         self.end_resize(cx, cancelled);
                     } else if claim.kind == ClaimKind::Rotate {
                         self.end_rotate(cx, cancelled);
+                    }
+                    if claim.kind == ClaimKind::ScrollPan {
+                        self.end_scroll_pan(cx, claim.thing, cancelled);
                     }
                     if claim.kind == ClaimKind::TextSelection {
                         if let Some(model) = self.texts.get_mut(&claim.thing) {
@@ -1616,6 +1577,11 @@ impl InputState {
     }
 
     fn start_rotate(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId) {
+        let position = self.press_position.or(self.position).unwrap_or_default();
+        self.start_rotate_at(cx, thing, position, true);
+    }
+
+    fn start_rotate_at(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId, position: Point, pointer: bool) {
         if !self.editable(cx, thing)
             || cx.leaf(thing, leaf!("manipulation.rotatable.enabled")) != Value::Boolean(true)
         {
@@ -1645,8 +1611,7 @@ impl InputState {
             return;
         }
         self.end_rotate(cx, true);
-        let mut rotating = Rotating { thing, pivot, x, y, last: 0.0, raw: 0.0, angle: 0.0 };
-        let position = self.press_position.or(self.position).unwrap_or_default();
+        let mut rotating = Rotating { thing, pivot, x, y, last: 0.0, raw: 0.0, angle: 0.0, pointer };
         rotating.last = rotation_position(&rotating, position);
         self.rotating = Some(rotating);
         cx.readout(thing, "manipulation.dragging", Value::Boolean(true));
@@ -1685,7 +1650,10 @@ impl InputState {
     }
 
     fn end_rotate(&mut self, cx: &mut Cx<'_, '_>, cancelled: bool) {
-        if !cancelled && let Some(position) = self.pointer.position() {
+        if !cancelled
+            && self.rotating.as_ref().is_some_and(|r| r.pointer)
+            && let Some(position) = self.pointer.position()
+        {
             self.rotate_pointer(cx, position);
         }
         let Some(rotating) = self.rotating.take() else { return };
@@ -1728,6 +1696,7 @@ impl InputState {
     pub(super) fn escape_active(&self) -> bool {
         self.pointer.active_claim().is_some()
             || self.moving.as_ref().is_some_and(|moving| moving.key.is_some())
+            || self.rotation_target.is_some()
     }
 
     pub(super) fn scope_input(&mut self, cx: &mut Cx<'_, '_>, raw: &InputKind, id: u64) {
@@ -1951,6 +1920,11 @@ impl InputState {
         offset: layout::Point,
         zoom: Option<f64>,
     ) {
+        // Generated momentum takes its owner out while advancing. Any other
+        // actual scroll/zoom writer for this scroller supersedes that owner.
+        if self.scroll_motion.owner() == Some(scroller) {
+            self.scroll_motion.fling = None;
+        }
         let offset_one_way = cx.bind_source(scroller, leaf!("scroll.offset")) == BindSource::OneWay;
         cx.bind(scroller, leaf!("scroll.offset"), point_value(offset.x, offset.y));
         if let Some(z) = zoom {
@@ -1965,6 +1939,7 @@ impl InputState {
     /// hit thing (its nearest enabled ancestor, 06 §4.11 item 5), then the
     /// scroll or zoom built-in unless prevented.
     pub fn wheel_input(&mut self, cx: &mut Cx<'_, '_>, input: &WheelInput) {
+        self.scroll_motion.fling = None;
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
@@ -2003,10 +1978,13 @@ impl InputState {
     /// A trackpad pinch (06 §5.10 item 2, schema/03 C15, S6): each input is
     /// dispatched to the deepest thing hit when the pinch began (its nearest
     /// enabled ancestor, 06 §4.11 item 5) and bubbles; then the zoom
-    /// built-in runs unless it was prevented. A rotate has no built-in here:
-    /// trackpad rotation is not yet connected to direct manipulation.
+    /// built-in runs unless it was prevented. Rotation drives the same
+    /// ordinary rotatable owner as two-contact touch.
     pub fn gesture_input(&mut self, cx: &mut Cx<'_, '_>, input: &GestureInput) {
-        self.pinch(cx, input, false);
+        match input.kind {
+            GestureKind::Pinch => self.pinch(cx, input, false),
+            GestureKind::Rotate => self.rotate_gesture(cx, input, false, input.phase == GesturePhase::Cancel),
+        }
     }
 
     /// A pinch: the shell's trackpad gesture, or two touch contacts (06 §5.8
@@ -2019,6 +1997,10 @@ impl InputState {
         cx.modality(if touch { Modality::Touch } else { Modality::Pointer });
         cx.begin(TaskKind::Input { activation: false });
         if input.phase == GesturePhase::Begin {
+            cx.program.history_input(HistoryInput::Gesture {
+                kind: GestureKind::Pinch,
+                phase: GesturePhase::Begin,
+            });
             let target = hit.and_then(|h| cx.tree().chain(h).find(|&t| cx.tree().active(t)));
             let tree = cx.tree();
             self.pinch.begin(target, &tree);
@@ -2043,6 +2025,9 @@ impl InputState {
         };
         if let PinchOutcome::Zoom { scroller, zoom, offset } = outcome {
             self.scroll_to(cx, scroller, offset, Some(zoom));
+        }
+        if matches!(input.phase, GesturePhase::End | GesturePhase::Cancel) {
+            cx.program.history_input(HistoryInput::Gesture { kind: GestureKind::Pinch, phase: input.phase });
         }
         if !touch {
             self.update_hover(cx, hit);
@@ -2074,41 +2059,60 @@ impl InputState {
                 && self.editable(cx, f)
                 && axis(&cx.leaf(f, leaf!("manipulation.movable.axis"))).is_some()
         });
-        let moving_key = self.moving.as_ref().filter(|m| m.key.as_deref() == Some(&input.key));
-        if let Some(moving) = moving_key {
-            cx.program.history_input(HistoryInput::MoveKey {
-                thing: moving.thing,
-                key: Rc::from(input.key.as_str()),
-                repeat: input.repeat,
-                release: !press,
-            });
-        } else if let Some(thing) = move_target {
-            cx.program.history_input(HistoryInput::MoveKey {
-                thing,
-                key: Rc::from(input.key.as_str()),
-                repeat: input.repeat,
-                release: false,
-            });
-        } else if let Some(thing) = focused
-            && typing
-            && press
-            && (matches!(input.key.as_str(), "Backspace" | "Delete" | "Enter")
-                || input.text.as_ref().is_some_and(|t| !t.is_empty()))
-        {
-            cx.program.history_input(HistoryInput::Typing { thing });
-        } else {
-            cx.program.history_input(HistoryInput::Keyboard);
+        let cancelling_gesture = press
+            && input.key == "Escape"
+            && (self.pointer.active_claim().is_some()
+                || self.moving.as_ref().is_some_and(|m| m.key.is_some())
+                || self.rotation_target.is_some());
+        if !cancelling_gesture {
+            let moving_key = self.moving.as_ref().filter(|m| m.key.as_deref() == Some(&input.key));
+            if let Some(moving) = moving_key {
+                cx.program.history_input(HistoryInput::MoveKey {
+                    thing: moving.thing,
+                    key: Rc::from(input.key.as_str()),
+                    repeat: input.repeat,
+                    release: !press,
+                });
+            } else if let Some(thing) = move_target {
+                cx.program.history_input(HistoryInput::MoveKey {
+                    thing,
+                    key: Rc::from(input.key.as_str()),
+                    repeat: input.repeat,
+                    release: false,
+                });
+            } else if let Some(thing) = focused
+                && typing
+                && press
+                && (matches!(input.key.as_str(), "Backspace" | "Delete" | "Enter")
+                    || input.text.as_ref().is_some_and(|t| !t.is_empty()))
+            {
+                cx.program.history_input(HistoryInput::Typing { thing });
+            } else {
+                cx.program.history_input(HistoryInput::Keyboard);
+            }
         }
         // Escape during a claimed gesture ends the gesture and reaches no
         // key (06 §5.6 item 7).
         let mut steps = Vec::new();
         let keyboard_move = self.moving.as_ref().is_some_and(|m| m.key.is_some());
-        if press && input.key == "Escape" && (self.pointer.escape(&mut steps) || keyboard_move) {
+        let rotating_gesture = self.rotation_target.is_some();
+        if press
+            && input.key == "Escape"
+            && (self.pointer.escape(&mut steps) || keyboard_move || rotating_gesture)
+        {
             cx.program.history_input(HistoryInput::PointerCancelAll);
             self.window.key_down(input, None);
             self.run_steps(cx, &mut steps, false);
             if keyboard_move {
                 self.end_move(cx, true);
+            }
+            if rotating_gesture {
+                self.end_rotate(cx, true);
+                self.rotation_target = None;
+                self.rotation_value = None;
+                self.pinch.end();
+                self.touch_pinch = None;
+                self.touch_rotation = None;
             }
             cx.out.builtins = true;
             cx.out.consumed = true;
@@ -2311,6 +2315,14 @@ impl InputState {
                 Ok((event, payload)) => cx.enqueue(target, &event, &payload, false),
                 Err(error) => cx.out.diagnostics.push(Diagnostic::new(error.code, error.message)),
             }
+            return;
+        }
+        // 11. C20: an otherwise unused Escape closes only an actual
+        // overlay, as a separate non-activation follow-up task.
+        if input.key == "Escape" && cx.pipeline.input_overlay {
+            self.queue.push_back(Next::NavigationBack);
+            cx.out.builtins = true;
+            cx.out.consumed = true;
             return;
         }
         // 12. Scroll keys (S9), from the focused thing or the root.
@@ -2768,7 +2780,7 @@ impl InputState {
                     }
                     self.end_task(cx);
                 }
-                Next::Pointer(FollowUp::NavigationBack) => {
+                Next::NavigationBack | Next::Pointer(FollowUp::NavigationBack) => {
                     cx.begin(TaskKind::FollowUp { activation: false });
                     self.back_default(cx, None);
                     self.end_task(cx);
@@ -2805,11 +2817,12 @@ impl InputState {
             _ => None,
         });
         let tree = cx.tree();
-        let mut active: Vec<_> = [self.wheel.active(cx.t), self.pinch.scroller(), claim]
-            .into_iter()
-            .flatten()
-            .filter(|&thing| tree.active(thing) && tree.scroller(thing).is_some())
-            .collect();
+        let mut active: Vec<_> =
+            [self.wheel.active(cx.t), self.pinch.scroller(), claim, self.scroll_motion.owner()]
+                .into_iter()
+                .flatten()
+                .filter(|&thing| tree.active(thing) && tree.scroller(thing).is_some())
+                .collect();
         active.sort_unstable();
         active.dedup();
         active
@@ -2819,15 +2832,39 @@ impl InputState {
         let active = self.active_scrollers(cx);
         write_set(cx, "scroll.active", &self.written.scroll_active, &active);
         self.written.scroll_active = active;
+        let momentum = self
+            .scroll_motion
+            .owner()
+            .or_else(|| self.wheel.momentum(cx.t))
+            .filter(|&thing| cx.tree().active(thing) && cx.tree().scroller(thing).is_some());
+        if self.written.scroll_momentum != momentum {
+            if let Some(previous) = self.written.scroll_momentum {
+                cx.readout(previous, "scroll.momentum", Value::Boolean(false));
+            }
+            if let Some(current) = momentum {
+                cx.readout(current, "scroll.momentum", Value::Boolean(true));
+            }
+            self.written.scroll_momentum = momentum;
+        }
     }
 
     /// Expires a wheel sequence against message/frame time, even when
     /// the pointer has not moved. Only a changed readout opens a task.
     pub(super) fn refresh_scroll_activity(&mut self, cx: &mut Cx<'_, '_>) -> bool {
-        if self.active_scrollers(cx) == self.written.scroll_active {
+        let moving = self.scroll_motion.fling.is_some_and(|fling| cx.t > fling.at);
+        let momentum = self
+            .scroll_motion
+            .owner()
+            .or_else(|| self.wheel.momentum(cx.t))
+            .filter(|&thing| cx.tree().active(thing) && cx.tree().scroller(thing).is_some());
+        if !moving
+            && self.active_scrollers(cx) == self.written.scroll_active
+            && momentum == self.written.scroll_momentum
+        {
             return false;
         }
         cx.begin(TaskKind::FollowUp { activation: false });
+        self.advance_scroll_motion(cx);
         self.end_task(cx);
         true
     }
@@ -3322,10 +3359,14 @@ impl InputState {
     /// (06 §7.2), after the layout sync writes (07 §7.3).
     pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_, '_>) {
         self.selection_reconcile(cx);
+        self.reconcile_drop(cx);
         let closed_scopes: BTreeMap<_, _> =
             cx.program.take_closed_focus_scopes().into_iter().map(|scope| (scope.scope, scope)).collect();
         let modality = self.focus_modality;
         let root = cx.tree().root_thing();
+        let overlay_opened = root != self.destination_root
+            && cx.pipeline.input_overlay
+            && root.is_some_and(|id| !self.focus_shown.contains_key(&id));
         if root != self.destination_root {
             if let Some(old) = self.destination_root {
                 self.destination_focus.insert(old, self.focus.focused());
@@ -3388,6 +3429,13 @@ impl InputState {
             self.focus_shown.extend(shown);
             self.focus_values.extend(values);
             self.focus_observed = Some(revision);
+            if overlay_opened
+                && !cx.pipeline.entries.iter().enumerate().any(|(index, entry)| {
+                    cx.pipeline.input_allowed(index) && entry.facts.shown && entry.facts.autofocus
+                })
+            {
+                autofocus.extend(root);
+            }
             for id in autofocus {
                 let tree = cx.tree();
                 let target = match tree.scope(id).filter(|scope| scope.trap) {
@@ -3780,7 +3828,8 @@ impl InputState {
         let capture_lost =
             handle_lost || self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
         let move_lost = self.moving.as_ref().is_some_and(|m| !cx.tree().can_receive(m.thing));
-        let rotate_lost = self.rotating.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
+        let rotate_lost = self.rotating.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing))
+            || self.rotation_target.is_some_and(|t| !cx.tree().can_receive(t));
         let resize_lost = self.resizing.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
         if hit == self.hit
             && lost.is_none()
@@ -3804,7 +3853,15 @@ impl InputState {
             self.end_move(cx, true);
         }
         if rotate_lost {
+            if self.rotation_target.is_some() {
+                cx.program.history_input(HistoryInput::Gesture {
+                    kind: GestureKind::Rotate,
+                    phase: GesturePhase::Cancel,
+                });
+            }
             self.end_rotate(cx, true);
+            self.rotation_target = None;
+            self.rotation_value = None;
         }
         if resize_lost {
             self.end_resize(cx, true);
@@ -3878,10 +3935,18 @@ impl InputState {
         }
         self.run_steps(cx, &mut steps, false);
         self.end_move(cx, true);
+        self.cancel_drop(cx);
         self.bar_drag = None;
         self.window.window_blur();
         self.wheel.end();
+        self.scroll_motion = Default::default();
         self.pinch.end();
+        self.end_rotate(cx, true);
+        self.rotation_target = None;
+        self.rotation_value = None;
+        self.touch_pinch = None;
+        self.touch_rotation = None;
+        self.touches.clear();
         self.space_armed = None;
         self.update_capture(cx, self.hit);
         self.end_task(cx);
@@ -4334,7 +4399,7 @@ fn scroll_thickness(cx: &Cx<'_, '_>, scroller: ThingId) -> f64 {
 
 /// The deepest painted thing hit at `point` (06 §4.12).
 fn hit_at(pipeline: &Pipeline, point: Point) -> Option<ThingId> {
-    hit_test(&pipeline.hits, layout::Point::new(f64::from(point.x), f64::from(point.y)))
+    pipeline.hit(layout::Point::new(f64::from(point.x), f64::from(point.y)))
 }
 
 /// The input's `input.value` leaf.

@@ -69,7 +69,7 @@ pub(crate) fn key_text(key: &Value) -> String {
     crate::syntax::format_value("key", key, true).unwrap_or_default()
 }
 
-fn bump_structure(cx: &mut Cx<'_>, g: &mut G, ids: bool) {
+pub(crate) fn bump_structure(cx: &mut Cx<'_>, g: &mut G, ids: bool) {
     for cell in [Some(cx.w.structure), ids.then_some(cx.w.id_structure)].into_iter().flatten() {
         let next = match cx.read(g, cell) {
             Ok(Value::Number(n)) => n + 1.0,
@@ -120,7 +120,7 @@ fn add_slot_with_arguments(
     def: DefId,
     arguments: Option<Record>,
 ) -> SlotId {
-    mounting(cx, |cx| fill_slot(cx, g, parent, lexical, def, arguments))
+    mounting(cx, |cx| fill_slot(cx, g, parent, lexical, def, arguments, false))
 }
 
 /// Runs a mount. On the canvas, what a mount reads stays read: what it
@@ -136,6 +136,10 @@ fn mounting<T>(cx: &mut Cx<'_>, run: impl FnOnce(&mut Cx<'_>) -> T) -> T {
     out
 }
 
+pub(crate) fn add_overlay_root(cx: &mut Cx<'_>, g: &mut G, def: DefId, arguments: Record) -> SlotId {
+    mounting(cx, |cx| fill_slot(cx, g, None, None, def, Some(arguments), true))
+}
+
 fn fill_slot(
     cx: &mut Cx<'_>,
     g: &mut G,
@@ -143,6 +147,7 @@ fn fill_slot(
     lexical: Option<(ThingRef, LayerKind)>,
     def: DefId,
     arguments: Option<Record>,
+    overlay: bool,
 ) -> SlotId {
     // Its copies are made from the source as it is, renames included.
     let renames_seen = cx.w.rename_seq;
@@ -151,6 +156,7 @@ fn fill_slot(
         parent,
         lexical,
         arguments,
+        overlay,
         source: None,
         applied_source: None,
         copies: Vec::new(),
@@ -898,6 +904,7 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
             }
         }
     }
+    super::clocks::forget(cx, g, r);
     // Watchers and listeners detach before `lifecycle.destroy` runs.
     let watchers = cx.w.thing(r).map(|t| t.watchers.clone()).unwrap_or_default();
     for watcher in watchers {

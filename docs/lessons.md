@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-30 — Çakışma metninden kaynak kuyruğu silme
+
+Bir artifact taslağında DOTALL regex ile conflict marker ayıklaması mevcut dosyaların kalan yöntemlerini de silecek bir patch üretti. Root bunu uygulamadan önce per-file numstat/preimage incelemesiyle reddetti; çalışma kaynağından yöntem silinmedi. Eski paket değişmeden saklandı. Güncel kaynak üstünde küçük açık ekler, tam pre/post hash ve her Rust dosyasında parse kontrolü kullanılır; regex ile kör conflict çözülmez. [Reddedilen artifact](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a8-timers-current-ready-20261030/manifest.json) ve [düzeltilmiş paket](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a8-timers-current-direct-fix-20261030/manifest.json) farklı kayıtlardır.
+
 ## 2026-10-29 — Paralel taslakları teslimin yerine koyma
 
 Çok sayıda derlenmemiş paketi biriktirip entegrasyonu sona bırakmak sekiz başlığın gerçek kapanışını geciktirdi. Yanlış property adı ve yinelenen fixture satırı gibi erken yakalanabilecek hatalar pahalı birleşik koşulara kaldı. Önceki kısa süre tahminleri bu entegrasyon yükünü yeterince ölçmedi.

@@ -329,6 +329,7 @@ pub(crate) struct Slot {
     /// The lexical parent and the layer whose file the def is in.
     pub lexical: Option<(ThingRef, LayerKind)>,
     pub arguments: Option<Record>,
+    pub overlay: bool,
     /// The eager node computing `[key, item]` pairs of a `structure.each`.
     pub source: Option<NodeId>,
     /// The successful source result last applied to these copies.
@@ -578,6 +579,7 @@ pub(crate) struct Mark {
     pub renames: usize,
     pub history: super::history::Checkpoint,
     pub requests: super::requests::Checkpoint,
+    pub timers: usize,
 }
 
 /// An open transaction (07 §4): what rolling it back as a whole restores
@@ -598,6 +600,7 @@ pub(crate) struct Txn {
     pub root_slot: Option<SlotId>,
     pub history: super::history::Checkpoint,
     pub requests: super::requests::Checkpoint,
+    pub timers: usize,
     /// Values the engine stage and the shell write (readouts, engine-held
     /// bind values, the layout epoch, the environment): they report facts,
     /// so a rollback writes them again.
@@ -657,6 +660,7 @@ pub(crate) struct Tally {
     /// Handle occurrences in the counted state cells that contain them.
     pub handles: BTreeMap<NodeId, BTreeMap<u64, u64>>,
     pub total: u64,
+    pub timers: u64,
     /// State cells written since they were last counted, with the value
     /// each held when it was counted.
     pub written: BTreeMap<NodeId, Value>,
@@ -715,6 +719,11 @@ pub enum Effect {
     },
     /// A committed system request or cancellation (09 §5.3).
     Request(desen_frame::Request),
+    Overlay {
+        screen: Option<DefId>,
+        arguments: Record,
+        close: Option<ThingRef>,
+    },
     Navigate {
         screen: Option<DefId>,
         arguments: Record,
@@ -808,6 +817,10 @@ pub(crate) struct World {
     pub pending_navigation: VecDeque<super::navigation::Command>,
     pub dirty_parents: DirtyParents,
     pub visibility_events: Vec<(ThingRef, bool)>,
+    /// Real border-box changes awaiting this pass's layout transaction.
+    pub layout_update_events: Vec<ThingRef>,
+    /// Update notifications already queued in this actual frame.
+    pub layout_updated_frame: BTreeSet<ThingRef>,
     /// Every thing added whose lines may handle `lifecycle.layout`, some
     /// no longer mounted: `layout_handled` finds the mounted ones. Kept
     /// only where completion uses them (`add_thing`).
@@ -844,6 +857,7 @@ pub(crate) struct World {
     pub last_time: f64,
     pub clocks: BTreeMap<u64, super::clocks::ClockTimer>,
     pub clock_seq: u64,
+    pub timers: super::clocks::Timers,
     pub marks: Vec<Mark>,
     pub flags: Flags,
     pub emits: VecDeque<Emitted>,
@@ -1184,6 +1198,8 @@ impl World {
             pending_navigation,
             dirty_parents,
             visibility_events,
+            layout_update_events,
+            layout_updated_frame,
             layout_handlers,
             package_owners,
             root_modes: _,
@@ -1208,6 +1224,7 @@ impl World {
             last_time: _,
             clocks,
             clock_seq: _,
+            timers,
             marks,
             flags: _,
             emits,
@@ -1268,6 +1285,7 @@ impl World {
                     parent: _,
                     lexical: _,
                     arguments,
+                    overlay: _,
                     source: _,
                     applied_source,
                     copies,
@@ -1439,10 +1457,13 @@ impl World {
                 + Count::Most.set(dirty_parents.paths.len(), size_of::<ThingRef>()),
         );
         part("visibility events", visibility_events.capacity() * size_of::<(ThingRef, bool)>());
+        part("layout update events", layout_update_events.capacity() * size_of::<ThingRef>());
+        part("layout updated frame", Count::Most.set(layout_updated_frame.len(), size_of::<ThingRef>()));
         part(
             "clocks",
             Count::Most.map(clocks.len(), size_of::<u64>(), size_of::<super::clocks::ClockTimer>()),
         );
+        part("action timers", timers.heap_bytes(seen));
         part("emits", emits.capacity() * size_of::<Emitted>());
         part("budgets", budgets.capacity() * size_of::<Budget>());
         part("history", history.heap_bytes(seen));
@@ -1498,7 +1519,10 @@ impl World {
             "pending navigation" => let_go(&mut self.pending_navigation, VecDeque::new()),
             "dirty parents" => let_go(&mut self.dirty_parents, DirtyParents::default()),
             "visibility events" => let_go(&mut self.visibility_events, Vec::new()),
+            "layout update events" => let_go(&mut self.layout_update_events, Vec::new()),
+            "layout updated frame" => let_go(&mut self.layout_updated_frame, BTreeSet::new()),
             "clocks" => let_go(&mut self.clocks, BTreeMap::new()),
+            "action timers" => let_go(&mut self.timers, super::clocks::Timers::default()),
             "emits" => let_go(&mut self.emits, VecDeque::new()),
             "budgets" => let_go(&mut self.budgets, Vec::new()),
             "history" => let_go(&mut self.history, super::history::Histories::default()),
@@ -1528,7 +1552,11 @@ impl World {
     /// what a canvas, which runs no task, never holds.
     #[cfg(test)]
     pub(crate) fn runs_no_task(&self) -> bool {
-        self.task.is_none() && self.txn.is_none() && self.emits.is_empty() && self.requests.is_idle()
+        self.task.is_none()
+            && self.txn.is_none()
+            && self.emits.is_empty()
+            && self.requests.is_idle()
+            && self.timers.is_idle()
     }
 
     pub fn is_mounted(&self, r: ThingRef) -> bool {

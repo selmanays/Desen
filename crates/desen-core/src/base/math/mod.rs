@@ -170,6 +170,30 @@ fn exp_kernel(hi: f64, lo: f64, k: i32) -> f64 {
     if k == 0 { y } else { scalbn(y, k) }
 }
 
+/// e^x − 1 without platform libm or cancellation near zero.
+/// For |x| < 1/2 the decreasing Taylor terms converge to the rounded sum;
+/// outside that interval subtraction is well-conditioned.
+pub fn expm1(x: f64) -> f64 {
+    if x == 0.0 {
+        return x;
+    }
+    if x.abs() >= 0.5 || !x.is_finite() {
+        return exp(x) - 1.0;
+    }
+    let mut term = x;
+    let mut sum = x;
+    let mut divisor = 2.0;
+    loop {
+        term *= x / divisor;
+        let next = sum + term;
+        if next == sum {
+            return sum;
+        }
+        sum = next;
+        divisor += 1.0;
+    }
+}
+
 /// e^x.
 pub fn exp(x: f64) -> f64 {
     let hx = high_word(x);

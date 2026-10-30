@@ -10,7 +10,6 @@
 //! - the actions `scroll`, overlay `open`, `close`, deferred `copy`,
 //!   unimplemented system `invoke` requests and the timers
 //!   (`runtime::actions` runs the others);
-//! - navigation transitions other than literal `instant`;
 //! - the manifest item `uses` when no resolved folders were supplied;
 //! - the calls `eval::unimplemented_call` names.
 //!
@@ -166,23 +165,11 @@ fn things(file: &str, tree: &ThingTree, text: &TextMap, support: &Support<'_>, o
         let Some(thing) = tree.get(id) else { continue };
         let mut path: Vec<&str> = parent_path;
         path.push(&thing.name);
-        if id == tree.root && thing.property("navigation.route").is_some() && !instant(tree) {
-            out.push(
-                diagnostic("Navigation with a transition other than literal `instant`")
-                    .in_file(file)
-                    .with_identity(member_identity(&thing_identity(file, &path), "navigation.route")),
-            );
-        }
         let members = thing.arguments.iter().map(|(name, member)| (name.as_str(), member, false));
         let lines = thing.properties.iter().map(|(key, member)| (key.as_str(), member, true));
         for (key, member, property) in members.chain(lines) {
-            let mut finder = Finder {
-                text,
-                support,
-                key: text.find(SpanKind::Key, member),
-                instant: back_instant(tree, support.package),
-                found: Vec::new(),
-            };
+            let mut finder =
+                Finder { text, support, key: text.find(SpanKind::Key, member), found: Vec::new() };
             if property {
                 finder.property(key, member);
             } else {
@@ -206,35 +193,11 @@ fn things(file: &str, tree: &ThingTree, text: &TextMap, support: &Support<'_>, o
     }
 }
 
-fn instant(tree: &ThingTree) -> bool {
-    tree.root()
-        .and_then(|r| r.property("navigation.transition"))
-        .is_some_and(|m| matches!(&m.value, Value::Symbol(s) if s.as_ref() == "instant"))
-}
-
-fn back_instant(tree: &ThingTree, package: &Package) -> bool {
-    if !package.templates.values().any(|template| std::ptr::eq(tree, template)) {
-        return instant(tree);
-    }
-    package
-        .pages
-        .values()
-        .flat_map(|page| &page.trees)
-        .filter(|tree| {
-            tree.root()
-                .and_then(|root| root.property("structure.screen"))
-                .is_some_and(|member| matches!(member.value, Value::Boolean(true)))
-        })
-        .all(instant)
-}
-
-/// The uses in one member line.
 struct Finder<'t> {
     text: &'t TextMap,
     support: &'t Support<'t>,
     /// Where the line's key is: the place of a use that has none of its own.
     key: Option<Location>,
-    instant: bool,
     found: Vec<(Option<Location>, String)>,
 }
 
@@ -262,9 +225,6 @@ impl Finder<'_> {
     /// An action slot (06 §2.1), walked as the runtime runs it.
     fn slot(&mut self, value: &Value) {
         match value {
-            Value::Symbol(word) if &**word == "close" => {
-                self.found.push((self.place(value, false), "The action `close`".to_string()));
-            }
             Value::List(items) => items.iter().for_each(|item| self.slot(item)),
             Value::Expr(node) => match &**node {
                 Node::List { items } => items.iter().for_each(|item| self.slot(item)),
@@ -314,24 +274,7 @@ impl Finder<'_> {
 
     fn node(&mut self, value: &Value, node: &Node, on_key: bool) {
         let construct = match node {
-            Node::Navigate { screen, back, .. }
-                if (*back && !self.instant)
-                    || screen.as_ref().is_some_and(|name| match name {
-                        crate::syntax::node::NameOrHole::Name(name) => !self
-                            .support
-                            .package
-                            .pages
-                            .values()
-                            .flat_map(|p| p.trees.iter())
-                            .any(|t| t.root().is_some_and(|r| r.name == name.as_ref()) && instant(t)),
-                        _ => false,
-                    }) =>
-            {
-                Some("Navigation with a transition other than literal `instant`".into())
-            }
-            Node::Scroll { .. } | Node::Open { url: false, .. } | Node::Timer { .. } => {
-                Some(format!("The action `{}`", node.op()))
-            }
+            Node::Scroll { .. } => Some(format!("The action `{}`", node.op())),
             Node::Copy { .. } if self.support.copy_handle(node) => {
                 Some("The action `copy` with a handle operand".to_string())
             }

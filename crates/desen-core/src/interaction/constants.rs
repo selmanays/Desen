@@ -10,6 +10,8 @@ pub const SLOP_MOUSE_SCREEN_PX: f32 = 3.0;
 pub const SLOP_TOUCH_SCREEN_PX: f32 = 10.0;
 /// A pending touch caret drag tolerates this movement in logical viewport px.
 pub const SLOP_TEXT_CARET_VIEWPORT_PX: f32 = 10.0;
+/// ROTATE_START: accumulated two-contact angle before rotation starts.
+pub const ROTATE_START_DEG: f64 = 5.0;
 /// ROTATE_SHIFT_SNAP: angular step when Shift enables snapping.
 pub const ROTATE_SHIFT_SNAP_DEG: f64 = 15.0;
 /// MULTI_CLICK: the longest gap between a press and the previous one that
@@ -82,6 +84,14 @@ pub fn effective_wheel_line(setting: Option<f64>) -> f64 {
         _ => WHEEL_LINE_PX,
     }
 }
+
+/// SWIPE: physical screen distance, directional dominance, and release speed.
+pub const SWIPE_DISTANCE_SCREEN_PX: f64 = 30.0;
+pub const SWIPE_DOMINANCE: f64 = 2.0;
+pub const SWIPE_SPEED_SCREEN_PX_PER_SECOND: f64 = 300.0;
+/// MOMENTUM: decay per millisecond and the terminal logical-pixel speed.
+pub const MOMENTUM_DECAY_PER_MS: f64 = 0.998;
+pub const MOMENTUM_STOP_PX_PER_SECOND: f64 = 10.0;
 
 #[cfg(test)]
 mod tests {

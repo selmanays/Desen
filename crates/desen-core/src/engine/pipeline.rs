@@ -12,7 +12,8 @@ use std::rc::Rc;
 
 use crate::interaction::scroll::ScrollbarFade;
 use crate::layout::{
-    self, Direction, Layout, LayoutTree, MAX_NODE_ID, Matrix, NoText, NodeId, PositionMode, Rect, Size, Style,
+    self, Direction, Layout, LayoutTree, Length, MAX_NODE_ID, Matrix, NoText, NodeId, PositionMode, Rect,
+    Size, SizeValue, Style,
 };
 use crate::leaf;
 use crate::paint::{FrameBuilder, PaintTree};
@@ -241,6 +242,7 @@ struct Slot {
     /// The scene reported that its read may read differently
     /// (`Scene::take_touched`).
     touched: bool,
+    covered: bool,
 }
 
 impl Slot {
@@ -252,6 +254,7 @@ impl Slot {
         text: false,
         written: Written::DEFAULTS,
         touched: false,
+        covered: false,
     };
 }
 
@@ -281,6 +284,8 @@ pub(super) struct ScrollHold {
     /// change of either is applied (schema/00 §9.2).
     seen_offset: Option<Value>,
     seen_zoom: Option<Value>,
+    /// Actual authored camera writes, excluding built-in sync and anchoring.
+    source_epoch: u64,
     /// Where the two leaves came from when last seen.
     sources: Option<ScrollSources>,
     /// The effective offset and the effective zoom it goes with, whatever
@@ -292,11 +297,22 @@ pub(super) struct ScrollHold {
 }
 
 impl ScrollHold {
+    fn source_changed(&self, offset: &Value, zoom: &Value) -> bool {
+        let offset_changed = self.seen_offset.as_ref() != Some(offset)
+            && point_of(offset) != self.effective.map(|(offset, _)| offset);
+        let zoom_changed = self.seen_zoom.as_ref() != Some(zoom)
+            && matches!(zoom, Value::Number(value) if Some(*value) != self.effective.map(|(_, zoom)| zoom));
+        offset_changed || zoom_changed
+    }
+
     /// Applies the leaves as read; returns whether the design wrote the
     /// offset: its leaf reads a new value, and not the effective offset,
     /// which is what the engine's own writes (a built-in scroll, the sync
     /// step) give it.
     fn sync(&mut self, offset: Value, zoom: Value, sources: ScrollSources) -> bool {
+        if self.source_changed(&offset, &zoom) {
+            self.source_epoch = self.source_epoch.wrapping_add(1);
+        }
         // A one-way leaf whose line stops assigning it goes on from its
         // last effective value, which the engine now holds as its own
         // (schema/00 §9.3 item 5); the sync step writes it to the leaf.
@@ -479,6 +495,7 @@ pub struct Pipeline {
     paint_overlays_dirty: bool,
     /// Ordinary roots precede the fixed overlay suffix.
     paint_overlay_start: usize,
+    paint_layered: bool,
     /// The paint's touched reports and the handles they are about.
     pub(super) draw_reports: Reports,
     pub(super) draw_tracker: Option<Rc<()>>,
@@ -491,6 +508,9 @@ pub struct Pipeline {
     tracker: Option<Rc<()>>,
     pub(super) touched: Vec<ThingId>,
     pub(super) entries: Vec<Entry>,
+    pub(super) input_root: Option<ThingId>,
+    pub(super) input_overlay: bool,
+    input_range: Option<(usize, usize)>,
     /// The layout input this pass read, by entry index in increasing order,
     /// moved into the tree when the pass applies it. An entry whose input
     /// is the tree's already has none.
@@ -585,6 +605,26 @@ fn facts_heap_bytes(
     count.text(keyboard_type, seen) + autocomplete.as_ref().map_or(0, |text| count.text(text, seen))
 }
 
+fn layer_paint_order(entries: &[Entry], a: usize, b: usize) -> std::cmp::Ordering {
+    let root = |mut index: usize| {
+        while let Some(parent) = entries.get(index).and_then(|entry| entry.parent) {
+            #[cfg(test)]
+            PAINT_ORDER_WORK.with(|work| {
+                let mut counts = work.get();
+                counts[0] += 1;
+                work.set(counts);
+            });
+            index = parent;
+        }
+        index
+    };
+    let (ar, br) = (root(a), root(b));
+    ar.cmp(&br)
+        .then_with(|| (a != ar).cmp(&(b != br)))
+        .then_with(|| entries[a].z.total_cmp(&entries[b].z))
+        .then_with(|| entries[a].thing.cmp(&entries[b].thing))
+}
+
 impl Default for Pipeline {
     fn default() -> Self {
         Pipeline::new()
@@ -633,6 +673,7 @@ impl Pipeline {
             paint_resort,
             paint_overlays_dirty: _,
             paint_overlay_start: _,
+            paint_layered: _,
             draw_reports,
             draw_tracker,
             draw_tracked: _,
@@ -641,6 +682,9 @@ impl Pipeline {
             tracker,
             touched,
             entries,
+            input_root: _,
+            input_overlay: _,
+            input_range: _,
             styles,
             children,
             kids,
@@ -739,7 +783,8 @@ impl Pipeline {
             bytes += facts_heap_bytes(facts, count, seen);
         }
         for slot in slots {
-            let Slot { thing: _, read, pass: _, index: _, text: _, written: _, touched: _ } = slot;
+            let Slot { thing: _, read, pass: _, index: _, text: _, written: _, touched: _, covered: _ } =
+                slot;
             if let Some(read) = read {
                 let Read {
                     _copies: _,
@@ -774,6 +819,7 @@ impl Pipeline {
                 strip: _,
                 seen_offset,
                 seen_zoom,
+                source_epoch: _,
                 sources: _,
                 effective: _,
             } = hold;
@@ -831,6 +877,7 @@ impl Pipeline {
             paint_resort: BTreeSet::new(),
             paint_overlays_dirty: false,
             paint_overlay_start: 0,
+            paint_layered: false,
             draw_reports: Reports::new(),
             draw_tracker: None,
             draw_tracked: false,
@@ -839,6 +886,9 @@ impl Pipeline {
             tracker: None,
             touched: Vec::new(),
             entries: Vec::new(),
+            input_root: None,
+            input_overlay: false,
+            input_range: None,
             styles: Vec::new(),
             children: Vec::new(),
             kids: Vec::new(),
@@ -1039,6 +1089,15 @@ impl Pipeline {
         self.invalidate();
     }
 
+    /// Camera source ownership, separate from engine-held camera corrections.
+    pub(super) fn scroll_source_epoch(&self, thing: ThingId) -> Option<u64> {
+        self.scroll.get(&thing).map(|hold| hold.source_epoch)
+    }
+
+    pub(super) fn scroll_source_changed(&self, thing: ThingId, offset: &Value, zoom: &Value) -> bool {
+        self.scroll.get(&thing).is_some_and(|hold| hold.source_changed(offset, zoom))
+    }
+
     /// The latest effective camera, including built-ins queued before layout.
     pub(super) fn effective_scroll(&self, thing: ThingId) -> Option<(layout::Point, f64)> {
         self.scroll.get(&thing)?.effective
@@ -1203,6 +1262,10 @@ impl Pipeline {
     /// Reads the scene into entries and applies them to the layout tree and
     /// the text measurer. Returns whether any layout input changed.
     fn read(&mut self, scene: &mut dyn Scene, view: &View, editing: Option<&Editing>) -> bool {
+        let input_root = scene.input_root();
+        let input_changed = self.input_root != input_root;
+        self.input_root = input_root;
+        self.input_overlay = self.input_root.is_some_and(|root| scene.overlay_root(root));
         self.capture_exits(scene);
         // Retained reads the scene does not report since the last pass read
         // as before: only reported ones need checking. Reports about other
@@ -1224,7 +1287,11 @@ impl Pipeline {
         #[cfg(test)]
         let same_listing = same_listing && !FORCE_TOPOLOGY_REBUILD.with(std::cell::Cell::get);
         if tracked && same_listing {
-            return self.read_changed(scene, view, editing);
+            let changed = self.read_changed(scene, view, editing);
+            if input_changed {
+                self.update_input_range();
+            }
+            return changed;
         }
         self.pass = self.pass.wrapping_add(1).max(1);
         self.read_view = Some(*view);
@@ -1322,7 +1389,30 @@ impl Pipeline {
         self.complete = !removed;
         let changed = changed | self.apply(flags.structure_changed || removed);
         self.tree_changed(changed);
+        self.update_input_range();
         changed
+    }
+
+    fn update_input_range(&mut self) {
+        self.input_range = self
+            .input_root
+            .and_then(|root| self.index_of(root))
+            .map(|start| (start, self.subtree_end(start)));
+    }
+    /// L06 §4.12 item6 is an actual layer-root fallback, not invented geometry.
+    pub(super) fn overlay_hit_fallback(&self) -> Option<ThingId> {
+        self.input_overlay.then_some(self.input_root).flatten()
+    }
+    pub(super) fn hit(&self, point: layout::Point) -> Option<ThingId> {
+        super::hit::hit_test(&self.hits, point).or_else(|| self.overlay_hit_fallback())
+    }
+
+    pub(super) fn input_allowed(&self, index: usize) -> bool {
+        match (self.input_root, self.input_range) {
+            (None, _) => true,
+            (Some(_), Some((start, end))) => (start..end).contains(&index),
+            _ => false,
+        }
     }
 
     /// A read changed the layout tree: bounds it gives may differ from the
@@ -1469,13 +1559,67 @@ impl Pipeline {
             }
             return;
         }
+        if scene.navigation_covered(thing.id)
+            && let Some(read) = self.slots.get(node as usize).and_then(|slot| slot.read.as_deref())
+        {
+            let mut facts = read.facts.clone();
+            facts.active = false;
+            let entry = Entry {
+                thing: thing.id,
+                parent,
+                depth,
+                node,
+                visible: read.visible,
+                position: read.position,
+                direction: read.direction,
+                scroller: read.scroller,
+                z: read.z,
+                text: read.text,
+                facts,
+            };
+            flags.structure_changed |=
+                self.entries.get(index).is_none_or(|old| old.thing != thing.id || old.parent != parent);
+            if let Some(current) = self.entries.get_mut(index) {
+                *current = entry;
+            } else {
+                self.entries.push(entry);
+            }
+            let mut style = read.style.clone();
+            if let Some(laid) = self.layout.node(node).filter(|laid| laid.seen) {
+                style.width = SizeValue::Length(Length::px(laid.frame.width));
+                style.height = SizeValue::Length(Length::px(laid.frame.height));
+                style.min_width = None;
+                style.min_height = None;
+                style.max_width = None;
+                style.max_height = None;
+                style.aspect_ratio = None;
+                style.grow = 0.0;
+                style.shrink = 0.0;
+                style.basis = None;
+                style.direction = Some(read.direction);
+                if parent.is_none() || read.position == PositionMode::Fixed {
+                    style.x = Length::px(laid.frame.x);
+                    style.y = Length::px(laid.frame.y);
+                }
+            }
+            self.styles.push((index, style));
+            if let Some(slot) = self.slots.get_mut(node as usize) {
+                slot.covered = true;
+            }
+            return;
+        }
+        let uncovered =
+            self.slots.get_mut(node as usize).is_some_and(|slot| std::mem::take(&mut slot.covered));
+        if uncovered {
+            self.tree.invalidate_measurement(node);
+        }
         let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
         let parent_shown = parent.and_then(|p| self.entries.get(p)).is_none_or(|e| e.facts.shown);
         // A thing whose leaves read as before keeps its last read; the
         // focused input's text comes from the engine, not its leaves.
         let edited = editing.is_some_and(|e| e.thing == thing.id);
         let touched = self.slots.get_mut(node as usize).is_none_or(|s| std::mem::take(&mut s.touched));
-        let kept = if !edited {
+        let kept = if !edited && !uncovered {
             self.slots.get(node as usize).and_then(|s| s.read.as_deref()).filter(|r| {
                 r.inherited == inherited
                     && (!r.visual_deferred || !parent_shown)
@@ -1541,6 +1685,7 @@ impl Pipeline {
             return;
         }
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
+        let overlay_default = scene.overlay_trap_default(&geometry, thing.id);
         let mut read_leaves = Vec::new();
         let mut leaves = SceneLeaves {
             scene: &mut *scene,
@@ -1628,7 +1773,7 @@ impl Pipeline {
         }
         let direction = style.direction.unwrap_or(inherited);
         let z = super::style::z(&mut leaves);
-        let resolved = facts::read(&mut leaves, kind, sources, style.visible);
+        let resolved = facts::read_layer(&mut leaves, kind, sources, style.visible, overlay_default);
         let mut facts = resolved.clone();
         facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
         let shown = if let Some((text, placeholder)) = display.filter(|_| shows_text && facts.shown) {
@@ -1892,6 +2037,11 @@ impl Pipeline {
         });
         self.paint_overlay_start = self.paint_starts.len();
         self.paint_starts.extend(overlays.into_iter().map(|(_, _, index)| index));
+        self.paint_layered = self.input_root.is_some() && self.paint_overlay_start > 1;
+        if self.paint_layered {
+            self.paint_starts.sort_by(|a, b| layer_paint_order(&self.entries, *a, *b));
+            self.paint_overlay_start = 0;
+        }
         self.paint_children.clear();
         self.paint_ranges.clear();
         self.paint_ranges.resize(self.entries.len(), (0, 0));
@@ -1973,6 +2123,9 @@ impl Pipeline {
                     counts[3] += 1;
                     work.set(counts);
                 });
+                if self.paint_layered {
+                    return layer_paint_order(entries, *a, *b);
+                }
                 let a = &entries[*a];
                 let b = &entries[*b];
                 a.z.total_cmp(&b.z).then(a.thing.cmp(&b.thing))
@@ -1986,6 +2139,9 @@ impl Pipeline {
                         counts[3] += 1;
                         work.set(counts);
                     });
+                    if self.paint_layered {
+                        return layer_paint_order(entries, *a, *b);
+                    }
                     let a = &entries[*a];
                     let b = &entries[*b];
                     a.z.total_cmp(&b.z).then(a.thing.cmp(&b.thing))
@@ -2120,7 +2276,11 @@ impl Pipeline {
         if self.seen.len() < self.slots.len() {
             self.seen.resize(self.slots.len(), None);
         }
+        let mut updates = false;
         for entry in &self.entries {
+            if scene.navigation_covered(entry.thing) {
+                continue;
+            }
             let now = self.layout.node(entry.node).filter(|n| n.seen).map(|n| Seen {
                 frame: n.frame,
                 content: n.content_box,
@@ -2131,6 +2291,12 @@ impl Pipeline {
             if let Some(seen) = self.seen.get_mut(entry.node as usize)
                 && *seen != now
             {
+                // A first layout only establishes the baseline. The
+                // existing frame is parent-local; transforms and culling
+                // alone are not border-box size/position updates (06 §4.10).
+                if matches!((*seen, now), (Some(old), Some(new)) if old.frame != new.frame) {
+                    updates |= scene.layout_updated(entry.thing);
+                }
                 *seen = now;
                 changed = true;
             }
@@ -2145,7 +2311,7 @@ impl Pipeline {
                 self.live,
             ));
         let visibility = self.update_visibility(scene, view);
-        (changed, report.unsettled, pending || visibility)
+        (changed, report.unsettled, pending || visibility || updates)
     }
 
     fn update_visibility(&mut self, scene: &mut dyn Scene, view: &View) -> bool {
@@ -2167,7 +2333,8 @@ impl Pipeline {
         for entry in &self.entries {
             let parent = entry.parent.and_then(|p| self.visibility.get(p)).copied();
             let fixed = entry.position == PositionMode::Fixed;
-            let shown = entry.visible && parent.is_none_or(|p| p.shown);
+            let shown =
+                entry.visible && parent.is_none_or(|p| p.shown) && !scene.navigation_covered(entry.thing);
             let laid_out = self.layout.node(entry.node).is_some_and(|n| n.seen && !n.culled)
                 && (fixed || parent.is_none_or(|p| p.laid_out));
             let clip = if fixed { window } else { parent.map_or(window, |p| p.clip) };
@@ -2249,7 +2416,7 @@ impl Pipeline {
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
         let mut changed = false;
         for (index, entry) in self.entries.iter().enumerate() {
-            if self.ghosts.contains(entry.thing) {
+            if self.ghosts.contains(entry.thing) || scene.navigation_covered(entry.thing) {
                 continue;
             }
             if !self.layout.laid_out_last(&self.tree, entry.node) {
@@ -2445,7 +2612,7 @@ impl Pipeline {
     }
 }
 
-fn text_of(value: Value) -> Rc<str> {
+pub(super) fn text_of(value: Value) -> Rc<str> {
     match value {
         Value::Text(text) => text,
         _ => Rc::from(""),

@@ -183,6 +183,16 @@ pub fn read(
     scroller: Option<ScrollSources>,
     visible: bool,
 ) -> Facts {
+    read_layer(leaves, kind, scroller, visible, None)
+}
+
+pub(super) fn read_layer(
+    leaves: &mut dyn Leaves,
+    kind: ParagraphKind,
+    scroller: Option<ScrollSources>,
+    visible: bool,
+    overlay_default: Option<bool>,
+) -> Facts {
     let enabled = boolean(&leaves.leaf(leaf!("existence.enabled")), true);
     let focusable = match leaves.leaf(leaf!("interaction.focus.focusable")) {
         Value::Boolean(b) => Some(b),
@@ -229,7 +239,7 @@ pub fn read(
                 _ => None,
             }
         },
-        focus_scope: focus_scope(leaves),
+        focus_scope: focus_scope(leaves, overlay_default),
         selectable: boolean(&leaves.leaf(leaf!("content.text.selection.enabled")), false),
         item_selected: boolean(&leaves.leaf(leaf!("manipulation.selectable")), false) && leaves.selected(),
         input,
@@ -260,8 +270,9 @@ pub fn read(
     }
 }
 
-fn focus_scope(leaves: &mut dyn Leaves) -> Option<FocusScope<ThingId>> {
-    let trap = boolean(&leaves.leaf(leaf!("interaction.focus.focus-scope.trap")), false);
+fn focus_scope(leaves: &mut dyn Leaves, overlay_default: Option<bool>) -> Option<FocusScope<ThingId>> {
+    let written_trap = boolean(&leaves.leaf(leaf!("interaction.focus.focus-scope.trap")), false);
+    let trap = overlay_default == Some(true) || written_trap;
     let navigation = match symbol(&leaves.leaf(leaf!("interaction.focus.focus-scope.navigation"))) {
         Some("horizontal-arrows") => Some(Navigation::HorizontalArrows),
         Some("vertical-arrows") => Some(Navigation::VerticalArrows),
@@ -281,16 +292,20 @@ fn focus_scope(leaves: &mut dyn Leaves) -> Option<FocusScope<ThingId>> {
         Value::Thing(thing) => leaves.thing_id(thing).map_or(Restore::Skip, Restore::Thing),
         _ => Restore::Previous,
     };
-    (trap || navigation.is_some() || typeahead || entry != Entry::First || restore != Restore::Previous).then(
-        || FocusScope {
+    (overlay_default.is_some()
+        || trap
+        || navigation.is_some()
+        || typeahead
+        || entry != Entry::First
+        || restore != Restore::Previous)
+        .then(|| FocusScope {
             trap,
             navigation,
             wrap: boolean(&leaves.leaf(leaf!("interaction.focus.focus-scope.wrap")), false),
             typeahead,
             entry,
             restore,
-        },
-    )
+        })
 }
 
 impl Facts {

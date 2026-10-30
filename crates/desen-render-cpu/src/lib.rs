@@ -39,18 +39,17 @@ impl Skipped {
     pub const NONE: Skipped = Skipped(0);
     /// Image parts with missing, malformed or unavailable image/media resources.
     pub const IMAGE: Skipped = Skipped(1 << 0);
-    /// Blurred shadows under a projective transform or with a device σ
-    /// above 64 px.
+    /// Shadow sampling whose actual geometry/kernel cannot be represented.
     pub const SHADOW: Skipped = Skipped(1 << 1);
     /// Reserved border-style flag; all current border styles are supported.
     pub const BORDER_STYLE: Skipped = Skipped(1 << 2);
     /// Reserved stroke flag; resolved path and text strokes are supported.
     pub const STROKE: Skipped = Skipped(1 << 3);
-    /// Layer blur.
+    /// Layer blur with invalid/unrepresentable sampling or allocation.
     pub const LAYER_BLUR: Skipped = Skipped(1 << 4);
     /// Layer filters.
     pub const FILTER: Skipped = Skipped(1 << 5);
-    /// Layer backdrops.
+    /// Layer backdrops with invalid/unrepresentable sampling or allocation.
     pub const BACKDROP: Skipped = Skipped(1 << 6);
     /// Glyphs whose resource was never added.
     pub const MISSING_GLYPH: Skipped = Skipped(1 << 7);
@@ -84,8 +83,8 @@ pub struct RenderReport {
 pub enum RenderError {
     /// The pixel buffer is not `width × height × 4` bytes.
     BufferSize { expected: usize, actual: usize },
-    /// A frame side is larger than [`MAX_SIDE`], or the buffer size does not
-    /// fit in `usize`.
+    /// A frame/sampling resource exceeds [`MAX_SIDE`], its byte length cannot
+    /// be represented, or an actual sampling allocation was refused.
     TooLarge,
 }
 
@@ -95,7 +94,9 @@ impl std::fmt::Display for RenderError {
             RenderError::BufferSize { expected, actual } => {
                 write!(f, "pixel buffer has {actual} bytes, the frame needs {expected}")
             }
-            RenderError::TooLarge => write!(f, "frame side exceeds {MAX_SIDE} pixels"),
+            RenderError::TooLarge => {
+                write!(f, "frame or sampling resource exceeds renderer capacity ({MAX_SIDE} pixels)")
+            }
         }
     }
 }

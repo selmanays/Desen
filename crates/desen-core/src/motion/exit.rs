@@ -58,7 +58,21 @@ impl Exit {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     Exit(Exit),
-    Resume { mount: u64, at: f64 },
+    Navigation {
+        exit: Exit,
+        kind: Option<crate::motion::navigation::Kind>,
+        before: Option<u64>,
+        owner: u64,
+        members: Vec<(u64, Rc<str>)>,
+    },
+    Resume {
+        mount: u64,
+        at: f64,
+    },
     Detach(u64),
-    Mounted { mount: u64, identity: Rc<str>, at: f64 },
+    Mounted {
+        mount: u64,
+        identity: Rc<str>,
+        at: f64,
+    },
 }

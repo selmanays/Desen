@@ -112,6 +112,20 @@ impl Locals {
         self.bindings.iter().rev().find(|(n, _)| &**n == name).map(|(_, v)| v)
     }
 
+    pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
+        self.bindings.iter().map(|(_, value)| value)
+    }
+
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        self.frames.capacity() * std::mem::size_of::<usize>()
+            + self.bindings.capacity() * std::mem::size_of::<(Rc<str>, Value)>()
+            + self
+                .bindings
+                .iter()
+                .map(|(name, value)| Value::text_bytes(name, seen) + value.heap_bytes(seen))
+                .sum::<usize>()
+    }
+
     pub fn depth(&self) -> usize {
         self.frames.len()
     }

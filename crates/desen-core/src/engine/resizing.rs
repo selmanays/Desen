@@ -139,7 +139,7 @@ pub(super) fn hit(pipeline: &Pipeline, point: Point, density: f64) -> (Option<Th
             return (Some(node.id), None);
         }
     }
-    (None, None)
+    (pipeline.overlay_hit_fallback(), None)
 }
 
 fn zone(pipeline: &Pipeline, thing: ThingId, point: Point, density: f64) -> Option<HandleZone> {

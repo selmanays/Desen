@@ -158,7 +158,7 @@ fn check_offscreen_diagnostics() {
                     inset: false,
                 });
             },
-            Skipped::SHADOW,
+            Skipped::NONE,
         ),
         (
             |frame| {
@@ -172,7 +172,7 @@ fn check_offscreen_diagnostics() {
                     inset: false,
                 });
             },
-            Skipped::SHADOW,
+            Skipped::NONE,
         ),
         (
             |frame| {
@@ -249,7 +249,7 @@ fn check_offscreen_diagnostics() {
             |frame| {
                 first_child(frame).blur = 1.0;
             },
-            Skipped::LAYER_BLUR,
+            Skipped::NONE,
         ),
         (
             |frame| {
@@ -266,7 +266,7 @@ fn check_offscreen_diagnostics() {
                     saturation: 1.0,
                 });
             },
-            Skipped::BACKDROP,
+            Skipped::NONE,
         ),
         (
             |frame| {
@@ -280,6 +280,37 @@ fn check_offscreen_diagnostics() {
                     Some(Clip { rect: Rect::new(f32::NAN, 0.0, 4.0, 4.0), radii: NO_RADII });
             },
             Skipped::NON_FINITE,
+        ),
+        (
+            |frame| {
+                let PartKind::Rect(rect) = &mut first_child(frame).parts[0].kind else { panic!("rect") };
+                rect.shadows.push(Shadow {
+                    x: 0.0,
+                    y: 0.0,
+                    blur: f32::MAX,
+                    spread: 0.0,
+                    color: Rgba8::new(0, 0, 0, 255),
+                    inset: false,
+                });
+            },
+            Skipped::SHADOW,
+        ),
+        (
+            |frame| {
+                first_child(frame).blur = f32::NAN;
+            },
+            Skipped::LAYER_BLUR,
+        ),
+        (
+            |frame| {
+                first_child(frame).backdrop = Some(Backdrop {
+                    rect: Rect::new(0.0, 0.0, 4.0, 4.0),
+                    radii: NO_RADII,
+                    blur: 1.0,
+                    saturation: f32::NAN,
+                });
+            },
+            Skipped::BACKDROP,
         ),
         (
             |frame| {

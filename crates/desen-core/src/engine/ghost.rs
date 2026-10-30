@@ -161,6 +161,35 @@ impl Ghost {
         if !u.is_finite() {
             return Err(EvalError::new("R7004", "Exit interpolation is not finite."));
         }
+        if self.plan.targets.is_empty() {
+            if let Some(paint) = self.paint.as_mut() {
+                let native = self
+                    .native
+                    .as_deref()
+                    .ok_or_else(|| EvalError::not_implemented("Frozen native input ownership"))?;
+                let frame = paint
+                    .frozen_root()
+                    .ok_or_else(|| EvalError::new("R7011", "The frozen native root is absent."))?
+                    .rect;
+                let images = super::frozen::refresh_images(
+                    native,
+                    &self.current,
+                    frame,
+                    self.entry.direction == layout::Direction::Rtl,
+                    self.plan.images.as_deref(),
+                )?;
+                paint
+                    .set_frozen_images(images.0, images.1)
+                    .map_err(|_| EvalError::new("R7005", "Updating the frozen image slots failed."))?;
+            }
+            // No authored target is being projected. Retain the actual
+            // native picture, including its already-presented opacity and
+            // transform; source values are not that frozen physical pose.
+            self.done = done;
+            self.stepped = u != 0.0;
+            self.sampled = Some((now, revision, !done, None));
+            return Ok((!done, None));
+        }
         if self.paint.is_some() {
             for (leaf, to) in &self.plan.targets {
                 let Some((_, from)) = self.from.iter().find(|(from, _)| from == leaf) else {
@@ -345,17 +374,76 @@ impl Pipeline {
         if exits.is_empty() {
             return;
         }
-        let requested: BTreeSet<_> = exits
+        // Fixed descendants are actual independent paint roots. Capture
+        // each with its existing identity and resource owner, no wrapper.
+        let mut expanded = Vec::new();
+        let mut navigation_extents = BTreeMap::new();
+        for change in exits {
+            if let crate::motion::exit::Change::Navigation { exit, kind, before, owner, members } = change {
+                if let Some(entry) = self.position_of(owner).and_then(|at| self.entries.get(at))
+                    && let Some(laid) = self.layout.node(entry.node)
+                {
+                    navigation_extents.insert(
+                        owner,
+                        (laid.frame.width, laid.frame.height, entry.direction == layout::Direction::Rtl),
+                    );
+                }
+                for (mount, identity) in members {
+                    if mount != exit.mount
+                        && self
+                            .position_of(mount)
+                            .and_then(|at| self.entries.get(at))
+                            .is_some_and(|entry| entry.position == layout::PositionMode::Fixed)
+                    {
+                        let mut fixed = exit.clone();
+                        fixed.mount = mount;
+                        fixed.identity = identity;
+                        fixed.fixed = true;
+                        expanded.push(crate::motion::exit::Change::Navigation {
+                            exit: fixed,
+                            kind,
+                            before,
+                            owner,
+                            members: Vec::new(),
+                        });
+                    }
+                }
+                expanded.push(crate::motion::exit::Change::Navigation {
+                    exit,
+                    kind,
+                    before,
+                    owner,
+                    members: Vec::new(),
+                });
+            } else {
+                expanded.push(change);
+            }
+        }
+        let requested: BTreeSet<_> = expanded
             .iter()
             .filter_map(|change| match change {
-                crate::motion::exit::Change::Exit(plan) => Some(plan.mount),
+                crate::motion::exit::Change::Exit(plan)
+                | crate::motion::exit::Change::Navigation { exit: plan, .. } => Some(plan.mount),
                 _ => None,
             })
             .collect();
         let mut snapshots = self.paint.freeze_many(&requested);
-        for change in exits {
-            let plan = match change {
+        for (&owner, extent) in &mut navigation_extents {
+            if let Some(Ok(paint)) = snapshots.get(&owner)
+                && let Some(root) = paint.frozen_root()
+            {
+                extent.0 = root.rect.width;
+                extent.1 = root.rect.height;
+            }
+        }
+        for change in expanded {
+            let mut navigation = None;
+            let mut plan = match change {
                 crate::motion::exit::Change::Exit(plan) => plan,
+                crate::motion::exit::Change::Navigation { exit, kind, before, owner, .. } => {
+                    navigation = Some((kind, before, owner));
+                    exit
+                }
                 crate::motion::exit::Change::Detach(id) => {
                     if let Some(ghost) = self.ghosts.entries.get_mut(&id) {
                         ghost.plan.hidden = false;
@@ -407,7 +495,10 @@ impl Pipeline {
             } else {
                 entry.parent.and_then(|parent| self.entries.get(parent)).map(|parent| parent.thing)
             };
-            let before = if plan.fixed { None } else { self.next_ghost_sibling(at) };
+            let before = navigation.map_or_else(
+                || if plan.fixed { None } else { self.next_ghost_sibling(at) },
+                |(_, before, _)| before,
+            );
             let each = style.each_group;
             let paint = match snapshots.remove(&plan.mount) {
                 Some(Ok(paint)) => Some(paint),
@@ -418,6 +509,21 @@ impl Pipeline {
                     continue;
                 }
             };
+            if let Some((Some(kind), _, owner)) = navigation {
+                let Some(root) = paint.as_ref().and_then(|paint| paint.frozen_root()) else { continue };
+                use crate::motion::navigation::Kind;
+                let Some(&(width, height, rtl)) = navigation_extents.get(&owner) else { continue };
+                plan.targets.push(match kind {
+                    Kind::Fade => (crate::leaf!("existence.opacity"), Value::Number(0.0)),
+                    Kind::End => (
+                        crate::leaf!("geometry.position.x"),
+                        Value::Number(root.rect.x + width * if rtl { -1.0 } else { 1.0 }),
+                    ),
+                    Kind::Bottom => {
+                        (crate::leaf!("geometry.position.y"), Value::Number(root.rect.y + height))
+                    }
+                });
+            }
             let native = self
                 .draws
                 .get(entry.node as usize)

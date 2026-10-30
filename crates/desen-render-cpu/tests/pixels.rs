@@ -596,7 +596,7 @@ fn gradients_fill_in_layer_space() {
 #[test]
 fn unsupported_content_is_reported() {
     let mut layer = Layer::plain(2);
-    layer.blur = 4.0;
+    layer.blur = f32::NAN;
     layer.parts = vec![Part {
         id: 3,
         kind: PartKind::Image(ImagePart {
@@ -680,8 +680,8 @@ fn shadows_blur_outside_or_inside_the_box() {
 }
 
 #[test]
-fn projective_blurred_shadows_are_reported() {
-    let shadow = Shadow { x: 0.0, y: 0.0, blur: 4.0, spread: 0.0, color: BLACK, inset: false };
+fn unrepresentable_projective_shadow_kernel_is_reported() {
+    let shadow = Shadow { x: 0.0, y: 0.0, blur: f32::MAX, spread: 0.0, color: BLACK, inset: false };
     let mut layer = Layer::plain(5);
     layer.transform = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.01, 0.0, 1.0];
     layer.parts = vec![shadowed(Rect::new(4.0, 4.0, 8.0, 8.0), 0.0, RED, shadow)];

@@ -122,7 +122,7 @@ impl Scene for Nothing {
     }
 }
 
-type ClockSnapshot = (Vec<crate::runtime::ClockTimer>, Option<(u64, f64)>);
+type ClockSnapshot = (Vec<crate::runtime::ClockTimer>, Vec<crate::runtime::ActionTimer>, Option<(u64, f64)>);
 
 /// One engine instance: a running package behind the message stream.
 pub struct Engine {
@@ -570,13 +570,21 @@ impl Engine {
     fn tick_core(&mut self, t: f64) -> (TickOutput, Vec<Diagnostic>) {
         let mut out = TickOutput::default();
         self.program.begin_data_frame();
+        self.embedded.begin_frame(t);
         self.embedded_notifications(t, &mut out);
-        let (mut clocks, mut long_press) = self
-            .source_clocks
-            .take()
-            .unwrap_or_else(|| (self.program.clock_timers(), self.input.long_press_timer()));
+        let (mut clocks, mut action_timers, mut long_press) =
+            self.source_clocks.take().unwrap_or_else(|| {
+                (self.program.clock_timers(), self.program.action_timers(t), self.input.long_press_timer())
+            });
         for queued in self.stream.take() {
-            self.clock_tasks(&mut clocks, &mut long_press, queued.message.t, false, &mut out);
+            self.clock_tasks(
+                &mut clocks,
+                &mut action_timers,
+                &mut long_press,
+                queued.message.t,
+                false,
+                &mut out,
+            );
             self.scroll_activity_task(queued.message.t, &mut out);
             self.task(queued, &mut out);
         }
@@ -589,7 +597,7 @@ impl Engine {
             if self.program.sample_configuration_pending() || self.source_update.is_some() {
                 // Existing deadlines before this configuration keep their
                 // old request-time meaning; same-time work follows it.
-                self.clock_tasks(&mut clocks, &mut long_press, t, false, &mut out);
+                self.clock_tasks(&mut clocks, &mut action_timers, &mut long_press, t, false, &mut out);
                 if self.program.sample_configuration_pending() {
                     let effects = self.program.sample_configuration(&self.pipeline.geometry(), t);
                     let task = TaskOut {
@@ -614,7 +622,7 @@ impl Engine {
                     self.dirty = true;
                 }
             }
-            self.clock_tasks(&mut clocks, &mut long_press, t, true, &mut out);
+            self.clock_tasks(&mut clocks, &mut action_timers, &mut long_press, t, true, &mut out);
             self.frame(t, &mut out);
         }
         self.input.settle_text_inputs(&self.pipeline, &*self.program, &mut out.inputs);
@@ -626,6 +634,7 @@ impl Engine {
         coalesce_storage(&mut out.requests);
         let diagnostics = self.take_core_diagnostics();
         self.program.end_data_frame();
+        self.embedded.end_frame();
         (out, diagnostics)
     }
 
@@ -815,11 +824,36 @@ impl Engine {
     fn clock_tasks(
         &mut self,
         clocks: &mut [crate::runtime::ClockTimer],
+        action_timers: &mut Vec<crate::runtime::ActionTimer>,
         long_press: &mut Option<(u64, f64)>,
         t: f64,
         inclusive: bool,
         out: &mut TickOutput,
     ) {
+        action_timers.sort_by(|a, b| a.due.total_cmp(&b.due).then_with(|| a.order.cmp(&b.order)));
+        let count = action_timers.partition_point(|timer| timer.due < t || inclusive && timer.due <= t);
+        let ready: Vec<_> = action_timers.drain(..count).collect();
+        for timer in ready {
+            // Same-time messages precede timers. Stop coalesced clocks at
+            // every authored deadline without admitting timers born mid-frame.
+            self.clock_tasks(clocks, &mut Vec::new(), long_press, timer.due, false, out);
+            self.data_tasks_before(clocks, timer.due, true, out);
+            let earlier_clock =
+                clocks.iter().any(|clock| clock.due <= timer.due && clock.order < timer.order);
+            if earlier_clock {
+                self.clock_epochs(clocks, timer.due, true, out);
+            }
+            self.scroll_activity_task(timer.due, out);
+            let effects = self.program.action_timer_task(&self.pipeline.geometry(), timer);
+            let task = TaskOut {
+                requests: effects.requests,
+                focus: effects.focus,
+                diagnostics: self.program.take_diagnostics(),
+                ..TaskOut::default()
+            };
+            self.finish_task(task, timer.due, out);
+            self.dirty = true;
+        }
         // Only a timer captured at frame start can run in this frame. A
         // cancelled contact cannot lend its deadline to a later contact.
         if long_press.is_some_and(|timer| self.input.long_press_timer() != Some(timer)) {
@@ -950,7 +984,8 @@ impl Engine {
     /// Steps 5–8 of a frame: layout, paint and the outputs.
     fn frame(&mut self, t: f64, out: &mut TickOutput) {
         self.program.begin_motion_frame();
-        self.dirty |= self.program.motion_frame(&self.pipeline.geometry(), t);
+        let motion_changed = self.program.motion_frame(&self.pipeline.geometry(), t);
+        self.dirty |= motion_changed;
         self.dirty |= self.pipeline.begin_ghost_frame(self.program.as_scene(), t);
         if self.program.data_animating() {
             let before = self.program.version();
@@ -968,6 +1003,7 @@ impl Engine {
         }
         out.schedule.vsync |= self.program.data_animating();
         self.scroll_activity_task(t, out);
+        out.schedule.vsync |= self.input.scroll_motion_vsync();
         // The core gesture timer of text drag-selection (07 §3.5).
         let mut task = TaskOut::default();
         let scrolled = {
@@ -1023,6 +1059,7 @@ impl Engine {
         let same = version.is_some() && self.drawn == Some((version, editing.clone()));
         let ghost_paint = self.pipeline.ghost_schedule().0;
         let host_paint = report.passes > 0
+            || motion_changed
             || animating
             || ghost_paint
             || self.repaint
@@ -1051,6 +1088,7 @@ impl Engine {
         // Preparation can consume the one visible step of a discrete exit.
         // Keep that frame scheduled even when its next wake is now the deadline.
         let paint = ghost_paint
+            || motion_changed
             || report.passes > 0
             || animating
             || self.pipeline.ghost_schedule().0
@@ -1288,7 +1326,7 @@ impl Engine {
         // Physical hit testing waits for its real geometry; keyboard
         // and address inputs can already target the current mount.
         let destination = self.program.navigation_target(None);
-        let laid_out = self.pipeline.things().next();
+        let laid_out = self.pipeline.input_root.or_else(|| self.pipeline.things().next());
         if destination.is_some_and(|root| Some(root) != laid_out)
             && !matches!(
                 input.kind,
@@ -1362,7 +1400,7 @@ impl Engine {
                 InputKind::Back => self.input.navigation_back(&mut cx),
                 InputKind::HistoryBack { url } => self.input.history_back(&mut cx, url),
                 InputKind::DeepLink { url } => self.input.deep_link(&mut cx, url),
-                InputKind::Drop(_) => {}
+                InputKind::Drop(drop) => self.input.drop_input(&mut cx, drop),
             }
         }
         let consumed = task.consumed;
@@ -1378,6 +1416,24 @@ impl Engine {
         out.inputs.extend(input_ids.iter().map(|&id| InputResult { id, consumed, text_input: false }));
     }
 
+    pub(crate) fn begin_source_frame(&mut self, time: f64) {
+        if self.source_clocks.is_none() {
+            self.source_clocks = Some((
+                self.program.clock_timers(),
+                self.program.action_timers(time),
+                self.input.long_press_timer(),
+            ));
+        }
+        self.embedded.begin_frame(time);
+    }
+
+    pub(crate) fn end_source_frame(&mut self) {
+        // A source without a usable viewport may not tick this frame.
+        // Its unused snapshot must not become a later frame's cutoff.
+        self.source_clocks = None;
+        self.embedded.end_frame();
+    }
+
     pub(crate) fn input_source(
         &mut self,
         input: desen_frame::Input,
@@ -1387,16 +1443,23 @@ impl Engine {
         let t = self.stream.clamp_time(time);
         let mut out = TickOutput::default();
         self.program.begin_data_frame();
-        let (mut clocks, mut long_press) = self
-            .source_clocks
-            .take()
-            .unwrap_or_else(|| (self.program.clock_timers(), self.input.long_press_timer()));
+        let (mut clocks, mut action_timers, mut long_press) =
+            self.source_clocks.take().unwrap_or_else(|| {
+                (self.program.clock_timers(), self.program.action_timers(t), self.input.long_press_timer())
+            });
         for queued in self.stream.take() {
-            self.clock_tasks(&mut clocks, &mut long_press, queued.message.t, false, &mut out);
+            self.clock_tasks(
+                &mut clocks,
+                &mut action_timers,
+                &mut long_press,
+                queued.message.t,
+                false,
+                &mut out,
+            );
             self.scroll_activity_task(queued.message.t, &mut out);
             self.task(queued, &mut out);
         }
-        self.clock_tasks(&mut clocks, &mut long_press, t, false, &mut out);
+        self.clock_tasks(&mut clocks, &mut action_timers, &mut long_press, t, false, &mut out);
         let older = std::mem::take(&mut out.requests);
         for reply in boundary.effects(older) {
             self.stream.push(Message { t, body: MessageBody::Data(reply) });
@@ -1404,7 +1467,7 @@ impl Engine {
         }
         let id = input.id;
         self.input_task(input, &[id], t, Some(boundary), &mut out);
-        self.source_clocks = Some((clocks, long_press));
+        self.source_clocks = Some((clocks, action_timers, long_press));
         self.input.settle_text_inputs(&self.pipeline, &*self.program, &mut out.inputs);
         out
     }
@@ -1558,10 +1621,8 @@ impl Engine {
             return None;
         }
         let owner = saved.or_else(|| {
-            let mut at = hit_test(
-                &self.pipeline.hits,
-                Point::new(f64::from(pointer.position.x), f64::from(pointer.position.y)),
-            );
+            let mut at =
+                self.pipeline.hit(Point::new(f64::from(pointer.position.x), f64::from(pointer.position.y)));
             while let Some(thing) = at {
                 if let Some(owner) =
                     self.embedded.owner(thing).filter(|owner| self.source_can_receive(*owner))

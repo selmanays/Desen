@@ -219,36 +219,39 @@ pub fn review(
 
 /// Whether a line value writes a constant where a token could stand: the
 /// value, a `?:` branch or a `match` arm that is a literal, not `none` and
-/// not `var()`.
-fn constant_at_value(value: &Value) -> bool {
+/// not `var()`, and admitted by the caller's token value domain.
+fn constant_at_value(value: &Value, accepts: &dyn Fn(&Value) -> bool) -> bool {
     use crate::syntax::node::Node as N;
     match value {
         Value::None => false,
         Value::Expr(node) => match &**node {
             N::Variable { .. } => false,
-            N::Unary { operand, .. } => constant_at_value(operand),
-            N::Cond { then, otherwise, .. } => constant_at_value(then) || constant_at_value(otherwise),
-            N::Match { arms, .. } => arms.iter().any(|arm| constant_at_value(&arm.value)),
+            N::Unary { operand, .. } => constant_at_value(operand, accepts),
+            N::Cond { then, otherwise, .. } => {
+                constant_at_value(then, accepts) || constant_at_value(otherwise, accepts)
+            }
+            N::Match { arms, .. } => arms.iter().any(|arm| constant_at_value(&arm.value, accepts)),
             _ => false,
         },
-        other => other.is_plain(),
+        other => other.is_plain() && accepts(other),
     }
 }
 
 /// `token-literal` (plan A): with a work scope, a property line whose
 /// source differs from its baseline line and that writes a constant at a
-/// value position, when a collection's scope covers the line or, in new
+/// value position, when a collection's scope covers the line and its type
+/// admits the literal at the normal value boundary or, in new
 /// work, the line is of the design-value class derived from `data.schema`
 /// ([`crate::check::tokens::token_class`]).
 fn literals(provenance: &Provenance, after: &Package, scope: &super::scope::WorkScope) -> Vec<Finding> {
     let class = crate::check::tokens::token_class();
     let types = crate::check::package_types(after);
-    let scoped: Vec<BTreeSet<&'static str>> = after
+    let scoped: Vec<_> = after
         .variables
         .values()
         .filter_map(|c| {
             let ty = crate::check::tokens::collection_type(c)?;
-            Some(crate::check::tokens::covered(c.scope.as_ref()?, &ty, &types))
+            Some((crate::check::tokens::covered(c.scope.as_ref()?, &ty, &types), ty))
         })
         .collect();
     let baseline = provenance.baseline();
@@ -262,10 +265,15 @@ fn literals(provenance: &Provenance, after: &Package, scope: &super::scope::Work
         for (id, _, identity) in walk(&file, tree) {
             let Some(thing) = tree.get(id) else { continue };
             for (key, member) in &thing.properties {
-                if !constant_at_value(&member.value) {
+                if !constant_at_value(&member.value, &|_| true) {
                     continue;
                 }
-                let covered = scoped.iter().any(|covered| crate::check::tokens::covers_line(covered, key));
+                let covered = scoped.iter().any(|(covered, ty)| {
+                    crate::check::tokens::covers_line(covered, key)
+                        && constant_at_value(&member.value, &|value| {
+                            crate::eval::convert(value.clone(), ty, &types).is_ok()
+                        })
+                });
                 let new_work = scope.mode == super::scope::ScopeMode::New && class.contains(&key.as_str());
                 if !(covered || new_work) {
                     continue;

@@ -31,6 +31,7 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
         destinations: cx.w.destinations.clone(),
         history: cx.w.history.checkpoint(),
         requests: cx.w.requests.checkpoint(),
+        timers: cx.w.timers.checkpoint(),
         images: super::images::checkpoint(cx),
         ..Txn::default()
     });
@@ -48,7 +49,9 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         .saturating_sub(requests.removed)
         .saturating_add(requests.added)
         .saturating_sub(sources.removed)
-        .saturating_add(sources.added);
+        .saturating_add(sources.added)
+        .saturating_sub(cx.w.live.timers)
+        .saturating_add(cx.w.timers.live_cells());
     if total <= LIVE_CELLS {
         g.commit_savepoint();
         let live = &mut cx.w.live;
@@ -72,6 +75,7 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
             }
         }
         live.total = total;
+        live.timers = cx.w.timers.live_cells();
         live.written.clear();
         super::requests::commit_live(cx.w, requests);
         super::sources::commit_live(cx, sources);
@@ -80,6 +84,7 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         super::navigation::commit(cx.w, txn.effects);
         commit(cx, g, txn);
         super::history::commit(cx.w);
+        cx.w.timers.commit();
         // Observe only successful committed source, including watcher rounds.
         super::presentation::animation::committed(cx, g);
         super::presentation::clock::committed(cx, g);
@@ -194,6 +199,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     cx.w.renames.truncate(txn.renames);
     super::history::rollback(cx.w, txn.history);
     cx.w.requests.rollback(g, txn.requests);
+    cx.w.timers.rollback(txn.timers);
     super::images::rollback(cx, txn.images);
     cx.w.dirty_parents.full = true;
 }

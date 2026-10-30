@@ -22,6 +22,7 @@ pub(crate) struct Cell {
 pub(crate) struct Destination {
     pub identity: String,
     pub arguments: Record,
+    pub overlay: bool,
 }
 
 /// Opaque cross-revision state; it owns actual declared types through the

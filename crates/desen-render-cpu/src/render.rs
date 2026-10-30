@@ -4,8 +4,11 @@
 //! painted whole (09 §3.2 item 6) on any stack.
 
 use crate::blur::{self, BlurScratch};
+
+#[path = "effects.rs"]
+mod effects;
 use crate::border::Pattern;
-use crate::composite::{Opaque, Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
+use crate::composite::{Opaque, Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask};
 use crate::geom::{Mat3, PixelRect};
 use crate::glyph::{self, Entry, Glyph, GlyphCache, GlyphKey, Outline, Shape};
 use crate::paint::{Px, Shader, premultiply};
@@ -198,6 +201,8 @@ pub struct Renderer {
     cache: GlyphCache,
     last_size: Option<Size>,
     frame_rect: PixelRect,
+    sample_rect: PixelRect,
+    effects: effects::Scratch,
     flattener: Flattener,
     raster: Rasterizer,
     masks: Vec<Mask>,
@@ -313,6 +318,7 @@ impl Renderer {
         }
         let full = PixelRect::new(0, 0, width as i32, height as i32);
         self.frame_rect = full;
+        self.sample_rect = full;
         let mut rects = std::mem::take(&mut self.damage);
         if self.last_size == Some(frame.size) {
             damage_region(damage, full, &mut rects, &mut self.region);
@@ -327,7 +333,7 @@ impl Renderer {
         let prepared = prepare.then(|| Preparation::new(&frame.root, &self.glyphs));
         let mut opaque = Opaque { rect: PixelRect::EMPTY, full: false };
         let mut targets = Targets {
-            frame: Surface { data: pixels, rect: full, opaque: Some(&mut opaque) },
+            frame: Surface { data: pixels, rect: full, opaque: Some(&mut opaque), excess: None },
             layers: Vec::new(),
         };
         let mut open = Vec::new();
@@ -340,10 +346,38 @@ impl Renderer {
                 opaque.rect = *rect;
                 opaque.full = false;
             }
-            if !first_paint_covers(&frame.root, *rect) {
-                targets.frame.clear(*rect);
+            if let Some(domain) = effects::domain(&frame.root, *rect).map_err(|()| RenderError::TooLarge)? {
+                let mut data = self.take_surface(domain)?;
+                let mut working = Targets {
+                    frame: Surface { data: &mut data, rect: domain, opaque: None, excess: None },
+                    layers: Vec::new(),
+                };
+                self.sample_rect = domain;
+                self.paint_tree(&frame.root, domain, &mut working, &mut open, prepared.as_ref())?;
+                self.sample_rect = full;
+                let mut all_opaque = true;
+                for y in rect.y0..rect.y1 {
+                    for x in rect.x0..rect.x1 {
+                        let from = ((y - domain.y0) as usize * domain.width() as usize
+                            + (x - domain.x0) as usize)
+                            * 4;
+                        let pixel = &data[from..from + 4];
+                        all_opaque &= pixel[3] == 255;
+                        if let Some(destination) = targets.frame.pixel_mut(x, y) {
+                            destination.copy_from_slice(pixel);
+                        }
+                    }
+                }
+                if let Some(opaque) = &mut targets.frame.opaque {
+                    opaque.full = all_opaque;
+                }
+                self.surfaces.push(data);
+            } else {
+                if !first_paint_covers(&frame.root, *rect) {
+                    targets.frame.clear(*rect);
+                }
+                self.paint_tree(&frame.root, *rect, &mut targets, &mut open, prepared.as_ref())?;
             }
-            self.paint_tree(&frame.root, *rect, &mut targets, &mut open, prepared.as_ref());
             if targets.frame.opaque.as_ref().is_some_and(|opaque| opaque.full) {
                 self.opaque.push(*rect);
             }
@@ -360,11 +394,13 @@ impl Renderer {
         self.masks.pop().unwrap_or_default()
     }
 
-    fn take_surface(&mut self, rect: PixelRect) -> Vec<u8> {
+    fn take_surface(&mut self, rect: PixelRect) -> Result<Vec<u8>, RenderError> {
+        let length = effects::surface_len(rect).map_err(|()| RenderError::TooLarge)?;
         let mut data = self.surfaces.pop().unwrap_or_default();
+        data.try_reserve_exact(length.saturating_sub(data.len())).map_err(|_| RenderError::TooLarge)?;
         data.clear();
-        data.resize(rect.area() * 4, 0);
-        data
+        data.resize(length, 0);
+        Ok(data)
     }
 
     /// Paints the layer tree of `root`, whose parent space is device px,
@@ -378,7 +414,7 @@ impl Renderer {
         targets: &mut Targets<'_>,
         open: &mut Vec<Open<'f>>,
         prepared: Option<&Preparation>,
-    ) {
+    ) -> Result<(), RenderError> {
         open.clear();
         let mut pending = Some((root, Mat3::IDENTITY, FRAME, clip, prepared.map(|_| 0)));
         loop {
@@ -389,7 +425,7 @@ impl Renderer {
                 }
                 let m =
                     entry.map_or_else(|| parent.mul(&Mat3::from_frame(&layer.transform)), |entry| entry.m);
-                if self.open_layer(layer, &m, target, clip, targets, open)
+                if self.open_layer(layer, &m, target, clip, targets, open)?
                     && let Some(top) = open.last_mut()
                 {
                     top.prepared = index;
@@ -415,16 +451,18 @@ impl Renderer {
             } else if let Some(mask) = top.start_mask() {
                 // The mask layer paints in the layer's space into a surface
                 // of its own (09 §3.2 item 11 step 5).
-                let (m, clip) = (top.m, top.clip);
-                let data = self.take_surface(clip);
+                let (m, clip) =
+                    (top.m, top.isolation.as_ref().map_or(top.clip, |isolation| isolation.composite));
+                let data = self.take_surface(clip)?;
                 let target = targets.push(data, clip);
                 let index =
                     prepared.and_then(|prepared| top.prepared.and_then(|index| prepared.layers[index].mask));
                 pending = Some((mask, m, target, clip, index));
             } else if let Some(done) = open.pop() {
-                self.close_layer(done, targets);
+                self.close_layer(done, targets)?;
             }
         }
+        Ok(())
     }
 
     /// Starts `layer`, whose space maps to device px by `m`, on
@@ -439,23 +477,29 @@ impl Renderer {
         clip: PixelRect,
         targets: &mut Targets<'_>,
         open: &mut Vec<Open<'f>>,
-    ) -> bool {
+    ) -> Result<bool, RenderError> {
         let m = *m;
         if !m.is_finite() {
             self.skipped.insert(Skipped::NON_FINITE);
-            return false;
+            return Ok(false);
         }
         let opacity = unit_to_u8(layer.opacity);
         if opacity == 0 || clip.is_empty() {
-            return false;
+            return Ok(false);
         }
-        if layer.blur > 0.0 {
-            self.skipped.insert(Skipped::LAYER_BLUR);
-        }
-        if layer.backdrop.is_some() {
-            self.skipped.insert(Skipped::BACKDROP);
-        }
-
+        let blur = if layer.blur == 0.0 {
+            None
+        } else {
+            match effects::Axes::new(layer.blur, m) {
+                Ok(axes) => Some(axes),
+                Err(effects::AxesError::Invalid) => {
+                    self.skipped.insert(Skipped::LAYER_BLUR);
+                    None
+                }
+                Err(effects::AxesError::Resource) => return Err(RenderError::TooLarge),
+            }
+        };
+        let output = clip;
         let mut clip = clip;
         let mut clip_mask = None;
         if let Some(c) = &layer.clip {
@@ -470,56 +514,83 @@ impl Renderer {
                 if let Some(mask) = clip_mask {
                     self.masks.push(mask);
                 }
-                return false;
+                return Ok(false);
             }
         }
 
-        let isolated = opacity < 255
+        let isolated = blur.is_some()
+            || layer.backdrop.is_some()
+            || opacity < 255
             || clip_mask.is_some()
             || layer.mask.is_some()
             || layer.blend != Blend::Normal
             || !layer.filters.is_empty();
         let (target, isolation) = if isolated {
-            let data = self.take_surface(clip);
-            let target = targets.push(data, clip);
+            let rect = if blur.is_some() { output } else { clip };
+            let data = self.take_surface(rect)?;
+            let target = targets.push(data, rect);
+            if layer.backdrop.is_some() {
+                targets.ensure_excess(target).map_err(|()| RenderError::TooLarge)?;
+                self.paint_backdrop(layer, m, dst, target, rect, targets)?;
+            }
             let mask = match layer.mask.as_deref() {
                 Some(mask) => MaskStep::Pending(mask),
                 None => MaskStep::None,
             };
-            (target, Some(Isolation { dst, opacity, blend: layer.blend, clip_mask, mask }))
+            (target, Some(Isolation { dst, opacity, blend: layer.blend, clip_mask, mask, composite: rect }))
         } else {
             (dst, None)
         };
-        open.push(Open { layer, m, clip, target, next: 0, isolation, prepared: None });
-        true
+        open.push(Open { layer, m, clip, target, next: 0, isolation, prepared: None, blur });
+        Ok(true)
     }
 
     /// Finishes a layer whose parts, child layers and mask layer are
     /// painted: an isolated layer's surface is masked, then composited onto
     /// the target below it.
-    fn close_layer(&mut self, done: Open<'_>, targets: &mut Targets<'_>) {
-        let Some(isolation) = done.isolation else { return };
+    fn close_layer(&mut self, done: Open<'_>, targets: &mut Targets<'_>) -> Result<(), RenderError> {
+        let Some(mut isolation) = done.isolation else { return Ok(()) };
+        if done.blur.is_some()
+            && let Some(mask) = isolation.clip_mask.take()
+        {
+            if let Some(mut surface) = targets.get(done.target) {
+                surface.clip_to(&mask);
+            }
+            self.masks.push(mask);
+        }
         if !done.layer.filters.is_empty()
             && let Some(mut source) = targets.get(done.target)
             && !crate::filters::apply(&mut source, &done.layer.filters)
         {
             self.skipped.insert(Skipped::FILTER);
         }
+        if let Some(axes) = done.blur
+            && let Some(mut surface) = targets.get(done.target)
+        {
+            effects::blur_surface(&mut surface, axes, &mut self.effects)
+                .map_err(|()| RenderError::TooLarge)?;
+        }
         if let MaskStep::Painted = isolation.mask
-            && let Some((mut mask_data, rect)) = targets.pop()
+            && let Some((mut mask_data, rect, _)) = targets.pop()
         {
             if let Some(mut surface) = targets.get(done.target) {
-                apply_alpha_mask(&mut surface, &Surface { data: &mut mask_data, rect, opaque: None });
+                apply_alpha_mask(
+                    &mut surface,
+                    &Surface { data: &mut mask_data, rect, opaque: None, excess: None },
+                );
             }
             self.surfaces.push(mask_data);
         }
-        if let Some((mut data, rect)) = targets.pop() {
+        if let Some((mut data, rect, mut excess)) = targets.pop() {
+            if excess.is_some() {
+                targets.ensure_excess(isolation.dst).map_err(|()| RenderError::TooLarge)?;
+            }
             if let Some(mut dst) = targets.get(isolation.dst) {
-                let src = Surface { data: &mut data, rect, opaque: None };
+                let src = Surface { data: &mut data, rect, opaque: None, excess: excess.as_deref_mut() };
                 composite_layer(
                     &mut dst,
                     &src,
-                    done.clip,
+                    isolation.composite,
                     isolation.clip_mask.as_ref(),
                     isolation.opacity,
                     isolation.blend,
@@ -530,6 +601,7 @@ impl Renderer {
         if let Some(mask) = isolation.clip_mask {
             self.masks.push(mask);
         }
+        Ok(())
     }
 
     /// Paints a part other than a layer, which the traversal opens.
@@ -564,7 +636,7 @@ impl Renderer {
         // The same coverage machinery as paths clips projective horizons
         // and preserves damage-independent edge antialiasing.
         let mut mask = self.masks.pop().unwrap_or_default();
-        self.flattener.begin(m, self.frame_rect);
+        self.flattener.begin(m, self.sample_rect);
         path::rounded_rect(&mut self.flattener, dest, &[[0.0; 2]; 4], false);
         self.raster.fill(&self.flattener.edges, self.flattener.extent(), FillRule::NonZero, clip, &mut mask);
         let area = mask.rect.intersect(&clip).intersect(&dst.rect);
@@ -605,9 +677,7 @@ impl Renderer {
                 } else {
                     sample_image(image, source, sx, sy, part.sampling, part.addressing)
                 };
-                if let Some(pixel) = dst.pixel_mut(x, y) {
-                    over(pixel, color, coverage);
-                }
+                dst.over_pixel(x, y, color, coverage);
             }
         }
         self.masks.push(mask);
@@ -634,7 +704,7 @@ impl Renderer {
             }
         }
         let mut mask = self.take_mask();
-        self.flattener.begin(m, self.frame_rect);
+        self.flattener.begin(m, self.sample_rect);
         path::rounded_rect(&mut self.flattener, rect, &radii, false);
         self.raster.fill(&self.flattener.edges, self.flattener.extent(), FillRule::NonZero, clip, &mut mask);
         LayerClip::Smooth(mask)
@@ -662,7 +732,7 @@ impl Renderer {
             && !outside(m, path::command_bounds(&p.commands), clip)
             && let Some(shader) = self.shader(fill, m)
         {
-            self.flattener.begin(m, self.frame_rect);
+            self.flattener.begin(m, self.sample_rect);
             self.flattener.commands(&p.commands);
             self.fill_edges(p.fill_rule, &shader, dst, clip);
         }
@@ -794,27 +864,26 @@ impl Renderer {
             self.skipped.insert(Skipped::NON_FINITE);
             return;
         }
-        let sigma = if blur > 0.0 {
-            // Blurs are isotropic in device space: exact under similarity
-            // transforms.
-            if !m.is_affine() {
-                self.skipped.insert(Skipped::SHADOW);
-                return;
+        let sigma = 0.5 * blur * m.uniform_scale().unwrap_or(1.0);
+        let transformed = blur > 0.0 && (m.uniform_scale().is_none() || sigma > blur::MAX_SIGMA);
+        let axes = if transformed {
+            match effects::Axes::new(s.blur, *m) {
+                Ok(axes) => Some(axes),
+                Err(_) => {
+                    self.skipped.insert(Skipped::SHADOW);
+                    return;
+                }
             }
-            let t = &m.0;
-            0.5 * blur * (t[0] * t[4] - t[1] * t[3]).abs().sqrt()
         } else {
-            0.0
+            None
         };
-        if sigma > blur::MAX_SIGMA || sigma.is_nan() {
-            self.skipped.insert(Skipped::SHADOW);
-            return;
-        }
-        let reach = if sigma > 0.0 { blur::radius(sigma) } else { 0 };
+        let reach = if sigma > 0.0 && axes.is_none() { blur::radius(sigma) } else { 0 };
         let grow = if s.inset { -spread } else { spread };
         let shape = [rect[0] + dx - grow, rect[1] + dy - grow, rect[2] + dx + grow, rect[3] + dy + grow];
         let has_shape = shape[0] < shape[2] && shape[1] < shape[3];
-        let area = if s.inset {
+        let area = if axes.is_some() {
+            clip
+        } else if s.inset {
             m.box_bounds(rect).map_or(clip, |b| b.intersect(&clip))
         } else {
             if !has_shape {
@@ -827,7 +896,17 @@ impl Renderer {
         }
         // Coverage outside the frame matters within the blur's reach; the
         // bounds do not depend on the damage, so neither do the values.
-        let bounds = self.frame_rect.outset(reach);
+        let bounds = if let Some(axes) = axes {
+            match axes.domain(area) {
+                Ok(bounds) => bounds,
+                Err(()) => {
+                    self.skipped.insert(Skipped::SHADOW);
+                    return;
+                }
+            }
+        } else {
+            self.sample_rect.outset(reach)
+        };
         let mut shape_mask = self.take_mask();
         if has_shape {
             let square = |c: [f64; 2]| c[0] == 0.0 || c[1] == 0.0;
@@ -841,14 +920,14 @@ impl Renderer {
                 &self.flattener.edges,
                 extent,
                 FillRule::NonZero,
-                area.outset(reach),
+                if axes.is_some() { bounds } else { area.outset(reach) },
                 &mut shape_mask,
             );
         } else {
             shape_mask.reset(PixelRect::EMPTY);
         }
         let mut box_mask = self.take_mask();
-        self.flattener.begin(m, self.frame_rect);
+        self.flattener.begin(m, self.sample_rect);
         path::rounded_rect(&mut self.flattener, rect, radii, false);
         self.raster.fill(
             &self.flattener.edges,
@@ -858,7 +937,14 @@ impl Renderer {
             &mut box_mask,
         );
 
-        if sigma > 0.0 {
+        if let Some(axes) = axes {
+            if effects::blur_mask(&shape_mask, axes, area, &mut self.effects).is_err() {
+                self.skipped.insert(Skipped::SHADOW);
+                self.masks.push(shape_mask);
+                self.masks.push(box_mask);
+                return;
+            }
+        } else if sigma > 0.0 {
             blur::blur(&shape_mask, sigma, area, &mut self.blur);
         } else {
             let out = &mut self.blur.out;
@@ -868,13 +954,12 @@ impl Renderer {
             }
         }
         let width = area.width() as usize;
-        for (y, row) in (area.y0..area.y1).zip(self.blur.out.chunks_exact(width)) {
+        let values = if axes.is_some() { &self.effects.mask } else { &self.blur.out };
+        for (y, row) in (area.y0..area.y1).zip(values.chunks_exact(width)) {
             for (x, v) in (area.x0..area.x1).zip(row) {
                 let inside = f32::from(box_mask.at(x, y)) / 255.0;
                 let cov = if s.inset { inside * (1.0 - v) } else { v * (1.0 - inside) };
-                if let Some(px) = dst.pixel_mut(x, y) {
-                    over(px, color, unit_to_u8(cov));
-                }
+                dst.over_pixel(x, y, color, unit_to_u8(cov));
             }
         }
         self.masks.push(shape_mask);
@@ -906,7 +991,7 @@ impl Renderer {
                     &mut self.colors,
                 );
             } else {
-                self.flattener.begin(m, self.frame_rect);
+                self.flattener.begin(m, self.sample_rect);
                 path::rounded_rect(&mut self.flattener, rect, radii, false);
                 self.fill_edges(FillRule::NonZero, &shader, dst, clip);
             }
@@ -948,7 +1033,7 @@ impl Renderer {
         let [x0, y0, x1, y1] = rect;
         let [wt, wr, wb, wl] = widths;
         let inner = [x0 + wl, y0 + wt, x1 - wr, y1 - wb];
-        self.flattener.begin(m, self.frame_rect);
+        self.flattener.begin(m, self.sample_rect);
         path::rounded_rect(&mut self.flattener, rect, radii, false);
         if inner[0] < inner[2] && inner[1] < inner[3] {
             let [tl, tr, br, bl] = *radii;
@@ -985,7 +1070,7 @@ impl Renderer {
             }
             let polygon = wedge(i, rect, widths, margin);
             let mut mask = self.take_mask();
-            self.flattener.begin(m, self.frame_rect);
+            self.flattener.begin(m, self.sample_rect);
             path::polygon(&mut self.flattener, polygon.points());
             self.raster.fill(
                 &self.flattener.edges,
@@ -1137,7 +1222,7 @@ impl Renderer {
             }
         }
         let gm = m.mul(&Mat3::scale_translate(s, s, x, y));
-        self.flattener.begin(&gm, self.frame_rect);
+        self.flattener.begin(&gm, self.sample_rect);
         self.flattener.commands(g.commands);
         self.fill_edges(FillRule::NonZero, shader, dst, clip);
     }
@@ -1152,7 +1237,7 @@ const FRAME: usize = 0;
 /// open and close.
 struct Targets<'p> {
     frame: Surface<'p>,
-    layers: Vec<(Vec<u8>, PixelRect)>,
+    layers: Vec<(Vec<u8>, PixelRect, Option<Vec<f32>>)>,
 }
 
 impl Targets<'_> {
@@ -1162,22 +1247,39 @@ impl Targets<'_> {
                 data: &mut *self.frame.data,
                 rect: self.frame.rect,
                 opaque: self.frame.opaque.as_deref_mut(),
+                excess: None,
             }),
-            Some(i) => self.layers.get_mut(i).map(|(data, rect)| Surface {
+            Some(i) => self.layers.get_mut(i).map(|(data, rect, excess)| Surface {
                 data: data.as_mut_slice(),
                 rect: *rect,
                 opaque: None,
+                excess: excess.as_deref_mut(),
             }),
         }
     }
 
     /// Pushes a surface covering `rect` and returns its target.
     fn push(&mut self, data: Vec<u8>, rect: PixelRect) -> usize {
-        self.layers.push((data, rect));
+        self.layers.push((data, rect, None));
         self.layers.len()
     }
 
-    fn pop(&mut self) -> Option<(Vec<u8>, PixelRect)> {
+    fn ensure_excess(&mut self, target: usize) -> Result<(), ()> {
+        let Some(index) = target.checked_sub(1) else {
+            return Ok(());
+        };
+        let (_, rect, excess) = self.layers.get_mut(index).ok_or(())?;
+        effects::surface_len(*rect)?;
+        if excess.is_none() {
+            let mut values = Vec::new();
+            values.try_reserve_exact(rect.area()).map_err(|_| ())?;
+            values.resize(rect.area(), 0.0);
+            *excess = Some(values);
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> Option<(Vec<u8>, PixelRect, Option<Vec<f32>>)> {
         self.layers.pop()
     }
 }
@@ -1194,6 +1296,7 @@ struct Open<'f> {
     next: usize,
     isolation: Option<Isolation<'f>>,
     prepared: Option<usize>,
+    blur: Option<effects::Axes>,
 }
 
 impl<'f> Open<'f> {
@@ -1215,6 +1318,7 @@ struct Isolation<'f> {
     /// The coverage of a clip that is not pixel-aligned.
     clip_mask: Option<Mask>,
     mask: MaskStep<'f>,
+    composite: PixelRect,
 }
 
 enum MaskStep<'f> {
@@ -1365,9 +1469,7 @@ fn mix_sides(
                 continue;
             }
             let color = acc.map(|a| ((a + sum / 2) / sum) as u8);
-            if let Some(px) = dst.pixel_mut(x, y) {
-                over(px, color, cov);
-            }
+            dst.over_pixel(x, y, color, cov);
         }
     }
 }

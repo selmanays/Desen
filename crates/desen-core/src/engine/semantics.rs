@@ -301,6 +301,7 @@ fn read(
     lines: &Lines,
     read: &mut Vec<Leaf>,
 ) -> Read {
+    let overlay = program.overlay_root(thing);
     let leaves = &mut own(program, geometry, thing, lines, read);
     Read {
         role: match leaves.leaf(leaf!("accessibility.role")) {
@@ -310,7 +311,7 @@ fn read(
         label: optional_text(leaves.leaf(leaf!("accessibility.label"))),
         text: text_of(leaves.leaf(leaf!("content.text.value"))),
         hidden: flag(leaves, leaf!("accessibility.semantics.hidden")) == Some(true),
-        modal: flag(leaves, leaf!("accessibility.semantics.modal")) == Some(true),
+        modal: overlay || flag(leaves, leaf!("accessibility.semantics.modal")) == Some(true),
         order: match leaves.leaf(leaf!("accessibility.reading-order")) {
             Value::Number(x) if x.is_finite() => x,
             _ => 0.0,
@@ -862,7 +863,7 @@ impl Semantics {
         for entry in entries {
             // E1 excludes the entire invisible subtree from semantics.
             // Its old nodes leave below; a reveal prepares current leaves.
-            if !entry.facts.shown {
+            if !entry.facts.shown || program.navigation_covered(entry.thing) {
                 continue;
             }
             let slot = entry.node as usize;
@@ -928,7 +929,11 @@ impl Semantics {
         let modal = entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| entry.facts.shown && read_of(entry).is_some_and(|read| read.modal))
+            .filter(|(_, entry)| {
+                entry.facts.shown
+                    && !program.navigation_covered(entry.thing)
+                    && read_of(entry).is_some_and(|read| read.modal)
+            })
             .max_by_key(|(_, entry)| entry.thing)
             .map(|(index, _)| index);
         self.places.clear();
@@ -939,7 +944,7 @@ impl Semantics {
                 continue;
             };
             let hidden = read.hidden || parent.is_some_and(|p| p.hidden);
-            let shown = entry.facts.shown && !hidden;
+            let shown = entry.facts.shown && !hidden && !program.navigation_covered(entry.thing);
             let inside = modal.is_none_or(|m| m == index) || parent.is_some_and(|p| p.inside);
             let under = parent.is_some_and(|p| p.presentational);
             let role = role(read, &entry.facts);
@@ -1178,7 +1183,7 @@ impl Semantics {
         self.link_targets.clear();
         for built in &self.built {
             let Some(entry) = entries.get(built.entry) else { continue };
-            if !entry.facts.shown {
+            if !entry.facts.shown || program.navigation_covered(entry.thing) {
                 continue;
             }
             let Some(ranges) = pipeline.links.get(&entry.thing) else { continue };

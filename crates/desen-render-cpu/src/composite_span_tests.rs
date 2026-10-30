@@ -30,7 +30,12 @@ fn constant_solid_spans_keep_all_alpha_coverage_pairs_without_repeated_source_sc
                     scalar_over(destination, source, coverage);
                 }
                 paint_row(
-                    &mut Surface { data: &mut actual, rect: PixelRect::new(0, 0, 6, 1), opaque: None },
+                    &mut Surface {
+                        data: &mut actual,
+                        rect: PixelRect::new(0, 0, 6, 1),
+                        opaque: None,
+                        excess: None,
+                    },
                     0,
                     0,
                     6,
@@ -60,7 +65,7 @@ fn source_scalings_follow_spans() {
     let mut actual = initial;
     SOURCE_COVERAGE_SCALINGS.with(|count| count.set(0));
     paint_row(
-        &mut Surface { data: &mut actual, rect: bounds, opaque: None },
+        &mut Surface { data: &mut actual, rect: bounds, opaque: None, excess: None },
         3,
         -4,
         84,

@@ -457,7 +457,7 @@ impl Drawing {
             handles,
         } = self;
         let Key { root, scope, environment, depth: _ } = key;
-        let Runtime { g, w, layout_notified_mount_seq: _, visibility_listeners: _ } = runtime;
+        let Runtime { g, w, layout_notified_mount_seq: _, layout_listeners: _, update_enabled: _ } = runtime;
         let mut seen = WordSet::default();
         part("drawing", size_of::<Drawing>());
         part(

@@ -150,7 +150,6 @@ fn not_laid_out(detail: &str) -> EvalError {
 impl Readouts<'_> {
     fn geometry(&self, thing: Option<ThingId>) -> Geometry<'_> {
         thing
-            .filter(|&id| !self.geometry.contains(id))
             .and_then(|id| self.names.covered.get(&id))
             .map_or(*self.geometry, |snapshot| snapshot.geometry(self.geometry))
     }
@@ -365,7 +364,7 @@ fn effects(
                 out.requests.push(desen_frame::Request::StorageWrite { key: address, value: blob });
             }
             Effect::Request(request) => out.requests.push(request),
-            Effect::Navigate { .. } => {}
+            Effect::Navigate { .. } | Effect::Overlay { .. } => {}
         }
     }
     out
@@ -394,9 +393,11 @@ impl Running {
                     self.names.covered.insert(id, snapshot.clone());
                 }
             }
-            self.names
-                .covered
-                .retain(|id, _| self.names.refs.get(id).is_some_and(|&thing| self.runtime.is_mounted(thing)));
+            self.names.covered.retain(|id, _| {
+                self.names.refs.get(id).is_some_and(|&thing| {
+                    self.runtime.is_mounted(thing) && self.runtime.destination_covered(thing)
+                })
+            });
             self.refresh_names(&self.runtime.listing());
         }
         effects(result, &mut self.closed_focus_scopes, &mut self.exits)
@@ -516,6 +517,19 @@ impl Scene for Running {
         self.id_of(thing)
     }
 
+    fn input_root(&self) -> Option<ThingId> {
+        self.runtime.root().and_then(|root| self.id_of(root))
+    }
+    fn overlay_root(&self, thing: ThingId) -> bool {
+        self.ref_of(thing).is_some_and(|root| self.runtime.overlay_root(root))
+    }
+
+    fn overlay_trap_default(&mut self, geometry: &Geometry<'_>, thing: ThingId) -> Option<bool> {
+        let thing = self.ref_of(thing)?;
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.overlay_trap_default(&mut host, thing)
+    }
+
     fn things(&mut self, out: &mut Vec<SceneThing>) {
         out.clear();
         if self.listing_mark.is_some_and(|mark| self.runtime.structure_unchanged_since(mark)) {
@@ -534,7 +548,7 @@ impl Scene for Running {
         let mut visible = false;
         for info in things {
             if info.parent.is_none() {
-                visible = self.runtime.root() == Some(info.thing);
+                visible = self.runtime.painted_root(info.thing);
             }
             if !visible {
                 continue;
@@ -607,16 +621,20 @@ impl Scene for Running {
     fn native_values_enabled(&self, thing: ThingId) -> bool {
         self.ref_of(thing).is_some_and(|thing| self.runtime.native_values_enabled(thing))
     }
+    fn navigation_snapshot_owner(&self, thing: ThingId) -> bool {
+        self.ref_of(thing).is_some_and(|thing| self.runtime.navigation_snapshot_owner(thing))
+    }
     fn capture_native_values(
         &mut self,
         geometry: &Geometry<'_>,
         thing: ThingId,
         bindings: &[(Leaf, Option<Value>)],
+        previous: Option<&crate::runtime::native_values::NativeValues>,
         painted: crate::runtime::native_values::NativeGeometry,
     ) -> Option<Rc<crate::runtime::native_values::NativeValues>> {
         let reference = self.ref_of(thing)?;
         let mut host = Readouts { geometry, names: &self.names };
-        self.runtime.capture_native_values(&mut host, reference, bindings, painted)
+        self.runtime.capture_native_values(&mut host, reference, bindings, previous, painted)
     }
 
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
@@ -710,6 +728,24 @@ impl Scene for Running {
         crate::layout::Rect::new(result.x, result.y, result.width, result.height)
     }
 
+    fn navigation_projection(
+        &mut self,
+        thing: ThingId,
+        frame: layout::Rect,
+        rtl: bool,
+        now: f64,
+    ) -> (layout::Rect, f64) {
+        self.ref_of(thing)
+            .map_or((frame, 1.0), |thing| self.runtime.navigation_projection(thing, frame, rtl, now))
+    }
+    fn navigation_covered(&self, thing: ThingId) -> bool {
+        self.ref_of(thing).is_some_and(|thing| self.runtime.navigation_covered(thing))
+    }
+    fn navigation_visible(&mut self, geometry: &Geometry<'_>, thing: ThingId) -> bool {
+        let Some(thing) = self.ref_of(thing) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.effective(&mut host, thing, crate::leaf!("existence.visible")) == Value::Boolean(true)
+    }
     fn physical_in_motion(&self, thing: ThingId) -> bool {
         self.ref_of(thing).is_some_and(|thing| self.runtime.physical_in_motion(thing))
     }
@@ -727,6 +763,10 @@ impl Scene for Running {
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.mark_layout_changed(&mut host) || !self.pagination.is_empty()
+    }
+
+    fn layout_updated(&mut self, thing: ThingId) -> bool {
+        self.ref_of(thing).is_some_and(|thing| self.runtime.layout_updated(thing))
     }
 
     fn set_on_screen(&mut self, thing: ThingId, shown: bool) -> bool {
@@ -948,6 +988,17 @@ impl Program for Running {
         self.complete(geometry, previous, result)
     }
 
+    fn action_timers(&mut self, time: f64) -> Vec<runtime::ActionTimer> {
+        self.runtime.action_timers(time)
+    }
+
+    fn action_timer_task(&mut self, geometry: &Geometry<'_>, timer: runtime::ActionTimer) -> Effects {
+        let previous = self.runtime.root();
+        let mut host = Readouts { geometry, names: &self.names };
+        let result = self.runtime.action_timer_task(&mut host, timer);
+        self.complete(geometry, previous, result)
+    }
+
     fn clock_due(&mut self) -> Option<f64> {
         self.runtime.clock_due()
     }
@@ -1044,6 +1095,7 @@ impl Program for Running {
             HistoryInput::PointerPress(pointer) => HistoryInput::PointerPress(pointer),
             HistoryInput::PointerEnd(pointer) => HistoryInput::PointerEnd(pointer),
             HistoryInput::PointerCancelAll => HistoryInput::PointerCancelAll,
+            HistoryInput::Gesture { kind, phase } => HistoryInput::Gesture { kind, phase },
             HistoryInput::Keyboard => HistoryInput::Keyboard,
             HistoryInput::MoveKey { thing, key, repeat, release } => {
                 let Some(thing) = self.ref_of(thing) else { return };

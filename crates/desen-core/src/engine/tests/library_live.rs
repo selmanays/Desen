@@ -1170,7 +1170,7 @@ fn a_real_source_pointer_uses_the_content_viewport_and_native_gesture_chain() {
     assert!(engine.source_contacts.is_empty());
 
     let child = engine.embedded.input_engine_mut(owner).expect("the same native child generation");
-    let (timers, _) = child.source_clocks.as_ref().expect("the native between-frame snapshot");
+    let (timers, _, _) = child.source_clocks.as_ref().expect("the native between-frame snapshot");
     assert!(!timers.is_empty(), "the actual authored now(500ms) reader must retain a snapshot");
     let clock_bytes = timers.capacity() * size_of::<crate::runtime::ClockTimer>();
     let before = desen_counting_allocator::held();
@@ -4235,4 +4235,163 @@ fn native_selection_uncontrolled_scope_retires_and_one_way_values_stay_authored(
         Some(Value::Boolean(false)),
         "new scope mount does not inherit the retired owner's held selection"
     );
+}
+
+fn timer_store_names(output: &TickOutput) -> Vec<&str> {
+    output
+        .requests
+        .iter()
+        .filter_map(|request| match request {
+            Request::Store { store: Some(store), operation: desen_frame::StoreOperation::Read, .. } => {
+                Some(store.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn embedded_authored_timers_keep_the_forwarded_input_frame_snapshot_and_coalesce_at_the_host_tick() {
+    let app = manifest("test/app", Some("app"), "");
+    let source = manifest("acme/widget", Some("inner"), "");
+    let host = r#"page app
+
+thing app
+  structure.screen: true
+  accessibility.label: "Timer host"
+  geometry.size.width: 400
+  geometry.size.height: 300
+  state.local: { $captured = 0, $bubbled = 0 }
+  state.derived: { $errors: list<desen::Diagnostic> = @preview.structure.package.diagnostics }
+  events.capture.interaction.keyboard.key: increment $captured
+  interaction.keyboard.key: increment $bubbled
+
+  thing preview
+    geometry.size.width: 80
+    geometry.size.height: 40
+    structure.package.source: "acme/widget@0.1.0"
+    structure.package.system: allow
+"#;
+    let child = r#"page inner
+
+thing inner
+  structure.screen: true
+  accessibility.label: "Timed source"
+  geometry.size.width: 80
+  geometry.size.height: 40
+  interaction.focus.focusable: true
+  interaction.focus.autofocus: true
+  state.local: { $once = 0, $count = 0, $timer: handle<none>? }
+  interaction.keyboard.key("a"): [
+    after 0ms do [
+      increment $once,
+      invoke system.store.read(store: $once == 1 and now() == time("1970-01-01T00:00:00.010Z") ? "after-10-once" : "wrong-after"),
+    ],
+    set $timer = every 20ms do [
+      increment $count,
+      invoke system.store.read(store: $count == 1 and now() == time("1970-01-01T00:00:00.090Z") ? "every-90-once" : "wrong-every"),
+    ],
+  ]
+  interaction.keyboard.key("b"): invoke system.store.read(store: "forwarded-key-40")
+  interaction.keyboard.key("c"): [cancel $timer, invoke system.store.read(store: "cancelled-key-110")]
+"#;
+    let mut engine = loaded(&[
+        ("package.dsn", &app),
+        ("pages/app.dsn", host),
+        ("embedded/acme/widget@0.1.0/package.dsn", &source),
+        ("embedded/acme/widget@0.1.0/pages/inner.dsn", child),
+    ]);
+    tick(&mut engine, 3.0);
+    tick(&mut engine, 4.0);
+    assert!(
+        errors(&mut engine, "errors").is_empty(),
+        "real child timer admission must precede its deeper scheduler assertions"
+    );
+    let root = root_identity(&engine);
+    engine.send(key(10.0, 1, "a", false));
+    let created = tick(&mut engine, 11.0);
+    assert!(created.diagnostics.is_empty(), "{:#?}", created.diagnostics);
+    assert!(created.inputs.iter().any(|input| input.id == 1 && input.consumed));
+    assert!(
+        timer_store_names(&created).is_empty(),
+        "an after0 born in the forwarded input cannot enter that same native frame snapshot"
+    );
+    assert_eq!(timer_store_names(&tick(&mut engine, 12.0)), ["after-10-once"]);
+
+    // The actual parent frame ends at109; the forwarded input remains at40.
+    // The missed every deadlines30/50/70/90 become one native task at90,
+    // so this real child input runs before that timer task, not after30.
+    engine.send(key(40.0, 2, "b", false));
+    let coalesced = tick(&mut engine, 109.0);
+    assert_eq!(timer_store_names(&coalesced), ["forwarded-key-40", "every-90-once"]);
+    assert!(coalesced.inputs.iter().any(|input| input.id == 2 && input.consumed));
+    assert_eq!(engine.state(&root, "captured"), Some(Value::Number(2.0)));
+    assert_eq!(engine.state(&root, "bubbled"), Some(Value::Number(2.0)));
+
+    // A message at the next due time110 precedes the captured timer.
+    engine.send(key(110.0, 3, "c", false));
+    assert_eq!(timer_store_names(&tick(&mut engine, 111.0)), ["cancelled-key-110"]);
+    assert!(timer_store_names(&tick(&mut engine, 500.0)).is_empty());
+    assert!(errors(&mut engine, "errors").is_empty());
+}
+
+#[test]
+fn suspended_shell_without_ticks_wakes_embedded_timers_once_at_their_real_due_times() {
+    let app = manifest("test/app", Some("app"), "");
+    let source = manifest("acme/widget", Some("inner"), "");
+    let host = ONE.replace(
+        "    structure.package.source:",
+        "    structure.package.system: allow\n    structure.package.source:",
+    );
+    let child = r#"page inner
+
+thing inner
+  structure.screen: true
+  state.local: { $once = 0, $count = 0 }
+  lifecycle.mount: [
+    after 50ms do [
+      increment $once,
+      invoke system.store.read(store: $once == 1 and now() == time("1970-01-01T00:00:00.053Z") ? "after-53-once" : "wrong-after"),
+    ],
+    every 20ms do [
+      increment $count,
+      invoke system.store.read(store: $count == 1 and now() == time("1970-01-01T00:00:00.203Z") ? "every-203-once" : $count == 2 and now() == time("1970-01-01T00:00:00.223Z") ? "every-223-twice" : "wrong-every"),
+    ],
+  ]
+"#;
+    let mut engine = loaded(&[
+        ("package.dsn", &app),
+        ("pages/app.dsn", &host),
+        ("embedded/acme/widget@0.1.0/package.dsn", &source),
+        ("embedded/acme/widget@0.1.0/pages/inner.dsn", child),
+    ]);
+    assert!(timer_store_names(&tick(&mut engine, 3.0)).is_empty());
+    tick(&mut engine, 4.0);
+    assert!(
+        errors(&mut engine, "errors").is_empty(),
+        "real child timer admission is the first BASE boundary"
+    );
+    engine.send(Message {
+        t: 20.0,
+        body: MessageBody::Environment(EnvironmentUpdate { suspended: Some(true), ..Default::default() }),
+    });
+    assert!(timer_store_names(&tick(&mut engine, 20.0)).is_empty());
+
+    //07§12.4 permits the shell to omit ticks. No Tick is sent in this gap;
+    //this asserts no invented core rule that rejects ticks while suspended.
+    assert_eq!(
+        engine.send(Message {
+            t: 205.0,
+            body: MessageBody::Environment(EnvironmentUpdate {
+                suspended: Some(false),
+                ..Default::default()
+            })
+        }),
+        Reply::None
+    );
+    let wake = tick(&mut engine, 205.0);
+    assert_eq!(timer_store_names(&wake), ["after-53-once", "every-203-once"]);
+    assert!(timer_store_names(&tick(&mut engine, 206.0)).is_empty());
+    assert_eq!(timer_store_names(&tick(&mut engine, 223.0)), ["every-223-twice"]);
+    assert!(errors(&mut engine, "errors").is_empty());
 }

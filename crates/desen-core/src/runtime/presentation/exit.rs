@@ -257,3 +257,51 @@ pub(super) fn subscription_heap(
         )
         .unwrap_or(0)
 }
+
+/// A departing destination uses the actual native snapshot owner. Pushes
+/// remain live and never enter this path (07 §10.1–10.2).
+pub(crate) fn navigation(
+    cx: &mut Cx<'_>,
+    thing: ThingRef,
+    config: &crate::motion::navigation::Config,
+    reverse: bool,
+    before: Option<u64>,
+) -> Option<crate::motion::exit::Change> {
+    let (mount, identity) = cx.w.thing(thing).map(|thing| (thing.mount_seq, thing.identity.clone()))?;
+    let exit = crate::motion::exit::Exit {
+        watch: subscribe(cx.w),
+        hidden: false,
+        mount,
+        identity,
+        fixed: false,
+        targets: Vec::new(),
+        images: None,
+        duration: config.duration,
+        delay: 0.0,
+        easing: config.easing.clone(),
+        bounce: config.bounce,
+        reversed: reverse,
+    };
+    let mut members = Vec::new();
+    let mut pending = vec![thing];
+    while let Some(thing) = pending.pop() {
+        let Some(record) = cx.w.thing(thing) else { continue };
+        members.push((record.mount_seq, record.identity.clone()));
+        for slot in record.children.iter().rev() {
+            if let Some(slot) = cx.w.slot(*slot) {
+                for copy in slot.copies.iter().rev() {
+                    if let Some(thing) = cx.w.copy(*copy).and_then(|copy| copy.thing) {
+                        pending.push(thing);
+                    }
+                }
+            }
+        }
+    }
+    Some(crate::motion::exit::Change::Navigation {
+        exit,
+        kind: reverse.then_some(config.kind),
+        before,
+        owner: mount,
+        members,
+    })
+}

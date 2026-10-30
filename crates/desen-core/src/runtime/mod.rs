@@ -148,7 +148,7 @@ use crate::schema::Leaf;
 use crate::syntax::document::Package;
 use crate::value::{Record, ThingRef, Value};
 
-pub use clocks::ClockTimer;
+pub use clocks::{ActionTimer, ClockTimer};
 pub use dispatch::{DispatchOutcome, DispatchPhase, Event, QueuedEvent};
 pub use history::HistoryInput;
 pub use mount::THING_DEPTH;
@@ -459,7 +459,8 @@ pub struct Runtime {
     w: World,
     /// Mounts present at the last settled layout broadcast.
     layout_notified_mount_seq: u64,
-    visibility_listeners: [bool; 2],
+    layout_listeners: [bool; 3],
+    update_enabled: bool,
 }
 
 impl Runtime {
@@ -646,7 +647,7 @@ impl Runtime {
 
     /// A runtime of a lowered program, not launched.
     fn with_program(program: Rc<Program>) -> Runtime {
-        let visibility_listeners = ["lifecycle.disappear", "lifecycle.appear"].map(|path| {
+        let layout_listeners = ["lifecycle.disappear", "lifecycle.appear", "lifecycle.update"].map(|path| {
             program.defs.iter().any(|def| {
                 def.layer.handlers.iter().any(|line| {
                     matches!(&line.kind, crate::compile::HandlerKind::Listen {
@@ -655,6 +656,13 @@ impl Runtime {
                 })
             })
         });
+        let update_enabled = layout_listeners[2]
+            || program.defs.iter().any(|def| {
+                def.layer.handlers.iter().any(|line| {
+                    matches!(&line.kind, crate::compile::HandlerKind::Event { path, .. }
+                        if *path == "lifecycle.update")
+                })
+            });
         let mut g = G::with_same(Value::same);
         let structure = g.cell(Value::Number(0.0));
         let id_structure = g.cell(Value::Number(0.0));
@@ -683,6 +691,8 @@ impl Runtime {
             pending_navigation: VecDeque::new(),
             dirty_parents: world::DirtyParents::default(),
             visibility_events: Vec::new(),
+            layout_update_events: Vec::new(),
+            layout_updated_frame: BTreeSet::new(),
             layout_handlers: Vec::new(),
             package_owners: Vec::new(),
             root_modes: None,
@@ -707,6 +717,7 @@ impl Runtime {
             last_time: 0.0,
             clocks: BTreeMap::new(),
             clock_seq: 0,
+            timers: Default::default(),
             marks: Vec::new(),
             flags: Flags::default(),
             emits: VecDeque::new(),
@@ -734,7 +745,7 @@ impl Runtime {
             program_bytes: None,
             replaced: Vec::new(),
         };
-        Runtime { g, w, layout_notified_mount_seq: 0, visibility_listeners }
+        Runtime { g, w, layout_notified_mount_seq: 0, layout_listeners, update_enabled }
     }
 
     /// A preview/embedded execution with samples as its backend. The
@@ -1156,7 +1167,7 @@ impl Runtime {
         }
         t.on_screen = shown;
         let path = if shown { "lifecycle.appear" } else { "lifecycle.disappear" };
-        if self.visibility_listeners[usize::from(shown)] || self.handles(thing, path) {
+        if self.layout_listeners[usize::from(shown)] || self.handles(thing, path) {
             self.w.visibility_events.push((thing, shown));
             true
         } else {
@@ -1164,12 +1175,29 @@ impl Runtime {
         }
     }
 
-    /// Dispatches visibility changes in the open layout transaction.
+    /// Records one real border-box change per frame (06 §4.10). Unread
+    /// handlers/listeners allocate no event or per-thing geometry baseline.
+    pub(crate) fn layout_updated(&mut self, thing: ThingRef) -> bool {
+        if !self.update_enabled || self.w.canvas.is_some() || !self.w.is_mounted(thing) {
+            return false;
+        }
+        if !self.layout_listeners[2] && !self.handles(thing, "lifecycle.update") {
+            return false;
+        }
+        if !self.w.layout_updated_frame.insert(thing) {
+            return false;
+        }
+        self.w.layout_update_events.push(thing);
+        true
+    }
+
+    /// Dispatches updates, then disappear/appear, in the open layout task.
     pub fn layout_visibility(&mut self, host: &mut dyn Host) {
-        if self.w.visibility_events.is_empty() {
+        if self.w.layout_update_events.is_empty() && self.w.visibility_events.is_empty() {
             return;
         }
         let mut cx = Self::cx(&mut self.w, host);
+        dispatch::layout_updated(&mut cx, &mut self.g);
         dispatch::visibility_changed(&mut cx, &mut self.g);
     }
 
@@ -1351,6 +1379,14 @@ impl Runtime {
         self.w.root
     }
 
+    /// Whether this real root is in the current paint stack.
+    pub(crate) fn painted_root(&self, root: ThingRef) -> bool {
+        navigation::painted_root(&self.w, root)
+    }
+    pub(crate) fn overlay_root(&self, root: ThingRef) -> bool {
+        navigation::is_overlay(&self.w, root)
+    }
+
     /// Mounted things in tree pre-order (07 §1).
     pub fn things(&self) -> Vec<ThingInfo> {
         self.w.pre_order().into_iter().filter_map(|r| self.info(r)).collect()
@@ -1413,6 +1449,24 @@ impl Runtime {
     /// The mounted thing with a runtime identity.
     pub fn find(&self, identity: &str) -> Option<ThingRef> {
         self.w.pre_order().into_iter().find(|r| self.w.thing(*r).is_some_and(|t| &*t.identity == identity))
+    }
+
+    /// Per-leaf overlay default: source presence comes from the actual
+    /// winning property resolver, including modes/templates/spreads.
+    pub(crate) fn overlay_trap_default(&mut self, host: &mut dyn Host, thing: ThingRef) -> Option<bool> {
+        if !navigation::is_overlay(&self.w, thing) {
+            return None;
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        Some(
+            props::winning_line(
+                &mut cx,
+                &mut self.g,
+                thing,
+                crate::leaf!("interaction.focus.focus-scope.trap"),
+            )
+            .is_none(),
+        )
     }
 
     /// A leaf's resolved value (03 §11); `none` for an unmounted thing.
@@ -1498,6 +1552,7 @@ impl Runtime {
         presentation::transition::layout_settled(&mut cx, &mut self.g)
     }
     pub(crate) fn motion_begin_frame(&mut self) {
+        self.w.layout_updated_frame.clear();
         presentation::frame::begin(&mut self.w.presentations.frames);
     }
     pub(crate) fn motion_painted_frame(
@@ -1519,7 +1574,8 @@ impl Runtime {
     }
     pub(crate) fn motion_frame(&mut self, host: &mut dyn Host, time: f64) -> bool {
         let mut cx = Self::cx(&mut self.w, host);
-        presentation::frame(&mut cx, &mut self.g, time)
+        let changed = presentation::frame(&mut cx, &mut self.g, time);
+        navigation::frame(&mut cx, &mut self.g, time) | changed
     }
     pub(crate) fn physical_in_motion(&self, thing: ThingRef) -> bool {
         presentation::physical_in_motion(&self.w, thing)
@@ -1528,7 +1584,30 @@ impl Runtime {
         presentation::transform_in_motion(&self.w, thing)
     }
     pub(crate) fn motion_schedule(&self) -> (bool, Option<f64>) {
-        presentation::schedule(&self.w)
+        let (motion, due) = presentation::schedule(&self.w);
+        let (navigation, next) = navigation::schedule(&self.w);
+        (
+            motion || navigation,
+            match (due, next) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            },
+        )
+    }
+    pub(crate) fn destination_covered(&self, thing: ThingRef) -> bool {
+        navigation::destination_covered(&self.w, thing)
+    }
+    pub(crate) fn navigation_covered(&self, thing: ThingRef) -> bool {
+        navigation::covered(&self.w, thing)
+    }
+    pub(crate) fn navigation_projection(
+        &mut self,
+        thing: ThingRef,
+        frame: crate::layout::Rect,
+        rtl: bool,
+        now: f64,
+    ) -> (crate::layout::Rect, f64) {
+        navigation::project(&mut self.w, thing, frame, rtl, now)
     }
 
     /// A leaf's effective value (schema/00 §10.2); `none` for an unmounted

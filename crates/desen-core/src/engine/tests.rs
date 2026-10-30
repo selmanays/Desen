@@ -24,6 +24,7 @@ mod clocks;
 mod dependencies;
 mod depth;
 mod editing;
+mod external_drop;
 mod fixed_consumer;
 mod focus;
 mod frame_motion;
@@ -2617,3 +2618,7 @@ mod samples_timeline;
 mod credential_causality;
 
 mod vector_svg;
+
+mod lifecycle_update;
+
+mod action_timers;

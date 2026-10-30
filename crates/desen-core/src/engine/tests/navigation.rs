@@ -390,7 +390,7 @@ fn pop_restores_focus_and_the_inputs_editing_history() {
 }
 
 #[test]
-fn route_checker_rejects_bad_parameters_duplicate_patterns_and_unsupported_transitions() {
+fn route_checker_rejects_bad_parameters_duplicate_patterns_and_accepts_native_transitions() {
     let cases = [
         (DETAIL.replace("\"/items/:id\"", "\"/items/:missing\""), "D3402"),
         (DETAIL.replace("$id: text", "$id: list<text>"), "D3402"),
@@ -411,7 +411,7 @@ fn route_checker_rejects_bad_parameters_duplicate_patterns_and_unsupported_trans
     ];
     let (package, _) = crate::check::check_files(&files);
     let unsupported = crate::compile::Program::unimplemented(&package.unwrap());
-    assert!(unsupported.iter().any(|d| d.code == "R7403"));
+    assert!(unsupported.is_empty(), "native default push is implemented: {unsupported:#?}");
 }
 
 #[test]

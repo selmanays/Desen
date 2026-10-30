@@ -98,7 +98,8 @@ fn a_touch_drag_pans_the_list_and_cancels_its_press() {
     engine.send(touch(3.05, 2, 7, PointerPhase::Move, x, top + 40.0));
     engine.send(touch(3.1, 3, 7, PointerPhase::Move, x, top + 10.0));
     engine.send(touch(3.15, 4, 7, PointerPhase::Up, x, top + 10.0));
-    tick(&mut engine, 3.5);
+    // Observe the actual release; later frames include the native fling.
+    tick(&mut engine, 3.15);
     let after = engine.bounds(row).expect("laid out").y;
     assert!((before - after - 60.0).abs() < 0.5, "the list scrolled with the finger: {before} -> {after}");
     assert_eq!(engine.state("screens/app.dsn#app", "cancelled"), Some(Value::Boolean(true)));

@@ -192,6 +192,7 @@ impl Cx<'_> {
             renames: self.w.renames.len(),
             history: self.w.history.checkpoint(),
             requests: self.w.requests.checkpoint(),
+            timers: self.w.timers.checkpoint(),
         });
     }
 
@@ -214,6 +215,7 @@ impl Cx<'_> {
             self.w.renames.truncate(mark.renames);
             super::history::rollback(self.w, mark.history);
             self.w.requests.rollback(g, mark.requests);
+            self.w.timers.rollback(mark.timers);
         }
     }
 }
@@ -274,6 +276,22 @@ pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'sta
     }
     if current(cx) {
         listeners(cx, g, thing, &Event::Ontology { path, filters: Vec::new() }, &Payload::none());
+    }
+}
+
+/// Border-box updates precede every visibility transition in the same
+/// initial layout transaction (07 §7.3). The visibility suffix drains emits.
+pub(crate) fn layout_updated(cx: &mut Cx<'_>, g: &mut G) {
+    let events = std::mem::take(&mut cx.w.layout_update_events);
+    let mut ordered: Vec<_> = {
+        let mut keys = super::world::OrderKeys::new(cx.w);
+        events.into_iter().map(|thing| (keys.key(thing), thing)).collect()
+    };
+    ordered.sort();
+    for (_, thing) in ordered {
+        if cx.w.is_mounted(thing) {
+            lifecycle(cx, g, thing, "lifecycle.update");
+        }
     }
 }
 

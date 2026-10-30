@@ -653,11 +653,14 @@ impl Pipeline {
         let parent_scroller = entry.parent.and_then(|p| self.entries.get(p)).is_some_and(|p| p.scroller);
         let rtl = entry.direction == Direction::Rtl;
         let thing = entry.thing;
-        let shown = entry.text;
+        let mut shown = entry.text;
         let node_id = entry.node;
         let is_root = entry.parent.is_none();
 
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
+        if scene.navigation_covered(thing) && !scene.navigation_visible(&geometry, thing) {
+            return;
+        }
         let reference = if fixed || is_root {
             self.layout.environment().viewport
         } else {
@@ -683,7 +686,9 @@ impl Pipeline {
                 settled: !self.needs_layout(),
             },
         );
-        let physical_motion = scene.physical_in_motion(thing);
+        let (frame, navigation_opacity) =
+            if is_root || fixed { scene.navigation_projection(thing, frame, rtl, now) } else { (frame, 1.0) };
+        let physical_motion = scene.physical_in_motion(thing) || frame != settled_frame;
         let chain_motion = physical_motion || (!fixed && parent.is_some_and(|parent| parent.in_motion));
         let retained = self.draws.get(node_id as usize).is_some_and(Option::is_some);
         let last =
@@ -697,7 +702,8 @@ impl Pipeline {
                 })
         });
         let mut tracked = Vec::new();
-        let native_values_enabled = scene.native_values_enabled(thing);
+        let native_values_enabled = scene.native_values_enabled(thing)
+            || (is_root || fixed) && scene.navigation_snapshot_owner(thing);
         let mut leaves = PaintLeaves {
             scene: SceneLeaves { scene: &mut *scene, geometry: &geometry, thing, read: Some(&mut tracked) },
             replay: last.as_ref().filter(|_| current).map(|read| read.values.as_slice()),
@@ -735,7 +741,7 @@ impl Pipeline {
         node.radii = radii;
         node.border = v.border;
         node.clipping = v.clipping;
-        node.opacity = v.opacity;
+        node.opacity = v.opacity * navigation_opacity;
         let fill_source = leaves.leaf(leaf!("appearance.fill.image.source"));
         let density = self.layout.environment().density;
         if let Ok(Some(image)) =
@@ -788,6 +794,30 @@ impl Pipeline {
 
         // Text: the paragraph laid out in the content box; an input's text
         // scrolls under it and is clipped to it (I9).
+        if leaves.scene.scene.navigation_covered(thing) {
+            let kind = super::text::paragraph_kind(&mut leaves);
+            let (text, placeholder) = if kind.is_input() {
+                let value = super::pipeline::text_of(leaves.leaf(leaf!("input.value")));
+                if value.is_empty() {
+                    (super::pipeline::text_of(leaves.leaf(leaf!("input.placeholder"))), true)
+                } else {
+                    (value, false)
+                }
+            } else {
+                (super::pipeline::text_of(leaves.leaf(leaf!("content.text.value"))), false)
+            };
+            shown =
+                (kind.is_input() || !text.is_empty()).then_some(super::pipeline::Shown { kind, placeholder });
+            if let Some(measurer) = self.measurer.as_mut() {
+                let mut style = super::text::text_style(&mut leaves, entry.direction);
+                style.secure =
+                    !placeholder && matches!(leaves.leaf(leaf!("input.secure-entry")), Value::Boolean(true));
+                let spans = super::text::text_spans(&mut leaves, &style, &text);
+                // Paint in the retained native content box. Covered layout
+                // and its observable readouts do not follow the new text.
+                measurer.set_spans(node_id, &text, &style, kind, &spans);
+            }
+        }
         let mut glyphs = Vec::new();
         let mut lines: Vec<GlyphLine> = Vec::new();
         let mut selection = Vec::new();
@@ -1048,7 +1078,7 @@ impl Pipeline {
             rect: bounds,
             shape,
             radii: scaled,
-            hittable: true,
+            hittable: self.input_allowed(index),
             passthrough,
             clip: v.clipping.then_some((bounds, scaled)),
             fixed,
@@ -1117,11 +1147,21 @@ impl Pipeline {
             self.live.text_handles = handles;
         }
         self.painted.push(Painted { thing, cursor });
+        let previous_native = self
+            .draws
+            .get(node_id as usize)
+            .and_then(Option::as_ref)
+            .filter(|_| current && replayed)
+            .and_then(|read| read.native.clone());
+        let extended_native = native_bindings.as_ref().is_some_and(|bindings| {
+            previous_native.as_ref().is_none_or(|previous| !previous.contains_inputs(bindings))
+        });
         if let Some(bindings) = native_bindings
             && let Some(native) = scene.capture_native_values(
                 &self.geometry(),
                 thing,
                 &bindings,
+                previous_native.as_deref(),
                 crate::runtime::native_values::NativeGeometry {
                     frame: frame.size(),
                     content,
@@ -1134,6 +1174,16 @@ impl Pipeline {
             #[cfg(test)]
             PAINT_READS.with(|reads| reads.set(reads.get() + native.pulls));
             if let Some(read) = self.draws.get_mut(node_id as usize).and_then(Option::as_mut) {
+                if extended_native {
+                    // Capture can evaluate conditional leaves not consumed by live
+                    // paint. Seal their handles after those actual reads exist.
+                    read.tracked.extend(bindings.iter().map(|(leaf, _)| *leaf));
+                    scene.retain_presented_reads(thing, &mut read.tracked);
+                    read.tracked.sort_unstable();
+                    read.tracked.dedup();
+                    read.mark = scene.mark();
+                    read.resolved = scene.resolve_presented_reads(thing, &read.tracked);
+                }
                 read.native = Some(native);
                 read.native_text = native_text;
             }

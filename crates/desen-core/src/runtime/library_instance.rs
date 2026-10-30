@@ -290,6 +290,14 @@ pub struct SourceEngine {
     engine: Engine,
 }
 impl SourceEngine {
+    pub(crate) fn begin_frame(&mut self, time: f64) {
+        self.engine.begin_source_frame(time);
+    }
+
+    pub(crate) fn end_frame(&mut self) {
+        self.engine.end_source_frame();
+    }
+
     pub(crate) fn pointer_active(&self, pointer: u64) -> bool {
         self.engine.source_pointer_active(pointer)
     }

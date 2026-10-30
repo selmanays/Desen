@@ -161,6 +161,22 @@ fn system_allowed(values: &Record) -> bool {
 }
 
 impl Instances {
+    pub(crate) fn begin_frame(&mut self, time: f64) {
+        for instance in self.live.values_mut() {
+            if let Some(engine) = instance.engine.as_mut() {
+                engine.begin_frame(time);
+            }
+        }
+    }
+
+    pub(crate) fn end_frame(&mut self) {
+        for instance in self.live.values_mut() {
+            if let Some(engine) = instance.engine.as_mut() {
+                engine.end_frame();
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn oracle_evict_caches(&mut self) {
         for instance in self.live.values_mut() {
