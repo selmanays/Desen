@@ -196,12 +196,18 @@ export class WebShell {
     this.launched = false;
     this.lastT = 0;
     this.nextInputId = 1;
+    this.nativeDragDown = null;
+    this.nativeDragPress = null;
+    this.canvas.draggable = engine instanceof WorkerEngine;
     this.dirty = false;
     this.dirtyRevision = 0;
     this.tickReady = null;
     this.tickPending = false;
     this.tickInFlight = false;
     this.pendingCalls = 0;
+    this.nativeBoundary = 0;
+    this.nativeMessages = 0;
+    this.nativeMutations = 0;
     this.dueTimer = 0;
     this.schedule = { due: null, vsync: false };
     this.zoomCandidates = new Map();
@@ -249,6 +255,18 @@ export class WebShell {
 
   post(message) {
     if (!this.launched) return;
+    const prepared = this.outgoingDrag?.prepared;
+    const pointer = message.type === 'input' && message.input.type === 'pointer' ? message.input : null;
+    const ordinaryMotion = pointer && ['move', 'leave'].includes(pointer.phase)
+      && (pointer.phase === 'leave' || pointer.buttons.length === 1 && pointer.buttons[0] === 'primary');
+    const ownReply = message.type === 'data' && prepared
+      && String(message.request) === prepared.id.toString();
+    if (!ordinaryMotion && !ownReply) {
+      this.nativeMutations++;
+      if (prepared?.reservation) {
+        this.outgoingDrag.refusePrepared('a known source mutation retired the native press lease');
+      }
+    }
     const density = message.type === 'launch' ? message.environment.density
       : message.type === 'environment' ? message.update.density : null;
     const pixelRatio = density == null ? null : density / this.zoom;
@@ -263,6 +281,10 @@ export class WebShell {
   // (reading pasted or opened files): later messages wait for it.
   postAsync(produce) {
     if (!this.launched) return;
+    this.nativeMutations++;
+    if (this.outgoingDrag.prepared?.reservation) {
+      this.outgoingDrag.refusePrepared('asynchronous source input retired the native press lease');
+    }
     this.pendingAsync++;
     this.outbox = this.outbox
       .then(produce)
@@ -278,10 +300,37 @@ export class WebShell {
       if (pixelRatio !== null) this.pixelRatio = pixelRatio;
       if (!this.dirty) this.dirtyRevision++;
       this.dirty = true;
+      this.nativeMessages++;
+      const pointer = message.type === 'input' && message.input.type === 'pointer' ? message.input : null;
+      if (this.engine instanceof WorkerEngine && pointer?.phase === 'down' && pointer.button === 'primary') {
+        this.queueNativePressFrame(message.id, this.nativeMessages, this.nativeMutations, this.pixelRatio);
+      }
       this.requestTick();
       return out;
     }, (out) => {
       if (out) this.handleOutput(out);
+    });
+  }
+
+  // One ordinary frame boundary is queued immediately behind the genuine
+  // Down in the same Worker stream. Older in-flight frames remain ordered;
+  // later DOM moves cannot be batched ahead of the press snapshot picture.
+  queueNativePressFrame(input, revision, mutation, pixelRatio) {
+    this.nativeBoundary++;
+    const t = this.time();
+    this.call(() => this.engine.tick(t), (out) => {
+      this.nativeBoundary--;
+      if (this.nativeMessages === revision) this.dirty = false;
+      if (out?.type === 'tick' && this.nativeMutations !== mutation) {
+        out.requests = out.requests.filter((request) => {
+          if (request.type !== 'drag-prepare' || BigInt(request.input) !== BigInt(input)) return true;
+          this.data(request.id, { type: 'error', kind: 'unsupported',
+            message: 'known source input superseded the completed press preparation' });
+          return false;
+        });
+      }
+      if (out) this.handleOutput(out, pixelRatio);
+      else this.planTick();
     });
   }
 
@@ -290,6 +339,7 @@ export class WebShell {
     const stopped = (error) => {
       if (!this.launched) return;
       this.launched = false;
+      this.resetNativeDrag();
       this.tickReady = null;
       clearTimeout(this.dueTimer);
       this.engine.close?.();
@@ -340,7 +390,7 @@ export class WebShell {
       this.planTick();
       return;
     }
-    if (this.tickInFlight) {
+    if (this.tickInFlight || this.nativeBoundary > 0) {
       this.tickReady = {
         revision: this.dirty ? this.dirtyRevision : null,
         vsync: this.schedule.vsync,
@@ -392,7 +442,7 @@ export class WebShell {
       case 'tick':
         if (out.frame) this.present(out.frame, pixelRatio);
         for (const request of out.requests) this.request(request);
-        for (const { id, consumed, textInput } of out.inputs) this.settleInput(Number(id), consumed, textInput);
+        for (const { id, consumed, textInput, nativeDragReady } of out.inputs) this.settleInput(Number(id), consumed, textInput, nativeDragReady);
         this.panel.add('runtime', out.diagnostics);
         this.schedule = out.schedule;
         this.planTick();
@@ -519,9 +569,14 @@ export class WebShell {
         this.fetches.delete(q.id);
         this.http.cancel(q.id);
         break;
+      case 'drag-prepare':
       case 'drag-offer':
-        this.prepareOutgoingDrag(q);
+        if (q.mode === 'data' || q.mode === 'query') {
+          this.data(q.id, { type: 'error', kind: 'unsupported',
+            message: 'native provider preparation belongs to its actual native shell' });
+        } else this.prepareOutgoingDrag(q);
         break;
+      case 'drag-admission': break;
       case 'request-cancel':
         this.outgoingDrag.cancel(q.id);
         this.fileSaver.cancel(q.id);
@@ -746,7 +801,13 @@ export class WebShell {
 
   // Consumed inputs (spec 09 §5.10): the only default the web shell applies
   // to an unconsumed input is page zoom, which it performs itself.
-  settleInput(id, consumed, textInput = false) {
+  settleInput(id, consumed, textInput = false, nativeDragReady = false) {
+    const down = this.nativeDragDown;
+    if (down && down.id === id && down.press === this.outgoingDrag.press
+        && down.press.epoch === this.outgoingDrag.epoch) {
+      down.ready = nativeDragReady === true;
+      down.seen = true;
+    }
     if (textInput && this.touchRelease?.id === id && this.text && !this.text.element.readOnly) {
       this.textActivation = { release: this.touchRelease, element: this.text.element };
     }
@@ -922,8 +983,8 @@ export class WebShell {
     return id;
   }
 
-  // Preparation remains at the real Core ClaimStart; native initiation
-  // eligibility is separate. Never synthesize a trusted browser event.
+  // Completed-press preparation and legacy ClaimStart offers share one
+  // transport owner. Neither synthesizes a trusted browser event.
   prepareOutgoingDrag(offer) {
     return this.outgoingDrag.prepare(offer, this.pixelRatio);
   }
@@ -933,9 +994,18 @@ export class WebShell {
       if (event.type === 'dragstart') event.preventDefault();
       return false;
     }
-    if (event.type === 'dragend') return this.outgoingDrag.end(event);
+    if (event.type === 'dragend') {
+      this.resetNativeDrag();
+      return this.outgoingDrag.end(event);
+    }
     if (event.type !== 'dragstart') return false;
     const press = this.outgoingDrag.press;
+    if (this.outgoingDrag.prepared?.reservation) {
+      if (!this.launched || event.isTrusted !== true || !event.dataTransfer || !press) {
+        event.preventDefault(); return false;
+      }
+      return this.outgoingDrag.startReserved(event, this.nativeDevicePoint(event));
+    }
     const busy = () => !this.launched || this.pendingAsync > 0
       || this.pendingCalls > 0 || this.tickInFlight;
     if (event.isTrusted !== true || !event.dataTransfer || !press
@@ -971,7 +1041,66 @@ export class WebShell {
     this.input({ ...pointer, phase: 'cancel', button: null, buttons: [], pressure: 0 });
   }
 
+  resetNativeDrag() {
+    this.nativeDragDown = null;
+    this.nativeDragPress = null;
+    // Native browser initiation listens from the actual first contact;
+    // completed Core preparation, never this attribute, authorizes a start.
+    this.canvas.draggable = this.launched && this.engine instanceof WorkerEngine;
+  }
+
+  nativeDevicePoint(event) {
+    const density = this.environment?.density;
+    if (!Number.isFinite(density) || !(density > 0)) return null;
+    const point = this.position(event);
+    const device = { x: point.x * density, y: point.y * density };
+    return Number.isFinite(device.x) && Number.isFinite(device.y) ? device : null;
+  }
+
+  nativePointerDefault(event) {
+    const press = this.nativeDragPress;
+    return event.isTrusted === true && press && press === this.outgoingDrag.press
+      && press.epoch === this.outgoingDrag.epoch && press.pointer === BigInt(event.pointerId)
+      && event.buttons === 1 && (event.button < 0 || event.button === 0)
+      && (event.pointerType === 'mouse' || event.pointerType === 'pen');
+  }
+
+  nativeMouseDefault(event) {
+    const press = this.nativeDragPress;
+    return event.isTrusted === true && event.target === this.canvas && event.button === 0 && event.buttons === 1
+      && event.sourceCapabilities?.firesTouchEvents !== true && press
+      && press === this.outgoingDrag.press && press.epoch === this.outgoingDrag.epoch;
+  }
+
+  nativeDown(event, id) {
+    const press = this.outgoingDrag.press;
+    if (event.isTrusted !== true || event.isPrimary === false || event.button !== 0
+        || !['mouse', 'pen'].includes(event.pointerType) || !press || press.input !== BigInt(id)
+        || press.pointer !== BigInt(event.pointerId) || !this.launched || this.pendingAsync > 0) return;
+    if (this.engine instanceof WorkerEngine) {
+      this.nativeDragPress = press;
+      this.canvas.draggable = true;
+      return;
+    }
+    if (this.pendingCalls > 0 || this.tickInFlight) return;
+    const down = { id, press, seen: false, ready: false };
+    this.nativeDragDown = down;
+    try {
+      if (this.dirty) this.runTick(false);
+    } finally {
+      // No Promise/Worker completion may enable a finished DOM callback.
+      this.nativeDragDown = null;
+    }
+    if (down.seen && down.ready && this.launched && !this.dirty && !this.tickInFlight
+        && !(this.pendingCalls > 0) && !(this.pendingAsync > 0)
+        && press === this.outgoingDrag.press && press.epoch === this.outgoingDrag.epoch) {
+      this.nativeDragPress = press;
+      this.canvas.draggable = true;
+    }
+  }
+
   cancelPointers() {
+    this.resetNativeDrag();
     for (const pointerId of this.capturedPointers.keys()) this.cancelPointer(pointerId);
     this.touches.clear();
     this.touchPinch = null;
@@ -980,10 +1109,12 @@ export class WebShell {
   }
 
   onPointer(event) {
-    event.preventDefault();
+    let nativeDefault = false;
     // The normal implicit loss follows pointerup; it must preserve that
     // release's one-shot permission to open the software keyboard.
     if (event.type === 'lostpointercapture') {
+      this.resetNativeDrag();
+      event.preventDefault();
       this.cancelPointer(event.pointerId);
       return;
     }
@@ -995,12 +1126,18 @@ export class WebShell {
     if (touch && event.type === 'pointerdown') this.touchDown(event);
     const button = event.button >= 0 ? BUTTONS[event.button] ?? null : null;
     switch (event.type) {
-      case 'pointerdown':
+      case 'pointerdown': {
+        this.resetNativeDrag();
         this.canvas.setPointerCapture?.(event.pointerId);
         this.focusSink();
-        this.pointer(event, 'down', button);
+        const id = this.pointer(event, 'down', button);
+        this.nativeDown(event, id);
+        nativeDefault = this.nativePointerDefault(event);
         break;
+      }
       case 'pointermove':
+        nativeDefault = this.nativePointerDefault(event);
+        this.outgoingDrag.observeDevicePoint(this.nativeDevicePoint(event));
         // A second button pressed or released during a press arrives as a
         // move with `button` set (chorded buttons).
         if (button) {
@@ -1012,6 +1149,7 @@ export class WebShell {
         }
         break;
       case 'pointerup': {
+        this.resetNativeDrag();
         const id = this.pointer(event, 'up', button);
         if (touch) {
           this.touchRelease = { id };
@@ -1020,6 +1158,7 @@ export class WebShell {
         break;
       }
       case 'pointercancel':
+        this.resetNativeDrag();
         this.pointer(event, 'cancel', null);
         if (touch) this.touchUp(event);
         break;
@@ -1027,6 +1166,7 @@ export class WebShell {
         if (!this.canvas.hasPointerCapture?.(event.pointerId)) this.pointer(event, 'leave', null);
         break;
     }
+    if (!nativeDefault) event.preventDefault();
   }
 
   // Touch contacts (spec 06 §5.8 item 4). The core pinches with the first
@@ -1446,7 +1586,7 @@ export class WebShell {
     // The core owns focus. A confirmed touch can request the native keyboard
     // here without predicting a target or letting the DOM steal the sink.
     canvas.addEventListener('mousedown', (e) => {
-      e.preventDefault();
+      if (!this.nativeMouseDefault(e)) e.preventDefault();
       const release = this.touchRelease;
       this.touchRelease = null;
       const activation = this.textActivation;
@@ -1563,6 +1703,7 @@ export const report = (line) => console.info(`desen: ${line}`);
 export async function loadPackage(shell, archive, { source, fallback = true, bindings = null, registry = null } = {}) {
   const running = await loadArchives(shell, archive, { source, fallback, bindings, registry, report: shell.report ?? report });
   if (!running) return false;
+  shell.resetNativeDrag?.();
   shell.outgoingDrag?.reset();
   shell.stores?.reset(archiveOwner(running.bytes));
   shell.running = running;

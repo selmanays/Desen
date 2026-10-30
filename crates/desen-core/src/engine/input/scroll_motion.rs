@@ -128,6 +128,8 @@ impl InputState {
         }
     }
 
+    // Native recognition is an independent passive input. Raw touch remains
+    // measured by the unchanged SWIPE constants in release_scroll_contact.
     pub(in crate::engine) fn swipe_input(&mut self, cx: &mut Cx<'_, '_>, input: &desen_frame::SwipeInput) {
         if !input.position.x.is_finite() || !input.position.y.is_finite() {
             return;

@@ -6,7 +6,7 @@ scope: core
 
 # Performans mimarisi
 
-Son güncelleme: 2026-10-29
+Son güncelleme: 2026-10-30
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
@@ -39,11 +39,33 @@ Desen'in hızı ve belleği, tek bir uygulamaya bağlı olmadan, farklı biçimd
   - `layout/tests/perf.rs` (`layout_5000_nodes`): yerleşim.
   - `editor/tests.rs` (`measure_the_option_sets`): belge düzenleme modelinin seçenek kümeleri ve soru başına süresi.
   - `crates/desen-shell-web/tests/lists.rs` (`list_times`) ve `tools/performance/web-scroll.mjs`: web kabuğu ve WebAssembly'de kaydırma.
+
+- **Aynı altı vakanın gerçek Wasm karşılaştırması.** Native ölçümün üç saf tasarım üreticisi `metrics/fixtures.rs` içinde tek kaynaktır. Geliştirme örneği `crates/desen-shell-web/examples/architecture_trace.rs`, aynı arşiv/seed7/800×600 ortamı ve on gerçek tıklamayı public WebShell üzerinden çalıştırıp gerçek wire ve tam mevcut piksel SHA’sını üretir. Native kontrol her yazıyı ve 16tick durulma/sessiz kare kurallarını korur. `tools/performance/architecture-wasm.mjs` aynı mesajları son ürün Wasm C ABI’sinde altı vaka × üç tekrar olarak oynatır; wire/piksel ve tekrar özetlerini tam eş karşılaştırır. Ürün ABI’sine, feature’ına, bütçesine veya bağımlılığına yeni alan eklemez.
+  - Wasm süreleri decode/core/CPU/wire çağrısını kapsar; native Core-only süreyle aynı kapsam diye sunulmaz. JS doğrulama ve piksel hash’i bu sürenin dışındadır.
+  - Wasm bellek gözlemi linear memory byteLength’tir; native özel allocator/Work sayacı, Engine’in tutulan heap’i veya RSS değildir. Bu özel sayaçlar mevcut native ölçümde ayrı kalır.
+  - Komutlar ve yeni çıktı dizini sözleşmesi [araç sahibinde](../tools/performance/README.md) tanımlıdır. Aracın bulunması koşunun geçtiği veya fiziksel platform/App kabulü anlamına gelmez.
+
 - **Doğruluk ve iş sayaçları.**
   - Motor testlerindeki sayaçlar, bir değişikliğin kaç düğümü okuduğunu, kaç hesap ve ayırma yaptığını sayar.
   - Bildirimli ve tam yol karşılaştırmaları ile sayan ayırıcı testleri, kazancın davranışı değiştirmediğini gösterir.
 
 Hedef ölçekler 10.000 ve 100.000 öğedir, native ve WebAssembly'de ([engineering.md](engineering.md)).
+
+
+## 30 Ekim — Son native/Wasm ölçümü
+
+Son normal release kaynakta altı vaka × üç tekrar ve vaka başına on gerçek değişiklik tamamlandı. Native Core ölçümü 1/0; public native WebShell oracle’ı ve son ürün Wasm’ının wire/tam piksel karşılaştırması exit0 verdi. [Ham koşular ve kaynak/program bağları](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a6-final05-actual-six-case-measurements-20261030/receipt.json), [sonuç özeti](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a6-final05-actual-six-case-measurements-20261030/independent-summary.json).
+
+| Tasarım | Öğeler | Native Core değişiklik ortancası (ms) | Wasm değişiklik ortancası (ms) |
+|---|---:|---:|---:|
+| Liste | 1.000 | 4,73 | 7,95 |
+| Liste | 10.000 | 60,80 | 95,92 |
+| Zengin liste | 1.000 | 16,03 | 24,48 |
+| Zengin liste | 10.000 | 203,03 | 303,09 |
+| Türetilmiş liste | 10.000 | 3,82 | 4,88 |
+| Türetilmiş liste | 100.000 | 40,51 | 48,06 |
+
+Sütunlar eşit maliyet kapsamı değildir: native süre sayan ayırıcıyla Core akışını; Wasm süre decode/Core/CPU çizimi/wire üretimini içerir. Linear memory byteLength özel native heap veya RSS sayılmaz. Tek süreçte cache paylaşımı ve üç tekrarlama yöntemi yukarıdaki gibidir; bunlar zaman garantisi, uygulama hızı veya gelecekteki bütün mount yol haritasının tamamlanması değildir. Eşik, assertion veya ürün bütçesi gevşetilmedi.
 
 ## Son beş günün mekanizmaları (11–16 Ekim)
 

@@ -54,6 +54,8 @@ node crates/desen-shell-web/web/tests/file-save.test.mjs
 node crates/desen-shell-web/web/tests/drop.test.mjs
 node crates/desen-shell-web/web/tests/outgoing-drag.test.mjs
 node crates/desen-shell-web/web/tests/outgoing-drag-refresh.test.mjs
+node --test crates/desen-shell-web/web/tests/native-drag-eligibility.test.mjs
+node --test crates/desen-shell-web/web/tests/approved-drag-reservation.test.mjs
 node --test crates/desen-shell-web/web/tests/outgoing-wire.test.mjs
 node crates/desen-shell-web/web/tests/touch.test.mjs
 node crates/desen-shell-web/web/tests/text-input.test.mjs

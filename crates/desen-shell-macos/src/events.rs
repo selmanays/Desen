@@ -340,8 +340,9 @@ impl MagnifyTracker {
     }
 }
 
-/// Actual AppKit swipe event fields. NSEvent.h defines positive X as left
-/// and positive Y as up; these are physical swipe directions, not scrolling.
+/// Actual AppKit-recognized swipe event fields. NSEvent.h defines positive X
+/// as left and positive Y as up. The unitless signs are directions, never
+/// substitute screen distances or velocities for raw touch SWIPE thresholds.
 #[derive(Debug, Clone, Copy)]
 pub struct SwipeFields {
     pub position: Point,

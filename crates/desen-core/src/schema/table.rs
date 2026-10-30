@@ -8537,7 +8537,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 3,
-        meaning: "A single-contact touch drag that ends past the SWIPE thresholds, or a trackpad swipe the shell reports. `direction` is a physical `SwipeDirection`; `position` is where the swipe began. The scroll the drag made stays.",
+        meaning: "A single-contact touch drag that ends past the unchanged SWIPE thresholds, or a discrete native swipe already recognized by macOS. The native callback reports direction without inventing touch distance or speed. `direction` is a physical `SwipeDirection`; `position` is the raw touch press origin or the actual native callback position. The scroll the raw drag made stays.",
     },
     SchemaEntry {
         path: "interaction.gesture.pinch",
@@ -13467,7 +13467,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 10,
-        meaning: "clamped to the value's grapheme count, with `start <= end`. The selected range in grapheme indices; `start == end` is the caret. When not set: the first focus puts the caret at the end, a pointer press puts it at the pointer, and later focuses restore the last selection. With an lvalue: two-way. With any other expression: applied at mount and at every change of its value, and the user can still move it.",
+        meaning: "clamped to the value's grapheme count, with `start <= end`. The selected range in grapheme indices; `start == end` is the caret. When not set: the first focus puts the caret at the end, an ordinary pointer press puts it at the pointer (the single selected-range press defers this to click; I3), and later focuses restore the last selection. With an lvalue: two-way. With any other expression: applied at mount and at every change of its value, and the user can still move it.",
     },
     SchemaEntry {
         path: "input.caret",

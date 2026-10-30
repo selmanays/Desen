@@ -81,7 +81,7 @@ try {
   const tick = async (width, height, damage, pixels) => {
     new Uint8Array(memory.buffer).set(pixels, 4096);
     current = { type: 'tick', frame: { width, height, damage }, requests: [],
-      inputs: [{ id: 7n, consumed: true, textInput: false }], schedule: { due: null, vsync: false }, diagnostics: [] };
+      inputs: [{ id: 7n, consumed: true, textInput: false, nativeDragReady: false }], schedule: { due: null, vsync: false }, diagnostics: [] };
     return engine.tick(1);
   };
   const pixels = Uint8ClampedArray.from({ length: 24 }, (_, i) => i % 4 === 3 ? 127 : i);
@@ -174,7 +174,7 @@ strictEqual(Worker.last.terminated, true, 'an unusable transferred context fails
           requests: [{ type: 'text-input', phase: 'open', caret: { x: 0, y: 0, width: 1, height: 16 },
             value: '', selection: { start: 0, end: 0 }, preedit: null, inputType: 'line',
             keyboardType: 'text', autocomplete: 'off', secure: false, readonly: false, editable: true, reset: false }],
-          inputs: [{ id: 7n, consumed: true, textInput: true }],
+          inputs: [{ id: 7n, consumed: true, textInput: true, nativeDragReady: false }],
           schedule: { due: null, vsync: false }, diagnostics: [],
         });
       },
@@ -222,7 +222,7 @@ strictEqual(Worker.last.terminated, true, 'an unusable transferred context fails
     ]);
     strictEqual(output?.type, 'tick', 'completed core decisions reach the page before a blocked canvas upload finishes');
     strictEqual(output.requests[0].phase, 'open');
-    deepStrictEqual(output.inputs, [{ id: 7n, consumed: true, textInput: true }]);
+    deepStrictEqual(output.inputs, [{ id: 7n, consumed: true, textInput: true, nativeDragReady: false }]);
     strictEqual(Atomics.load(gate, 1), 0, 'the receipt did not wait for presentation');
     const later = concurrent.send({ t: 2, type: 'environment', update: { windowFocused: false } });
     const next = concurrent.tick(2);

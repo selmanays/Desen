@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-30 — Wire sürüm hatasının üreticisini okumadan sınıflama
+
+Bir Drop testindeki `Version(4)` hatasını gerçek veri yolunu okumadan eski Wasm dosyasına bağladım. Test sabit wire4 baytlarını güncel native decoder’a veriyordu; Wasm okumuyordu. Açıklamayı düzelttim, kapı sırasını değiştirmedim. Önce gerçek çağrı/ham girdi ve program kimliği incelenir; yalnız kanıtlanan üretici düzeltilir. Güncel JS encoder aynı Drop gövdesini üretti; yalnız sürüm başlığı yenilenir, bütün davranış assertion’ları korunur. [Gerçek sınır ve üretici](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/drop-wire-version-fixture-migration-20261030/actual-js-producer.json).
+
 ## 2026-10-30 — Çakışma metninden kaynak kuyruğu silme
 
 Bir artifact taslağında DOTALL regex ile conflict marker ayıklaması mevcut dosyaların kalan yöntemlerini de silecek bir patch üretti. Root bunu uygulamadan önce per-file numstat/preimage incelemesiyle reddetti; çalışma kaynağından yöntem silinmedi. Eski paket değişmeden saklandı. Güncel kaynak üstünde küçük açık ekler, tam pre/post hash ve her Rust dosyasında parse kontrolü kullanılır; regex ile kör conflict çözülmez. [Reddedilen artifact](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a8-timers-current-ready-20261030/manifest.json) ve [düzeltilmiş paket](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a8-timers-current-direct-fix-20261030/manifest.json) farklı kayıtlardır.

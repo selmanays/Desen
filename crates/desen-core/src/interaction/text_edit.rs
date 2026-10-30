@@ -272,6 +272,18 @@ impl TextInput {
         (self.anchor.min(self.focus), self.anchor.max(self.focus))
     }
 
+    /// Copyable selected bytes, owned by this input's native selection model.
+    /// The caller may read without mutating caret, undo, composition or value.
+    pub fn selected_text(&self) -> Option<&str> {
+        let (start, end) = self.selection_range();
+        (self.focused
+            && self.config.editable
+            && !self.config.secure
+            && self.composition.is_none()
+            && start != end)
+            .then(|| &self.value[start..end])
+    }
+
     /// The `input.selection` readout: grapheme indices, `start <= end`.
     pub fn selection_graphemes(&self, seg: &impl Segmenter) -> TextRange {
         let (start, end) = self.selection_range();
@@ -994,7 +1006,7 @@ impl TextInput {
         }
         let mut outcome = self.finish_composition(t, u);
         let (start, end) = self.selection_range();
-        let selected = (start != end && !self.config.secure).then(|| self.value[start..end].to_string());
+        let selected = self.selected_text().map(str::to_owned);
         match command {
             ClipboardCommand::Copy => {
                 if let Some(copy) = selected {
@@ -1150,29 +1162,7 @@ impl TextInput {
     /// the paragraph between two newlines (the whole value of a `line`
     /// input), or the whole value.
     fn unit_at(&self, seg: &impl Segmenter, at: usize, unit: Unit) -> (usize, usize) {
-        let text = self.value.as_str();
-        match unit {
-            Unit::Grapheme => (at, at),
-            Unit::Word => {
-                if text.is_empty() {
-                    return (0, 0);
-                }
-                if at >= text.len() {
-                    return (prev_word_boundary(seg, text, at), text.len());
-                }
-                let end = next_word_boundary(seg, text, at);
-                (prev_word_boundary(seg, text, end), end)
-            }
-            Unit::Paragraph => {
-                if self.config.kind == InputKind::Line {
-                    return (0, text.len());
-                }
-                let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-                let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
-                (start, end)
-            }
-            Unit::Document => (0, text.len()),
-        }
+        unit_range(&self.value, at, unit, self.config.kind == InputKind::Line, seg)
     }
 
     /// Whether the caret shows at `t` (CARET_BLINK or the `caret-blink`
@@ -1295,6 +1285,40 @@ fn next_word_start(seg: &impl Segmenter, text: &str, at: usize) -> usize {
         if p >= text.len() || is_word_at(seg, text, p) {
             return p;
         }
+    }
+}
+
+/// The same native UAX #29/paragraph unit used by inputs and TX13 content.
+pub(crate) fn selection_at(text: &str, at: usize, count: u32, seg: &impl Segmenter) -> (usize, usize) {
+    let unit = match count {
+        0 | 1 => Unit::Grapheme,
+        2 => Unit::Word,
+        _ => Unit::Paragraph,
+    };
+    unit_range(text, at, unit, false, seg)
+}
+fn unit_range(text: &str, at: usize, unit: Unit, line: bool, seg: &impl Segmenter) -> (usize, usize) {
+    match unit {
+        Unit::Grapheme => (at, at),
+        Unit::Word => {
+            if text.is_empty() {
+                return (0, 0);
+            }
+            if at >= text.len() {
+                return (prev_word_boundary(seg, text, at), text.len());
+            }
+            let end = next_word_boundary(seg, text, at);
+            (prev_word_boundary(seg, text, end), end)
+        }
+        Unit::Paragraph => {
+            if line {
+                return (0, text.len());
+            }
+            let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+            (start, end)
+        }
+        Unit::Document => (0, text.len()),
     }
 }
 

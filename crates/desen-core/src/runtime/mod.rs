@@ -102,6 +102,7 @@ mod pagination;
 mod presentation;
 mod props;
 mod selection;
+mod window_range;
 pub(crate) use presentation::frame::{
     Context as FrameContext, Environment as FrameEnvironment, Rect as PaintedFrame,
 };
@@ -567,8 +568,14 @@ impl Runtime {
         }
         if let Some(id) = forwarded_system::system_id(&mut request) {
             let child = *id;
-            let parent = self.w.requests.allocate_id();
-            self.w.requests.forwarded.insert(parent, owner, child);
+            let parent = match self.w.requests.forwarded.parent(owner, child) {
+                Some(parent) => parent,
+                None => {
+                    let parent = self.w.requests.allocate_id();
+                    self.w.requests.forwarded.insert(parent, owner, child);
+                    parent
+                }
+            };
             *id = parent;
             Ok(Some(request))
         } else if matches!(request, Request::ClipboardWrite { .. } | Request::OpenUrl { .. }) {
@@ -1512,6 +1519,26 @@ impl Runtime {
         )
     }
 
+    pub(crate) fn scene_text_selection_range(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+    ) -> Option<crate::text::selection::PaintRange> {
+        let mut cx = Self::cx(&mut self.w, host);
+        let _ = props::readout(&mut cx, &mut self.g, thing, window_range::PATH).ok()?;
+        window_range::paint(&mut cx, &mut self.g, thing)
+    }
+
+    pub(crate) fn set_text_selection_range(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        range: Option<crate::text::selection::Range>,
+    ) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        window_range::set(&mut cx, &mut self.g, thing, range)
+    }
+
     /// A scene snapshot tracks mounting through its tree listing, rather
     /// than a reactive dependency on immutable defaults and literal sources.
     /// Dynamic, failing and bind leaves keep ordinary reactive resolution.
@@ -1904,6 +1931,13 @@ impl Runtime {
             {
                 return false;
             }
+            if leaf == crate::leaf!("content.text.selection.enabled")
+                && [window_range::PATH, window_range::SIGNAL]
+                    .iter()
+                    .any(|path| t.readouts.get(path).is_some_and(|id| !self.g.unchanged_since(*id, mark)))
+            {
+                return false;
+            }
             if leaf == crate::leaf!("manipulation.selectable")
                 && t.readouts
                     .get("manipulation.selected")
@@ -1947,6 +1981,14 @@ impl Runtime {
             #[cfg(test)]
             READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
             nodes.extend_from_slice(self.w.images.read_nodes(t.mount_seq, leaf));
+            if leaf == crate::leaf!("content.text.selection.enabled") {
+                nodes.extend(
+                    [window_range::PATH, window_range::SIGNAL]
+                        .iter()
+                        .filter_map(|path| t.readouts.get(path))
+                        .copied(),
+                );
+            }
             if leaf == crate::leaf!("manipulation.selectable")
                 && let Some(&node) = t.readouts.get("manipulation.selected")
             {
@@ -2051,8 +2093,10 @@ impl Runtime {
         let Some(def) = self.w.program.def(t.def) else { return };
         let fixed = self.w.fixed_leaves.get(t.def.0 as usize);
         leaves.retain(|leaf| {
-            let tracked = (*leaf == crate::leaf!("manipulation.selectable")
-                && t.readouts.contains_key("manipulation.selected"))
+            let tracked = (*leaf == crate::leaf!("content.text.selection.enabled")
+                && t.readouts.contains_key("content.text.selection.range"))
+                || (*leaf == crate::leaf!("manipulation.selectable")
+                    && t.readouts.contains_key("manipulation.selected"))
                 || (presented && presentation::has_node(&self.w, thing, *leaf))
                 || leaf.is_bind()
                 || !self.w.images.read_nodes(t.mount_seq, *leaf).is_empty()

@@ -420,6 +420,13 @@ fn native_payload_drag_prepares_one_offer_and_local_drop_retires_its_transport()
             "manipulation.draggable.start: [set $changed = true, set $events = concat($events, [\"start\"])]",
         );
     let mut engine = running_app(&source);
+    engine.send(Message {
+        t: 2.5,
+        body: MessageBody::Environment(desen_frame::EnvironmentUpdate {
+            shell: Some(desen_frame::ShellKind::Native),
+            ..Default::default()
+        }),
+    });
     dnd_pointer(&mut engine, 10.0, 1, PointerPhase::Down, 20.0, 20.0, false);
     let active = dnd_pointer(&mut engine, 12.0, 2, PointerPhase::Move, 120.0, 20.0, false);
     let offers: Vec<_> = active
@@ -593,6 +600,13 @@ fn native_drag_refreshes_only_the_current_preview_on_the_same_captured_offer() {
             "manipulation.payload: $different ? \"Later value\" : \"Card value\"",
         );
     let mut engine = running_app(&source);
+    engine.send(Message {
+        t: 2.5,
+        body: MessageBody::Environment(desen_frame::EnvironmentUpdate {
+            shell: Some(desen_frame::ShellKind::Native),
+            ..Default::default()
+        }),
+    });
     let identity = engine.find(CARD).expect("actual mounted source");
     dnd_pointer(&mut engine, 10.0, 1, PointerPhase::Down, 20.0, 20.0, false);
     let claimed = dnd_pointer(&mut engine, 12.0, 2, PointerPhase::Move, 120.0, 20.0, false);

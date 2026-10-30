@@ -43,6 +43,7 @@ impl FrameBuilder {
             preview_interaction: _,
             preview_root: _,
             preview_bounds: _,
+            prepared_projection,
             glyphs,
             images,
             serial: _,
@@ -83,6 +84,9 @@ impl FrameBuilder {
             + vector_errors.iter().map(|(_, s)| s.capacity()).sum::<usize>()
             + frame_store.as_ref().map_or(0, |store| {
                 size_of::<super::super::frames::FrameStore>() + store.retained_heap_bytes(count, seen)
+            })
+            + prepared_projection.as_ref().map_or(0, |layer| {
+                size_of::<desen_frame::Layer>() + super::super::frames::bytes::layer_heap_bytes(layer)
             })
             + glyphs.retained_heap_bytes(count)
             + count.map(images.len(), size_of::<Digest>(), size_of::<(u64, u64)>())

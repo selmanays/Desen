@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::engine) enum DragKind {
+    Preparation { visible: bool },
     Payload { visible: bool },
     Reorder { source: ThingId, target: Option<ThingId>, to: usize },
 }
@@ -78,9 +79,18 @@ impl Pipeline {
     }
 
     pub(in crate::engine) fn drag_preview(&self) -> Option<crate::paint::DragPreview> {
-        let drag = self.drag.as_ref()?.projection;
+        let mut drag = self.drag.as_ref()?.projection;
+        if matches!(drag.kind, DragKind::Preparation { .. }) {
+            // The normal press-completion frame settled the real PaintTree;
+            // take its actual current sent pose, not a guessed authored box.
+            let (matrix, frame) = self.drag_pose(drag.item)?;
+            drag.matrix = matrix;
+            drag.frame = frame;
+        }
         let (lifted, visible, opacity) = match drag.kind {
-            DragKind::Payload { visible } => (false, visible, 0.6), // L07 DRAG_PREVIEW_OPACITY.
+            DragKind::Payload { visible } | DragKind::Preparation { visible } => {
+                (false, visible, 0.6) // L07 DRAG_PREVIEW_OPACITY.
+            }
             DragKind::Reorder { .. } => (true, true, 1.0),
         };
         Some(crate::paint::DragPreview {
@@ -90,7 +100,15 @@ impl Pipeline {
             opacity,
             lifted,
             visible,
+            preparing: matches!(drag.kind, DragKind::Preparation { .. }),
         })
+    }
+
+    pub(in crate::engine) fn finish_drag_preparation(&mut self) {
+        if self.drag.as_ref().is_some_and(|drag| matches!(drag.projection.kind, DragKind::Preparation { .. }))
+        {
+            self.clear_drag_layout();
+        }
     }
 
     pub(in crate::engine) fn drag_lifted(&self, item: ThingId) -> bool {

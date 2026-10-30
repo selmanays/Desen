@@ -370,6 +370,14 @@ pub(crate) fn resolve(
         // A fixed source can acquire real image bytes without its authored
         // value changing. Retain those ordinary availability dependencies.
         nodes.extend_from_slice(w.images.read_nodes(t.mount_seq, leaf));
+        if leaf == leaf!("content.text.selection.enabled") {
+            nodes.extend(
+                [super::window_range::PATH, super::window_range::SIGNAL]
+                    .iter()
+                    .filter_map(|path| t.readouts.get(path))
+                    .copied(),
+            );
+        }
         if leaf == leaf!("manipulation.selectable")
             && let Some(&node) = t.readouts.get("manipulation.selected")
         {

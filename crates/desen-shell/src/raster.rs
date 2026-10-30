@@ -34,6 +34,18 @@ pub trait Raster {
         None
     }
 
+    /// Resolves a detached real projection after this exact normal Frame was
+    /// rendered. It must not replay resources or modify the window pixels.
+    fn capture_projection(
+        &mut self,
+        _frame: &Frame,
+        _pixels: &mut [u8],
+        _layer: &desen_frame::Layer,
+        _image: &desen_frame::DragImage,
+    ) -> Option<LayerSnapshot> {
+        None
+    }
+
     /// A decoder-owned frame repaints the retained scene without a core
     /// message or new Frame. None explicitly means this renderer lacks it.
     fn media(
@@ -81,6 +93,40 @@ impl Raster for Renderer {
                 return None;
             }
         }?;
+        Some(LayerSnapshot {
+            layer: snapshot.layer,
+            x: snapshot.bounds.x0,
+            y: snapshot.bounds.y0,
+            width: u32::try_from(snapshot.bounds.width()).ok()?,
+            height: u32::try_from(snapshot.bounds.height()).ok()?,
+            pixels: snapshot.pixels,
+        })
+    }
+
+    fn capture_projection(
+        &mut self,
+        frame: &Frame,
+        pixels: &mut [u8],
+        layer: &desen_frame::Layer,
+        image: &desen_frame::DragImage,
+    ) -> Option<LayerSnapshot> {
+        let [x0, y0, x1, y1] = image.bounds;
+        if image.layer != layer.id
+            || ![x0, y0, x1, y1].iter().all(|x| x.is_finite())
+            || x0.floor() < f64::from(i32::MIN)
+            || y0.floor() < f64::from(i32::MIN)
+            || x1.ceil() > f64::from(i32::MAX)
+            || y1.ceil() > f64::from(i32::MAX)
+        {
+            return None;
+        }
+        let bounds = desen_render_cpu::PixelRect::new(
+            x0.floor() as i32,
+            y0.floor() as i32,
+            x1.ceil() as i32,
+            y1.ceil() as i32,
+        );
+        let snapshot = Renderer::capture_projection(self, frame, pixels, layer, bounds).ok()??;
         Some(LayerSnapshot {
             layer: snapshot.layer,
             x: snapshot.bounds.x0,

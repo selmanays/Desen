@@ -171,6 +171,8 @@ pub enum SwipeDirection {
     Right,
 }
 
+/// A discrete swipe already recognized by the native system, not raw touch
+/// motion. Direction and callback position carry no invented distance/speed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwipeInput {
     pub position: Point,

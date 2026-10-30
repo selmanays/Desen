@@ -594,6 +594,7 @@ impl Engine {
             id,
             consumed: false,
             text_input: false,
+            native_drag_ready: false,
         }));
         if self.phase == Phase::Launched {
             if self.program.sample_configuration_pending() || self.source_update.is_some() {
@@ -985,6 +986,22 @@ impl Engine {
 
     /// Steps 5–8 of a frame: layout, paint and the outputs.
     fn frame(&mut self, t: f64, out: &mut TickOutput) {
+        if self.input.window_text_lease_lost() {
+            let mut task = TaskOut::default();
+            let retired = {
+                let mut cx = Cx {
+                    boundary: None,
+                    program: &mut *self.program,
+                    pipeline: &self.pipeline,
+                    env: &self.environment,
+                    t,
+                    out: &mut task,
+                };
+                self.input.retire_window_text_before_paint(&mut cx)
+            };
+            self.finish_task(task, t, out);
+            self.dirty |= retired;
+        }
         self.program.begin_motion_frame();
         let motion_changed = self.program.motion_frame(&self.pipeline.geometry(), t);
         self.dirty |= motion_changed;
@@ -1352,6 +1369,7 @@ impl Engine {
                 id,
                 consumed: false,
                 text_input: false,
+                native_drag_ready: false,
             }));
             return;
         }
@@ -1447,6 +1465,7 @@ impl Engine {
             }
         }
         let consumed = task.consumed;
+        let native_drag_ready = task.native_drag_ready;
         if let Some((target, revision)) = task.text_input {
             self.input.record_text_input(input.id, target, revision);
         }
@@ -1456,7 +1475,12 @@ impl Engine {
             }
         }
         self.finish_task(task, t, out);
-        out.inputs.extend(input_ids.iter().map(|&id| InputResult { id, consumed, text_input: false }));
+        out.inputs.extend(input_ids.iter().map(|&id| InputResult {
+            id,
+            consumed,
+            text_input: false,
+            native_drag_ready,
+        }));
     }
 
     pub(crate) fn begin_source_frame(&mut self, time: f64) {
@@ -1754,7 +1778,12 @@ impl Engine {
                 "R7011",
                 "The embedded input's actual content viewport is unavailable.",
             ));
-            out.inputs.extend(ids.iter().map(|&id| InputResult { id, consumed: false, text_input: false }));
+            out.inputs.extend(ids.iter().map(|&id| InputResult {
+                id,
+                consumed: false,
+                text_input: false,
+                native_drag_ready: false,
+            }));
             return false;
         };
         let mut parent = TaskOut::default();
@@ -1801,12 +1830,14 @@ impl Engine {
         let consumed = parent.consumed || accepted;
         let text_input =
             result.is_some_and(|result| result.text_input) && self.program.identity(owner.thing).is_some();
+        let native_drag_ready = result.is_some_and(|result| result.native_drag_ready);
         self.finish_task(parent, t, out);
+        let native_drag_ready = native_drag_ready && self.source_can_receive(owner);
         self.flush_source_requests(t, out);
         if let Some(child) = child {
             out.schedule.vsync |= child.schedule.vsync;
         }
-        out.inputs.extend(ids.iter().map(|&id| InputResult { id, consumed, text_input }));
+        out.inputs.extend(ids.iter().map(|&id| InputResult { id, consumed, text_input, native_drag_ready }));
         accepted
     }
 

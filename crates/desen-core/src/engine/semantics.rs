@@ -632,9 +632,13 @@ fn reading_ordered(siblings: &[usize], places: &[Place]) -> bool {
 /// Sorts siblings by `accessibility.reading-order`, ties in child order.
 fn by_reading_order(siblings: &mut [usize], places: &[Place]) {
     if reading_ordered(siblings, places) {
-        let order = |index: &usize| places.get(*index).map_or(0.0, |p| p.order);
-        siblings.sort_by(|a, b| order(a).total_cmp(&order(b)));
+        sort_reading(siblings, |index| places.get(*index).map_or(0.0, |p| p.order));
     }
+}
+
+/// Native TX13 and semantics share signed-zero ordering and stable child ties.
+pub(super) fn sort_reading<T>(siblings: &mut [T], order: impl Fn(&T) -> f64) {
+    siblings.sort_by(|a, b| order(a).total_cmp(&order(b)));
 }
 
 /// The semantics tree as the shell has it, and what each listed thing gave

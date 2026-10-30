@@ -752,6 +752,17 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             }
             ShellRequest::DirectoryOpen { id } => open_files(state, id, true, false, &[]),
             ShellRequest::FileSave { id, name, content, url } => file_save(state, id, &name, content, url),
+            ShellRequest::DragAdmission { .. } => {}
+            ShellRequest::DragPrepare { mode: desen_frame::DragPreparationMode::Data, .. } => {}
+            ShellRequest::DragPrepare { id, .. } => {
+                state.deliver(Pending::Data(DataReply {
+                    request: id,
+                    part: DataPart::Error {
+                        kind: DataErrorKind::Unsupported,
+                        message: "the macOS shell does not prepare a web drag reservation".into(),
+                    },
+                }));
+            }
             ShellRequest::DragOffer { id, input, pointer, effect, text, files, image, image_required } => {
                 outgoing::prepare(
                     state,
@@ -1825,6 +1836,20 @@ mod native_swipe_registration_regression {
         let rotate = list.iter().find(|method| method.sel == c"rotateWithEvent:").unwrap();
         assert_eq!(swipe[0].types, rotate.types);
         assert_ne!(swipe[0].imp as usize, 0);
+        let at = Point { x: 37.0, y: 41.0 };
+        for (delta, direction) in [
+            ((1.0, 0.0), desen_frame::SwipeDirection::Left),
+            ((-1.0, 0.0), desen_frame::SwipeDirection::Right),
+            ((0.0, 1.0), desen_frame::SwipeDirection::Up),
+            ((0.0, -1.0), desen_frame::SwipeDirection::Down),
+        ] {
+            let actual = crate::events::swipe(&SwipeFields { position: at, delta })
+                .expect("actual native unitless direction");
+            assert_eq!(actual.direction, direction);
+            assert_eq!(actual.position, at, "preserve the actual callback location");
+        }
+        assert!(crate::events::swipe(&SwipeFields { position: at, delta: (0.0, 0.0) }).is_none());
+        assert!(crate::events::swipe(&SwipeFields { position: at, delta: (f64::NAN, 0.0) }).is_none());
     }
 }
 

@@ -652,6 +652,26 @@ impl Scene for Running {
         self.runtime.scene_selected(&mut host, thing)
     }
 
+    fn text_selection_range(
+        &mut self,
+        geometry: &Geometry<'_>,
+        thing: ThingId,
+    ) -> Option<crate::text::selection::PaintRange> {
+        let thing = self.ref_of(thing)?;
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.scene_text_selection_range(&mut host, thing)
+    }
+    fn set_text_selection_range(
+        &mut self,
+        geometry: &Geometry<'_>,
+        thing: ThingId,
+        range: Option<crate::text::selection::Range>,
+    ) -> bool {
+        let Some(thing) = self.ref_of(thing) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.set_text_selection_range(&mut host, thing, range)
+    }
+
     fn read_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {
         let Some(r) = self.ref_of(thing) else { return (self.leaf(geometry, thing, leaf), true) };
         let mut host = Readouts { geometry, names: &self.names };

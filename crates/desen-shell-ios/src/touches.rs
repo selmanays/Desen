@@ -133,6 +133,7 @@ impl TouchTracker {
 
     /// The actual sole contact, for native gestures with no public touch id.
     /// Ambiguous multi-contact native sessions cannot borrow another source.
+    #[cfg(target_os = "ios")]
     pub(crate) fn sole_pointer(&self) -> Option<u64> {
         (self.down.len() == 1).then(|| self.down.values().next().map(|(id, _)| *id)).flatten()
     }

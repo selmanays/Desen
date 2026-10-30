@@ -17,6 +17,9 @@ pub(crate) struct Forwarded {
     by_child: BTreeMap<(SourceOwner, u64), u64>,
 }
 impl Forwarded {
+    pub(crate) fn parent(&self, owner: SourceOwner, child: u64) -> Option<u64> {
+        self.by_child.get(&(owner, child)).copied()
+    }
     pub(crate) fn insert(&mut self, parent: u64, owner: SourceOwner, request: u64) {
         self.by_parent.insert(parent, ForwardRoute { owner, request });
         self.by_child.insert((owner, request), parent);
@@ -63,7 +66,9 @@ impl Forwarded {
 /// and download origins are checked again before a transport id is lent.
 pub(crate) fn system_id(request: &mut Request) -> Option<&mut u64> {
     match request {
+        Request::DragAdmission { id, .. } => Some(id),
         Request::DragOffer(offer) => Some(&mut offer.id),
+        Request::DragPrepare(preparation) => Some(&mut preparation.offer.id),
         Request::ClipboardRead { id }
         | Request::Window { id, .. }
         | Request::FileOpen { id, .. }

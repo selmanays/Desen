@@ -107,7 +107,8 @@
       ],
       "checks": [
         "crates/desen-core/src/engine/tests/touch_selection.rs",
-        "crates/desen-core/src/engine/tests/resizable.rs"
+        "crates/desen-core/src/engine/tests/resizable.rs",
+        "crates/desen-core/tests/native_drag_press.rs"
       ]
     },
     {

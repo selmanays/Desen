@@ -475,6 +475,10 @@ pub(crate) enum NodeKind {
     Selection {
         thing: ThingRef,
     },
+    WindowTextRange {
+        thing: ThingRef,
+        signal: NodeId,
+    },
     Mounted {
         copy: CopyId,
     },

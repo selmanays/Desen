@@ -409,6 +409,14 @@ impl Leaves for SceneLeaves<'_, '_> {
         self.scene.vector_document(source)
     }
 
+    fn text_selection_range(&mut self) -> Option<crate::text::selection::PaintRange> {
+        let range = self.scene.text_selection_range(self.geometry, self.thing);
+        if let Some(read) = self.read.as_mut() {
+            read.push(leaf!("content.text.selection.enabled"));
+        }
+        range
+    }
+
     fn selected(&mut self) -> bool {
         let selected = self.scene.selected(self.geometry, self.thing);
         if let Some(read) = self.read.as_mut() {

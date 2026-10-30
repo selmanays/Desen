@@ -24,9 +24,63 @@ pub(super) struct Request {
     pub sample: Option<PixelRect>,
     pub visited: bool,
     pub snapshot: Option<LayerSnapshot>,
+    pub projection: bool,
 }
 
 impl Renderer {
+    /// Captures a detached real projection immediately after its ordinary
+    /// window Frame was rendered. Resource deltas are never replayed. Its
+    /// actual parent backdrop is the completed window, as for the final M2
+    /// preview layer; only the detached root's final composite is suppressed.
+    /// The visible target, damage/opaque state and media lifetime stay intact.
+    pub fn capture_projection(
+        &mut self,
+        frame: &Frame,
+        pixels: &mut [u8],
+        layer: &desen_frame::Layer,
+        bounds: PixelRect,
+    ) -> Result<Option<LayerSnapshot>, RenderError> {
+        if self.last_size != Some(frame.size)
+            || self.capture.is_some()
+            || !self.skipped.is_empty()
+            || bounds.is_empty()
+        {
+            return Ok(None);
+        }
+        let expected = (frame.size.width as usize)
+            .checked_mul(frame.size.height as usize)
+            .and_then(|length| length.checked_mul(4))
+            .ok_or(RenderError::TooLarge)?;
+        if pixels.len() != expected {
+            return Err(RenderError::BufferSize { expected, actual: pixels.len() });
+        }
+        super::effects::surface_len(bounds).map_err(|()| RenderError::TooLarge)?;
+        let previous_sample = self.sample_rect;
+        let previous_skipped = self.skipped;
+        self.skipped = crate::Skipped::NONE;
+        self.capture = Some(Box::new(Request {
+            layer: layer.id,
+            bounds,
+            sample: None,
+            visited: false,
+            snapshot: None,
+            projection: true,
+        }));
+        let result = {
+            let mut targets = super::Targets {
+                frame: Surface { data: pixels, rect: self.frame_rect, opaque: None, excess: None },
+                layers: Vec::new(),
+            };
+            let mut open = Vec::new();
+            self.paint_tree(layer, bounds, &mut targets, &mut open, None)
+        };
+        let snapshot = self.capture.take().and_then(|request| request.snapshot);
+        let complete = self.skipped.is_empty();
+        self.skipped = previous_skipped;
+        self.sample_rect = previous_sample;
+        result.map(|()| if complete { snapshot } else { None })
+    }
+
     /// Renders the actual next window frame and captures one existing isolated
     /// layer from that same traversal. The caller keeps the normal window
     /// buffer and stream: resources/damage are consumed only once.
@@ -46,8 +100,16 @@ impl Renderer {
         layer: u64,
         bounds: PixelRect,
     ) -> Result<(RenderReport, Option<LayerSnapshot>), RenderError> {
-        self.capture = (!bounds.is_empty() && super::effects::surface_len(bounds).is_ok())
-            .then(|| Box::new(Request { layer, bounds, sample: None, visited: false, snapshot: None }));
+        self.capture = (!bounds.is_empty() && super::effects::surface_len(bounds).is_ok()).then(|| {
+            Box::new(Request {
+                layer,
+                bounds,
+                sample: None,
+                visited: false,
+                snapshot: None,
+                projection: false,
+            })
+        });
         self.last_size = None;
         let rendered = self.render(frame, pixels);
         let snapshot = self.capture.take().and_then(|request| {

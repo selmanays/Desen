@@ -19,5 +19,11 @@ desen-shell.workspace = true
 desen-shell-native.workspace = true
 desen-shell-apple.workspace = true
 
+# UIKit view/interaction creation requires the process's main thread.
+[[test]]
+name = "uikit_precontact"
+harness = false
+required-features = ["native-tests"]
+
 [lints]
 workspace = true

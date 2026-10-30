@@ -73,7 +73,7 @@ pub struct DragBitmap {
 }
 
 /// A request as a platform receives it: `desen_frame::Request` with the
-/// cursor image rasterized. The variants keep `Request`'s order.
+/// cursor and drag images rasterized. Its wire tags are assigned explicitly.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellRequest {
     MediaOpen(Box<desen_frame::MediaOpen>),
@@ -165,6 +165,21 @@ pub enum ShellRequest {
     CredentialClear {
         slots: Vec<String>,
     },
+    DragPrepare {
+        mode: desen_frame::DragPreparationMode,
+        id: u64,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+        text: Option<String>,
+        files: Vec<desen_frame::DragFile>,
+        image_required: bool,
+        image: Option<DragBitmap>,
+        source_epoch: u64,
+        press: Point,
+        slop: f32,
+        to_local: desen_frame::Transform,
+    },
     DragOffer {
         id: u64,
         input: u64,
@@ -174,6 +189,10 @@ pub enum ShellRequest {
         files: Vec<desen_frame::DragFile>,
         image_required: bool,
         image: Option<DragBitmap>,
+    },
+    DragAdmission {
+        id: u64,
+        started: bool,
     },
 }
 
@@ -185,6 +204,7 @@ impl ShellRequest {
         rasterize: &mut dyn FnMut(&CursorImage) -> Option<CursorBitmap>,
     ) -> ShellRequest {
         match request {
+            Request::DragAdmission { id, started } => ShellRequest::DragAdmission { id, started },
             Request::MediaOpen(request) => ShellRequest::MediaOpen(request),
             Request::MediaUpdate { id, settings } => ShellRequest::MediaUpdate { id, settings },
             Request::MediaClose { id } => ShellRequest::MediaClose { id },
@@ -216,6 +236,21 @@ impl ShellRequest {
                 ShellRequest::CredentialStore { slot, value, persist }
             }
             Request::CredentialClear { slots } => ShellRequest::CredentialClear { slots },
+            Request::DragPrepare(preparation) => ShellRequest::DragPrepare {
+                mode: preparation.mode,
+                id: preparation.offer.id,
+                input: preparation.offer.input,
+                pointer: preparation.offer.pointer,
+                effect: preparation.offer.effect,
+                text: preparation.offer.text,
+                files: preparation.offer.files,
+                image_required: preparation.image_required,
+                image: None,
+                source_epoch: preparation.source_epoch,
+                press: preparation.press,
+                slop: preparation.slop,
+                to_local: preparation.to_local,
+            },
             Request::DragOffer(offer) => ShellRequest::DragOffer {
                 id: offer.id,
                 input: offer.input,
@@ -393,11 +428,18 @@ impl Host {
                     _ => None,
                 });
                 let mut captured = None;
+                let mut prepared_images = Vec::new();
                 // A refresh may have no new Core Frame: consume the last actual
                 // rendered scene, with its already-consumed resource stream.
                 let source = tick.frame.or_else(|| requested.as_ref().and_then(|_| self.media_frame.take()));
                 let frame = source.and_then(|frame| {
-                    if let Some(layer) = requested {
+                    if tick.requests.iter().any(|request| matches!(request, Request::DragPrepare(_))) {
+                        self.render_preparing(frame, requested.as_ref(), &tick.requests, &mut prepared_images)
+                            .map(|(report, snapshot)| {
+                                captured = snapshot;
+                                report
+                            })
+                    } else if let Some(layer) = requested {
                         self.render_capturing(frame, Some(&layer)).map(|(report, snapshot)| {
                             captured = snapshot;
                             report
@@ -414,28 +456,35 @@ impl Host {
                     .requests
                     .into_iter()
                     .map(|r| match r {
+                        Request::DragPrepare(preparation) => {
+                            let image = preparation.offer.image.as_ref().and_then(|source| {
+                                let index =
+                                    prepared_images.iter().position(|(id, _)| *id == preparation.offer.id)?;
+                                let (_, snapshot) = prepared_images.swap_remove(index);
+                                drag_bitmap(source, snapshot)
+                            });
+                            ShellRequest::DragPrepare {
+                                mode: preparation.mode,
+                                id: preparation.offer.id,
+                                input: preparation.offer.input,
+                                pointer: preparation.offer.pointer,
+                                effect: preparation.offer.effect,
+                                text: preparation.offer.text,
+                                files: preparation.offer.files,
+                                image_required: preparation.image_required,
+                                image,
+                                source_epoch: preparation.source_epoch,
+                                press: preparation.press,
+                                slop: preparation.slop,
+                                to_local: preparation.to_local,
+                            }
+                        }
                         Request::DragOffer(offer) => {
                             let image_required = offer.image.is_some();
                             let image = offer.image.as_ref().and_then(|source| {
                                 let snapshot =
                                     captured.take().filter(|snapshot| snapshot.layer == source.layer)?;
-                                let bitmap = Bitmap {
-                                    width: snapshot.width,
-                                    height: snapshot.height,
-                                    pixels: snapshot.pixels,
-                                };
-                                let size = Size { width: bitmap.width, height: bitmap.height };
-                                if buffer_len(size) != Some(bitmap.pixels.len()) {
-                                    return None;
-                                }
-                                let hotspot = Point {
-                                    x: source.position.x - snapshot.x as f32,
-                                    y: source.position.y - snapshot.y as f32,
-                                };
-                                if !hotspot.x.is_finite() || !hotspot.y.is_finite() {
-                                    return None;
-                                }
-                                Some(DragBitmap { bitmap, hotspot })
+                                drag_bitmap(source, snapshot)
                             });
                             ShellRequest::DragOffer {
                                 id: offer.id,
@@ -470,8 +519,18 @@ impl Host {
 
     fn render_capturing(
         &mut self,
+        frame: Frame,
+        image: Option<&desen_frame::DragImage>,
+    ) -> Option<(FrameReport, Option<crate::raster::LayerSnapshot>)> {
+        self.render_preparing(frame, image, &[], &mut Vec::new())
+    }
+
+    fn render_preparing(
+        &mut self,
         mut frame: Frame,
         image: Option<&desen_frame::DragImage>,
+        requests: &[Request],
+        prepared_images: &mut Vec<(u64, crate::raster::LayerSnapshot)>,
     ) -> Option<(FrameReport, Option<crate::raster::LayerSnapshot>)> {
         let size = frame.size;
         let resized = self.target.fit(size)?;
@@ -481,6 +540,16 @@ impl Host {
             self.raster.render(&frame, &mut self.target.pixels);
             None
         };
+        for request in requests {
+            if let Request::DragPrepare(preparation) = request
+                && preparation.image_required
+                && let (Some(layer), Some(image)) = (&preparation.preview, &preparation.offer.image)
+                && let Some(snapshot) =
+                    self.raster.capture_projection(&frame, &mut self.target.pixels, layer, image)
+            {
+                prepared_images.push((preparation.offer.id, snapshot));
+            }
+        }
         let full = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
         let mut damage: Vec<PixelRect> = if resized {
             vec![full]
@@ -524,6 +593,26 @@ impl Host {
         let damage = if painted.width == 0 || painted.height == 0 { Vec::new() } else { vec![painted] };
         Some(FrameReport { width: self.target.size.width, height: self.target.size.height, damage })
     }
+}
+
+fn drag_bitmap(
+    source: &desen_frame::DragImage,
+    snapshot: crate::raster::LayerSnapshot,
+) -> Option<DragBitmap> {
+    if snapshot.layer != source.layer {
+        return None;
+    }
+    let bitmap = Bitmap { width: snapshot.width, height: snapshot.height, pixels: snapshot.pixels };
+    let size = Size { width: bitmap.width, height: bitmap.height };
+    if buffer_len(size) != Some(bitmap.pixels.len()) {
+        return None;
+    }
+    let hotspot =
+        Point { x: source.position.x - snapshot.x as f32, y: source.position.y - snapshot.y as f32 };
+    if !hotspot.x.is_finite() || !hotspot.y.is_finite() {
+        return None;
+    }
+    Some(DragBitmap { bitmap, hotspot })
 }
 
 fn bounding_box(rects: &[PixelRect]) -> PixelRect {
@@ -618,7 +707,7 @@ mod tests {
         Reply::Tick(Box::new(TickOutput {
             frame,
             requests,
-            inputs: vec![InputResult { id: 4, consumed: true, text_input: false }],
+            inputs: vec![InputResult { id: 4, consumed: true, text_input: false, native_drag_ready: false }],
             schedule: Schedule { due: Some(10.0), vsync: false },
             ..TickOutput::default()
         }))
@@ -665,7 +754,10 @@ mod tests {
         // The host keeps the renderer's premultiplied pixels.
         assert_eq!(&h.host.pixels()[0..4], [64, 32, 0, 128]);
         assert_eq!(h.host.pixels().len(), 4 * 2 * 4);
-        assert_eq!(report.inputs, [InputResult { id: 4, consumed: true, text_input: false }]);
+        assert_eq!(
+            report.inputs,
+            [InputResult { id: 4, consumed: true, text_input: false, native_drag_ready: false }]
+        );
         assert_eq!(report.schedule, Schedule { due: Some(10.0), vsync: false });
 
         let report = tick(&mut h.host, 2.0);
@@ -854,5 +946,131 @@ mod tests {
             "same-id frame=None refresh uses the latest actual blue scene, never the first red bitmap"
         );
         assert_eq!(seen.borrow().len(), 4, "capture never invents another Core task/message");
+    }
+
+    #[test]
+    fn press_reservation_captures_only_real_sidecar_pixels_without_painting_or_resending_the_window() {
+        let mut root = Layer::plain(1);
+        root.parts.push(Part {
+            id: 2,
+            kind: PartKind::Rect(RectPart {
+                bounds: Rect::new(0.0, 0.0, 2.0, 2.0),
+                radii: NO_RADII,
+                fill: Some(Paint::Solid(Rgba8::new(0, 0, 255, 255))),
+                borders: Borders::none(),
+                shadows: Vec::new(),
+            }),
+        });
+        let normal = Frame {
+            size: Size { width: 2, height: 2 },
+            root,
+            resources: Resources::default(),
+            damage: vec![Rect::new(0.0, 0.0, 2.0, 2.0)],
+        };
+        let mut preview = Layer::plain(20);
+        preview.opacity = 0.6;
+        preview.parts.push(Part {
+            id: 21,
+            kind: PartKind::Rect(RectPart {
+                bounds: Rect::new(0.0, 0.0, 2.0, 2.0),
+                radii: NO_RADII,
+                fill: Some(Paint::Solid(Rgba8::new(255, 0, 0, 255))),
+                borders: Borders::none(),
+                shadows: Vec::new(),
+            }),
+        });
+        let offer = |id, image| DragOffer {
+            id,
+            input: 5,
+            pointer: 3,
+            effect: DragEffect::Copy,
+            text: Some("same press payload".into()),
+            files: Vec::new(),
+            image,
+        };
+        let prepare = |id, required, preview, image| {
+            Request::DragPrepare(Box::new(desen_frame::DragPreparation {
+                mode: desen_frame::DragPreparationMode::Press,
+                offer: offer(id, image),
+                preview,
+                image_required: required,
+                source_epoch: 7,
+                press: Point { x: 1.0, y: 1.0 },
+                slop: 3.0,
+                to_local: desen_frame::IDENTITY,
+            }))
+        };
+        let actual = prepare(
+            41,
+            true,
+            Some(Box::new(preview)),
+            Some(Box::new(DragImage {
+                layer: 20,
+                bounds: [0.0, 0.0, 2.0, 2.0],
+                position: Point { x: 1.0, y: 1.0 },
+            })),
+        );
+        let missing = prepare(42, true, None, None);
+        let hidden = prepare(43, false, None, None);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let core = ScriptedCore {
+            seen: seen.clone(),
+            replies: vec![tick_with(Some(normal), vec![actual, missing, hidden])],
+        };
+        let mut host = Host::new(
+            Box::new(core),
+            Box::new(desen_render_cpu::Renderer::new()),
+            Box::new(desen_render_cpu::Renderer::new()),
+        );
+        let out = tick(&mut host, 1.0);
+        let mut captured = None;
+        let mut missing_seen = false;
+        let mut hidden_seen = false;
+        for request in out.requests {
+            match request {
+                ShellRequest::DragPrepare {
+                    mode: desen_frame::DragPreparationMode::Press,
+                    id: 41,
+                    input,
+                    pointer,
+                    effect,
+                    text,
+                    files,
+                    image_required,
+                    image,
+                    source_epoch,
+                    press,
+                    slop,
+                    to_local,
+                } => {
+                    assert_eq!((input, pointer, source_epoch), (5, 3, 7));
+                    assert_eq!(effect, DragEffect::Copy);
+                    assert_eq!(text.as_deref(), Some("same press payload"));
+                    assert!(files.is_empty());
+                    assert!(image_required);
+                    assert_eq!(press, Point { x: 1.0, y: 1.0 });
+                    assert_eq!(slop, 3.0);
+                    assert_eq!(to_local, desen_frame::IDENTITY);
+                    captured = image;
+                }
+                ShellRequest::DragPrepare { id: 42, image_required, image, .. } => {
+                    missing_seen = true;
+                    assert!(image_required);
+                    assert!(image.is_none(), "required absence never becomes hidden");
+                }
+                ShellRequest::DragPrepare { id: 43, image_required, image, .. } => {
+                    hidden_seen = true;
+                    assert!(!image_required);
+                    assert!(image.is_none());
+                }
+                _ => {}
+            }
+        }
+        let bitmap = captured.expect("the actual detached reservation image");
+        assert!(missing_seen && hidden_seen, "both explicit visibility admissions survive");
+        assert_eq!(bitmap.bitmap.pixels, [153, 0, 0, 153].repeat(4));
+        assert_eq!(bitmap.hotspot, Point { x: 1.0, y: 1.0 });
+        assert_eq!(host.pixels(), [0, 0, 255, 255].repeat(4), "reservation is not visible window content");
+        assert_eq!(seen.borrow().len(), 1, "no synthetic Core message or replayed resource Frame");
     }
 }

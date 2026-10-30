@@ -254,6 +254,7 @@ struct Sequence<I> {
     /// A touch drag or reorder lifted by its long-press timer.
     lifted: Option<Claim<I>>,
     claim: Option<Claim<I>>,
+    reserved_drag: Option<I>,
     claim_ended: bool,
     /// Other buttons pressed during the sequence, as a bit set.
     extra_buttons: u8,
@@ -381,6 +382,124 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         self.sequence.as_ref().map(|s| s.button)
     }
 
+    /// Admission metadata for this actual dispatched primary press. It does
+    /// not cross SLOP, fire a timer, capture payload, or start a gesture.
+    pub fn native_drag_ready<T: PointerTree<Id = I>>(&self, tree: &T, space_held: bool) -> bool {
+        self.native_drag_source(tree, space_held).is_some()
+    }
+
+    /// The source selected by the same prospective native claim. Reading
+    /// it neither advances the sequence nor fires a lift or ClaimStart.
+    pub fn native_drag_source<T: PointerTree<Id = I>>(&self, tree: &T, space_held: bool) -> Option<I> {
+        let seq = self.sequence.as_ref()?;
+        if self.pending_press.is_some()
+            || seq.button != PointerButton::Primary
+            || seq.prevented
+            || seq.immediate
+            || seq.moved
+            || seq.claim.is_some()
+            || seq.claim_ended
+            || seq.capture.is_none_or(|target| !tree.can_receive(target))
+        {
+            return None;
+        }
+        let claim = if seq.pointer_type == PointerType::Touch {
+            lift_claim(tree, seq)
+        } else {
+            decide_claim(tree, seq, space_held, Point { x: 0.0, y: 0.0 })
+        };
+        claim.filter(|claim| claim.kind == ClaimKind::Drag).map(|claim| claim.thing)
+    }
+
+    /// Current provider-query eligibility, after the actual touch lift timer.
+    /// It observes the canonical source without creating movement or a claim.
+    pub fn native_provider_source<T: PointerTree<Id = I>>(&self, tree: &T, space_held: bool) -> Option<I> {
+        let seq = self.sequence.as_ref()?;
+        if seq.pointer_type == PointerType::Touch
+            && !seq.lifted.is_some_and(|claim| claim.kind == ClaimKind::Drag)
+        {
+            return None;
+        }
+        self.native_drag_source(tree, space_held)
+    }
+
+    /// The same completed press grants a source reservation; no gesture starts.
+    pub fn reserve_native_drag(&mut self, source: I) -> bool {
+        let Some(seq) = self.sequence.as_mut() else { return false };
+        if self.pending_press.is_some()
+            || seq.prevented
+            || seq.claim.is_some()
+            || seq.claim_ended
+            || seq.capture.is_none()
+        {
+            return false;
+        }
+        seq.reserved_drag = Some(source);
+        true
+    }
+
+    pub fn native_drag_slop(&self) -> Option<f32> {
+        let seq = self.sequence.as_ref()?;
+        Some(if seq.pointer_type == PointerType::Touch && seq.zone == Some(Zone::TextCaret) {
+            SLOP_TEXT_CARET_VIEWPORT_PX
+        } else {
+            self.slop_squared(seq.pointer_type).sqrt()
+        })
+    }
+
+    /// Consumes a genuine platform-begin receipt through the ordinary claim
+    /// owner. A provider query is not a lift, timer, movement or PointerInput.
+    pub fn begin_native_drag<T: PointerTree<Id = I>>(
+        &mut self,
+        tree: &T,
+        source: I,
+        position: Point,
+        origin: Point,
+        out: &mut Vec<PointerStep<I>>,
+    ) -> bool {
+        let Some(pointer_type) = self.sequence.as_ref().map(|seq| seq.pointer_type) else { return false };
+        let Some(slop) = self.native_drag_slop() else { return false };
+        let slop_squared = slop * slop;
+        let Some(seq) = self.sequence.as_mut() else { return false };
+        if !position.x.is_finite()
+            || !position.y.is_finite()
+            || !origin.x.is_finite()
+            || !origin.y.is_finite()
+            || seq.reserved_drag != Some(source)
+            || seq.prevented
+            || seq.claim_ended
+            || seq.capture.is_none()
+            || !tree.can_receive(source)
+        {
+            return false;
+        }
+        if let Some(claim) = seq.claim {
+            return claim.kind == ClaimKind::Drag && claim.thing == source;
+        }
+        if distance_squared(position, origin) <= slop_squared
+            || pointer_type == PointerType::Touch
+                && !seq.lifted.is_some_and(|claim| claim.kind == ClaimKind::Drag && claim.thing == source)
+        {
+            return false;
+        }
+        let claim = Claim { kind: ClaimKind::Drag, thing: source };
+        seq.moved = true;
+        seq.claim = Some(claim);
+        out.push(PointerStep::ClaimStart(claim));
+        out.push(PointerStep::ClaimMove {
+            claim,
+            position,
+            delta: sub(position, origin),
+            total: sub(position, origin),
+        });
+        seq.last_claim_point = position;
+        seq.last_move_point = position;
+        if pointer_type != PointerType::Touch {
+            self.position = Some(position);
+        }
+        true
+    }
+
     /// The first touch's long-press deadline (06 §5.8 item 3). A press
     /// must finish dispatch before its timer can become eligible.
     pub fn long_press_due(&self) -> Option<f64> {
@@ -420,23 +539,9 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         if seq.zone == Some(Zone::TextCaret) {
             seq.zone = None;
         }
-        let mut at = seq.press_target.filter(|_| !seq.prevented);
-        while let Some(id) = at {
-            if tree.enabled(id) {
-                let offer = tree.claims(id);
-                let kind = if offer.draggable {
-                    Some(ClaimKind::Drag)
-                } else if offer.reorder_child {
-                    Some(ClaimKind::Reorder)
-                } else {
-                    None
-                };
-                if let Some(kind) = kind {
-                    seq.lifted = Some(Claim { kind, thing: id });
-                    return;
-                }
-            }
-            at = tree.parent(id);
+        if let Some(claim) = lift_claim(tree, seq) {
+            seq.lifted = Some(claim);
+            return;
         }
         out.push(PointerStep::FollowUp(FollowUp::LongPress {
             event: PointerEvent {
@@ -590,6 +695,7 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
             long_pressed: false,
             lifted: None,
             claim: None,
+            reserved_drag: None,
             claim_ended: false,
             extra_buttons: 0,
         };
@@ -953,6 +1059,31 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
     }
 }
 
+fn lift_claim<T: PointerTree>(tree: &T, seq: &Sequence<T::Id>) -> Option<Claim<T::Id>> {
+    if let Some(source) = seq.reserved_drag {
+        return (!seq.prevented && tree.can_receive(source))
+            .then_some(Claim { kind: ClaimKind::Drag, thing: source });
+    }
+    let mut at = seq.press_target.filter(|_| !seq.prevented);
+    while let Some(id) = at {
+        if tree.enabled(id) {
+            let offer = tree.claims(id);
+            let kind = if offer.draggable {
+                Some(ClaimKind::Drag)
+            } else if offer.reorder_child {
+                Some(ClaimKind::Reorder)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                return Some(Claim { kind, thing: id });
+            }
+        }
+        at = tree.parent(id);
+    }
+    None
+}
+
 /// The claim decision at the first SLOP crossing (06 §5.6 item 2), walking
 /// up from the press target. Only enabled things claim; a dropped sequence
 /// (disabled press target) can still be claimed for a scroll pan.
@@ -973,6 +1104,14 @@ fn decide_claim<T: PointerTree>(
     // against the finger. Drags, reorders and text selection need a lift
     // or handles on touch (06 §5.6 item 2, §5.8).
     let touch = seq.pointer_type == PointerType::Touch;
+    if let Some(source) = seq.reserved_drag
+        && primary
+        && !dropped
+        && (!touch || seq.lifted.is_some_and(|claim| claim.kind == ClaimKind::Drag && claim.thing == source))
+    {
+        return (!seq.prevented && tree.can_receive(source))
+            .then_some(Claim { kind: ClaimKind::Drag, thing: source });
+    }
     let along_x = movement.x.abs() >= movement.y.abs();
     let touch_pan = seq.press_target.filter(|_| touch).and_then(|from| {
         let direction =

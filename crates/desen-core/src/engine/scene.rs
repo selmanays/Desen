@@ -160,6 +160,23 @@ pub trait Scene: AsScene {
         false
     }
 
+    /// TX13's native range is a readout, never an assignable Leaf.
+    fn text_selection_range(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _thing: ThingId,
+    ) -> Option<crate::text::selection::PaintRange> {
+        None
+    }
+    fn set_text_selection_range(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _thing: ThingId,
+        _range: Option<crate::text::selection::Range>,
+    ) -> bool {
+        false
+    }
+
     /// The resolved value and whether retained input must track it.
     /// A scene without an immutability proof tracks every read.
     fn read_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {

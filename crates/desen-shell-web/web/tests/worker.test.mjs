@@ -129,7 +129,7 @@ class BrowserWorker {
             requests: [{ type: 'cursor', kind: 'custom', image: {
               width: 1, height: 1, hotspot: { x: 0, y: 0 }, pixels: Uint8Array.of(1, 2, 3, 255),
             } }],
-            inputs: [{ id: 2n, consumed: true, textInput: false }], schedule: { due: null, vsync: false }, diagnostics: [],
+            inputs: [{ id: 2n, consumed: true, textInput: false, nativeDragReady: false }], schedule: { due: null, vsync: false }, diagnostics: [],
           });
         },
         desen_pixels_ptr: () => 4096, desen_pixels_len: () => 48,
@@ -169,7 +169,7 @@ try {
   deepStrictEqual(BrowserWorker.last.messages.map(({ type, t }) => [type, t]), [['load', 1], ['input', 2], ['environment', 4]]);
   deepStrictEqual([...out.frame.tiles[0].pixels], [20, 21, 22, 23, 24, 25, 26, 27, 36, 37, 38, 39, 40, 41, 42, 43]);
   deepStrictEqual([...out.requests[0].image.pixels], [1, 2, 3, 255]);
-  deepStrictEqual(out.inputs, [{ id: 2n, consumed: true, textInput: false }]);
+  deepStrictEqual(out.inputs, [{ id: 2n, consumed: true, textInput: false, nativeDragReady: false }]);
   const painted = [];
   globalThis.ImageData = class { constructor(pixels, width, height) { Object.assign(this, { pixels, width, height }); } };
   WebShell.prototype.present.call({

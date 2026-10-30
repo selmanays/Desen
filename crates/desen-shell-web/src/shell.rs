@@ -147,7 +147,8 @@ impl Shell {
 fn straighten_cursor(request: &mut ShellRequest) {
     let pixels = match request {
         ShellRequest::Cursor { image: Some(image), .. } => Some(&mut image.bitmap.pixels),
-        ShellRequest::DragOffer { image: Some(image), .. } => Some(&mut image.bitmap.pixels),
+        ShellRequest::DragOffer { image: Some(image), .. }
+        | ShellRequest::DragPrepare { image: Some(image), .. } => Some(&mut image.bitmap.pixels),
         _ => None,
     };
     if let Some(pixels) = pixels {
@@ -227,7 +228,7 @@ mod tests {
         Reply::Tick(Box::new(TickOutput {
             frame,
             requests,
-            inputs: vec![InputResult { id: 4, consumed: true, text_input: false }],
+            inputs: vec![InputResult { id: 4, consumed: true, text_input: false, native_drag_ready: false }],
             schedule: Schedule { due: Some(10.0), vsync: false },
             ..TickOutput::default()
         }))
@@ -288,7 +289,10 @@ mod tests {
         let frame_report = report.frame.unwrap();
         assert_eq!(frame_report.damage, [PixelRect { x: 0, y: 0, width: 4, height: 2 }]);
         assert_eq!(&h.shell.pixels()[0..4], [128, 64, 0, 128]);
-        assert_eq!(report.inputs, [InputResult { id: 4, consumed: true, text_input: false }]);
+        assert_eq!(
+            report.inputs,
+            [InputResult { id: 4, consumed: true, text_input: false, native_drag_ready: false }]
+        );
         assert_eq!(report.schedule, Schedule { due: Some(10.0), vsync: false });
 
         let report = tick_report(h.shell.tick(2.0));
@@ -435,7 +439,10 @@ mod tests {
                 output.frame,
                 Some(FrameReport { width: frame.size.width, height: frame.size.height, damage })
             );
-            assert_eq!(output.inputs, [InputResult { id: 4, consumed: true, text_input: false }]);
+            assert_eq!(
+                output.inputs,
+                [InputResult { id: 4, consumed: true, text_input: false, native_drag_ready: false }]
+            );
             assert_eq!(output.schedule, Schedule { due: Some(10.0), vsync: false });
             assert!(output.requests.is_empty() && output.diagnostics.is_empty());
             assert_eq!(shell.size(), frame.size);

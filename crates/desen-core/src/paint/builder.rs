@@ -73,6 +73,7 @@ pub struct FrameBuilder {
     preview_interaction: LayerIds,
     preview_root: LayerIds,
     preview_bounds: Option<Aabb>,
+    prepared_projection: Option<Box<Layer>>,
     glyphs: GlyphCache,
     images: BTreeMap<Digest, (u64, u64)>,
     serial: u64,
@@ -113,6 +114,7 @@ impl FrameBuilder {
             preview_interaction: LayerIds::default(),
             preview_root: LayerIds::default(),
             preview_bounds: None,
+            prepared_projection: None,
             glyphs: GlyphCache::default(),
             images: BTreeMap::new(),
             serial: 0,
@@ -210,6 +212,18 @@ impl FrameBuilder {
         None
     }
 
+    pub(crate) fn take_prepared_projection(&mut self) -> Option<Box<Layer>> {
+        self.prepared_projection.take()
+    }
+
+    pub(crate) fn drag_input_basis(&self, density: f64) -> Option<frame::Transform> {
+        let matrix = self.frame_context.map(|context| context.matrix).unwrap_or_else(|| {
+            let density = super::frames::normalized_density(density);
+            sent_matrix(&[density, 0.0, 0.0, 0.0, density, 0.0, 0.0, 0.0, 1.0])
+        });
+        inverse(&matrix).map(|matrix| frame_matrix(&matrix))
+    }
+
     pub fn ids(&mut self) -> super::FrameIds {
         self.next_id.shared()
     }
@@ -270,6 +284,7 @@ impl FrameBuilder {
         drag: Option<DragPreview>,
     ) -> Option<Frame> {
         self.preview_bounds = None;
+        self.prepared_projection = None;
         if drag.is_none() {
             self.preview_slots = WordMap::default();
             self.preview_frame_slots = WordMap::default();
@@ -314,6 +329,7 @@ impl FrameBuilder {
             preview_interaction: &mut self.preview_interaction,
             preview_root: &mut self.preview_root,
             preview_bounds: &mut self.preview_bounds,
+            prepared_projection: &mut self.prepared_projection,
             preview_matrix: self.frame_context.map(|context| context.matrix),
             drag,
             drag_root: None,
@@ -360,7 +376,7 @@ impl FrameBuilder {
         let mut damage = Damage::new();
         let changed = full || diff(&self.records, &records, &mut damage);
         self.spare = std::mem::replace(&mut self.records, records);
-        if !changed && added.is_empty() && removed.is_empty() {
+        if !changed && added.is_empty() && removed.is_empty() && !drag.is_some_and(|drag| drag.preparing) {
             return None;
         }
         let damage = if !full {
@@ -662,6 +678,7 @@ pub(crate) struct DragPreview {
     pub opacity: f64,
     pub lifted: bool,
     pub visible: bool,
+    pub preparing: bool,
 }
 
 struct Walk<'b> {
@@ -678,6 +695,7 @@ struct Walk<'b> {
     preview_interaction: &'b mut LayerIds,
     preview_root: &'b mut LayerIds,
     preview_bounds: &'b mut Option<Aabb>,
+    prepared_projection: &'b mut Option<Box<Layer>>,
     preview_matrix: Option<Matrix>,
     drag: Option<DragPreview>,
     drag_root: Option<u32>,
@@ -741,6 +759,18 @@ impl Walk<'_> {
             }
             self.emit_interactions();
             self.pop_layer();
+            if self.drag.is_some_and(|drag| drag.preparing)
+                && let Some(root) = self.stack.last_mut()
+                && root.layer.parts.last().is_some_and(|part| part.id == self.preview_root.part)
+                && let Some(Part { kind: PartKind::Layer(mut layer), .. }) = root.layer.parts.pop()
+            {
+                // Same physical basis used by preview_bounds at stack index0.
+                // Detaching must neither lose density nor apply Source twice.
+                let basis = self.preview_matrix.as_ref().unwrap_or(&root.matrix);
+                let local = layer.transform.map(f64::from);
+                layer.transform = frame_matrix(&multiply(basis, &local));
+                *self.prepared_projection = Some(layer);
+            }
             std::mem::swap(&mut self.slots, &mut self.preview_slots);
             std::mem::swap(&mut self.frame_slots, &mut self.preview_frame_slots);
             std::mem::swap(&mut self.interaction, &mut self.preview_interaction);

@@ -545,6 +545,12 @@ impl Renderer {
                 .clip
                 .as_ref()
                 .is_some_and(|clip| clip.radii.iter().any(|radius| radius.x > 0.0 || radius.y > 0.0));
+        if self.capture.as_ref().is_some_and(|request| request.projection && request.layer == layer.id)
+            && !isolated_capture
+        {
+            // A detached plain root must never draw into the real window.
+            return Ok(false);
+        }
         let clip = if let Some(request) = self.capture.as_mut()
             && request.layer == layer.id
             && !request.visited
@@ -677,19 +683,25 @@ impl Renderer {
                     },
                 );
             }
-            if excess.is_some() {
-                targets.ensure_excess(isolation.dst).map_err(|()| RenderError::TooLarge)?;
-            }
-            if let Some(mut dst) = targets.get(isolation.dst) {
-                let src = Surface { data: &mut data, rect, opaque: None, excess: excess.as_deref_mut() };
-                composite_layer(
-                    &mut dst,
-                    &src,
-                    isolation.composite,
-                    isolation.clip_mask.as_ref(),
-                    isolation.opacity,
-                    isolation.blend,
-                );
+            let projection_only = self
+                .capture
+                .as_ref()
+                .is_some_and(|request| request.projection && request.layer == done.layer.id);
+            if !projection_only {
+                if excess.is_some() {
+                    targets.ensure_excess(isolation.dst).map_err(|()| RenderError::TooLarge)?;
+                }
+                if let Some(mut dst) = targets.get(isolation.dst) {
+                    let src = Surface { data: &mut data, rect, opaque: None, excess: excess.as_deref_mut() };
+                    composite_layer(
+                        &mut dst,
+                        &src,
+                        isolation.composite,
+                        isolation.clip_mask.as_ref(),
+                        isolation.opacity,
+                        isolation.blend,
+                    );
+                }
             }
             self.surfaces.push(data);
         }

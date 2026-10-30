@@ -154,10 +154,26 @@ impl InputState {
     }
 }
 
+/// One immutable value held by the actual completed primary press. It is
+/// moved into the running gesture, never re-read at SLOP or native export.
+#[derive(Debug)]
+pub(super) struct PressedDrag {
+    pub(super) source: ThingId,
+    pub(super) pointer: u64,
+    input: u64,
+    window: u64,
+    pub(super) payload: Value,
+    effect: desen_frame::DragEffect,
+    selected_text: bool,
+    pub(super) native: Option<Box<super::drag_export::NativeDrag>>,
+    preview_visible: bool,
+}
+
 #[derive(Debug)]
 pub(super) struct InternalDrag {
     pub(super) projection: crate::engine::pipeline::DragProjection,
     pub(super) payload: Value,
+    selected_text: bool,
     mode: InternalMode,
     pub(super) press: Point,
     pub(super) export: Option<Box<super::drag_export::NativeDrag>>,
@@ -170,6 +186,173 @@ enum InternalMode {
 }
 
 impl InputState {
+    pub(super) fn freeze_pressed_drag(&mut self, cx: &mut Cx<'_, '_>, input: &PointerInput, id: u64) {
+        if self.drag_press != Some((input.pointer, id)) {
+            return;
+        }
+        // The real press and every queued follow-up have committed. This
+        // read-only follow-up uses the ordinary task/savepoint/evaluation
+        // budget; it dispatches no early drag event or synthetic input.
+        let previous = (cx.out.kind, cx.out.builtins, cx.out.propagation);
+        let diagnostics = cx.out.diagnostics.len();
+        cx.begin(TaskKind::FollowUp { activation: false });
+        let candidate = self.native_drag_source(cx, input).and_then(|source| {
+            let (payload, effect, selected_text) = self.pressed_drag_value(cx, source)?;
+            let preview_visible = cx.leaf(source, leaf!("manipulation.draggable.preview")) != sym("hidden");
+            let mode = if cx.env.shell == desen_frame::ShellKind::Web {
+                desen_frame::DragPreparationMode::Press
+            } else {
+                desen_frame::DragPreparationMode::Data
+            };
+            let native_press = if mode == desen_frame::DragPreparationMode::Data {
+                super::drag_export::native_window_position(cx.pipeline, cx.env.density, input.position)
+            } else {
+                Some(input.position)
+            };
+            let native = native_press.and_then(|press| {
+                match cx.program.drag_offer(&payload, id, input.pointer, effect) {
+                    Ok(Some(offer)) => Some(Box::new(super::drag_export::NativeDrag {
+                        id: offer.id,
+                        input: id,
+                        pointer: input.pointer,
+                        effect,
+                        offer: Some(offer),
+                        started: false,
+                        preparing: true,
+                        source_epoch: source,
+                        image_required: preview_visible,
+                        press,
+                        slop: self.pointer.native_drag_slop()?,
+                        mode: Some(mode),
+                        custody: false,
+                        position: input.position,
+                    })),
+                    Ok(None) => None,
+                    Err(error) => {
+                        cx.out.diagnostics.push(Diagnostic::new(error.code, error.message));
+                        None
+                    }
+                }
+            });
+            Some(Box::new(PressedDrag {
+                source,
+                pointer: input.pointer,
+                input: id,
+                window: self.window_revision,
+                payload,
+                effect,
+                selected_text,
+                native,
+                preview_visible,
+            }))
+        });
+        cx.end();
+        (cx.out.kind, cx.out.builtins, cx.out.propagation) = previous;
+        // A failed evaluation/savepoint may have returned a fallback value.
+        // It must not authorize a value captured before that task failed.
+        let completed = !cx.out.diagnostics[diagnostics..]
+            .iter()
+            .any(|diagnostic| diagnostic.is_error() || diagnostic.code == "R7211");
+        self.pressed_drag = candidate;
+        if !completed {
+            self.discard_pressed_drag(cx);
+        }
+        self.retire_pressed_drag(cx);
+        if let Some(press) = self.pressed_drag.as_ref()
+            && press
+                .native
+                .as_ref()
+                .is_some_and(|native| native.mode == Some(desen_frame::DragPreparationMode::Press))
+            && self.pointer.reserve_native_drag(press.source)
+            && let Some((matrix, frame)) = cx.pipeline.drag_pose(press.source)
+        {
+            cx.out.drag_projection = Some(Some(crate::engine::pipeline::DragProjection {
+                item: press.source,
+                kind: crate::engine::pipeline::DragKind::Preparation { visible: press.preview_visible },
+                matrix,
+                frame,
+                offset: layout::Point::ZERO,
+            }));
+        }
+        cx.out.native_drag_ready = self.pressed_drag.is_some();
+    }
+
+    fn pressed_drag_value(
+        &mut self,
+        cx: &mut Cx<'_, '_>,
+        source: ThingId,
+    ) -> Option<(Value, desen_frame::DragEffect, bool)> {
+        if let Some((payload, effect)) = self.selected_text_payload(cx, source) {
+            return Some((payload, effect, true));
+        }
+        let effect = match cx.leaf(source, leaf!("manipulation.draggable.effect")) {
+            Value::Symbol(effect) => match &*effect {
+                "move" => desen_frame::DragEffect::Move,
+                "copy" => desen_frame::DragEffect::Copy,
+                "link" => desen_frame::DragEffect::Link,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some((cx.leaf(source, leaf!("manipulation.payload")), effect, false))
+    }
+
+    pub(super) fn pressed_drag_matches(&self, press: &PressedDrag, source: ThingId) -> bool {
+        press.source == source
+            && press.window == self.window_revision
+            && self.drag_press == Some((press.pointer, press.input))
+            && self.pointer.sequence_pointer() == Some(press.pointer)
+    }
+
+    fn selected_drag_owner_live(&self, source: ThingId) -> bool {
+        self.window_text_owner_live(source)
+            || self.focus.focused_thing() == Some(source)
+                && self.texts.get(&source).is_some_and(|model| {
+                    model.config().editable && !model.config().secure && model.preedit().is_none()
+                })
+    }
+
+    /// Claim metadata consults the same frozen owner after the temporary
+    /// selection-press candidate retires. It never re-reads a live range.
+    pub(super) fn captured_selected_text_source(&self) -> Option<ThingId> {
+        if let Some(press) = self.pressed_drag.as_ref().filter(|press| {
+            press.selected_text
+                && self.pressed_drag_matches(press, press.source)
+                && self.selected_drag_owner_live(press.source)
+        }) {
+            return Some(press.source);
+        }
+        let drag = self.internal_drag.as_ref().filter(|drag| drag.selected_text)?;
+        let source = drag.projection.item;
+        (self.selected_drag_owner_live(source)
+            && self
+                .pointer
+                .active_claim()
+                .is_some_and(|claim| claim.kind == ClaimKind::Drag && claim.thing == source))
+        .then_some(source)
+    }
+
+    pub(super) fn discard_pressed_drag(&mut self, cx: &mut Cx<'_, '_>) {
+        if let Some(press) = self.pressed_drag.take()
+            && let Some(native) = press.native
+        {
+            cx.program.close_drag_offer(native.id);
+            cx.out.requests.push(Request::RequestCancel { id: native.id });
+            cx.out.drag_projection = Some(None);
+        }
+    }
+
+    pub(super) fn retire_pressed_drag(&mut self, cx: &mut Cx<'_, '_>) {
+        if self.pressed_drag.as_ref().is_some_and(|press| {
+            !self.pressed_drag_matches(press, press.source)
+                || press.selected_text && !self.selected_drag_owner_live(press.source)
+                || !cx.tree().can_receive(press.source)
+                || cx.program.mounted(press.source) == Some(false)
+        }) {
+            self.discard_pressed_drag(cx);
+        }
+    }
+
     pub(super) fn drag_offer(&mut self, cx: &mut Cx<'_, '_>, item: ThingId) -> bool {
         matches!(cx.leaf(item, leaf!("manipulation.draggable.effect")), Value::Symbol(effect)
             if matches!(&*effect, "move" | "copy" | "link"))
@@ -214,6 +397,16 @@ impl InputState {
         let (Some(press), Some((matrix, frame))) = (self.press_position, cx.pipeline.drag_pose(item)) else {
             return;
         };
+        self.retire_pressed_drag(cx);
+        let pressed = if reorder {
+            None
+        } else {
+            let Some(pressed) = self.pressed_drag.take() else { return };
+            if !self.pressed_drag_matches(&pressed, item) {
+                return;
+            }
+            Some(pressed)
+        };
         let mode = if reorder {
             let Some(source) = self.reorder_owner(cx, item) else { return };
             let Some(from) = self.reorder_members(cx, source, None).iter().position(|thing| *thing == item)
@@ -227,14 +420,11 @@ impl InputState {
             };
             InternalMode::Reorder { source, from, across, group }
         } else {
-            let cursor = match cx.leaf(item, leaf!("manipulation.draggable.effect")) {
-                Value::Symbol(effect) => match &*effect {
-                    "move" => Cursor::Grabbing,
-                    "copy" => Cursor::Copy,
-                    "link" => Cursor::Alias,
-                    _ => return,
-                },
-                _ => return,
+            let cursor = match pressed.as_ref().map(|press| press.effect) {
+                Some(desen_frame::DragEffect::Move) => Cursor::Grabbing,
+                Some(desen_frame::DragEffect::Copy) => Cursor::Copy,
+                Some(desen_frame::DragEffect::Link) => Cursor::Alias,
+                None => return,
             };
             InternalMode::Payload { cursor }
         };
@@ -246,17 +436,49 @@ impl InputState {
                 DragKind::Reorder { source, target: Some(source), to: from }
             }
         };
-        let payload = cx.leaf(item, leaf!("manipulation.payload"));
+        let (payload, selected_text, export) = match pressed {
+            Some(mut press) => {
+                if let Some(native) = &mut press.native
+                    && native.mode == Some(desen_frame::DragPreparationMode::Data)
+                {
+                    native.offer = match cx.program.refresh_drag_offer(
+                        native.id,
+                        &press.payload,
+                        native.input,
+                        native.pointer,
+                        native.effect,
+                    ) {
+                        Ok(offer) => offer,
+                        Err(error) => {
+                            cx.out.diagnostics.push(Diagnostic::new(error.code, error.message));
+                            None
+                        }
+                    };
+                    native.preparing = false;
+                    native.mode = None;
+                }
+                (press.payload, press.selected_text, press.native)
+            }
+            None => (cx.leaf(item, leaf!("manipulation.payload")), false, None),
+        };
         self.internal_drag = Some(Box::new(InternalDrag {
             projection: DragProjection { item, kind, matrix, frame, offset: layout::Point::ZERO },
             payload: payload.clone(),
+            selected_text,
             mode,
             press,
-            export: None,
+            export,
         }));
         cx.readout(item, "manipulation.dragging", Value::Boolean(true));
         if !reorder {
-            let position = self.pointer.position().unwrap_or(press);
+            let position = self
+                .internal_drag
+                .as_ref()
+                .and_then(|drag| drag.export.as_ref())
+                .filter(|native| native.mode == Some(desen_frame::DragPreparationMode::Query))
+                .map(|native| native.position)
+                .or(self.pointer.position())
+                .unwrap_or(press);
             cx.dispatch(
                 item,
                 &Event::new("manipulation.draggable.start"),
@@ -283,8 +505,11 @@ impl InputState {
         let chain: Vec<_> = cx.tree().chain(hit).collect();
         match &drag.mode {
             InternalMode::Payload { .. } => {
-                let kinds =
-                    DropKinds { files: false, text: matches!(drag.payload, Value::Text(_)), payload: true };
+                let kinds = DropKinds {
+                    files: false,
+                    text: matches!(drag.payload, Value::Text(_)),
+                    payload: !drag.selected_text,
+                };
                 (chain.into_iter().find(|thing| self.accepts_drop(cx, *thing, kinds)), None)
             }
             InternalMode::Reorder { source, across, group, .. } => {
@@ -344,8 +569,11 @@ impl InputState {
         let (target, to) = self.internal_target(cx, &drag, position);
         match &drag.mode {
             InternalMode::Payload { .. } => {
-                self.external_drop.kinds =
-                    DropKinds { files: false, text: matches!(drag.payload, Value::Text(_)), payload: true };
+                self.external_drop.kinds = DropKinds {
+                    files: false,
+                    text: matches!(drag.payload, Value::Text(_)),
+                    payload: !drag.selected_text,
+                };
                 drag.projection.kind = DragKind::Payload {
                     visible: cx.leaf(drag.projection.item, leaf!("manipulation.draggable.preview"))
                         != sym("hidden"),
@@ -383,7 +611,7 @@ impl InputState {
             InternalMode::Payload { .. } => {
                 if let Some(target) = target {
                     let payload = Payload::none()
-                        .field("payload", drag.payload.clone())
+                        .field("payload", if drag.selected_text { Value::None } else { drag.payload.clone() })
                         .field("files", Value::list(Vec::new()))
                         .field(
                             "text",
@@ -493,6 +721,7 @@ impl InputState {
         let Some(drag) = self.internal_drag.take() else { return false };
         let lost = !cx.tree().can_receive(drag.projection.item)
             || cx.program.mounted(drag.projection.item) == Some(false)
+            || drag.selected_text && !self.selected_drag_owner_live(drag.projection.item)
             || matches!(drag.mode, InternalMode::Reorder { .. }) && !self.editable(cx, drag.projection.item);
         let changed = if lost {
             true
@@ -501,7 +730,7 @@ impl InputState {
             self.external_drop.target != target
                 || match drag.projection.kind {
                     DragKind::Reorder { to: previous, .. } => to.is_some_and(|to| to != previous),
-                    DragKind::Payload { visible } => {
+                    DragKind::Payload { visible } | DragKind::Preparation { visible } => {
                         visible
                             != (cx.leaf(drag.projection.item, leaf!("manipulation.draggable.preview"))
                                 != sym("hidden"))
@@ -518,6 +747,11 @@ impl InputState {
         let Some(item) = self.internal_drag.as_ref().map(|drag| drag.projection.item) else { return };
         let lost = !cx.tree().can_receive(item)
             || cx.program.mounted(item) == Some(false)
+            || !self.platform_drag_started()
+                && self
+                    .internal_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.selected_text && !self.selected_drag_owner_live(item))
             || self
                 .internal_drag
                 .as_ref()
@@ -556,12 +790,20 @@ impl InputState {
         if self.platform_drag_started() {
             return false;
         }
-        let position = if self.internal_drag.is_some() { self.pointer.position() } else { self.position };
+        let position = if self.internal_drag.is_some() || self.window_text_claim().is_some() {
+            self.pointer.position().map(|point| self.window_text_drag_position(point))
+        } else {
+            self.position
+        };
         let Some(position) = position else {
             self.autoscroll_at = None;
             return false;
         };
-        let roots = [self.internal_drag.as_ref().map(|drag| drag.projection.item), self.external_drop.target];
+        let roots = [
+            self.internal_drag.as_ref().map(|drag| drag.projection.item),
+            self.external_drop.target,
+            self.window_text_claim(),
+        ];
         let density = cx.env.density;
         let speed = |at: f64, start: f64, end: f64| {
             let (direction, distance) = if at < start + AUTOSCROLL_ZONE / density {
@@ -614,7 +856,7 @@ impl InputState {
         if offset != scroller.offset {
             cx.begin(TaskKind::Input { activation: false });
             self.scroll_to(cx, owner, offset, None);
-            self.scroll_move = self.internal_drag.is_some();
+            self.scroll_move = self.internal_drag.is_some() || self.window_text_claim().is_some();
             self.end_task(cx);
         }
         true

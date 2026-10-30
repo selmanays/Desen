@@ -22,6 +22,7 @@ pub mod measure;
 pub mod paragraph;
 pub mod registry;
 pub mod segment;
+pub mod selection;
 pub mod shape;
 
 pub use bundled::{

@@ -18,7 +18,7 @@ Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hed
 
 **Soru ve öneri.** Worker motoru, tarayıcının senkron native `dragstart` callback’inden sonra yanıtlayabilir. Hazırlanmış metin/dosyanın gerçek sürüklemeyle farklılaşmaması için basış task’ı tamamlandıktan sonra aynı kaynak sahibi payload/effect snapshot’ını hem yerel hem dış sürüklemede kullanma önerildi. Mevcut kaynak bunları SLOP’taki ClaimStart’ta alır; [M2](language/schema/03-interaction-input.md) bu erken sabitlemeyi açıkça seçmez.
 
-**Durum: açık.** Kurucuya iki seçenek soruldu; henüz yanıt yok. Veri zamanlaması değiştirilmedi, tarayıcı gesture bağlantısı tamamlandı sayılmaz. Diğer geliştirmeler sürer.
+**Durum: uygulanıyor.** Kurucu gerçek basış işlemi tamamlandığında metin/dosya ve effect verisini sabitlemeyi onayladı. Aynı snapshot yerel ve dış sürüklemede kullanılır; SLOP/lift gerçek claim başlangıcını korur. Dört gerçek BASE assertion’ından sonra aynı testler GREEN verdi; trusted browser aktarımı ayrıca açıktır. Kaynak/preview görüntüsünün basışta rezervasyonu bu veri onayından çıkarılmaz; ayrı soru aşağıdadır.
 
 ## 2026-10-29 — Sekiz açık neden günlerdir kapanmadı, vizyon korunuyor mu?
 
@@ -1083,9 +1083,25 @@ Tasarım [performance.md](performance.md)'dedir.
 
 ## 30 Ekim 2026 — Native trackpad swipe eşiği
 
-Mac’in `swipeWithEvent:` olayı yalnız sistemin tanıdığı yönü ve konumu bildirir; SWIPE’ın 30 screen px ve 300 screen px/s ölçümünü açmaz. Kurucuya, ham touch için sabiti aynen tutup gerçek OS swipe’ını ayrı giriş olarak kabul etme önerisi soruldu. Yanıt bekleniyor; [06 §5.10](language/06-behavior.md#510-diğer-pointer-inputu) ve [07 §17](language/07-runtime.md#17-engine-sabitleri) sessizce değiştirilmedi. Kaynak denemesi ve dar testler bir ürün kararı veya teslim kabulü değildir.
+Mac’in `swipeWithEvent:` olayı yalnız sistemin tanıdığı yönü ve konumu bildirir; SWIPE’ın 30 screen px ve 300 screen px/s ölçümünü açmaz. Kurucu 30 Ekim’de gerçek Mac OS swipe’ının ayrı sistem girdisi olarak kabulünü onayladı. Ham touch’ın SWIPE mesafe/hız sabitleri korunur. [06 §5.10](language/06-behavior.md#510-diğer-pointer-inputu) ve [07 §17](language/07-runtime.md#17-engine-sabitleri) bu ayrımı taşıyacak; uygulama, test ve platform kabulü ayrıca doğrulanır.
 
 
 ## 30 Ekim 2026 — Seçili metinden sürükleme başlangıcı
 
-M2 seçili metni sürüklemeyi ister; I3 ve TX13 basışta seçimi siler. Kurucuya, seçimin içindeki basışı bırakmaya kadar koruma; gerçek SLOP aşılınca seçili metni sürükleme, kısa tıklamada normal caret yerleştirme önerisi soruldu. Touch için mevcut lift kuralı korunur. Yanıt bekleniyor; basış/selection kuralı onaysız değiştirilmedi.
+M2 seçili metni sürüklemeyi ister; I3 ve TX13 basışta seçimi siler. Kurucu 30 Ekim’de seçimin içindeki basışta seçimi korumayı; sürüklemede seçili metni taşımayı ve yalnız tıklayıp bırakınca normal caret yerleştirmeyi onayladı. Touch’ın mevcut lift kuralı korunur. I3/TX13 ve M2 aynı davranışa bağlanacak; bu karar tek başına uygulanmışlık veya test kabulü değildir.
+
+
+## 30 Ekim 2026 — Basış sonrası sürükleme verisi
+
+Kurucu, metin/dosya ve effect verisinin gerçek basış işlemi tamamlandığında sabitlenmesini; uygulama içi ve dışı sürüklemenin aynı snapshot’ı kullanmasını onayladı. SLOP/lift gerçek claim başlangıcını belirlemeye devam eder; payload orada yeniden seçilmez. Prevent, iptal, canlı owner/file yetkisi ve sequence sınırları korunacak. Uygulama ve trusted native/browser aktarımı ayrıca doğrulanır.
+
+## 30 Ekim 2026 — Sekiz açığın teslim sınırı
+
+Kurucu, sekiz açığın günler sürmesini ve yeni işlere sapılıp sapılmadığını sordu; işi durdurmadan, geri almadan ve vizyonu bozmadan bitirmemizi istedi. Kapsam özgün A1–A8’dir; yeni ürün başlığı açılmaz. Ortak native uygulama, aynı testli kaynak, yeni SDK, App’in genel API ile gerçek Save/Publish/pull teslimi ve son kapılar ayrı doğrulanır. Codex’in ilk süre tahmini ve başlık düzeyindeki kapanış planı yetersizdi; dar test ilerlemesi bütün görevin bitişi diye sunulmaz. Güncel madde durumu [kapsam tablosunda](engine-scope.md#özgün-a1a8-çalışma-kaynağı-ve-teslim-sınırı) tutulur.
+
+
+## 30 Ekim 2026 — Web dış sürüklemesinde kaynak ve preview rezervasyonu
+
+Worker, tarayıcının senkron `dragstart` callback’ine yetişmeyebilir. Mevcut onay payload/effect içindir. Gerçek basıştaki kaynak ve gerçek raster preview piksellerini aynı sequence için sabitlemek; sonraki hareketle başka kaynak/görüntü seçmemek ayrıca soruldu. İşlenmiş iptal/kapanış geçerlidir; henüz işlenmemiş değişiklik host tarafından bilinemez. Alternatif, eşzamanlı web motorunun performans/mimari etkisini değerlendirmektir.
+
+**Durum: onaylandı, uygulanıyor.** Kurucu “Basıştaki öğeyi ve resmi sabitle” seçeneğini kabul etti. Aynı gerçek basışın kaynak sahibi ve gerçek raster preview pikselleri ayrılır; hareket sırasındaki görünüş/draggable ayarı aynı hareketin kaynağını yeniden seçmez. İşlenmiş iptal/kapanış ve gerçek file/sequence/owner yetkisi korunur. Varsayılan Worker mimarisi değişmez. Üretici ve gerçek browser aktarımı henüz doğrulanmadı.

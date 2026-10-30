@@ -29,6 +29,7 @@ impl_code!(TextInputPhase, "text input phase", [Open, Update, Close]);
 impl_code!(TextInputType, "text input type", [Line, Multiline]);
 impl_code!(HttpMethod, "http method", [Get, Post, Put, Patch, Delete]);
 impl_code!(DragEffect, "drag effect", [Move, Copy, Link]);
+impl_code!(desen_frame::DragPreparationMode, "drag preparation mode", [Press, Data, Query]);
 impl_code!(MediaKind, "media kind", [Video, Audio]);
 impl_code!(HttpStream, "http stream", [Sse, Ndjson, WebSocket]);
 impl_code!(StoreOperation, "store operation", [Create, Open, Read, Write, History, Export]);
@@ -70,6 +71,7 @@ pub fn encode_output_into(output: &Output, buf: Vec<u8>) -> Vec<u8> {
                 w.varint(input.id);
                 w.bool(input.consumed);
                 w.bool(input.text_input);
+                w.bool(input.native_drag_ready);
             });
             w.option(tick.schedule.due, Writer::f64);
             w.bool(tick.schedule.vsync);
@@ -100,8 +102,14 @@ pub fn decode_output(bytes: &[u8]) -> WireResult<Output> {
         OUTPUT_TICK => Output::Tick(TickReport {
             frame: r.option(read_frame_report)?,
             requests: r.list(read_request)?,
-            inputs: r
-                .list(|r| Ok(InputResult { id: r.varint()?, consumed: r.bool()?, text_input: r.bool()? }))?,
+            inputs: r.list(|r| {
+                Ok(InputResult {
+                    id: r.varint()?,
+                    consumed: r.bool()?,
+                    text_input: r.bool()?,
+                    native_drag_ready: r.bool()?,
+                })
+            })?,
             schedule: Schedule { due: r.option(Reader::f64)?, vsync: r.bool()? },
             diagnostics: r.list(read_diagnostic)?,
         }),
@@ -370,6 +378,62 @@ fn write_request(w: &mut Writer, request: &ShellRequest) {
                 w.bytes(&image.bitmap.pixels);
             });
         }
+        ShellRequest::DragPrepare {
+            mode,
+            id,
+            input,
+            pointer,
+            effect,
+            text,
+            files,
+            image_required,
+            image,
+            source_epoch,
+            press,
+            slop,
+            to_local,
+        } => {
+            w.u8(25);
+            w.varint(*id);
+            w.varint(*input);
+            w.varint(*pointer);
+            w.code(*effect);
+            w.option(text.as_deref(), Writer::str);
+            w.list(files, |w, file| {
+                w.str(&file.name);
+                w.str(&file.mime_type);
+                w.varint(file.size);
+                match &file.source {
+                    PartContent::Bytes(bytes) => {
+                        w.u8(PART_BYTES);
+                        w.bytes(bytes);
+                    }
+                    PartContent::File(file) => {
+                        w.u8(PART_FILE);
+                        write_file(w, file);
+                    }
+                }
+            });
+            w.bool(*image_required);
+            w.option(image.as_ref(), |w, image| {
+                w.u32(image.bitmap.width);
+                w.u32(image.bitmap.height);
+                write_point(w, image.hotspot);
+                w.bytes(&image.bitmap.pixels);
+            });
+            w.varint(*source_epoch);
+            write_point(w, *press);
+            w.f32(*slop);
+            for value in to_local {
+                w.f32(*value);
+            }
+            w.code(*mode);
+        }
+        ShellRequest::DragAdmission { id, started } => {
+            w.u8(26);
+            w.varint(*id);
+            w.bool(*started);
+        }
         ShellRequest::Navigation { operation, url, input } => {
             w.u8(18);
             w.code(*operation);
@@ -560,6 +624,46 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
                 Ok(DragBitmap { bitmap: image.bitmap, hotspot: image.hotspot })
             })?,
         },
+        25 => ShellRequest::DragPrepare {
+            id: r.varint()?,
+            input: r.varint()?,
+            pointer: r.varint()?,
+            effect: r.code()?,
+            text: r.option(Reader::string)?,
+            files: r.list(|r| {
+                Ok(DragFile {
+                    name: r.string()?,
+                    mime_type: r.string()?,
+                    size: r.varint()?,
+                    source: match r.u8()? {
+                        PART_BYTES => PartContent::Bytes(r.bytes()?),
+                        PART_FILE => PartContent::File(read_file(r)?),
+                        tag => return Err(WireError::Tag { what: "drag file", tag }),
+                    },
+                })
+            })?,
+            image_required: r.bool()?,
+            image: r.option(|r| {
+                let image = read_cursor_bitmap(r)?;
+                Ok(DragBitmap { bitmap: image.bitmap, hotspot: image.hotspot })
+            })?,
+            source_epoch: r.varint()?,
+            press: read_point(r)?,
+            slop: r.f32()?,
+            to_local: [
+                r.f32()?,
+                r.f32()?,
+                r.f32()?,
+                r.f32()?,
+                r.f32()?,
+                r.f32()?,
+                r.f32()?,
+                r.f32()?,
+                r.f32()?,
+            ],
+            mode: r.code()?,
+        },
+        26 => ShellRequest::DragAdmission { id: r.varint()?, started: r.bool()? },
         tag => return Err(WireError::Tag { what: "request", tag }),
     })
 }

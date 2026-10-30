@@ -76,9 +76,15 @@ self.onmessage = async ({ data }) => {
     const transfer = [];
     if (output?.type === 'tick' && output.frame) {
       if (presentation) {
-        // Deliver completed core decisions before uploading the pixels.
-        self.postMessage({ id: data.id, output }, transfer);
-        present(output.frame);
+        if (output.requests.some((request) => request.type === 'drag-prepare')) {
+          // Preparation is one completed real window/capture use. Publish its
+          // lease after this same frame, not before its offscreen upload.
+          present(output.frame);
+          self.postMessage({ id: data.id, output }, transfer);
+        } else {
+          self.postMessage({ id: data.id, output }, transfer);
+          present(output.frame);
+        }
         return;
       } else {
         output.frame.tiles = tiles(output.frame);

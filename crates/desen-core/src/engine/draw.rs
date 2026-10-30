@@ -197,6 +197,9 @@ struct PaintLeaves<'p, 's, 'g> {
 }
 
 impl Leaves for PaintLeaves<'_, '_, '_> {
+    fn text_selection_range(&mut self) -> Option<crate::text::selection::PaintRange> {
+        self.scene.text_selection_range()
+    }
     fn vector_document(
         &mut self,
         source: &Value,
@@ -589,6 +592,14 @@ impl Pipeline {
         self.build_prepared(view)
     }
 
+    pub(in crate::engine) fn drag_input_basis(&self, density: f64) -> Option<desen_frame::Transform> {
+        self.builder.drag_input_basis(density)
+    }
+
+    pub(in crate::engine) fn take_prepared_projection(&mut self) -> Option<Box<desen_frame::Layer>> {
+        self.builder.take_prepared_projection()
+    }
+
     pub(in crate::engine) fn drag_export_image(
         &self,
         view: &View,
@@ -848,6 +859,7 @@ impl Pipeline {
         let mut selection_color = Rgba8::new(13, 153, 255, 64);
         let mut cursor_text = false;
         let mut handle_carets = [None; 2];
+        let mut handle_clip = None;
         if let (Some(shown), Some(measurer)) = (shown, self.measurer.as_mut())
             && let Some(paragraph) =
                 measurer.place(node_id, TextBox::new(Some(content.width), Some(content.height)))
@@ -901,6 +913,41 @@ impl Pipeline {
             cursor_text = !shown.kind.is_input()
                 && !paragraph.text().is_empty()
                 && boolean(&leaves.leaf(leaf!("content.text.selection.enabled")));
+            if cursor_text && let Some(range) = leaves.text_selection_range() {
+                let start = paragraph.grapheme_offset(range.start as usize);
+                let end = paragraph.grapheme_offset(range.end as usize);
+                paragraph.selection_rects(start, end, &mut selection);
+                if range.handles.iter().any(|shown| *shown) {
+                    let a = input.caret_bounds(start, Affinity::Downstream);
+                    let b = input.caret_bounds(end, Affinity::Upstream);
+                    handle_carets =
+                        [range.handles[0].then_some((false, a)), range.handles[1].then_some((true, b))];
+                    // This is the actual displayed paragraph envelope, not an
+                    // authored content-box clip imposed on visible overflow.
+                    let mut left = content.x;
+                    let mut top = content.y;
+                    let mut right = content.x + content.width;
+                    let mut bottom = content.y + content.height;
+                    for line in paragraph.lines().filter(|line| line.visible) {
+                        left = left.min(text_origin.x + line.x);
+                        top = top.min(text_origin.y + line.top);
+                        right = right.max(text_origin.x + line.x + line.width);
+                        bottom = bottom.max(text_origin.y + line.top + line.height);
+                    }
+                    for caret in [a, b] {
+                        left = left.min(caret.x);
+                        top = top.min(caret.y);
+                        right = right.max(caret.right());
+                        bottom = bottom.max(caret.bottom());
+                    }
+                    handle_clip =
+                        Some(text_clip.unwrap_or(Rect64::new(left, top, right - left, bottom - top)));
+                }
+                for rect in &mut selection {
+                    rect.x += text_origin.x;
+                    rect.y += text_origin.y;
+                }
+            }
         }
         let native_text = if native_values_enabled {
             let display = self.measurer.as_ref().and_then(|measurer| measurer.native_display(node_id));
@@ -1114,9 +1161,9 @@ impl Pipeline {
         let mut handles = [None; 2];
         let mut touch_handles = [None; 2];
         let mut touch_carets = [None; 2];
-        if let Some(clip) = text_clip {
+        if let Some(clip) = handle_clip.or(text_clip) {
             for (i, endpoint) in handle_carets.into_iter().enumerate() {
-                if editing.is_some_and(|e| e.selection.0 == e.selection.1) {
+                if editing.is_some_and(|e| e.thing == thing && e.selection.0 == e.selection.1) {
                     if let Some((_, caret)) = endpoint {
                         self.live.text_caret =
                             super::text_handles::TextCaret::new(thing, caret, matrix, clip, hit_index);
@@ -1168,8 +1215,10 @@ impl Pipeline {
             self.hits.pop();
             return;
         };
-        if handles.iter().any(Option::is_some) {
-            self.live.text_handles = handles;
+        for (slot, handle) in self.live.text_handles.iter_mut().zip(handles) {
+            if handle.is_some() {
+                *slot = handle;
+            }
         }
         self.painted.push(Painted { thing, cursor });
         let previous_native = self

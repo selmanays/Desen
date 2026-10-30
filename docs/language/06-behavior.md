@@ -710,7 +710,7 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 ### 5.10 Diğer pointer input'u
 
 1. **Wheel.** Her wheel input'u target'ına dispatch edilir ve bubble eder. Built-in'i scroll ya da ctrl veya cmd ile zoom'dur; `prevent` o input için onu iptal eder. Wheel sequence'i, scroller seçimi, latching ve zoom [schema/03](schema/03-interaction-input.md)'tedir.
-2. **Pinch, rotate, swipe** gesture başladığında temasın ya da iki temasın merkezinin altındaki en derin thing'i hedefler ve bubble eder. Pasif event'lerdir (§4.11). `pinch`'in built-in'i innermost zoom'u açık ancestor-or-self'i zoom yapmaktır; `rotate`'inki en yakın rotatable ancestor-or-self'i sürmektir. `swipe` SWIPE sabitine uyar ve built-in'i yoktur.
+2. **Pinch, rotate, swipe** gesture başladığında temasın ya da iki temasın merkezinin altındaki en derin thing'i hedefler ve bubble eder. Pasif event'lerdir (§4.11). `pinch`'in built-in'i innermost zoom'u açık ancestor-or-self'i zoom yapmaktır; `rotate`'inki en yakın rotatable ancestor-or-self'i sürmektir. Ham tek temaslı touch swipe'ı SWIPE sabitine uyar. macOS'un zaten tanıdığı `swipeWithEvent:` ayrı, discrete bir native sistem girdisidir; yalnız gerçek yön ve callback konumunu taşır, ölçülmeyen mesafe/hız uydurulmaz. Bu ayrım ham touch eşiğini değiştirmez. Her iki swipe yolunun built-in'i yoktur.
 
 ### 5.11 Pencere
 

@@ -10,9 +10,9 @@
 
 use std::fmt;
 
-/// The version byte every encoded buffer starts with. Version 4 added the
-/// edit menu's token and the `select-all` input's.
-pub const WIRE_VERSION: u8 = 4;
+/// The version byte every encoded buffer starts with. Version 5 adds
+/// exact-input native drag admission to each InputResult.
+pub const WIRE_VERSION: u8 = 5;
 
 /// The deepest `ReplyValue` nesting the decoder accepts (spec 07 §16
 /// VALUE_NESTING).

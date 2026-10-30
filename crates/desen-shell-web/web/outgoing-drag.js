@@ -1,5 +1,5 @@
-// Prepared platform drag data. The caller must separately establish the real
-// Core pre-DOWN eligibility before enabling native browser drag initiation.
+// Completed Core transport authority is consumed only by a genuine native
+// callback. The browser listener itself is never a semantic transfer grant.
 export class OutgoingDrag {
   constructor({ files, respond, image = drawImage }) {
     this.files = files;
@@ -28,6 +28,9 @@ export class OutgoingDrag {
   prepare(offer, scale) {
     const id = BigInt(offer.id);
     if (id <= this.retired || this.active?.id === id) return false;
+    if (offer.type === 'drag-prepare' && this.prepared?.id === id && this.prepared.reservation) {
+      return false; // a completed press's actual pixels cannot be replaced
+    }
     const press = this.press;
     if (!press || press.epoch !== this.epoch || BigInt(offer.input) !== press.input
         || BigInt(offer.pointer) !== press.pointer || this.active) {
@@ -43,7 +46,18 @@ export class OutgoingDrag {
       if (text !== null && typeof text !== 'string') throw Error('native drag text is not text');
       if (text === null && files.length === 0) throw Error('no native-exportable drag data');
       const image = this.image(offer.image, scale);
-      const prepared = { id, effect: offer.effect, files, text, image, press };
+      let reservation = null;
+      if (offer.type === 'drag-prepare') {
+        if (!Array.isArray(offer.toLocal) || offer.toLocal.length !== 9
+            || !offer.toLocal.every(Number.isFinite) || !Number.isFinite(offer.slop) || offer.slop < 0
+            || !Number.isFinite(offer.press?.x) || !Number.isFinite(offer.press?.y)) {
+          throw Error('the completed Core drag constraint is unavailable');
+        }
+        reservation = { sourceEpoch: BigInt(offer.sourceEpoch),
+          press: Object.freeze({ ...offer.press }), slop: offer.slop,
+          toLocal: Object.freeze([...offer.toLocal]), crossed: false };
+      }
+      const prepared = { id, effect: offer.effect, files, text, image, press, reservation };
       if (this.prepared?.id !== id) this.refusePrepared('native drag offer was superseded');
       else this.prepared.image.element.remove?.();
       this.prepared = prepared;
@@ -107,19 +121,7 @@ export class OutgoingDrag {
         throw Error('the current drag preview did not refresh synchronously');
       }
       this.refreshing = null;
-      const transfer = event.dataTransfer;
-      transfer.effectAllowed = prepared.effect;
-      if (prepared.text !== null) transfer.setData('text/plain', prepared.text);
-      for (const file of prepared.files) {
-        if (!transfer.items?.add(file)) throw Error('browser cannot offer the actual native file');
-      }
-      // Only this callback's real refreshed image, or authored hidden, is used.
-      prepared.image.mount();
-      transfer.setDragImage(prepared.image.element, prepared.image.x, prepared.image.y);
-      this.prepared = null;
-      this.active = prepared;
-      this.respond(prepared.id, { type: 'update', value: true });
-      return true;
+      return this.commit(event, prepared, true);
     } catch (error) {
       event.preventDefault();
       try { event.dataTransfer.items?.clear(); event.dataTransfer.clearData(); } catch { /* event is cancelled */ }
@@ -132,6 +134,63 @@ export class OutgoingDrag {
       if (this.epoch === request.press.epoch) this.fail(request.id, String(error));
       return false;
     }
+  }
+
+  // Only real platform points are observed. This applies the Core-issued
+  // inverse/threshold; it does not repeat hit testing or choose a source.
+  observeDevicePoint(point) {
+    const reservation = this.prepared?.reservation;
+    const local = reservation && pointerInOwner(reservation, point);
+    if (!local) return null;
+    const x = local.x - reservation.press.x, y = local.y - reservation.press.y;
+    reservation.crossed ||= x * x + y * y > reservation.slop * reservation.slop;
+    return local;
+  }
+
+  // This is completed Core preparation authority, consumed inside the one
+  // trusted native callback. There is no late Promise/refresh permission.
+  startReserved(event, devicePoint) {
+    const prepared = this.prepared;
+    if (event.isTrusted !== true || !event.dataTransfer || this.active || this.refreshing
+        || !prepared?.reservation || prepared.id <= this.retired
+        || prepared.press !== this.press || prepared.press.epoch !== this.epoch) {
+      event.preventDefault(); return false;
+    }
+    const position = this.observeDevicePoint(devicePoint);
+    if (!position || !prepared.reservation.crossed) {
+      event.preventDefault(); return false;
+    }
+    try {
+      return this.commit(event, prepared, { record: [
+        ['kind', 'native-drag-begin'], ['input', prepared.press.input.toString()],
+        ['pointer', prepared.press.pointer.toString()],
+        ['source-epoch', prepared.reservation.sourceEpoch.toString()],
+        ['position', { record: [['x', position.x], ['y', position.y]] }],
+      ] });
+    } catch (error) {
+      event.preventDefault();
+      try { event.dataTransfer.items?.clear(); event.dataTransfer.clearData(); } catch { /* cancelled callback */ }
+      if (this.prepared === prepared) this.prepared = null;
+      if (this.active === prepared) this.active = null;
+      prepared.image.element.remove?.();
+      if (prepared.press.epoch === this.epoch) this.fail(prepared.id, String(error));
+      return false;
+    }
+  }
+
+  commit(event, prepared, begin) {
+    const transfer = event.dataTransfer;
+    transfer.effectAllowed = prepared.effect;
+    if (prepared.text !== null) transfer.setData('text/plain', prepared.text);
+    for (const file of prepared.files) {
+      if (!transfer.items?.add(file)) throw Error('browser cannot offer the actual native file');
+    }
+    prepared.image.mount();
+    transfer.setDragImage(prepared.image.element, prepared.image.x, prepared.image.y);
+    this.prepared = null;
+    this.active = prepared;
+    this.respond(prepared.id, { type: 'update', value: begin });
+    return true;
   }
 
   end(event) {
@@ -219,4 +278,14 @@ function drawImage(image, scale) {
   canvas.style.width = `${canvas.width / scale}px`;
   canvas.style.height = `${canvas.height / scale}px`;
   return { element: canvas, x, y, mount: () => document.body.appendChild(canvas) };
+}
+
+function pointerInOwner(reservation, point) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  const m = reservation.toLocal, x = point.x, y = point.y;
+  const w = m[6] * x + m[7] * y + m[8];
+  if (!Number.isFinite(w) || w === 0) return null;
+  const local = { x: (m[0] * x + m[1] * y + m[2]) / w,
+    y: (m[3] * x + m[4] * y + m[5]) / w };
+  return Number.isFinite(local.x) && Number.isFinite(local.y) ? local : null;
 }

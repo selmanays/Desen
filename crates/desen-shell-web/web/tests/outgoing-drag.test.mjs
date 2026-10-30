@@ -90,7 +90,7 @@ globalThis.location = { href: 'http://localhost/', origin: 'http://localhost' };
 shell.listen();
 strictEqual(typeof listeners.get('dragstart'), 'function');
 strictEqual(typeof listeners.get('dragend'), 'function');
-strictEqual(shell.canvas.draggable, undefined, 'this event binding must not invent native initiation eligibility');
+strictEqual(shell.canvas.draggable, false, 'without an actual eligible Down native initiation stays disabled');
 function nativeEvent(owner, type = 'dragstart') {
   const writes = [];
   return { target: owner.canvas, type, isTrusted: true, prevented: 0, writes,

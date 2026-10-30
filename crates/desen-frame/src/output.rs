@@ -21,6 +21,9 @@ pub struct InputResult {
     pub consumed: bool,
     /// This input's real text activation still owns the editable session.
     pub text_input: bool,
+    /// This actual primary Down may preserve platform drag initiation.
+    /// No gesture, payload or grant has been started by this metadata.
+    pub native_drag_ready: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -119,6 +122,32 @@ pub struct DragOffer {
     pub text: Option<String>,
     pub files: Vec<DragFile>,
     pub image: Option<Box<DragImage>>,
+}
+
+/// The phase of one same-owner native transport preparation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragPreparationMode {
+    /// The approved Web source and raster reservation at completed press.
+    Press,
+    /// Frozen data/effect only; no source or preview reservation.
+    Data,
+    /// A genuine provider query with its current native Frame preview.
+    Query,
+}
+
+/// A native transport preparation, before any drag lifecycle starts.
+/// The sidecar uses the SAME Frame's resource additions and id authority.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragPreparation {
+    pub mode: DragPreparationMode,
+    pub offer: DragOffer,
+    pub preview: Option<Box<crate::Layer>>,
+    pub image_required: bool,
+    pub source_epoch: u64,
+    pub press: Point,
+    pub slop: f32,
+    /// Device-window coordinates to this real owning Core's pointer space.
+    pub to_local: crate::Transform,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -241,10 +270,11 @@ pub enum NavigationOperation {
 /// names, paths or expressions. Credential, media, embed and system
 /// requests join this list with the features that produce them.
 ///
-/// A web shell's wire tag for a request is its variant's position, so new
-/// variants go at the end.
+/// Web wire tags are assigned explicitly by the owning codec. New requests
+/// retain existing tags and use the next unused wire tag.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
+    DragPrepare(Box<DragPreparation>),
     MediaOpen(Box<crate::MediaOpen>),
     MediaUpdate {
         id: u64,
@@ -338,6 +368,10 @@ pub enum Request {
     },
     /// A prepared offer from the actual M2 gesture, carried by its request ledger.
     DragOffer(Box<DragOffer>),
+    DragAdmission {
+        id: u64,
+        started: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

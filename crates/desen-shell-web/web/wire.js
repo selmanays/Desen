@@ -5,7 +5,7 @@
 // u32 fields are Numbers, byte strings are Uint8Array, enums are the spec's
 // kebab-case names, optional values are null.
 
-export const WIRE_VERSION = 4;
+export const WIRE_VERSION = 5;
 export const MAX_NESTING = 256;
 
 export const POINTER_PHASE = ['down', 'move', 'up', 'cancel', 'leave'];
@@ -64,7 +64,7 @@ const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
   'http-cancel', 'image-fetch', 'http', 'directory-open', 'store', 'navigation',
-  'credential-store', 'credential-clear', 'media-open', 'media-update', 'media-close', 'drag-offer',
+  'credential-store', 'credential-clear', 'media-open', 'media-update', 'media-close', 'drag-offer', 'drag-prepare', 'drag-admission',
 ];
 const DRAG_EFFECT = ['move', 'copy', 'link'];
 const MEDIA_KIND = ['video', 'audio'];
@@ -926,7 +926,7 @@ export function decodeOutput(bytes) {
           damage: r.list(() => ({ x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32() })),
         })),
         requests: r.list(() => readRequest(r)),
-        inputs: r.list(() => ({ id: r.varint(), consumed: r.bool(), textInput: r.bool() })),
+        inputs: r.list(() => ({ id: r.varint(), consumed: r.bool(), textInput: r.bool(), nativeDragReady: r.bool() })),
         schedule: { due: r.option(r.f64), vsync: r.bool() },
         diagnostics: r.list(() => readDiagnostic(r)),
       };
@@ -966,6 +966,7 @@ export function encodeOutput(out) {
         w.varint(i.id);
         w.bool(i.consumed);
         w.bool(i.textInput);
+        w.bool(i.nativeDragReady ?? false);
       });
       w.option(out.schedule.due, w.f64);
       w.bool(out.schedule.vsync);
@@ -1025,12 +1026,21 @@ function writeSession(w, s) {
 function readRequest(r) {
   const type = r.code(REQUEST);
   switch (type) {
-    case 'drag-offer': {
+    case 'drag-admission': return { type, id: r.varint(), started: r.bool() };
+    case 'drag-offer':
+    case 'drag-prepare': {
       const q={type,id:r.varint(),input:r.varint(),pointer:r.varint(),effect:r.code(DRAG_EFFECT),
         text:r.option(r.str),files:r.list(()=>({name:r.str(),mimeType:r.str(),size:r.varint(),source:readDragSource(r)})),
         imageRequired:r.bool(),image:r.option(()=>{const width=r.u32(),height=r.u32(),hotspot=readPoint(r),pixels=r.bytesField();
           if(pixels.length!==width*height*4)throw new WireError('drag image pixels do not match size');
           return {width,height,hotspot,pixels};})};
+      if (type === 'drag-prepare') {
+        q.sourceEpoch = r.varint(); q.press = readPoint(r); q.slop = r.f32();
+        q.toLocal = Array.from({ length: 9 }, () => r.f32());
+        const mode = r.u8();
+        if (mode > 2) throw new WireError('invalid drag preparation mode');
+        if (mode !== 0) q.mode = ['press', 'data', 'query'][mode];
+      }
       return q;
     }
     case 'media-open':
@@ -1182,12 +1192,22 @@ function readDragSource(r) {
 function writeRequest(w, q) {
   w.code(REQUEST, q.type);
   switch (q.type) {
+    case 'drag-admission': w.varint(q.id); w.bool(q.started); break;
     case 'drag-offer':
+    case 'drag-prepare':
       w.varint(q.id);w.varint(q.input);w.varint(q.pointer);w.code(DRAG_EFFECT,q.effect);
       w.option(q.text,t=>w.str(t));
       w.list(q.files,f=>{w.str(f.name);w.str(f.mimeType);w.varint(f.size);w.code(PART_CONTENT,f.source.type);
         if(f.source.type==='bytes')w.bytes(f.source.bytes);else writeFile(w,f.source.file);});
       w.bool(q.imageRequired);w.option(q.image,i=>{w.varint(i.width);w.varint(i.height);writePoint(w,i.hotspot);w.bytes(i.pixels);});
+      if (q.type === 'drag-prepare') {
+        w.varint(q.sourceEpoch); writePoint(w,q.press); w.f32(q.slop);
+        if (!Array.isArray(q.toLocal) || q.toLocal.length !== 9) throw new WireError('drag preparation basis must have nine entries');
+        for (const value of q.toLocal) w.f32(value);
+        const mode = q.mode === undefined ? 0 : ['press', 'data', 'query'].indexOf(q.mode);
+        if (mode < 0) throw new WireError('invalid drag preparation mode');
+        w.u8(mode);
+      }
       break;
     case 'media-open':
       w.varint(q.id); w.code(MEDIA_KIND, q.kind); writeMediaSource(w, q.source); writeMediaSettings(w, q.settings); break;

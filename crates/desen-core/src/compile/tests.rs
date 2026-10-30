@@ -238,24 +238,19 @@ fn refusal(file: &str, at: Option<(u32, u32)>, identity: &str, what: &str) -> Re
 }
 
 #[test]
-fn actions_this_build_does_not_run_stop_the_program() {
-    let screen = "thing s\n  interaction.pointer.click: [\n    set $n = 1,\n    navigate s,\n    \
-                  if $n > 1 then close else [\n      stop,\n      focus self,\n    ],\n  ]\n  \
+fn unsupported_functions_nested_in_actions_stop_the_program() {
+    let screen = "thing s\n  interaction.pointer.click: [\n    set $n = upper(\"a\") == \"A\" ? 1 : 0,\n    navigate s,\n    \
+                  if $n > 1 and lower(\"A\") == \"a\" then close else [\n      stop,\n      focus self,\n    ],\n  ]\n  \
                   state.local: { $n = 0, $t: handle<none>? }\n  \
-                  lifecycle.mount: set $t = after 1s do set $n = 2\n";
+                  lifecycle.mount: set $t = after 1s do set $n = upper(\"b\") == \"B\" ? 2 : 0\n";
     let click = "pages/s.dsn#s@interaction.pointer.click";
     let mount = "pages/s.dsn#s@lifecycle.mount";
     assert_eq!(
         refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
         [
-            refusal(
-                "pages/s.dsn",
-                Some((6, 5)),
-                click,
-                "Navigation with a transition other than literal `instant`",
-            ),
-            refusal("pages/s.dsn", Some((7, 20)), click, "The action `close`"),
-            refusal("pages/s.dsn", Some((13, 29)), mount, "The action `after`"),
+            refusal("pages/s.dsn", Some((5, 14)), click, "The function `upper`",),
+            refusal("pages/s.dsn", Some((7, 19)), click, "The function `lower`"),
+            refusal("pages/s.dsn", Some((13, 50)), mount, "The function `upper`"),
         ]
     );
 }

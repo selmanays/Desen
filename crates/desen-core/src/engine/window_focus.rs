@@ -36,6 +36,9 @@ struct Window {
     session: Option<Session>,
     shown_session: Option<Session>,
     tab: Option<TabPlan>,
+    /// At most one ordinary text selection across the real opaque source scopes.
+    text_selection_scope: Option<Rc<[SourceOwner]>>,
+    text_selection_lease: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +67,33 @@ impl Context {
             self.scope = scope.into();
         }
         self.enabled = parent.enabled && enabled;
+    }
+
+    pub(crate) fn text_selection_revision(&self) -> u64 {
+        self.window.borrow().text_selection_lease
+    }
+
+    pub(crate) fn claim_text_selection(&self) -> u64 {
+        let mut window = self.window.borrow_mut();
+        if window.text_selection_scope.as_deref() != Some(self.scope.as_ref()) {
+            window.text_selection_lease = window.text_selection_lease.wrapping_add(1);
+            window.text_selection_scope = Some(self.scope.clone());
+        }
+        window.text_selection_lease
+    }
+
+    pub(crate) fn owns_text_selection(&self, lease: u64) -> bool {
+        let window = self.window.borrow();
+        window.text_selection_lease == lease
+            && window.text_selection_scope.as_deref() == Some(self.scope.as_ref())
+    }
+
+    /// Genuine outside presses and real text-input focus clear the one lease.
+    pub(crate) fn clear_text_selection(&self) {
+        let mut window = self.window.borrow_mut();
+        if window.text_selection_scope.take().is_some() {
+            window.text_selection_lease = window.text_selection_lease.wrapping_add(1);
+        }
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -115,6 +145,13 @@ impl Context {
 
     pub(crate) fn retire(&self, owner: SourceOwner, cause: Cause) {
         let mut window = self.window.borrow_mut();
+        let selection_retires = window.text_selection_scope.as_ref().is_some_and(|scope| {
+            scope.starts_with(&self.scope) && scope.get(self.scope.len()) == Some(&owner)
+        });
+        if selection_retires {
+            window.text_selection_scope = None;
+            window.text_selection_lease = window.text_selection_lease.wrapping_add(1);
+        }
         let retire = window.focused.as_ref().is_some_and(|target| {
             target.scope.starts_with(&self.scope) && target.scope.get(self.scope.len()) == Some(&owner)
         });
@@ -206,6 +243,9 @@ impl Context {
                 .map(|owner| Session { owner, value })
         });
         if let Some(current) = current {
+            if window.text_selection_scope.take().is_some() {
+                window.text_selection_lease = window.text_selection_lease.wrapping_add(1);
+            }
             window.session = Some(current);
         } else if window.session.as_ref().is_some_and(|session| session.owner.scope == self.scope) {
             window.session = None;

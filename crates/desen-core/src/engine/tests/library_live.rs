@@ -4454,6 +4454,13 @@ thing inner
             ("embedded/acme/widget@0.1.0/pages/inner.dsn", &child),
             ("embedded/acme/widget@0.1.0/contract.dsn", "data items(): list<file>\n"),
         ]);
+        engine.send(Message {
+            t: 2.5,
+            body: MessageBody::Environment(desen_frame::EnvironmentUpdate {
+                shell: Some(desen_frame::ShellKind::Native),
+                ..Default::default()
+            }),
+        });
         tick(&mut engine, 3.0);
         engine.send(key(4.0, 100, "f", false));
         let request = tick(&mut engine, 4.0)

@@ -35,6 +35,9 @@ pub trait Leaves {
     fn selected(&mut self) -> bool {
         false
     }
+    fn text_selection_range(&mut self) -> Option<crate::text::selection::PaintRange> {
+        None
+    }
     /// Declares a conditional native field without evaluating its value.
     fn consumes(&mut self, _leaf: Leaf) {}
 

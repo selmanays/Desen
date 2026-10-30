@@ -758,7 +758,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 ## 17. Engine sabitleri
 
 1. Aşağıdaki `Sabit | Değer` tablosu language major 1'in tek sabit tablosudur; §16'daki sınırlar da ona dahildir. Diğer bölümler sabitleri adıyla anar.
-2. Sabitler major içinde değişmez. Tekil düzeltme: [18 Ekim 2026 metin seçimi kararı ve cihaz geri bildirimi](../founder-questions.md) kapsamında `TOUCH_SELECTION_HANDLE` 12, `TOUCH_SELECTION_TARGET` 44 viewport px'tir; MULTI_CLICK'in touch konum toleransı 22 viewport px olarak ayrılmış, `SLOP_TEXT_CARET` 10 viewport px olarak eklenmiştir. Bu kapalı liste diğer sabitler veya sonraki değişiklikler için istisna oluşturmaz. Madde 3'teki fallback'ler dışında hiçbir sabitin yerini bir shell ya da platform ayarı almaz.
+2. Sabitler major içinde değişmez. Tekil düzeltme: [18 Ekim 2026 metin seçimi kararı ve cihaz geri bildirimi](../founder-questions.md) kapsamında `TOUCH_SELECTION_HANDLE` 12, `TOUCH_SELECTION_TARGET` 44 viewport px'tir; MULTI_CLICK'in touch konum toleransı 22 viewport px olarak ayrılmış, `SLOP_TEXT_CARET` 10 viewport px olarak eklenmiştir. Bu kapalı liste diğer sabitler veya sonraki değişiklikler için istisna oluşturmaz. Madde 3'teki fallback'ler dışında hiçbir sabitin yerini bir shell ya da platform ayarı almaz. Kurucunun 30 Ekim onayıyla macOS'un zaten tanıdığı swipe ayrı native sistem girdisidir ([06 §5.10](06-behavior.md#510-diğer-pointer-inputu)); ham touch için SWIPE sabitinin yerine bir platform eşiği geçirilmez.
 3. **Fallback'ler.** MULTI_CLICK'in süresi, CARET_BLINK ve WHEEL_LINE, işletim sisteminin kullanıcı ayarlarının sadece fallback'idir. Environment bir ayarı taşıyorsa engine onu, taşımıyorsa sabiti kullanır. Diğer bölümlerde bu sabitlerin adı, ayar geldiyse ayarın değeri demektir.
 4. **Platform ayarları.** Environment message'ı `desen::Environment`'ın alanlarına ek olarak şu alanları taşır ([09](09-engine-publish-security.md) §4.5). Web shell tarayıcının, native shell'ler işletim sisteminin açtığı değerleri gönderir; shell'in okuyamadığı bir ayar `none`'dır.
 
@@ -786,7 +786,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | SLOP_TEXT_CARET | Touch'ta dikey metin caret'i sürükleme adayı için 10 viewport px hareket sınırı. Yoğunluktan bağımsızdır; diğer claim'lerin SLOP'unu değiştirmez. |
 | LONG_PRESS | Kendi hareket eşiğini (touch dikey caret adayında SLOP_TEXT_CARET, diğerlerinde SLOP) geçmeden 500 ms |
 | ROTATE_START | 5°: iki temaslı bir rotation'ı başlatan açı değişimi |
-| SWIPE | baskın eksende en az 30 screen px; baskın eksen diğerinin en az 2 katı; release'te en az 300 screen px/s |
+| SWIPE | ham tek temaslı touch için baskın eksende en az 30 screen px; baskın eksen diğerinin en az 2 katı; release'te en az 300 screen px/s |
 | APPROACH_WINDOW | 100 ms |
 | APPROACH_REST | 200 ms |
 | TYPEAHEAD_RESET | 500 ms |

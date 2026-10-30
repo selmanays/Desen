@@ -222,11 +222,13 @@ fn fail(message: &str) {
     std::process::exit(1);
 }
 
-fn abi(_: &Smoke) -> Result<bool, String> {
+fn abi(smoke: &Smoke) -> Result<bool, String> {
     check_delegate().map_err(|e| format!("HTTP delegate: {e}"))?;
     text::check_methods().map_err(|e| format!("text input: {e}"))?;
     super::drop::check_methods().map_err(|e| format!("external drop: {e}"))?;
     super::view::check_outgoing_drag_methods().map_err(|e| format!("outgoing drag: {e}"))?;
+    super::view::check_outgoing_drag_early_contact(&smoke.view)
+        .map_err(|e| format!("outgoing drag early contact: {e}"))?;
     Ok(true)
 }
 

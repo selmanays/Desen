@@ -221,6 +221,7 @@ pub fn methods() -> Vec<Method> {
             outgoing::lift_preview as extern "C" fn(Id_, Sel, Id_, Id_, Id_) -> Id_,
         ),
         method(c"dragInteraction:sessionWillBegin:", outgoing::will_begin as Touches),
+        method(c"dragInteraction:sessionDidMove:", outgoing::moved as Touches),
         method(
             c"dragInteraction:session:didEndWithOperation:",
             outgoing::ended as extern "C" fn(Id_, Sel, Id_, Id_, usize),
@@ -268,20 +269,66 @@ pub(super) fn state_of<'a>(this: Id_) -> Option<&'a ViewState> {
     unsafe { slot.read().as_ref() }
 }
 
+/// Allocates the real UIKit subclass before its optional Rust state is
+/// installed. During this existing construction phase callbacks find no
+/// state; dealloc already accepts the zero-filled state ivar.
+fn allocate_view(_mt: MainThread, frame: NSRect) -> Result<(Id<DesenView>, isize), Error> {
+    let (cls, offset) = view_class()?;
+    // SAFETY: `+alloc` returns a +1, zero-filled instance;
+    // `-[UIView initWithFrame:]` takes CGRect and returns +1 or nil.
+    let ptr: Id_ = unsafe {
+        let raw: Id_ = send(cls.as_object(), sel!(c"alloc"), ());
+        send(raw, sel!(c"initWithFrame:"), (frame,))
+    };
+    // SAFETY: nil or the same +1 registered DesenView instance.
+    let view = unsafe { Id::<DesenView>::from_owned(ptr.cast()) }
+        .ok_or(Error::Nil("-[DesenView initWithFrame:]"))?;
+    Ok((view, offset))
+}
+
+/// Actual UIKit properties observed before any Core press or native touch.
+#[cfg(feature = "native-tests")]
+#[derive(Debug)]
+pub struct NativeDragPrecontact {
+    pub enabled: bool,
+    pub simultaneous: bool,
+    pub attached: bool,
+    pub delegate: bool,
+}
+
+/// No UIApplication, window, runtime, fake session, touch or drag callback.
+/// Uses the exact allocation and interaction constructor that product `new`
+/// uses; the safe pre-state construction phase needs no account/storage.
+#[cfg(feature = "native-tests")]
+pub fn native_drag_precontact(mt: MainThread) -> Result<NativeDragPrecontact, Error> {
+    let (view, _) = allocate_view(mt, NSRect::new(0.0, 0.0, 40.0, 30.0))?;
+    let interaction = outgoing::attached_interaction(view.as_object())?;
+    // SAFETY: these are the actual live UIKit interaction's BOOL getters and
+    // +0 UIView/delegate getters, read on the proven process main thread.
+    let observed = unsafe {
+        let attached: Id_ = send(interaction.as_object(), sel!(c"view"), ());
+        let delegate: Id_ = send(interaction.as_object(), sel!(c"delegate"), ());
+        NativeDragPrecontact {
+            enabled: bool_of(send::<_, BOOL>(interaction.as_object(), sel!(c"isEnabled"), ())),
+            simultaneous: bool_of(send::<_, BOOL>(
+                interaction.as_object(),
+                sel!(c"allowsSimultaneousRecognitionDuringLift"),
+                (),
+            )),
+            attached: attached == view.as_object(),
+            delegate: delegate == view.as_object(),
+        }
+    };
+    // Both real native objects are released within the caller's pool. No
+    // production state/driver, provider lease or user resource was created.
+    Ok(observed)
+}
+
 impl DesenView {
     /// A new view with `frame` owning `state`, showing frames in its own
     /// layer.
     pub fn new(_mt: MainThread, frame: NSRect, state: ViewState) -> Result<Id<DesenView>, Error> {
-        let (cls, offset) = view_class()?;
-        // SAFETY: `+alloc` returns a +1, zero-filled instance;
-        // `-[UIView initWithFrame:]` takes CGRect and returns +1 or nil.
-        let ptr: Id_ = unsafe {
-            let raw: Id_ = send(cls.as_object(), sel!(c"alloc"), ());
-            send(raw, sel!(c"initWithFrame:"), (frame,))
-        };
-        // SAFETY: nil or +1.
-        let view = unsafe { Id::<DesenView>::from_owned(ptr.cast()) }
-            .ok_or(Error::Nil("-[DesenView initWithFrame:]"))?;
+        let (view, offset) = allocate_view(_mt, frame)?;
         let this = view.as_object();
         // SAFETY: `-setMultipleTouchEnabled:` takes BOOL; `-layer` returns
         // the view's +0 CALayer, retained here; the filter names are
@@ -805,6 +852,27 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                     outgoing::Offer { id, input, pointer, effect, text, files, image, image_required },
                 );
             }
+            ShellRequest::DragPrepare {
+                mode,
+                id,
+                input,
+                pointer,
+                effect,
+                text,
+                files,
+                image,
+                image_required,
+                source_epoch,
+                ..
+            } => {
+                outgoing::prepare_native(
+                    state,
+                    mode,
+                    outgoing::Offer { id, input, pointer, effect, text, files, image, image_required },
+                    source_epoch,
+                );
+            }
+            ShellRequest::DragAdmission { id, started } => outgoing::admitted(state, id, started),
             ShellRequest::RequestCancel { id } => {
                 state.outgoing_drag.borrow_mut().cancel(id);
                 outgoing::refresh(state);
@@ -1153,6 +1221,12 @@ fn paint_media(state: &ViewState) {
     }
 }
 
+/// The existing smoke's ABI step also checks the live interaction's admission.
+#[cfg(feature = "native-tests")]
+pub(super) fn check_outgoing_drag_early_contact(view: &DesenView) -> Result<(), String> {
+    outgoing::check_early_contact(view.as_object())
+}
+
 /// The native smoke verifies the actual installed delegate ABI, not only Rust signatures.
 #[cfg(feature = "native-tests")]
 pub(super) fn check_outgoing_drag_methods() -> Result<(), String> {
@@ -1161,8 +1235,8 @@ pub(super) fn check_outgoing_drag_methods() -> Result<(), String> {
         .into_iter()
         .filter(|method| method.sel.to_bytes().starts_with(b"dragInteraction:"))
         .collect();
-    if methods.len() != 8 {
-        return Err(format!("expected eight actual UIKit drag callbacks, got {}", methods.len()));
+    if methods.len() != 9 {
+        return Err(format!("expected nine actual UIKit drag callbacks, got {}", methods.len()));
     }
     for method in methods {
         let required = method.sel == c"dragInteraction:itemsForBeginningSession:";
@@ -1217,6 +1291,7 @@ mod native_outgoing_drag_registration_regression {
             c"dragInteraction:itemsForBeginningSession:",
             c"dragInteraction:previewForLiftingItem:session:",
             c"dragInteraction:sessionWillBegin:",
+            c"dragInteraction:sessionDidMove:",
             c"dragInteraction:session:didEndWithOperation:",
             c"dragInteraction:sessionDidTransferItems:",
             c"dragInteraction:sessionAllowsMoveOperation:",
@@ -1240,4 +1315,19 @@ mod native_outgoing_drag_registration_regression {
         }
         assert!(outgoing::check_close_custody().is_ok());
     }
+}
+
+/// Observes a real neutral NSItemProvider without a UIDragSession or gesture.
+#[cfg(feature = "native-tests")]
+#[derive(Debug)]
+pub struct NativeDragProviderPhase {
+    pub data: Option<Vec<u8>>,
+    pub error: bool,
+    pub phase: u8,
+}
+
+#[cfg(feature = "native-tests")]
+pub fn native_drag_provider_phase_zero(_mt: MainThread) -> Result<NativeDragProviderPhase, String> {
+    let (data, error, phase) = outgoing::provider_phase_zero()?;
+    Ok(NativeDragProviderPhase { data, error, phase })
 }

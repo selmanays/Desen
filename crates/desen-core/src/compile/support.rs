@@ -7,9 +7,9 @@
 //! this.
 //!
 //! The constructs, from what the runtime and the evaluator carry:
-//! - the actions `scroll`, overlay `open`, `close`, deferred `copy`,
-//!   unimplemented system `invoke` requests and the timers
-//!   (`runtime::actions` runs the others);
+//! - `scroll`, `copy` with a handle operand, and unimplemented system
+//!   `invoke` requests (implemented action slots and timer bodies are still
+//!   walked for unsupported expressions);
 //! - the manifest item `uses` when no resolved folders were supplied;
 //! - the calls `eval::unimplemented_call` names.
 //!

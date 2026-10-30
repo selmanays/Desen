@@ -254,6 +254,29 @@ const OUTPUTS = {
       { type: 'http-cancel', id: 7n },
       { type: 'image-fetch', id: 8n, url: 'https://example.com/a.png' },
       {
+        type: 'drag-prepare', id: 28n, input: 29n, pointer: 30n, effect: 'copy',
+        text: 'press snapshot', files: [], imageRequired: true,
+        image: { width: 1, height: 1, hotspot: { x: -2.5, y: 3 }, pixels: Uint8Array.of(10, 20, 30, 255) },
+        sourceEpoch: 31n, press: { x: 10, y: 15 }, slop: 4,
+        toLocal: [0.5, 0, -10, 0, 0.5, -5, 0, 0, 1],
+      },
+      {
+        type: 'drag-prepare', mode: 'data', id: 32n, input: 29n, pointer: 30n, effect: 'copy',
+        text: 'press snapshot', files: [], imageRequired: true,
+        image: null,
+        sourceEpoch: 31n, press: { x: 10, y: 15 }, slop: 4,
+        toLocal: [0.5, 0, -10, 0, 0.5, -5, 0, 0, 1],
+      },
+      {
+        type: 'drag-prepare', mode: 'query', id: 33n, input: 29n, pointer: 30n, effect: 'copy',
+        text: 'press snapshot', files: [], imageRequired: true,
+        image: { width: 1, height: 1, hotspot: { x: -2.5, y: 3 }, pixels: Uint8Array.of(10, 20, 30, 255) },
+        sourceEpoch: 31n, press: { x: 10, y: 15 }, slop: 4,
+        toLocal: [0.5, 0, -10, 0, 0.5, -5, 0, 0, 1],
+      },
+      { type: 'drag-admission', id: 33n, started: false },
+      { type: 'drag-admission', id: 33n, started: true },
+      {
         type: 'drag-offer', id: 25n, input: 26n, pointer: 27n, effect: 'copy',
         text: 'actual drag text',
         files: [
@@ -264,7 +287,7 @@ const OUTPUTS = {
         image: { width: 1, height: 1, hotspot: { x: -2.5, y: 3 }, pixels: Uint8Array.of(10, 20, 30, 255) },
       },
     ],
-    inputs: [{ id: 1n, consumed: true, textInput: true }, { id: 2n, consumed: false, textInput: false }],
+    inputs: [{ id: 1n, consumed: true, textInput: true, nativeDragReady: true }, { id: 2n, consumed: false, textInput: false, nativeDragReady: false }],
     schedule: { due: 1700000000123.5, vsync: true },
     diagnostics: [{ code: 'R7207', severity: 'warning', message: 'quota', subject: '/playground' }],
   },

@@ -59,7 +59,10 @@ fn external_text_drop_targets_the_deepest_accepting_thing_and_bubbles() {
     assert_eq!(engine.state(ROOT, "value"), Some(text("Dropped")));
     assert_eq!(engine.state(ROOT, "drops"), Some(n(1.0)));
     assert_eq!(engine.state(ROOT, "bubbles"), Some(n(1.0)));
-    assert_eq!(out.inputs, [InputResult { id: 1, consumed: true, text_input: false }]);
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 1, consumed: true, text_input: false, native_drag_ready: false }]
+    );
     assert_eq!(over(&mut engine, TARGET), Value::Boolean(false));
 }
 
@@ -89,7 +92,10 @@ fn external_text_drop_uses_line_input_normalization_and_keeps_pointer_receipts_f
     let mut engine = running_app(source);
     let out = dropped(&mut engine, 10.0, 1, DropPhase::Drop, "a\r\nb");
     assert_eq!(engine.state(ROOT, "value"), Some(text("a b")));
-    assert_eq!(out.inputs, [InputResult { id: 1, consumed: true, text_input: false }]);
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 1, consumed: true, text_input: false, native_drag_ready: false }]
+    );
     assert_eq!(engine.focused(), engine.find(TARGET));
 }
 

@@ -81,6 +81,7 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
             }
             NodeKind::Effective { thing, leaf } => compute_effective(self, g, thing, leaf),
             NodeKind::Selection { thing } => super::selection::selected(self, g, thing),
+            NodeKind::WindowTextRange { thing, signal } => super::window_range::value(self, g, thing, signal),
             NodeKind::ImageInput { thing, leaf } => super::images::input(self, g, thing, leaf),
             NodeKind::Mounted { copy } => mounted(self, g, copy),
             NodeKind::Source { slot } => source(self, g, slot),
@@ -1181,6 +1182,9 @@ pub(crate) fn readout_cell(
     let t = cx.w.thing(thing)?;
     if let Some(id) = t.readouts.get(path) {
         return Some(*id);
+    }
+    if path == super::window_range::PATH && cx.w.canvas.is_none() {
+        return super::window_range::cells(cx, g, thing).map(|(_, output)| output);
     }
     if path == "manipulation.selected" && cx.w.canvas.is_none() {
         let id = cx.derived(g, NodeKind::Selection { thing });

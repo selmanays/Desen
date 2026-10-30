@@ -11,8 +11,10 @@
 mod drag;
 mod drag_export;
 mod scroll_motion;
+mod selected_text;
 mod selection;
 mod touch;
+mod window_text;
 
 use touch::TouchRotation;
 
@@ -107,6 +109,8 @@ struct ShownMenu {
     kind: EditMenuKind,
     position: Point,
     focus_revision: u64,
+    window_selection: bool,
+    selection_lease: Option<u64>,
 }
 
 /// A point on a scroller's scrollbar hit strip (06 §4.12 item 2, S12).
@@ -253,6 +257,7 @@ pub(super) struct TaskOut {
     pub strip: Option<Option<ThingId>>,
     /// A handler, `prevent` or a built-in used the input (06 §9.5).
     pub consumed: bool,
+    pub native_drag_ready: bool,
     pub kind: Option<TaskKind>,
     pub propagation: Outcome,
     pub builtins: bool,
@@ -322,6 +327,10 @@ pub(super) struct InputState {
     text_scroll: Point64,
     touch_handles: Option<ThingId>,
     text_handle_drag: Option<TextHandleDrag>,
+    /// One real selected-input press, until its claim, click or cancellation.
+    selected_text_press: Option<selected_text::SelectedTextPress>,
+    /// TX13's one active native position owner, absent for ordinary idle trees.
+    window_text: Option<Box<window_text::State>>,
     /// Space activation is armed on this thing (06 §6.7 item 3).
     space_armed: Option<ThingId>,
     /// The pointer's position in viewport px while it is in the window.
@@ -350,6 +359,7 @@ pub(super) struct InputState {
     external_drop: drag::ExternalDrop,
     internal_drag: Option<Box<drag::InternalDrag>>,
     drag_press: Option<(u64, u64)>,
+    pressed_drag: Option<Box<drag::PressedDrag>>,
     moving: Option<Moving>,
     resizing: Option<Resizing>,
     rotating: Option<Rotating>,
@@ -402,6 +412,8 @@ impl InputState {
             text_scroll: Point64::default(),
             touch_handles: None,
             text_handle_drag: None,
+            selected_text_press: None,
+            window_text: None,
             space_armed: None,
             position: None,
             last_position: None,
@@ -418,6 +430,7 @@ impl InputState {
             external_drop: drag::ExternalDrop::default(),
             internal_drag: None,
             drag_press: None,
+            pressed_drag: None,
             moving: None,
             resizing: None,
             rotating: None,
@@ -949,6 +962,7 @@ impl InputState {
         if matches!(input, InputKind::Pointer(pointer) if matches!(pointer.kind, PointerPhase::Down | PointerPhase::Cancel))
         {
             self.selection.pending = None;
+            self.selected_text_press = None;
         }
         match input {
             InputKind::Key(key) => self.window.set_modifiers(key.modifiers),
@@ -1003,12 +1017,59 @@ impl InputState {
         }
     }
 
+    fn native_claims<'a>(&mut self, cx: &mut Cx<'a, '_>, origin: Option<ThingId>) -> Claims<'a> {
+        let chain: Vec<_> =
+            origin.map(|thing| Tree::new(cx.pipeline).chain(thing).collect()).unwrap_or_default();
+        let mut editable = true;
+        let mut movable = BTreeMap::new();
+        let mut resizable = BTreeMap::new();
+        let mut draggable = BTreeMap::new();
+        let mut reorder = BTreeMap::new();
+        for &thing in chain.iter().rev() {
+            editable &= cx.leaf(thing, leaf!("manipulation.editable")) != Value::Boolean(false);
+            movable.insert(
+                thing,
+                editable && axis(&cx.leaf(thing, leaf!("manipulation.movable.axis"))).is_some(),
+            );
+            let resize_axis = axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis")));
+            resizable.insert(thing, editable && resize_axis.is_some());
+            draggable.insert(thing, self.drag_offer(cx, thing) || self.selected_text_source() == Some(thing));
+            reorder.insert(thing, self.reorder_owner(cx, thing).is_some());
+        }
+        Claims { tree: Tree::new(cx.pipeline), movable, resizable, draggable, reorder }
+    }
+
+    fn native_drag_source(&mut self, cx: &mut Cx<'_, '_>, input: &PointerInput) -> Option<ThingId> {
+        if input.kind != PointerPhase::Down
+            || input.button.unwrap_or(PointerButton::Primary) != PointerButton::Primary
+            || self.pointer.sequence_pointer() != Some(input.pointer)
+        {
+            return None;
+        }
+        let claims = self.native_claims(cx, self.pointer.capture_target());
+        self.pointer.native_drag_source(&claims, self.window.is_held("Space"))
+    }
+
     /// A mouse, pen or touch input (06 §5). A touch contact hit-tests where
     /// it is but never becomes the hover position (06 §5.8 item 1).
     pub fn pointer_input(&mut self, cx: &mut Cx<'_, '_>, input: &PointerInput, id: u64) {
         let touch = input.pointer_type == PointerType::Touch;
+        if touch && input.kind == PointerPhase::Cancel && self.pending_native_custody(input.pointer) {
+            // The actual selected native session now owns this contact. Its
+            // real move/terminal advances the same pending sequence; this is
+            // not a second press or a manufactured drag start.
+            cx.out.consumed = true;
+            return;
+        }
+        let snapshot_press = input.kind == PointerPhase::Down
+            && input.button.unwrap_or(PointerButton::Primary) == PointerButton::Primary
+            && self.pointer.sequence_pointer().is_none();
+        if snapshot_press {
+            self.discard_pressed_drag(cx);
+        }
         if input.kind == PointerPhase::Down && self.pointer.sequence_pointer().is_none() {
             self.text_handle_drag = None;
+            self.release_window_text_handle();
         }
         if let Some(drag) = self.text_handle_drag.as_mut().filter(|h| h.pointer.pointer == input.pointer) {
             drag.pointer = input.clone();
@@ -1028,7 +1089,10 @@ impl InputState {
                 )
             })
             .flatten()
-            .filter(|h| self.touch_handles == Some(h.thing) && self.focus.focused_thing() == Some(h.thing));
+            .filter(|h| {
+                (self.touch_handles == Some(h.thing) && self.focus.focused_thing() == Some(h.thing))
+                    || self.window_text_handle_owner(h.thing)
+            });
         let caret = (touch
             && input.kind == PointerPhase::Down
             && handle.is_none()
@@ -1043,7 +1107,9 @@ impl InputState {
         .filter(|h| self.touch_handles == Some(h.thing) && self.focus.focused_thing() == Some(h.thing));
         if let Some(handle) = handle.or(caret) {
             hit = Some(handle.thing);
-            if let Some(model) = self.texts.get(&handle.thing) {
+            if self.window_text_handle_press(handle, input) {
+                // The actual native handle owner already captured its opposite position.
+            } else if let Some(model) = self.texts.get(&handle.thing) {
                 let (start, end) = model.selection_range();
                 self.text_handle_drag = Some(TextHandleDrag {
                     thing: handle.thing,
@@ -1131,25 +1197,13 @@ impl InputState {
         let mut steps = Vec::new();
         let origin = self.pointer.capture_target().or(hit);
         let chain: Vec<_> = origin.map(|t| cx.tree().chain(t).collect()).unwrap_or_default();
-        let mut editable = true;
-        let mut movable = BTreeMap::new();
-        let mut resizable = BTreeMap::new();
-        let mut draggable = BTreeMap::new();
-        let mut reorder = BTreeMap::new();
+        let tree = self.native_claims(cx, origin);
         for &thing in chain.iter().rev() {
-            editable &= cx.leaf(thing, leaf!("manipulation.editable")) != Value::Boolean(false);
-            movable.insert(
-                thing,
-                editable && axis(&cx.leaf(thing, leaf!("manipulation.movable.axis"))).is_some(),
-            );
-            let resize_axis = axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis")));
-            resizable.insert(thing, editable && resize_axis.is_some());
-            draggable.insert(thing, self.drag_offer(cx, thing));
-            reorder.insert(thing, self.reorder_owner(cx, thing).is_some());
             if self.press_zone.is_none()
-                && editable
+                && tree.claims(thing).resizable
                 && self.pointer.capture_target() == Some(thing)
-                && let (Some(position), Some(axis)) = (self.press_position, resize_axis)
+                && let Some(position) = self.press_position
+                && let Some(axis) = axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis")))
                 && let Value::Number(size) = cx.leaf(thing, leaf!("manipulation.resizable.hit-size"))
                 && let Some(zone) = resizing::zone_for(
                     cx.pipeline,
@@ -1165,7 +1219,6 @@ impl InputState {
             }
         }
         {
-            let tree = Claims { tree: cx.tree(), movable, resizable, draggable, reorder };
             let space = self.window.is_held("Space");
             let press = match press_bar {
                 Some(b) => PressHit { target: Some(b.scroller), zone: None, scrollbar: true },
@@ -1235,6 +1288,9 @@ impl InputState {
         self.update_capture(cx, hit);
         self.end_task(cx);
         self.follow_ups(cx);
+        if matches!(input.kind, PointerPhase::Up | PointerPhase::Cancel) {
+            self.selected_text_press = None;
+        }
         if matches!(input.kind, PointerPhase::Up | PointerPhase::Cancel)
             && self.text_handle_drag.as_ref().is_some_and(|h| h.pointer.pointer == input.pointer)
         {
@@ -1249,6 +1305,13 @@ impl InputState {
                 }
             }
         }
+        if snapshot_press {
+            self.freeze_pressed_drag(cx, input, id);
+        } else if matches!(input.kind, PointerPhase::Up | PointerPhase::Cancel)
+            && self.pressed_drag.as_ref().is_some_and(|press| press.pointer == input.pointer)
+        {
+            self.discard_pressed_drag(cx);
+        }
     }
 
     fn run_steps(&mut self, cx: &mut Cx<'_, '_>, steps: &mut Vec<PointerStep<ThingId>>, shift: bool) {
@@ -1261,8 +1324,10 @@ impl InputState {
             match step {
                 PointerStep::Dispatch(event) => {
                     if event.kind == PointerEventKind::Release && event.cancelled {
+                        self.discard_pressed_drag(cx);
                         self.text_handle_drag = None;
                         self.selection.pending = None;
+                        self.selected_text_press = None;
                     }
                     let (name, payload) = pointer_event(&event, cx.os());
                     let outcome = cx.dispatch(event.target, &name, &payload);
@@ -1311,6 +1376,7 @@ impl InputState {
                     } else if matches!(claim.kind, ClaimKind::Drag | ClaimKind::Reorder) {
                         self.start_internal_drag(cx, claim.thing, claim.kind == ClaimKind::Reorder);
                     }
+                    self.selected_text_press = None;
                 }
                 PointerStep::ClaimMove { claim, position, delta, total } => match claim.kind {
                     ClaimKind::Resize => self.resize_pointer(cx, claim.thing, position, delta),
@@ -1341,6 +1407,7 @@ impl InputState {
                             model.pointer_release();
                         }
                         self.text_handle_drag = None;
+                        self.release_window_text_handle();
                     }
                     if claim.kind == ClaimKind::Scrollbar {
                         self.bar_drag = None;
@@ -1814,6 +1881,7 @@ impl InputState {
                 }
             }
             "interaction.pointer.click" => {
+                self.selected_text_click(cx);
                 let pending = self.selection.pending.take();
                 self.selection_click(cx, target, pending);
                 if let Some(link) = point.and_then(|point| super::links::at(cx.pipeline, target, point)) {
@@ -1833,6 +1901,12 @@ impl InputState {
         at: Option<Point>,
         modality: TaskModality,
     ) {
+        if self.defer_selected_text_press(cx, target, count, shift, at, modality) {
+            return;
+        }
+        if self.window_text_press(cx, target, count, shift, at, modality) {
+            return;
+        }
         let lands = press_focus(&cx.tree(), target);
         self.set_focus(cx, lands, modality, true);
         let Some(input) = lands.filter(|&f| cx.tree().chain(target).any(|t| t == f)) else { return };
@@ -1904,6 +1978,10 @@ impl InputState {
     /// under the pointer, taken inside the input's content box; beyond it
     /// the autoscroll moves the text (06 §5.6).
     fn drag_select(&mut self, cx: &mut Cx<'_, '_>, input: ThingId, position: Point) {
+        if self.window_text_claim() == Some(input) {
+            self.window_text_move(cx, position);
+            return;
+        }
         if self.focus.focused_thing() != Some(input) {
             return;
         }
@@ -2380,6 +2458,10 @@ impl InputState {
             cx.out.consumed = true;
             return;
         }
+        // 9. TX13 Select All acts only when a real window selection exists.
+        if self.window_text_select_all(cx, input) {
+            return;
+        }
         // 10. Clipboard chords (M4, C13): the command joins the queue; its
         // default runs once the queue has dispatched it.
         if let Some(command) = clipboard_command(input, cx.os()) {
@@ -2490,6 +2572,13 @@ impl InputState {
         target: ThingId,
     ) {
         if !self.is_text_input(cx, target) {
+            if command == ClipboardCommand::Copy
+                && let Some(text) = self.window_text_copy(cx)
+            {
+                cx.out.requests.push(Request::ClipboardWrite { text });
+                cx.out.builtins = true;
+                cx.out.consumed = true;
+            }
             return;
         }
         let Some(model) = self.texts.get_mut(&target) else { return };
@@ -2570,6 +2659,10 @@ impl InputState {
     /// (09 §5.10 item 4). Any other token selects nothing.
     pub fn select_all_input(&mut self, cx: &mut Cx<'_, '_>, token: Option<u64>) {
         cx.begin(TaskKind::Input { activation: false });
+        if self.window_text_select_all_input(cx, token) {
+            self.end_task(cx);
+            return;
+        }
         let (target, chosen) = match token {
             None => (self.focused(cx).filter(|&f| self.is_text_input(cx, f)), None),
             Some(token) => {
@@ -2603,6 +2696,9 @@ impl InputState {
     /// input by its current rows (I1, 09 §5.10). A readonly or secure one
     /// still selects.
     fn menu_holds(&self, cx: &mut Cx<'_, '_>, menu: &ShownMenu) -> bool {
+        if menu.window_selection {
+            return self.window_text_menu_holds(cx, menu);
+        }
         menu.focus_revision == self.focus_revision
             && cx.program.mounted(menu.target).unwrap_or_else(|| cx.pipeline.entry_of(menu.target).is_some())
             && cx.tree().focusable(menu.target)
@@ -2664,6 +2760,7 @@ impl InputState {
         self.sync_scroll_activity(cx);
         self.drain(cx);
         self.sync_editing(cx);
+        self.catch_up_window_text(cx);
         cx.end();
     }
 
@@ -2710,6 +2807,7 @@ impl InputState {
                     let outcome = cx.dispatch(target, &name, &payload);
                     let pending = self.selection.pending.take();
                     if builtins && !outcome.prevented {
+                        self.selected_text_click(cx);
                         self.selection_click(cx, target, pending);
                         if let Some(link) = super::links::at(cx.pipeline, target, event.position) {
                             self.activate_link(cx, target, link.index);
@@ -2741,6 +2839,10 @@ impl InputState {
                     let (name, payload) = pointer_event(&event, cx.os());
                     let prevented = cx.dispatch(target, &name, &payload).prevented;
                     if builtins && !prevented {
+                        if self.window_text_touch_tap(cx, target, event.position, event.modifiers) {
+                            self.end_task(cx);
+                            continue;
+                        }
                         self.selection.pending = self.selection_press(cx, target, event.modifiers);
                         // One tap on the focused input's selected range keeps
                         // it and asks for its callout (06 §5.8 item 2).
@@ -2779,7 +2881,9 @@ impl InputState {
                     cx.begin(TaskKind::FollowUp { activation: true });
                     // On the focused input's selected range a long press keeps
                     // the range; elsewhere it selects the word (06 §5.8 item 3.2).
+                    let ordinary = builtins && self.window_text_long_press(cx, target, event.position);
                     if builtins
+                        && !ordinary
                         && press_focus(&cx.tree(), target).is_some_and(|input| self.is_text_input(cx, input))
                     {
                         match self.on_selection(cx, target, event.position) {
@@ -3336,8 +3440,11 @@ impl InputState {
         if target.is_some() && !self.window.enabled() {
             return;
         }
-        self.window.set(target, super::window_focus::Cause { time: cx.t, kind: cx.out.kind, modality });
         let next = target.map(FocusTarget::thing);
+        if next.is_some_and(|thing| self.is_text_input(cx, thing)) {
+            self.clear_window_text(cx, true);
+        }
+        self.window.set(target, super::window_focus::Cause { time: cx.t, kind: cx.out.kind, modality });
         let old_target = self.focus.focused();
         let old = self.focus.focused_thing();
         {
@@ -3358,6 +3465,7 @@ impl InputState {
         if old != next {
             self.touch_handles = None;
             self.text_handle_drag = None;
+            self.selected_text_press = None;
             cx.program.history_input(HistoryInput::Boundary);
             if let Some(old) = old
                 && let Some(commit) = self.leave_session(cx, old)
@@ -3891,22 +3999,32 @@ impl InputState {
     /// focused thing can no longer hold focus, hover, `pressed` and focus
     /// follow in a layout task. Returns whether one ran.
     pub fn after_paint(&mut self, cx: &mut Cx<'_, '_>) -> bool {
+        let native_custody = self
+            .pressed_drag
+            .as_ref()
+            .and_then(|press| press.native.as_ref())
+            .is_some_and(|native| native.custody);
+        self.retire_pressed_drag(cx);
+        let native_lost = native_custody && self.pressed_drag.is_none();
         let hit = self.position.and_then(|p| {
             resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density).0
         });
         let lost = self.focus.focused_thing().filter(|_| !self.focus_valid(cx));
         let handle_lost = self.pointer.active_claim().is_some_and(|claim| {
             claim.kind == ClaimKind::TextSelection
+                && self.window_text_claim() != Some(claim.thing)
                 && (self.focus.focused_thing() != Some(claim.thing)
                     || self.texts.get(&claim.thing).is_none_or(|m| !m.config().editable))
         });
-        let capture_lost =
-            handle_lost || self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
+        let capture_lost = native_lost
+            || handle_lost
+            || self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
         let move_lost = self.moving.as_ref().is_some_and(|m| !cx.tree().can_receive(m.thing));
         let rotate_lost = self.rotating.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing))
             || self.rotation_target.is_some_and(|t| !cx.tree().can_receive(t));
         let resize_lost = self.resizing.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
         let drag_changed = self.internal_drag_changed(cx) || self.external_drop_changed(cx);
+        let text_changed = self.window_text_needs_reconcile(cx);
         if hit == self.hit
             && lost.is_none()
             && !capture_lost
@@ -3914,11 +4032,15 @@ impl InputState {
             && !rotate_lost
             && !resize_lost
             && !drag_changed
+            && !text_changed
             && !self.scroll_move
         {
             return false;
         }
         cx.begin(TaskKind::Layout);
+        if text_changed {
+            self.reconcile_window_text(cx);
+        }
         if capture_lost {
             self.text_handle_drag = None;
             cx.program.history_input(HistoryInput::PointerCancelAll);
@@ -4002,7 +4124,9 @@ impl InputState {
     /// cancelled, held keys and modifiers clear without releases, wheel
     /// sequences end and Space activation disarms. Focus stays.
     pub fn window_blur(&mut self, cx: &mut Cx<'_, '_>) {
+        self.discard_pressed_drag(cx);
         self.selection.pending = None;
+        self.selected_text_press = None;
         self.text_press = None;
         self.text_handle_drag = None;
         self.window_revision = self.window_revision.wrapping_add(1);
@@ -4051,6 +4175,9 @@ impl InputState {
     /// The built-in of `context` on a text input: the platform's edit menu
     /// with the commands the input can run now (schema/03 P7, 09 §5.10).
     fn edit_menu(&mut self, cx: &mut Cx<'_, '_>, target: ThingId, position: Point, kind: EditMenuKind) {
+        if self.window_text_edit_menu(cx, target, position, kind) {
+            return;
+        }
         // The current rows, also when a handler of this task changed them (I1).
         let Some(facts) = config_of(cx, target) else { return };
         if !facts.editable {
@@ -4078,14 +4205,29 @@ impl InputState {
         self.menu_token += 1;
         let token = self.menu_token;
         cx.out.requests.push(Request::EditMenu { kind, position, anchor, commands, token });
-        self.menu = Some(ShownMenu { target, token, kind, position, focus_revision: self.focus_revision });
+        self.menu = Some(ShownMenu {
+            target,
+            token,
+            kind,
+            position,
+            focus_revision: self.focus_revision,
+            window_selection: false,
+            selection_lease: None,
+        });
     }
 
     /// The edit menu closes when its input unmounts or loses focus (09
     /// §5.10).
     pub fn close_menu(&mut self, pipeline: &Pipeline, out: &mut Vec<Request>) {
         let Some(target) = self.menu.map(|m| m.target) else { return };
-        let gone = pipeline.entry_of(target).is_none();
+        let gone = pipeline.entry_of(target).is_none()
+            || self.menu.is_some_and(|menu| {
+                menu.window_selection
+                    && (!self.window_text_menu_owner(&menu)
+                        || !pipeline.entry_of(menu.target).is_some_and(|entry| {
+                            entry.facts.shown && entry.facts.selectable && entry.facts.input.is_none()
+                        }))
+            });
         let unfocused = self.focus.focused_thing() != Some(target) && self.focused_at_menu == Some(target);
         if gone || unfocused {
             out.push(Request::EditMenuClose);
@@ -4102,7 +4244,7 @@ impl InputState {
     /// dispatches a synthetic `move`. Returns whether it ran, so the frame
     /// asks for the next vsync.
     pub fn autoscroll(&mut self, cx: &mut Cx<'_, '_>) -> bool {
-        if self.internal_drag.is_some() || self.external_drop.active {
+        if self.internal_drag.is_some() || self.external_drop.active || self.window_text_claim().is_some() {
             return self.drag_autoscroll(cx);
         }
         if self.pointer.active_claim().is_some_and(|c| matches!(c.kind, ClaimKind::Move | ClaimKind::Resize))

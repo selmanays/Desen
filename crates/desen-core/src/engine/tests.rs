@@ -593,7 +593,10 @@ fn messages_before_launch_are_dropped() {
     engine.send(pointer(1.0, 41, PointerPhase::Move, 5.0, 5.0));
     let out = tick(&mut engine, 2.0);
     assert!(out.frame.is_none());
-    assert_eq!(out.inputs, [InputResult { id: 41, consumed: false, text_input: false }]);
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 41, consumed: false, text_input: false, native_drag_ready: false }]
+    );
     // Without a load, a plain engine does not launch.
     let mut empty = Engine::new();
     empty.send(launch(1.0, 100.0, 100.0));
@@ -667,7 +670,7 @@ fn a_failed_load_reports_r7401_once_then_its_causes() {
 
 #[test]
 fn a_package_that_uses_what_this_build_lacks_does_not_load() {
-    let home = "thing home\n  content.text.value: upper($a)\n  interaction.pointer.click: navigate home\n  \
+    let home = "thing home\n  content.text.value: upper($a)\n  interaction.pointer.click: [navigate home, set $a = lower($a)]\n  \
                 state.local: { $a = \"a\" }\n";
     let result = load_files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]);
     assert!(!result.ok);
@@ -685,10 +688,7 @@ fn a_package_that_uses_what_this_build_lacks_does_not_load() {
         [
             ("R7401", "The package failed to load: it uses constructs this engine build does not implement."),
             ("R7403", "pages/home.dsn:4:23: The function `upper` is not implemented by this engine build."),
-            (
-                "R7403",
-                "pages/home.dsn:5:30: Navigation with a transition other than literal `instant` is not implemented by this engine build."
-            ),
+            ("R7403", "pages/home.dsn:7:14: The function `lower` is not implemented by this engine build."),
         ]
     );
 }
@@ -700,7 +700,10 @@ fn the_cursor_follows_the_pointer() {
     engine.send(pointer(3.0, 1, PointerPhase::Move, 20.0, 20.0));
     let out = tick(&mut engine, 4.0);
     assert_eq!(out.requests, [Request::Cursor { kind: Cursor::Pointer, image: None }]);
-    assert_eq!(out.inputs, [InputResult { id: 1, consumed: false, text_input: false }]);
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 1, consumed: false, text_input: false, native_drag_ready: false }]
+    );
     // Moving within the panel asks nothing new; leaving it goes back.
     engine.send(pointer(5.0, 2, PointerPhase::Move, 30.0, 30.0));
     assert!(tick(&mut engine, 6.0).requests.is_empty());
@@ -844,8 +847,8 @@ fn a_focused_input_shows_its_editing_state() {
     assert_eq!(
         focused.inputs,
         [
-            InputResult { id: 1, consumed: true, text_input: true },
-            InputResult { id: 2, consumed: false, text_input: false }
+            InputResult { id: 1, consumed: true, text_input: true, native_drag_ready: false },
+            InputResult { id: 2, consumed: false, text_input: false, native_drag_ready: false }
         ]
     );
     let open = focused.requests.iter().find_map(|r| match r {
@@ -892,7 +895,10 @@ fn a_focused_input_shows_its_editing_state() {
     // Enter ends the composition only (06 §6.8); a second Enter commits.
     engine.send(key(7.0, 7, "Enter", false));
     let confirmed = tick(&mut engine, 7.1);
-    assert_eq!(confirmed.inputs, [InputResult { id: 7, consumed: true, text_input: false }]);
+    assert_eq!(
+        confirmed.inputs,
+        [InputResult { id: 7, consumed: true, text_input: false, native_drag_ready: false }]
+    );
     assert!(!frame_parts(&confirmed).iter().any(|p| matches!(p, PartKind::Path(_))));
     // The caret blinks: the schedule asks for its next toggle.
     assert!(confirmed.schedule.due.is_some_and(|due| due > 7.1));
@@ -900,7 +906,10 @@ fn a_focused_input_shows_its_editing_state() {
     live.take();
     engine.send(key(8.0, 8, "Enter", false));
     let committed = tick(&mut engine, 8.1);
-    assert_eq!(committed.inputs, [InputResult { id: 8, consumed: true, text_input: false }]);
+    assert_eq!(
+        committed.inputs,
+        [InputResult { id: 8, consumed: true, text_input: false, native_drag_ready: false }]
+    );
     let log = live.take();
     assert!(log.contains(&(5, "input.commit".to_string())), "{log:?}");
 }
@@ -1184,10 +1193,17 @@ fn in_a_native_shell_enter_does_not_activate_and_space_does() {
     let out = tick(&mut engine, 4.5);
     let events: Vec<String> = live.take().into_iter().map(|(t, e)| format!("{t} {e}")).collect();
     assert_eq!(events, ["2 interaction.keyboard.key"], "no click");
-    assert_eq!(out.inputs, [InputResult { id: 2, consumed: false, text_input: false }]);
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 2, consumed: false, text_input: false, native_drag_ready: false }]
+    );
     engine.send(key(5.0, 3, "Space", false));
     let out = tick(&mut engine, 5.5);
-    assert_eq!(out.inputs, [InputResult { id: 3, consumed: true, text_input: false }], "Space arms");
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 3, consumed: true, text_input: false, native_drag_ready: false }],
+        "Space arms"
+    );
     let mut release = key(6.0, 4, "Space", false);
     if let MessageBody::Input(Input { kind: InputKind::Key(k), .. }) = &mut release.body {
         k.kind = desen_frame::KeyPhase::Up;
@@ -1278,7 +1294,10 @@ fn wheel_scrolls_the_scroller_under_the_pointer() {
     };
     engine.send(wheel(3.0, 1, 120.0));
     let out = tick(&mut engine, 3.5);
-    assert_eq!(out.inputs, [InputResult { id: 1, consumed: true, text_input: false }]);
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 1, consumed: true, text_input: false, native_drag_ready: false }]
+    );
     assert_eq!(bounds(&engine, 3).y, -120.0);
     // The offset clamps at the extent, 400.
     engine.send(wheel(4.0, 2, 1000.0));
@@ -1302,7 +1321,10 @@ fn wheel_scrolls_the_scroller_under_the_pointer() {
             }),
         }),
     });
-    assert_eq!(tick(&mut engine, 500.5).inputs, [InputResult { id: 3, consumed: false, text_input: false }]);
+    assert_eq!(
+        tick(&mut engine, 500.5).inputs,
+        [InputResult { id: 3, consumed: false, text_input: false, native_drag_ready: false }]
+    );
 }
 
 #[test]
@@ -1700,7 +1722,10 @@ fn a_far_canvas_takes_every_wheel_pixel_and_exact_zoom_steps() {
     tick(&mut engine, 2.0);
     engine.send(wheel_at(3.0, 1, (50.0, 50.0), (1.0, 0.0), Modifiers::default()));
     let out = tick(&mut engine, 3.5);
-    assert_eq!(out.inputs, [InputResult { id: 1, consumed: true, text_input: false }]);
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 1, consumed: true, text_input: false, native_drag_ready: false }]
+    );
     let offset = fake.borrow().things[1].leaves.get("scroll.offset").cloned();
     assert_eq!(offset, Some(pipeline::point_value(20_000_001.0, 0.0)));
     // ctrl+wheel by −50 px zooms by 2^0.5 about the viewport's top-left.
@@ -2002,7 +2027,10 @@ fn a_one_way_offset_is_neither_anchored_nor_scrolled() {
     // The user's scroll is dropped and the wheel finds no scroller that
     // can move (S4, S8).
     engine.send(wheel_at(4.0, 2, (50.0, 50.0), (0.0, 40.0), Modifiers::default()));
-    assert_eq!(tick(&mut engine, 4.5).inputs, [InputResult { id: 2, consumed: false, text_input: false }]);
+    assert_eq!(
+        tick(&mut engine, 4.5).inputs,
+        [InputResult { id: 2, consumed: false, text_input: false, native_drag_ready: false }]
+    );
     assert_eq!(bounds(&engine, 4).y, 10.0);
     // So is a page from the scrollbar's track, below its thumb.
     engine.send(press(5.0, 3, PointerPhase::Down, 195.0, 90.0));
@@ -2355,7 +2383,10 @@ fn an_enter_commit_is_queued_behind_the_keys_emits() {
     assert_eq!(engine.focused(), engine.find("screens/app.dsn#app/field"));
     engine.send(key(4.0, 2, "Enter", false));
     let out = tick(&mut engine, 4.5);
-    assert_eq!(out.inputs, [InputResult { id: 2, consumed: true, text_input: false }]);
+    assert_eq!(
+        out.inputs,
+        [InputResult { id: 2, consumed: true, text_input: false, native_drag_ready: false }]
+    );
     assert_eq!(shown(&mut engine, "log"), text("note commit"));
     assert_eq!(shown(&mut engine, "count"), text("31"), "the commit is at depth 1");
     assert_eq!(codes(&out), ["R7203"]);
@@ -2420,7 +2451,10 @@ fn a_clipboard_chord_is_queued_and_its_default_follows_its_dispatch() {
     engine.send(key(3.0, 1, "Tab", false));
     engine.send(chord(3.1, 2, "v", ctrl, Some("zz")));
     let out = tick(&mut engine, 3.5);
-    assert_eq!(out.inputs[1], InputResult { id: 2, consumed: true, text_input: false });
+    assert_eq!(
+        out.inputs[1],
+        InputResult { id: 2, consumed: true, text_input: false, native_drag_ready: false }
+    );
     assert_eq!(shown(&mut engine, "log"), text("note paste abc"), "the paste's keys run before its default");
     engine.send(key(4.0, 3, "Tab", false));
     engine.send(chord(4.1, 4, "v", ctrl, Some("zz")));

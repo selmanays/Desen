@@ -371,24 +371,34 @@ mod tests {
     fn reports_what_this_engine_build_does_not_implement() {
         let dir = scratch("unimplemented");
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
-        let home = "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 12\n  content.text.value: upper($a)\n  \
-                    interaction.pointer.click: navigate home\n  state.local: { $a = \"a\" }\n";
+        let home = concat!(
+            "page home\n\nthing home\n",
+            "  geometry.size.width: 12\n",
+            "  content.text.value: upper($a)\n",
+            "  interaction.pointer.click: [\n",
+            "    set $a = lower($a),\n",
+            "    navigate home,\n",
+            "  ]\n",
+            "  state.local: { $a = \"a\" }\n",
+            "  structure.screen: true\n",
+        );
         fs::write(dir.join("pages/home.dsn"), home).unwrap();
         let options = Options { package: Some(dir.clone()), bindings: None, format: Format::Text };
         let press = "pages/home.dsn:3:7: W D5006 `home` reacts to a press but no keyboard can reach it; \
                      make it focusable or give it an interactive role.\n";
         let upper =
             "pages/home.dsn:5:23: E R7403 The function `upper` is not implemented by this engine build.\n";
-        let navigate = "pages/home.dsn:6:30: E R7403 Navigation with a transition other than literal `instant` is not implemented by this engine build.\n";
+        let lower =
+            "pages/home.dsn:7:14: E R7403 The function `lower` is not implemented by this engine build.\n";
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        assert_eq!(out, format!("{press}{upper}{navigate}"));
+        assert_eq!(out, format!("{press}{upper}{lower}"));
         // A check error comes in its place among them.
         fs::write(dir.join("pages/home.dsn"), home.replace("12", "\"wide\"")).unwrap();
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
         let wide = "pages/home.dsn:4:24: E D2406 Expected `(length | fit)?`, found `text`.\n";
-        assert_eq!(out, format!("{press}{wide}{upper}{navigate}"));
+        assert_eq!(out, format!("{press}{wide}{upper}{lower}"));
         let json = Options { format: Format::Json, ..options.clone() };
         let (out, _) = check(&json, &dir);
         assert_eq!(out.matches("\"code\":\"R7403\"").count(), 2, "{out}");
