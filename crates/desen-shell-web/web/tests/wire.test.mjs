@@ -102,6 +102,7 @@ const MESSAGES = {
     type: 'wheel', position: P, delta: { x: 1, y: 3 }, unit: 'line', modifiers: NO_MODS, source: 'mouse',
     phase: 'begin', momentum: true,
   }),
+  swipe: input(16, { type: 'swipe', position: P, direction: 'left' }),
   gesture: input(5, { type: 'gesture', kind: 'rotate', phase: 'change', scale: 1.5, angle: -0.75, position: P }),
   'key-down': input(6, {
     type: 'key', phase: 'down', key: 'a', physical: 'a', text: 'A', repeat: false, modifiers: mods(true, false, false, false),
@@ -129,7 +130,7 @@ const MESSAGES = {
   'clipboard-copy': input(9, { type: 'clipboard', command: 'copy', text: null, files: [] }),
   'select-all': input(10, { type: 'select-all', token: null }),
   'select-all-menu': input(10, { type: 'select-all', token: 9007199254740993n }),
-  drop: input(11, { type: 'drop', phase: 'drop', position: P, files: [{ ...FILE, bytes: null }], text: 't' }),
+  drop: input(11, { type: 'drop', phase: 'drop', position: P, offered: ['files', 'plain-text'], modifiers: mods(true, true, false, false), files: [{ ...FILE, bytes: null }], text: 't' }),
   'assist-invoke': input(12, { type: 'assist', node: '/a/b', action: { invoke: 'expand' } }),
   'assist-activate': input(13, { type: 'assist', node: 'n', action: 'activate' }),
   back: input(14, { type: 'back' }),
@@ -348,6 +349,13 @@ test('trailing bytes and bad versions throw', () => {
   throws(() => decodeMessage(Uint8Array.of(3, ...tick.subarray(1))), WireError);
   const empty = hexToBytes(fixtures.outputs.find((f) => f.name === 'tick-empty').hex);
   throws(() => decodeOutput(Uint8Array.of(3, ...empty.subarray(1))), WireError);
+});
+
+test('a reserved input tag never decodes as a null input kind', () => {
+  throws(() => decodeMessage(Uint8Array.of(WIRE_VERSION, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 7)), WireError);
+});
+test('a reserved input name never encodes through an enum hole', () => {
+  throws(() => encodeMessage({ t: 0, type: 'input', id: 1n, input: { type: null } }), WireError);
 });
 
 console.log(`wire: ${passed} passed`);

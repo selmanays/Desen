@@ -24,6 +24,35 @@ pub struct Pasteboard {
 }
 
 impl Pasteboard {
+    /// Retains the actual dragging pasteboard supplied by NSDraggingInfo.
+    /// # Safety
+    /// `raw` is nil or a live NSPasteboard from the current drag callback.
+    pub unsafe fn from_drag(raw: *mut Object) -> Option<Self> {
+        // SAFETY: the caller vouches for the live AppKit pasteboard.
+        let board = unsafe { Id::retain(raw.cast()) }?;
+        Some(Self { board, private: false })
+    }
+
+    /// Actual advertised transfer types; no file is opened to preview a drag.
+    pub fn offered(&self) -> Vec<desen_frame::ClipboardFormat> {
+        // SAFETY: -types returns a live NSArray of NSPasteboardType strings.
+        let types: *mut Object = unsafe { send(self.board.as_object(), sel!(c"types"), ()) };
+        if types.is_null() {
+            return Vec::new();
+        }
+        let mut offered = Vec::new();
+        // SAFETY: the NSArray and immutable AppKit type globals are live.
+        unsafe {
+            if bool_of(send::<_, BOOL>(types, sel!(c"containsObject:"), (ffi::NSPasteboardTypeFileURL,))) {
+                offered.push(desen_frame::ClipboardFormat::Files);
+            }
+            if bool_of(send::<_, BOOL>(types, sel!(c"containsObject:"), (ffi::NSPasteboardTypeString,))) {
+                offered.push(desen_frame::ClipboardFormat::PlainText);
+            }
+        }
+        offered
+    }
+
     /// The system clipboard.
     pub fn general(_mt: MainThread) -> Result<Pasteboard, Error> {
         let cls = ClassRef::get(c"NSPasteboard")?;

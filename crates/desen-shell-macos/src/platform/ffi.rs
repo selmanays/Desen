@@ -12,6 +12,7 @@ unsafe extern "C" {
     pub static NSAppearanceNameAqua: *mut Object;
     pub static NSAppearanceNameDarkAqua: *mut Object;
     pub static NSPasteboardTypeString: *mut Object;
+    pub static NSPasteboardTypeFileURL: *mut Object;
     pub static NSApplicationDidBecomeActiveNotification: *mut Object;
     pub static NSApplicationWillTerminateNotification: *mut Object;
     pub static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: *mut Object;

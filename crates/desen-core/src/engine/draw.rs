@@ -590,13 +590,14 @@ impl Pipeline {
     }
 
     fn build_prepared(&mut self, view: &View) -> Option<Frame> {
+        let drag = self.drag_preview();
         let window = Window { size: device_size(view), density: view.density };
         match self.measurer.as_ref() {
             Some(measurer) => {
                 let mut fonts: &FontRegistry = measurer.fonts();
-                self.builder.build(&self.paint, window, &mut fonts)
+                self.builder.build_with_drag(&self.paint, window, &mut fonts, drag)
             }
-            None => self.builder.build(&self.paint, window, &mut NoGlyphs),
+            None => self.builder.build_with_drag(&self.paint, window, &mut NoGlyphs, drag),
         }
     }
 
@@ -787,8 +788,14 @@ impl Pipeline {
             node.boolean.as_ref().and_then(|_| last.as_ref().and_then(|read| read.boolean_shape.clone()));
 
         if let Some(s) = scroll_state {
-            node.scroll = Some(Scroll { offset: Point64::new(s.offset.x, s.offset.y), zoom: s.zoom });
             let hold = self.scroll.entry(thing).or_default();
+            node.scroll = Some(Scroll {
+                offset: Point64::new(
+                    s.offset.x + hold.overscroll.x / s.zoom,
+                    s.offset.y + hold.overscroll.y / s.zoom,
+                ),
+                zoom: s.zoom,
+            });
             node.scrollbars = scrollbars(&mut leaves, &s, frame, hold.fade.opacity(now), rtl);
         }
 
@@ -1048,11 +1055,19 @@ impl Pipeline {
             };
             if !fixed
                 && matches!(entry.position, PositionMode::Relative | PositionMode::Sticky)
-                && let Some(scroll) = entry
-                    .parent
-                    .and_then(|parent| self.entries.get(parent))
-                    .and_then(|parent| self.layout.node(parent.node))
-                    .and_then(|parent| parent.scroll)
+                && let Some(scroll) =
+                    entry.parent.and_then(|parent| self.entries.get(parent)).and_then(|parent| {
+                        self.painted_boxes.get(&parent.node).and_then(|painted| painted.scroll).or_else(
+                            || {
+                                self.layout.node(parent.node).and_then(|parent| parent.scroll).map(|scroll| {
+                                    Scroll {
+                                        offset: Point64::new(scroll.offset.x, scroll.offset.y),
+                                        zoom: scroll.zoom,
+                                    }
+                                })
+                            },
+                        )
+                    })
             {
                 base = base
                     .then_apply(&layout::Matrix::scale(scroll.zoom, scroll.zoom))
@@ -1061,10 +1076,12 @@ impl Pipeline {
             base.then_apply(&layout::Matrix::translate(frame.x, frame.y)).then_apply(&laid.transform)
         };
         let Some(bounds) = matrix.apply_rect(&local) else { return };
-        if frame != settled_frame
+        if self.scroll.get(&thing).is_some_and(|hold| hold.overscroll != layout::Point::new(0.0, 0.0))
+            || frame != settled_frame
             || (shifted && self.layout.local_to_viewport(&self.tree, node_id).ok() != Some(matrix))
         {
-            self.painted_boxes.insert(node_id, super::scene::PaintedBox { matrix, local, bounds });
+            self.painted_boxes
+                .insert(node_id, super::scene::PaintedBox { matrix, local, bounds, scroll: node.scroll });
         }
         let scale = if frame.width > 0.0 { bounds.width / frame.width } else { 1.0 };
         let scaled = radii.map(|r| r * scale);
@@ -1078,7 +1095,7 @@ impl Pipeline {
             rect: bounds,
             shape,
             radii: scaled,
-            hittable: self.input_allowed(index),
+            hittable: self.input_allowed(index) && !self.drag_lifted(thing),
             passthrough,
             clip: v.clipping.then_some((bounds, scaled)),
             fixed,

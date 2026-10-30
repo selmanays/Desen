@@ -16,6 +16,7 @@
 //! layer's density scale takes it to device px.
 
 mod builder;
+pub(crate) use builder::DragPreview;
 mod damage;
 mod effects;
 mod frames;

@@ -166,6 +166,7 @@ pub fn messages() -> Vec<(&'static str, Message)> {
                 }),
             ),
         ),
+        ("swipe", input(16, InputKind::Swipe(SwipeInput { position: p, direction: SwipeDirection::Left }))),
         (
             "gesture",
             input(
@@ -272,6 +273,8 @@ pub fn messages() -> Vec<(&'static str, Message)> {
                 InputKind::Drop(DropInput {
                     phase: DropPhase::Drop,
                     position: p,
+                    offered: vec![ClipboardFormat::Files, ClipboardFormat::PlainText],
+                    modifiers: Modifiers { shift: true, alt: true, ctrl: false, cmd: false },
                     files: vec![File { bytes: None, ..file() }],
                     text: Some("t".into()),
                 }),

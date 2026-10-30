@@ -93,6 +93,11 @@ pub const SWIPE_SPEED_SCREEN_PX_PER_SECOND: f64 = 300.0;
 pub const MOMENTUM_DECAY_PER_MS: f64 = 0.998;
 pub const MOMENTUM_STOP_PX_PER_SECOND: f64 = 10.0;
 
+/// OVERSCROLL_BOUNCE: half movement, quarter viewport, 300ms ease-out.
+pub const OVERSCROLL_RESISTANCE: f64 = 0.5;
+pub const OVERSCROLL_VIEWPORT_FRACTION: f64 = 0.25;
+pub const OVERSCROLL_RETURN_MS: f64 = 300.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;

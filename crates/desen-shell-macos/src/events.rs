@@ -340,6 +340,34 @@ impl MagnifyTracker {
     }
 }
 
+/// Actual AppKit swipe event fields. NSEvent.h defines positive X as left
+/// and positive Y as up; these are physical swipe directions, not scrolling.
+#[derive(Debug, Clone, Copy)]
+pub struct SwipeFields {
+    pub position: Point,
+    pub delta: (f64, f64),
+}
+
+pub fn swipe(fields: &SwipeFields) -> Option<desen_frame::SwipeInput> {
+    let (x, y) = fields.delta;
+    if !x.is_finite()
+        || !y.is_finite()
+        || !fields.position.x.is_finite()
+        || !fields.position.y.is_finite()
+        || x == 0.0 && y == 0.0
+    {
+        return None;
+    }
+    let direction = if x.abs() >= y.abs() {
+        if x > 0.0 { desen_frame::SwipeDirection::Left } else { desen_frame::SwipeDirection::Right }
+    } else if y > 0.0 {
+        desen_frame::SwipeDirection::Up
+    } else {
+        desen_frame::SwipeDirection::Down
+    };
+    Some(desen_frame::SwipeInput { position: fields.position, direction })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

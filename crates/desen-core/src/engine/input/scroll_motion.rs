@@ -16,7 +16,7 @@ pub(super) struct Contact {
     at: f64,
     interval: f64,
     velocity: layout::Point,
-    pan: Option<ThingId>,
+    pub(super) pan: Option<ThingId>,
     eligible: bool,
 }
 
@@ -50,6 +50,108 @@ impl ScrollMotion {
 }
 
 impl InputState {
+    fn held_overscroll(cx: &Cx<'_, '_>, thing: ThingId) -> layout::Point {
+        cx.out
+            .overscrolls
+            .iter()
+            .rev()
+            .find(|change| change.thing == thing)
+            .map(|change| change.displacement)
+            .or_else(|| cx.pipeline.scroll.get(&thing).map(|hold| hold.overscroll))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn release_overscroll(&self, cx: &mut Cx<'_, '_>, thing: ThingId) {
+        let at = cx.t;
+        self.release_overscroll_at(cx, thing, at);
+    }
+
+    pub(super) fn release_overscroll_at(&self, cx: &mut Cx<'_, '_>, thing: ThingId, at: f64) {
+        let displacement = Self::held_overscroll(cx, thing);
+        if displacement != layout::Point::new(0.0, 0.0) {
+            cx.out.overscrolls.push(super::super::pipeline::Overscrolled {
+                thing,
+                displacement,
+                release: Some(at),
+            });
+        }
+    }
+
+    pub(super) fn scroll_delta(
+        &mut self,
+        cx: &mut Cx<'_, '_>,
+        thing: ThingId,
+        delta: layout::Point,
+        touch_or_trackpad: bool,
+        release: Option<f64>,
+    ) {
+        let Some(scroller) = ({
+            let tree = cx.sourced(&[thing]);
+            tree.scroller(thing)
+        }) else {
+            return;
+        };
+        if scroller.offset_one_way {
+            return;
+        }
+        let bounce = touch_or_trackpad && matches!(cx.os(), Os::Macos | Os::Ios) && !scroller.unbounded;
+        let zoom = scroller.effective_zoom();
+        let prior = Self::held_overscroll(cx, thing);
+        let resistance = crate::interaction::constants::OVERSCROLL_RESISTANCE;
+        let candidate = layout::Point::new(
+            scroller.offset.x + (delta.x + if bounce { prior.x / resistance } else { 0.0 }) / zoom,
+            scroller.offset.y + (delta.y + if bounce { prior.y / resistance } else { 0.0 }) / zoom,
+        );
+        let offset = scroller.clamp_offset(candidate);
+        let cap = crate::interaction::constants::OVERSCROLL_VIEWPORT_FRACTION;
+        let displacement = if bounce {
+            layout::Point::new(
+                if scroller.axis.horizontal() {
+                    ((candidate.x - offset.x) * zoom * resistance)
+                        .clamp(-scroller.viewport.width * cap, scroller.viewport.width * cap)
+                } else {
+                    0.0
+                },
+                if scroller.axis.vertical() {
+                    ((candidate.y - offset.y) * zoom * resistance)
+                        .clamp(-scroller.viewport.height * cap, scroller.viewport.height * cap)
+                } else {
+                    0.0
+                },
+            )
+        } else {
+            layout::Point::new(0.0, 0.0)
+        };
+        self.scroll_to(cx, thing, offset, None);
+        if displacement != prior || displacement != layout::Point::new(0.0, 0.0) {
+            cx.out.overscrolls.push(super::super::pipeline::Overscrolled { thing, displacement, release });
+        }
+    }
+
+    pub(in crate::engine) fn swipe_input(&mut self, cx: &mut Cx<'_, '_>, input: &desen_frame::SwipeInput) {
+        if !input.position.x.is_finite() || !input.position.y.is_finite() {
+            return;
+        }
+        let target = hit_at(cx.pipeline, input.position)
+            .and_then(|hit| cx.tree().chain(hit).find(|&thing| cx.tree().active(thing)));
+        let Some(target) = target else { return };
+        let direction = match input.direction {
+            desen_frame::SwipeDirection::Up => "up",
+            desen_frame::SwipeDirection::Down => "down",
+            desen_frame::SwipeDirection::Left => "left",
+            desen_frame::SwipeDirection::Right => "right",
+        };
+        cx.modality(Modality::Pointer);
+        cx.begin(TaskKind::Input { activation: false });
+        let payload = Payload::default()
+            .call("position", point_call(input.position))
+            .field("direction", sym(direction));
+        cx.dispatch(target, &Event::new("interaction.gesture.swipe"), &payload);
+        self.update_hover(cx, Some(target));
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
     pub(super) fn observe_scroll_contact(
         &mut self,
         cx: &Cx<'_, '_>,
@@ -110,10 +212,15 @@ impl InputState {
         }
     }
 
-    pub(super) fn end_scroll_pan(&mut self, cx: &Cx<'_, '_>, thing: ThingId, cancelled: bool) {
+    pub(super) fn end_scroll_pan(&mut self, cx: &mut Cx<'_, '_>, thing: ThingId, cancelled: bool) {
         self.scroll_motion.fling = None;
+        self.release_overscroll(cx, thing);
+        let returning = Self::held_overscroll(cx, thing) != layout::Point::new(0.0, 0.0);
         if cancelled {
             self.scroll_motion.contact = None;
+            return;
+        }
+        if returning {
             return;
         }
         let Some(contact) = self.scroll_motion.contact.filter(|c| c.pan == Some(thing)) else { return };
@@ -215,6 +322,33 @@ impl InputState {
             fling.offset.y + fling.velocity.y * distance / zoom,
         );
         let offset = scroller.clamp_offset(proposed);
+        if matches!(cx.os(), Os::Macos | Os::Ios) && !scroller.unbounded {
+            let cap = crate::interaction::constants::OVERSCROLL_VIEWPORT_FRACTION;
+            let resistance = crate::interaction::constants::OVERSCROLL_RESISTANCE;
+            let prior = Self::held_overscroll(cx, fling.owner);
+            let displacement = layout::Point::new(
+                if scroller.axis.horizontal() && proposed.x != offset.x {
+                    ((proposed.x - offset.x) * zoom * resistance)
+                        .clamp(-scroller.viewport.width * cap, scroller.viewport.width * cap)
+                } else {
+                    prior.x
+                },
+                if scroller.axis.vertical() && proposed.y != offset.y {
+                    ((proposed.y - offset.y) * zoom * resistance)
+                        .clamp(-scroller.viewport.height * cap, scroller.viewport.height * cap)
+                } else {
+                    prior.y
+                },
+            );
+            if displacement != prior {
+                cx.out.overscrolls.push(super::super::pipeline::Overscrolled {
+                    thing: fling.owner,
+                    displacement,
+                    release: Some(cx.t),
+                });
+            }
+        }
+
         fling.velocity = layout::Point::new(
             if offset.x == proposed.x { fling.velocity.x * decay } else { 0.0 },
             if offset.y == proposed.y { fling.velocity.y * decay } else { 0.0 },

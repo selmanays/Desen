@@ -261,6 +261,10 @@ impl Solver<'_> {
             let dy = cs.y.resolve_or_px(fb.reference[1]);
             let rect =
                 Rect::new(fb.origin.x + left + dx, fb.origin.y + cell_y + oy + dy, size.width, size.height);
+            if let Some(height) = heights.get(cell.row) {
+                let start = fb.origin.y + cell_y;
+                self.record_flow_band(id, cell.id, start, start + height);
+            }
             self.s.placed.push(Placed { id: cell.id, rect, w_in, h_in, ctx });
         }
     }

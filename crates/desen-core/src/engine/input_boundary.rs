@@ -53,6 +53,7 @@ pub(super) struct HostBoundary<'a, 'scope> {
     pub capture: Outcome,
     pub kind: Option<TaskKind>,
     pub started: bool,
+    pub native_completed: bool,
 }
 impl HostBoundary<'_, '_> {
     fn payload(&self, source: &Payload) -> Option<Payload> {
@@ -135,6 +136,17 @@ impl HostBoundary<'_, '_> {
         self.program.begin_task(&self.pipeline.geometry(), kind, self.time);
         self.started = true;
         self.out.kind = Some(kind);
+        if matches!(self.raw, desen_frame::InputKind::Drop(_)) {
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: self.pipeline,
+                env: self.environment,
+                t: self.time,
+                out: self.out,
+                boundary: self.outer.as_deref_mut(),
+            };
+            self.input.clear_drop_preview(&mut cx);
+        }
         if let desen_frame::InputKind::Pointer(raw) = self.raw
             && raw.kind == desen_frame::PointerPhase::Down
             && raw.pointer_type != desen_frame::PointerType::Touch
@@ -261,8 +273,20 @@ impl InputBoundary for HostBoundary<'_, '_> {
         outcome
     }
     fn end_task(&mut self, child: Outcome, child_builtins: bool) {
+        let completed = std::mem::replace(&mut self.native_completed, true);
         if !self.started {
-            if child_builtins || !matches!(self.raw, desen_frame::InputKind::Pointer(_)) {
+            if completed {
+                return;
+            }
+            let native_fallback = matches!(
+                self.raw,
+                desen_frame::InputKind::Pointer(_)
+                    | desen_frame::InputKind::Swipe(_)
+                    | desen_frame::InputKind::Drop(_)
+            );
+            let accepted_discrete = child.consumed
+                && matches!(self.raw, desen_frame::InputKind::Swipe(_) | desen_frame::InputKind::Drop(_));
+            if child_builtins || accepted_discrete || !native_fallback {
                 self.out.consumed |= child.consumed;
                 self.out.builtins |= child_builtins;
                 return;
@@ -342,11 +366,20 @@ pub(super) fn child_input(
     mut input: desen_frame::Input,
 ) -> Option<desen_frame::Input> {
     let content = geometry.content(thing, Space::Local).ok()?;
-    let desen_frame::InputKind::Pointer(pointer) = &mut input.kind else { return Some(input) };
+    if matches!(&input.kind, desen_frame::InputKind::Drop(drop) if drop.phase == desen_frame::DropPhase::Leave)
+    {
+        return Some(input);
+    }
+    let position = match &mut input.kind {
+        desen_frame::InputKind::Pointer(pointer) => &mut pointer.position,
+        desen_frame::InputKind::Swipe(swipe) => &mut swipe.position,
+        desen_frame::InputKind::Drop(drop) => &mut drop.position,
+        _ => return Some(input),
+    };
     let p = geometry
         .painted_point(
             thing,
-            Point::new(f64::from(pointer.position.x), f64::from(pointer.position.y)),
+            Point::new(f64::from(position.x), f64::from(position.y)),
             Space::Viewport,
             Space::Local,
         )
@@ -355,7 +388,7 @@ pub(super) fn child_input(
     if !x.is_finite() || !y.is_finite() {
         return None;
     }
-    pointer.position = desen_frame::Point { x, y };
+    *position = desen_frame::Point { x, y };
     Some(input)
 }
 

@@ -54,6 +54,8 @@ pub enum InputKind {
     Pointer(PointerInput),
     Wheel(WheelInput),
     Gesture(GestureInput),
+    /// A platform-recognized discrete swipe, with its reported start position.
+    Swipe(SwipeInput),
     Key(KeyInput),
     Text(TextEvent),
     Clipboard(ClipboardInput),
@@ -161,6 +163,20 @@ pub enum GestureKind {
     Rotate,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SwipeDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwipeInput {
+    pub position: Point,
+    pub direction: SwipeDirection,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct GestureInput {
     pub kind: GestureKind,
@@ -226,8 +242,12 @@ pub enum DropPhase {
 pub struct DropInput {
     pub phase: DropPhase,
     pub position: Point,
+    /// Actual advertised transfer formats, even while the platform protects payloads.
+    pub offered: Vec<ClipboardFormat>,
     pub files: Vec<File>,
     pub text: Option<String>,
+    /// The physical modifier snapshot of this exact platform drag event.
+    pub modifiers: Modifiers,
 }
 
 #[derive(Debug, Clone, PartialEq)]

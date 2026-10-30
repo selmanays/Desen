@@ -175,6 +175,8 @@ struct Claims<'a> {
     tree: Tree<'a>,
     movable: BTreeMap<ThingId, bool>,
     resizable: BTreeMap<ThingId, bool>,
+    draggable: BTreeMap<ThingId, bool>,
+    reorder: BTreeMap<ThingId, bool>,
 }
 
 impl PointerTree for Claims<'_> {
@@ -195,6 +197,8 @@ impl PointerTree for Claims<'_> {
         let mut offer = self.tree.claims(id);
         offer.movable = self.movable.get(&id).copied().unwrap_or(offer.movable);
         offer.resizable = self.resizable.get(&id).copied().unwrap_or(offer.resizable);
+        offer.draggable = self.draggable.get(&id).copied().unwrap_or(offer.draggable);
+        offer.reorder_child = self.reorder.get(&id).copied().unwrap_or(offer.reorder_child);
         offer
     }
     fn touch_pan(&self, from: ThingId, direction: Point) -> Option<ThingId> {
@@ -239,6 +243,8 @@ pub(super) struct TaskOut {
     pub requests: Vec<Request>,
     /// New engine-held scroll offsets and zooms (S4, S6).
     pub scrolls: Vec<Scrolled>,
+    pub drag_projection: Option<Option<super::pipeline::DragProjection>>,
+    pub overscrolls: Vec<super::pipeline::Overscrolled>,
     /// Direct manipulation keeps its camera through this task's layout.
     pub anchoring_skips: Vec<ThingId>,
     /// The scroller whose scrollbar hit strip is under the pointer, when a
@@ -341,6 +347,7 @@ pub(super) struct InputState {
     rotation_value: Option<(f32, Point)>,
     bar_drag: Option<BarDrag>,
     external_drop: drag::ExternalDrop,
+    internal_drag: Option<Box<drag::InternalDrag>>,
     moving: Option<Moving>,
     resizing: Option<Resizing>,
     rotating: Option<Rotating>,
@@ -407,6 +414,7 @@ impl InputState {
             rotation_value: None,
             bar_drag: None,
             external_drop: drag::ExternalDrop::default(),
+            internal_drag: None,
             moving: None,
             resizing: None,
             rotating: None,
@@ -943,15 +951,19 @@ impl InputState {
             InputKind::Key(key) => self.window.set_modifiers(key.modifiers),
             InputKind::Pointer(pointer) => self.window.set_modifiers(pointer.modifiers),
             InputKind::Wheel(wheel) => self.window.set_modifiers(wheel.modifiers),
+            InputKind::Drop(drop) => self.window.set_modifiers(drop.modifiers),
             _ => {}
         }
         self.focus_modality = match input {
             InputKind::Key(input) if sets_keyboard_modality(input) => TaskModality::Keyboard,
             InputKind::Text(_) => TaskModality::Keyboard,
             InputKind::Pointer(pointer) if pointer.pointer_type == PointerType::Touch => TaskModality::Touch,
-            InputKind::Pointer(_) | InputKind::Wheel(_) | InputKind::Gesture(_) | InputKind::Clipboard(_) => {
-                TaskModality::Pointer
-            }
+            InputKind::Pointer(_)
+            | InputKind::Wheel(_)
+            | InputKind::Gesture(_)
+            | InputKind::Swipe(_)
+            | InputKind::Drop(_)
+            | InputKind::Clipboard(_) => TaskModality::Pointer,
             _ => self.focus_modality,
         };
         match input {
@@ -972,7 +984,15 @@ impl InputState {
                 self.position = Some(input.position);
                 self.last_position = self.position;
             }
-            InputKind::Gesture(input) if input.kind == GestureKind::Pinch => {
+            InputKind::Gesture(input) => {
+                self.position = Some(input.position);
+                self.last_position = self.position;
+            }
+            InputKind::Drop(input) => {
+                self.position = Some(input.position);
+                self.last_position = self.position;
+            }
+            InputKind::Swipe(input) => {
                 self.position = Some(input.position);
                 self.last_position = self.position;
             }
@@ -1110,6 +1130,8 @@ impl InputState {
         let mut editable = true;
         let mut movable = BTreeMap::new();
         let mut resizable = BTreeMap::new();
+        let mut draggable = BTreeMap::new();
+        let mut reorder = BTreeMap::new();
         for &thing in chain.iter().rev() {
             editable &= cx.leaf(thing, leaf!("manipulation.editable")) != Value::Boolean(false);
             movable.insert(
@@ -1118,6 +1140,8 @@ impl InputState {
             );
             let resize_axis = axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis")));
             resizable.insert(thing, editable && resize_axis.is_some());
+            draggable.insert(thing, self.drag_offer(cx, thing));
+            reorder.insert(thing, self.reorder_owner(cx, thing).is_some());
             if self.press_zone.is_none()
                 && editable
                 && self.pointer.capture_target() == Some(thing)
@@ -1137,7 +1161,7 @@ impl InputState {
             }
         }
         {
-            let tree = Claims { tree: cx.tree(), movable, resizable };
+            let tree = Claims { tree: cx.tree(), movable, resizable, draggable, reorder };
             let space = self.window.is_held("Space");
             let press = match press_bar {
                 Some(b) => PressHit { target: Some(b.scroller), zone: None, scrollbar: true },
@@ -1280,6 +1304,8 @@ impl InputState {
                         self.start_resize(cx, claim.thing);
                     } else if claim.kind == ClaimKind::Rotate {
                         self.start_rotate(cx, claim.thing);
+                    } else if matches!(claim.kind, ClaimKind::Drag | ClaimKind::Reorder) {
+                        self.start_internal_drag(cx, claim.thing, claim.kind == ClaimKind::Reorder);
                     }
                 }
                 PointerStep::ClaimMove { claim, position, delta, total } => match claim.kind {
@@ -1289,7 +1315,7 @@ impl InputState {
                     ClaimKind::TextSelection => self.drag_select(cx, claim.thing, position),
                     ClaimKind::ScrollPan => self.pan(cx, claim.thing, delta),
                     ClaimKind::Scrollbar => self.drag_thumb(cx, total),
-                    _ => {}
+                    ClaimKind::Drag | ClaimKind::Reorder => self.move_internal_drag(cx, position),
                 },
                 PointerStep::ClaimEnd { claim, cancelled } => {
                     cx.out.builtins = true;
@@ -1300,6 +1326,8 @@ impl InputState {
                         self.end_resize(cx, cancelled);
                     } else if claim.kind == ClaimKind::Rotate {
                         self.end_rotate(cx, cancelled);
+                    } else if matches!(claim.kind, ClaimKind::Drag | ClaimKind::Reorder) {
+                        self.end_internal_drag(cx, cancelled);
                     }
                     if claim.kind == ClaimKind::ScrollPan {
                         self.end_scroll_pan(cx, claim.thing, cancelled);
@@ -1702,6 +1730,8 @@ impl InputState {
     pub(super) fn scope_input(&mut self, cx: &mut Cx<'_, '_>, raw: &InputKind, id: u64) {
         match raw {
             InputKind::Pointer(pointer) => self.pointer_input(cx, pointer, id),
+            InputKind::Swipe(swipe) => self.swipe_input(cx, swipe),
+            InputKind::Drop(drop) => self.drop_input(cx, drop),
             InputKind::Key(key) => self.key_input(cx, key),
             InputKind::Text(text) => self.text_input(cx, text),
             InputKind::Clipboard(clipboard) => self.clipboard_input(cx, clipboard),
@@ -1895,9 +1925,14 @@ impl InputState {
 
     /// A scroll pan claim moved the pointer by `delta` (S6, 06 §5.6).
     fn pan(&mut self, cx: &mut Cx<'_, '_>, scroller: ThingId, delta: Point) {
-        let Some(s) = cx.tree().scroller(scroller) else { return };
-        let offset = s.scrolled_by(layout::Point::new(-f64::from(delta.x), -f64::from(delta.y)));
-        self.scroll_to(cx, scroller, offset, None);
+        let touch = self.scroll_motion.contact.as_ref().is_some_and(|c| c.pan == Some(scroller));
+        self.scroll_delta(
+            cx,
+            scroller,
+            layout::Point::new(-f64::from(delta.x), -f64::from(delta.y)),
+            touch,
+            None,
+        );
     }
 
     /// The thumb moved `total` px from its press point (S12: the offset
@@ -1966,9 +2001,40 @@ impl InputState {
             self.wheel.wheel(input, cx.t, target, &tree, cx.env.scroll_line, prevented)
         };
         match outcome {
-            WheelOutcome::Scroll { scroller, offset } => self.scroll_to(cx, scroller, offset, None),
+            WheelOutcome::Scroll { scroller, offset } => {
+                if input.source == desen_frame::WheelSource::Trackpad {
+                    let page = cx.tree().scroller(scroller).map_or(layout::Point::new(0.0, 0.0), |s| {
+                        layout::Point::new(s.viewport.width, s.viewport.height)
+                    });
+                    let mut delta = wheel_delta_px(input, cx.env.scroll_line, page);
+                    if input.modifiers.shift && delta.x == 0.0 {
+                        delta = layout::Point::new(delta.y, 0.0);
+                    }
+                    let release = match input.phase {
+                        Some(GesturePhase::End) => Some(cx.t),
+                        None => Some(cx.t + crate::interaction::constants::WHEEL_SEQUENCE_GAP_MS),
+                        _ => None,
+                    };
+                    self.scroll_delta(cx, scroller, delta, true, release);
+                } else {
+                    self.scroll_to(cx, scroller, offset, None);
+                }
+            }
             WheelOutcome::Zoom { scroller, zoom, offset } => self.scroll_to(cx, scroller, offset, Some(zoom)),
             WheelOutcome::Nothing => {}
+        }
+        if matches!(input.phase, Some(GesturePhase::End | GesturePhase::Cancel))
+            && let Some(owner) = from.last().copied()
+        {
+            self.release_overscroll(cx, owner);
+        }
+        if prevented
+            && input.source == desen_frame::WheelSource::Trackpad
+            && let (Some(owner), Some(due)) = (self.wheel.latched(), self.wheel.activity_due(cx.t))
+        {
+            // The real sequence still received this packet. Only its movement
+            // was prevented, so the held camera uses that sequence's deadline.
+            self.release_overscroll_at(cx, owner, due);
         }
         self.update_hover(cx, hit);
         self.end_task(cx);
@@ -2258,6 +2324,11 @@ impl InputState {
         // 5. Movable arrows (M1): one press/repeat sequence, physical axes.
         if let Some(thing) = focused
             && self.move_key(cx, thing, input)
+        {
+            return;
+        }
+        if let Some(thing) = focused
+            && self.reorder_key(cx, thing, input)
         {
             return;
         }
@@ -3831,12 +3902,14 @@ impl InputState {
         let rotate_lost = self.rotating.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing))
             || self.rotation_target.is_some_and(|t| !cx.tree().can_receive(t));
         let resize_lost = self.resizing.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
+        let drag_changed = self.internal_drag_changed(cx) || self.external_drop_changed(cx);
         if hit == self.hit
             && lost.is_none()
             && !capture_lost
             && !move_lost
             && !rotate_lost
             && !resize_lost
+            && !drag_changed
             && !self.scroll_move
         {
             return false;
@@ -3865,6 +3938,10 @@ impl InputState {
         }
         if resize_lost {
             self.end_resize(cx, true);
+        }
+        if drag_changed {
+            self.reconcile_internal_drag(cx);
+            self.reconcile_external_drop(cx);
         }
         if std::mem::take(&mut self.scroll_move)
             && let Some(pointer) = self.pointer_input.clone()
@@ -3939,6 +4016,15 @@ impl InputState {
         self.bar_drag = None;
         self.window.window_blur();
         self.wheel.end();
+        for (&thing, hold) in &cx.pipeline.scroll {
+            if hold.overscroll != layout::Point::new(0.0, 0.0) {
+                cx.out.overscrolls.push(super::pipeline::Overscrolled {
+                    thing,
+                    displacement: hold.overscroll,
+                    release: Some(cx.t),
+                });
+            }
+        }
         self.scroll_motion = Default::default();
         self.pinch.end();
         self.end_rotate(cx, true);
@@ -4012,6 +4098,9 @@ impl InputState {
     /// dispatches a synthetic `move`. Returns whether it ran, so the frame
     /// asks for the next vsync.
     pub fn autoscroll(&mut self, cx: &mut Cx<'_, '_>) -> bool {
+        if self.internal_drag.is_some() || self.external_drop.active {
+            return self.drag_autoscroll(cx);
+        }
         if self.pointer.active_claim().is_some_and(|c| matches!(c.kind, ClaimKind::Move | ClaimKind::Resize))
         {
             return self.move_autoscroll(cx);
@@ -4160,7 +4249,11 @@ impl InputState {
 
     /// The direct manipulation whose camera remains stable while its design writes.
     pub fn manipulating_thing(&self) -> Option<ThingId> {
-        self.moving.as_ref().map(|m| m.thing).or_else(|| self.resizing.as_ref().map(|r| r.thing))
+        self.moving
+            .as_ref()
+            .map(|m| m.thing)
+            .or_else(|| self.resizing.as_ref().map(|r| r.thing))
+            .or_else(|| self.internal_drag.as_ref().map(|drag| drag.projection.item))
     }
 
     /// The running claimed gesture's kind (P3 item 1).

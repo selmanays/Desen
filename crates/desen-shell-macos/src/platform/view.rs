@@ -38,7 +38,7 @@ use super::{cursor, edit, keyboard, picker, quartz, settings, text};
 use crate::cursors::{self, Native, Shown};
 use crate::events::{
     ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, RotateFields,
-    RotateTracker, ScrollFields, WheelTracker,
+    RotateTracker, ScrollFields, SwipeFields, WheelTracker,
 };
 use crate::files::{Directory, Files};
 use crate::frame_bytes::FrameImage;
@@ -129,6 +129,9 @@ pub struct ViewState {
     pasteboard: Option<Pasteboard>,
     /// The files pasted so far, by reference.
     files: RefCell<Files>,
+    external_drag: RefCell<Option<desen_frame::DropInput>>,
+    drop_input_id: Cell<Option<u64>>,
+    drop_consumed: Cell<bool>,
     /// A modal panel may run callbacks that deliver another request.
     picking: Cell<bool>,
     file_stores: RefCell<FileStoreWorker>,
@@ -189,6 +192,9 @@ impl ViewState {
             secure: RefCell::new(SecureInput::default()),
             pasteboard: None,
             files: RefCell::new(Files::new()),
+            external_drag: RefCell::new(None),
+            drop_input_id: Cell::new(None),
+            drop_consumed: Cell::new(false),
             picking: Cell::new(false),
             file_stores: RefCell::new(FileStoreWorker::new()),
             file_saves: RefCell::new(FileSaveWorker::default()),
@@ -308,6 +314,9 @@ impl ViewState {
     /// smoke run's trace records it.
     fn drain(&self) {
         self.driver.drain(|now, pending, id| {
+            if matches!(pending, Pending::Input(InputKind::Drop(_))) {
+                self.drop_input_id.set(id);
+            }
             let Some(trace) = &self.trace else { return };
             match (pending, id) {
                 (Pending::Input(kind), Some(id)) => trace.sent.borrow_mut().push((id, kind.clone())),
@@ -374,6 +383,12 @@ pub fn methods() -> Vec<Method> {
         method(c"scrollWheel:", scroll_wheel as Event),
         method(c"magnifyWithEvent:", magnify_with_event as Event),
         method(c"rotateWithEvent:", rotate_with_event as Event),
+        method(c"swipeWithEvent:", swipe_with_event as Event),
+        method(c"draggingEntered:", dragging_entered as extern "C" fn(Id_, Sel, Id_) -> usize),
+        method(c"draggingUpdated:", dragging_updated as extern "C" fn(Id_, Sel, Id_) -> usize),
+        method(c"draggingExited:", dragging_exited as Event),
+        method(c"prepareForDragOperation:", prepare_drag as extern "C" fn(Id_, Sel, Id_) -> BOOL),
+        method(c"performDragOperation:", perform_drag as extern "C" fn(Id_, Sel, Id_) -> BOOL),
         method(c"cursorUpdate:", cursor_update as Event),
         method(c"updateTrackingAreas", update_tracking_areas as Plain),
         method(c"setFrameSize:", set_frame_size as extern "C" fn(Id_, Sel, NSSize)),
@@ -432,6 +447,16 @@ impl DesenView {
         // SAFETY: `offset` is the pointer-sized `desenState` ivar of our
         // class; the instance is live and nothing else has written it.
         unsafe { view.as_object().cast::<u8>().offset(offset).cast::<*mut ViewState>().write(boxed) };
+        let types = super::foundation::NSArray::of(&[
+            // SAFETY: immutable global NSPasteboardType strings.
+            unsafe { super::ffi::NSPasteboardTypeFileURL },
+            // SAFETY: immutable global NSPasteboardType string, as above.
+            unsafe { super::ffi::NSPasteboardTypeString },
+        ])?;
+        // SAFETY: this is a live NSView; the type array contains real AppKit strings.
+        unsafe {
+            send::<_, ()>(view.as_object(), sel!(c"registerForDraggedTypes:"), (types.as_object(),));
+        }
         Ok(view)
     }
 
@@ -606,6 +631,9 @@ fn tick_now(state: &ViewState) {
     // lives while the view does; every tick runs in a main-thread callback.
     let Some(ticked) = (unsafe { state.frames.tick(&state.driver, state.layer(), &report) }) else { return };
     report_diagnostics(&ticked.diagnostics);
+    if let Some(id) = state.drop_input_id.take() {
+        state.drop_consumed.set(ticked.inputs.iter().any(|result| result.id == id && result.consumed));
+    }
     if let Some(trace) = &state.trace {
         trace.results.borrow_mut().extend(ticked.inputs.iter().copied());
         trace.ticks.borrow_mut().push((now, ticked.schedule.due));
@@ -1236,6 +1264,130 @@ extern "C" fn rotate_with_event(this: Id_, _cmd: Sel, event: Id_) {
     })
 }
 
+extern "C" fn swipe_with_event(this: Id_, _cmd: Sel, event: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        // SAFETY: AppKit supplies this live NSEvent to the swipe callback.
+        let Some(event) = (unsafe { NSEvent::from_ptr(event) }) else { return };
+        // SAFETY: this is the live main-thread view receiving the event.
+        let Some(window) = (unsafe { appkit::view_window(this) }) else { return };
+        // SAFETY: this uses the same real view coordinate conversion as rotate.
+        let position = unsafe { event.location_in(this, &window) };
+        let fields = SwipeFields {
+            position: Point { x: position.x as f32, y: position.y as f32 },
+            delta: event.swipe_delta(),
+        };
+        if let Some(swipe) = crate::events::swipe(&fields) {
+            state.deliver(Pending::Input(InputKind::Swipe(swipe)));
+        }
+        after_messages(state);
+    })
+}
+
+/// Reads only the current NSDraggingInfo and immutable physical event snapshot.
+fn drag_snapshot(
+    this: Id_,
+    sender: Id_,
+    phase: desen_frame::DropPhase,
+) -> Option<(desen_frame::DropInput, Pasteboard)> {
+    if sender.is_null() {
+        return None;
+    }
+    // SAFETY: AppKit supplies a live NSDraggingInfo for these callbacks.
+    let board: Id_ = unsafe { send(sender, sel!(c"draggingPasteboard"), ()) };
+    // SAFETY: the dragging info returned the live pasteboard.
+    let pasteboard = unsafe { Pasteboard::from_drag(board) }?;
+    // SAFETY: draggingLocation is in window coordinates; convert through the
+    // same actual flipped view as the ordinary NSEvent input path.
+    let position: super::objc::NSPoint = unsafe {
+        let location: super::objc::NSPoint = send(sender, sel!(c"draggingLocation"), ());
+        send(this, sel!(c"convertPoint:fromView:"), (location, nil()))
+    };
+    let modifiers = crate::events::modifiers(NSEvent::current_modifier_flags()?);
+    Some((
+        desen_frame::DropInput {
+            phase,
+            position: Point { x: position.x as f32, y: position.y as f32 },
+            offered: pasteboard.offered(),
+            files: Vec::new(),
+            text: None,
+            modifiers,
+        },
+        pasteboard,
+    ))
+}
+
+fn deliver_drag(this: Id_, sender: Id_, phase: desen_frame::DropPhase) -> bool {
+    let Some(state) = state_of(this) else { return false };
+    // A nested modal callback must not queue an unaccepted activation for later.
+    if state.driver.with_session(|_| ()).is_none() {
+        return false;
+    }
+    let Some((mut input, pasteboard)) = drag_snapshot(this, sender, phase) else { return false };
+    if phase == desen_frame::DropPhase::Drop {
+        let content = pasteboard.content(&state.files);
+        input.files = content.files;
+        input.text = content.text;
+        state.external_drag.borrow_mut().take();
+    } else {
+        *state.external_drag.borrow_mut() = Some(input.clone());
+    }
+    state.drop_consumed.set(false);
+    state.drop_input_id.set(None);
+    state.deliver(Pending::Input(InputKind::Drop(input)));
+    tick_now(state);
+    after_messages(state);
+    state.drop_consumed.get()
+}
+
+extern "C" fn dragging_entered(this: Id_, _cmd: Sel, sender: Id_) -> usize {
+    autoreleasepool(|| {
+        // SAFETY: NSDraggingInfo exposes its actual offered operation mask.
+        let mask: usize = unsafe { send(sender, sel!(c"draggingSourceOperationMask"), ()) };
+        if mask & 1 == 0 {
+            dragging_exited(this, _cmd, sender);
+            return 0;
+        }
+        if deliver_drag(this, sender, desen_frame::DropPhase::Enter) { 1 } else { 0 }
+    })
+}
+extern "C" fn dragging_updated(this: Id_, _cmd: Sel, sender: Id_) -> usize {
+    autoreleasepool(|| {
+        // SAFETY: sender is AppKit's live NSDraggingInfo.
+        let mask: usize = unsafe { send(sender, sel!(c"draggingSourceOperationMask"), ()) };
+        if mask & 1 == 0 {
+            dragging_exited(this, _cmd, sender);
+            return 0;
+        }
+        if deliver_drag(this, sender, desen_frame::DropPhase::Over) { 1 } else { 0 }
+    })
+}
+extern "C" fn dragging_exited(this: Id_, _cmd: Sel, _sender: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        let Some(mut last) = state.external_drag.borrow_mut().take() else { return };
+        let Some(flags) = NSEvent::current_modifier_flags() else { return };
+        last.modifiers = crate::events::modifiers(flags);
+        last.phase = desen_frame::DropPhase::Leave;
+        state.deliver(Pending::Input(InputKind::Drop(last)));
+        after_messages(state);
+    })
+}
+extern "C" fn prepare_drag(this: Id_, _cmd: Sel, sender: Id_) -> BOOL {
+    super::objc::to_bool(dragging_updated(this, _cmd, sender) != 0)
+}
+extern "C" fn perform_drag(this: Id_, _cmd: Sel, sender: Id_) -> BOOL {
+    super::objc::to_bool(autoreleasepool(|| {
+        // SAFETY: this is the same live NSDraggingInfo as prepareForDragOperation.
+        let mask: usize = unsafe { send(sender, sel!(c"draggingSourceOperationMask"), ()) };
+        if mask & 1 == 0 {
+            dragging_exited(this, _cmd, sender);
+            return false;
+        }
+        deliver_drag(this, sender, desen_frame::DropPhase::Drop)
+    }))
+}
+
 /// The pointer came over the view: it shows the core's cursor.
 extern "C" fn cursor_update(this: Id_, _cmd: Sel, event: Id_) {
     autoreleasepool(|| {
@@ -1619,5 +1771,39 @@ mod native_rotation_registration_regression {
         let magnify = list.iter().find(|method| method.sel == c"magnifyWithEvent:").unwrap();
         assert_eq!(rotate[0].types, magnify.types);
         assert_ne!(rotate[0].imp as usize, 0);
+    }
+}
+
+#[cfg(test)]
+mod native_swipe_registration_regression {
+    use super::*;
+    #[test]
+    fn the_actual_native_view_registers_the_existing_swipe_selector_with_the_native_event_abi() {
+        let list = methods();
+        let swipe: Vec<_> = list.iter().filter(|method| method.sel == c"swipeWithEvent:").collect();
+        assert_eq!(swipe.len(), 1, "the BASE view does not receive a real native swipe");
+        let rotate = list.iter().find(|method| method.sel == c"rotateWithEvent:").unwrap();
+        assert_eq!(swipe[0].types, rotate.types);
+        assert_ne!(swipe[0].imp as usize, 0);
+    }
+}
+
+#[cfg(test)]
+mod native_external_drop_registration_regression {
+    use super::*;
+    #[test]
+    fn the_actual_view_registers_real_external_drag_callbacks_with_their_declared_abis() {
+        let methods = methods();
+        for selector in [
+            c"draggingEntered:",
+            c"draggingUpdated:",
+            c"draggingExited:",
+            c"prepareForDragOperation:",
+            c"performDragOperation:",
+        ] {
+            let matches: Vec<_> = methods.iter().filter(|method| method.sel == selector).collect();
+            assert_eq!(matches.len(), 1, "actual external drag callback {selector:?}");
+            assert_ne!(matches[0].imp as usize, 0);
+        }
     }
 }

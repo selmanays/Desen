@@ -30,6 +30,7 @@ mod focus;
 mod frame_motion;
 mod geometry;
 mod history;
+mod internal_drag;
 mod layout_completion;
 mod libraries;
 mod libraries_assets;

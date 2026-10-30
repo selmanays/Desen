@@ -67,6 +67,9 @@ pub struct FrameBuilder {
     last_density: Option<f64>,
     root: u64,
     slots: WordMap<u64, NodeSlots>,
+    preview_slots: WordMap<u64, NodeSlots>,
+    preview_frame_slots: WordMap<u64, FrameSlots>,
+    preview_interaction: LayerIds,
     glyphs: GlyphCache,
     images: BTreeMap<Digest, (u64, u64)>,
     serial: u64,
@@ -101,6 +104,9 @@ impl FrameBuilder {
             last_density: None,
             root: 0,
             slots: WordMap::default(),
+            preview_slots: WordMap::default(),
+            preview_frame_slots: WordMap::default(),
+            preview_interaction: LayerIds::default(),
             glyphs: GlyphCache::default(),
             images: BTreeMap::new(),
             serial: 0,
@@ -166,6 +172,26 @@ impl FrameBuilder {
     /// Paints `tree`. Returns `None` when no layer, part or resource changed
     /// since the previous frame and the size is the same (09 §3.2 item 14).
     pub fn build(&mut self, tree: &PaintTree, window: Window, glyphs: &mut dyn GlyphSource) -> Option<Frame> {
+        self.build_with_drag(tree, window, glyphs, None)
+    }
+
+    pub(crate) fn build_with_drag(
+        &mut self,
+        tree: &PaintTree,
+        window: Window,
+        glyphs: &mut dyn GlyphSource,
+        drag: Option<DragPreview>,
+    ) -> Option<Frame> {
+        if drag.is_none() {
+            self.preview_slots = WordMap::default();
+            self.preview_frame_slots = WordMap::default();
+            self.preview_interaction = LayerIds::default();
+            #[cfg(test)]
+            {
+                self.retained_tables.preview_slots = 0;
+                self.retained_tables.preview_frame_slots = 0;
+            }
+        }
         self.serial = self.serial.wrapping_add(1).max(1);
         if self.root == 0 {
             self.root = next(&self.next_id);
@@ -193,6 +219,12 @@ impl FrameBuilder {
             frame_errors: &mut self.frame_errors,
             vector_errors: &mut self.vector_errors,
             slots: &mut self.slots,
+            preview_slots: &mut self.preview_slots,
+            preview_frame_slots: &mut self.preview_frame_slots,
+            preview_interaction: &mut self.preview_interaction,
+            drag,
+            drag_root: None,
+            previewing: false,
             glyphs: &mut self.glyphs,
             images: &mut self.images,
             stack: &mut self.stack,
@@ -255,6 +287,8 @@ impl FrameBuilder {
         self.retain_table_capacities();
         self.slots.remove(&key);
         self.frame_slots.remove(&key);
+        self.preview_slots.remove(&key);
+        self.preview_frame_slots.remove(&key);
     }
 }
 
@@ -525,6 +559,18 @@ pub(super) fn blur_reach(radius: f64) -> f64 {
     1.5 * radius + 1.0
 }
 
+/// A second physical presentation of the same authored subtree. Source
+/// identity/resources are unchanged; its render-use slots are independent.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DragPreview {
+    pub source: u64,
+    pub matrix: Matrix,
+    pub bounds: Rect64,
+    pub opacity: f64,
+    pub lifted: bool,
+    pub visible: bool,
+}
+
 struct Walk<'b> {
     tree: &'b PaintTree,
     source: &'b mut dyn GlyphSource,
@@ -534,6 +580,12 @@ struct Walk<'b> {
     frame_errors: &'b mut Vec<(u64, super::CaptureError)>,
     vector_errors: &'b mut Vec<(u64, String)>,
     slots: &'b mut WordMap<u64, NodeSlots>,
+    preview_slots: &'b mut WordMap<u64, NodeSlots>,
+    preview_frame_slots: &'b mut WordMap<u64, FrameSlots>,
+    preview_interaction: &'b mut LayerIds,
+    drag: Option<DragPreview>,
+    drag_root: Option<u32>,
+    previewing: bool,
     glyphs: &'b mut GlyphCache,
     images: &'b mut BTreeMap<Digest, (u64, u64)>,
     stack: &'b mut Vec<Open>,
@@ -560,6 +612,45 @@ impl Walk<'_> {
         self.records.layers.push(LayerRecord { id: root_id, parent: 0, props: None, kept: true });
         self.stack.push(Open { layer, part: 0, matrix, snap, clip: None, blur: 0.0, record: 0 });
         self.steps.push(Step::Next(self.tree.first_root()));
+        self.run_steps();
+        while self.stack.len() > 1 {
+            self.pop_layer();
+        }
+        self.emit_interactions();
+        if let Some(index) = self.drag_root
+            && self.drag.is_some_and(|drag| drag.visible)
+        {
+            // Use the SAME typed tree, geometry, glyph/image catalogue and
+            // renderer. Only the physical render-use ID slots are distinct.
+            self.previewing = true;
+            std::mem::swap(&mut self.slots, &mut self.preview_slots);
+            std::mem::swap(&mut self.frame_slots, &mut self.preview_frame_slots);
+            std::mem::swap(&mut self.interaction, &mut self.preview_interaction);
+            self.interaction_count = 0;
+            self.interactions.clear();
+            self.steps.push(Step::Visit(index));
+            self.run_steps();
+            while self.stack.len() > 1 {
+                self.pop_layer();
+            }
+            self.emit_interactions();
+            std::mem::swap(&mut self.slots, &mut self.preview_slots);
+            std::mem::swap(&mut self.frame_slots, &mut self.preview_frame_slots);
+            std::mem::swap(&mut self.interaction, &mut self.preview_interaction);
+            self.previewing = false;
+        }
+        match self.stack.pop() {
+            Some(root) => {
+                if let Some(record) = self.records.layers.get_mut(root.record) {
+                    record.props = Some(LayerProps::of(&root.layer));
+                }
+                root.layer
+            }
+            None => Layer::plain(root_id),
+        }
+    }
+
+    fn run_steps(&mut self) {
         while let Some(step) = self.steps.pop() {
             match step {
                 Step::Next(index) => {
@@ -572,24 +663,39 @@ impl Walk<'_> {
                 Step::Exit => self.exit(),
             }
         }
-        while self.stack.len() > 1 {
-            self.pop_layer();
-        }
-        self.emit_interactions();
-        match self.stack.pop() {
-            Some(root) => {
-                if let Some(record) = self.records.layers.get_mut(root.record) {
-                    record.props = Some(LayerProps::of(&root.layer));
-                }
-                root.layer
-            }
-            None => Layer::plain(root_id),
-        }
     }
 
     fn enter(&mut self, index: u32) {
         let tree = self.tree;
         let Some(node) = tree.node(index) else { return };
+        if !self.previewing && self.drag.is_some_and(|drag| drag.source == node.key) {
+            self.drag_root = Some(index);
+            if self.drag.is_some_and(|drag| drag.lifted) {
+                return;
+            }
+        }
+        let projected;
+        let node = if self.previewing && self.drag_root == Some(index) {
+            let Some(drag) = self.drag else { return };
+            if !drag.matrix.iter().all(|value| value.is_finite()) {
+                return;
+            }
+            projected = {
+                let mut actual = node.clone();
+                actual.parent = NONE;
+                actual.rect = drag.bounds;
+                actual.rect.x = 0.0;
+                actual.rect.y = 0.0;
+                actual.transform = Some(drag.matrix);
+                actual.transform_in_motion = true;
+                actual.unscrolled = true;
+                actual.opacity *= drag.opacity;
+                actual
+            };
+            &projected
+        } else {
+            node
+        };
         if node.boolean_suppressed {
             return;
         }

@@ -34,6 +34,8 @@ fn dropped(engine: &mut Engine, t: f64, id: u64, phase: DropPhase, value: &str) 
             kind: InputKind::Drop(DropInput {
                 phase,
                 position: Point { x: 20.0, y: 20.0 },
+                offered: Vec::new(),
+                modifiers: Modifiers::default(),
                 files: Vec::new(),
                 text: Some(value.into()),
             }),
@@ -106,6 +108,8 @@ fn external_text_drop_rechecks_lock_and_disabled_state_between_queued_inputs() {
                     kind: InputKind::Drop(DropInput {
                         phase: DropPhase::Drop,
                         position: Point { x: 20.0, y: 20.0 },
+                        offered: Vec::new(),
+                        modifiers: Modifiers::default(),
                         files: Vec::new(),
                         text: Some(value.into()),
                     }),
@@ -148,6 +152,8 @@ fn drop_file(engine: &mut Engine, time: f64, id: u64, file: desen_frame::File) -
         body: MessageBody::Input(Input {
             id,
             kind: InputKind::Drop(DropInput {
+                offered: Vec::new(),
+                modifiers: Modifiers::default(),
                 phase: DropPhase::Drop,
                 position: Point { x: 20.0, y: 20.0 },
                 files: vec![file],

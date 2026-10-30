@@ -7,6 +7,9 @@
 //! sizes, caches) survives, and each pass only changes the styles, texts
 //! and structure that differ.
 
+mod drag;
+pub(super) use drag::{DragKind, DragProjection};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -277,6 +280,9 @@ struct Seen {
 pub(super) struct ScrollHold {
     pub offset: Option<layout::Point>,
     pub zoom: Option<f64>,
+    /// Transient painted camera displacement in viewport px; never a bind value.
+    pub overscroll: layout::Point,
+    rebound: Option<ScrollRebound>,
     pub fade: ScrollbarFade,
     /// The pointer is over its scrollbar hit strip.
     pub strip: bool,
@@ -294,6 +300,21 @@ pub(super) struct ScrollHold {
     /// correction made of them since. S6's correction starts from them,
     /// as the view shows them before the zoom changes.
     effective: Option<(layout::Point, f64)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScrollRebound {
+    from: layout::Point,
+    at: f64,
+}
+
+/// A real scroll gesture's transient painted camera, separate from S4 offset.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Overscrolled {
+    pub thing: ThingId,
+    pub displacement: layout::Point,
+    /// Actual release time, or a real unphased wheel sequence's gap boundary.
+    pub release: Option<f64>,
 }
 
 impl ScrollHold {
@@ -521,6 +542,7 @@ pub struct Pipeline {
     kids: Vec<usize>,
     kid_range: Vec<(u32, u32)>,
     pub(super) scroll: BTreeMap<ThingId, ScrollHold>,
+    scroll_bounces: BTreeSet<ThingId>,
     /// The things the last pass left out for being deeper than THING_DEPTH
     /// (07 §8.7), with their subtrees.
     too_deep: BTreeSet<ThingId>,
@@ -559,6 +581,7 @@ pub struct Pipeline {
     /// Beside each hit node: what cursor resolution needs.
     pub(super) painted: Vec<Painted>,
     pub(super) painted_boxes: BTreeMap<NodeId, super::scene::PaintedBox>,
+    drag: Option<Box<drag::DragLayout>>,
     pub(super) ghosts: super::ghost::Ghosts,
 }
 
@@ -581,6 +604,8 @@ fn facts_heap_bytes(
         scroll: _,
         movable: _,
         resizable: _,
+        draggable: _,
+        reorderable: _,
         resize_hit_size: _,
         rotatable: _,
         rotate_hit_size: _,
@@ -690,6 +715,7 @@ impl Pipeline {
             kids,
             kid_range,
             scroll,
+            scroll_bounces,
             too_deep,
             refused,
             sync,
@@ -712,8 +738,10 @@ impl Pipeline {
             painted,
             painted_boxes,
             ghosts,
+            drag,
         } = self;
-        let mut bytes = slots.capacity() * size_of::<Slot>()
+        let mut bytes = drag.as_ref().map_or(0, |drag| drag.heap_bytes())
+            + slots.capacity() * size_of::<Slot>()
             + free.capacity() * size_of::<NodeId>()
             + list.capacity() * size_of::<SceneThing>()
             + listed.capacity() * size_of::<SceneThing>()
@@ -746,6 +774,7 @@ impl Pipeline {
             + count.map(parents.len(), size_of::<ThingId>(), size_of::<ThingId>())
             + count.map(links.len(), size_of::<ThingId>(), size_of::<Vec<super::links::Link>>())
             + count.map(scroll.len(), size_of::<ThingId>(), size_of::<ScrollHold>())
+            + count.set(scroll_bounces.len(), size_of::<ThingId>())
             + count.set(too_deep.len(), size_of::<ThingId>())
             + count.set(anchoring_skips.len(), size_of::<ThingId>())
             + count.set(retained_layout.len(), size_of::<ThingId>())
@@ -815,6 +844,8 @@ impl Pipeline {
             let ScrollHold {
                 offset: _,
                 zoom: _,
+                overscroll: _,
+                rebound: _,
                 fade: _,
                 strip: _,
                 seen_offset,
@@ -894,6 +925,7 @@ impl Pipeline {
             kids: Vec::new(),
             kid_range: Vec::new(),
             scroll: BTreeMap::new(),
+            scroll_bounces: BTreeSet::new(),
             too_deep: BTreeSet::new(),
             refused: Vec::new(),
             sync: Vec::new(),
@@ -915,6 +947,7 @@ impl Pipeline {
             hits: Vec::new(),
             painted: Vec::new(),
             painted_boxes: BTreeMap::new(),
+            drag: None,
             ghosts: super::ghost::Ghosts::default(),
         }
     }
@@ -1096,6 +1129,68 @@ impl Pipeline {
 
     pub(super) fn scroll_source_changed(&self, thing: ThingId, offset: &Value, zoom: &Value) -> bool {
         self.scroll.get(&thing).is_some_and(|hold| hold.source_changed(offset, zoom))
+    }
+
+    /// Applies only an actual gesture's transient camera. Multiple independent
+    /// scroller rebounds retain their own owners and release clocks.
+    pub(super) fn overscrolled(&mut self, change: Overscrolled) -> bool {
+        let Some(hold) = self.scroll.get_mut(&change.thing) else { return false };
+        let changed = hold.overscroll != change.displacement;
+        hold.overscroll = change.displacement;
+        hold.rebound = if change.displacement == layout::Point::new(0.0, 0.0) {
+            None
+        } else {
+            change.release.map(|at| ScrollRebound { from: change.displacement, at })
+        };
+        if hold.rebound.is_some() {
+            self.scroll_bounces.insert(change.thing);
+        } else {
+            self.scroll_bounces.remove(&change.thing);
+        }
+        changed
+    }
+
+    /// Samples only actual active rebound owners; it does not run layout or
+    /// write source/readout offsets. Pending native gaps sleep until release.
+    pub(super) fn advance_scroll_bounces(&mut self, t: f64) -> bool {
+        if self.scroll_bounces.is_empty() {
+            return false;
+        }
+        let curve = Value::Symbol(Rc::from("ease-out"));
+        let mut changed = false;
+        self.scroll_bounces.retain(|thing| {
+            let Some(hold) = self.scroll.get_mut(thing) else { return false };
+            let Some(rebound) = hold.rebound else { return false };
+            if t < rebound.at {
+                return true;
+            }
+            let progress =
+                ((t - rebound.at) / crate::interaction::constants::OVERSCROLL_RETURN_MS).clamp(0.0, 1.0);
+            let remaining = 1.0 - crate::motion::easing::sample(&curve, progress, 0.0);
+            let displacement = layout::Point::new(rebound.from.x * remaining, rebound.from.y * remaining);
+            changed |= hold.overscroll != displacement;
+            hold.overscroll = displacement;
+            if progress == 1.0 {
+                hold.rebound = None;
+            }
+            progress < 1.0
+        });
+        changed
+    }
+
+    pub(super) fn scroll_bounce_schedule(&self, t: f64) -> (bool, Option<f64>) {
+        let mut vsync = false;
+        let mut due: Option<f64> = None;
+        for thing in &self.scroll_bounces {
+            if let Some(rebound) = self.scroll.get(thing).and_then(|hold| hold.rebound) {
+                if rebound.at <= t {
+                    vsync = true;
+                } else {
+                    due = Some(due.map_or(rebound.at, |d| d.min(rebound.at)));
+                }
+            }
+        }
+        (vsync, due)
     }
 
     /// The latest effective camera, including built-ins queued before layout.
@@ -1545,6 +1640,7 @@ impl Pipeline {
             entry.facts.shown = false;
             entry.facts.active = false;
             entry.facts.editable_subtree = false;
+            flags.changed |= self.layout.request_flow_bands(node, false);
             if self.tree.style(node).is_none_or(|style| style != &ghost.style) {
                 self.styles.push((index, ghost.style.clone()));
             }
@@ -1837,6 +1933,11 @@ impl Pipeline {
                 })
             });
         }
+        // The real reorderable capability consumes solver row identity. Its
+        // normal settled layout prepares first-claim and across-target queries.
+        let row_query =
+            facts.reorderable && matches!(style.flow, layout::Flow::Wrap { .. } | layout::Flow::Grid { .. });
+        flags.changed |= self.layout.request_flow_bands(node, row_query);
         let entry = Entry {
             thing: thing.id,
             parent,
@@ -1889,6 +1990,7 @@ impl Pipeline {
             }
             *slot = Slot::FREE;
             let node = index as NodeId;
+            self.layout.request_flow_bands(node, false);
             if self.tree.contains(node) {
                 // Removing a node removes its subtree; stale descendants
                 // are already gone when their turn comes.
@@ -1899,6 +2001,7 @@ impl Pipeline {
             self.parents.remove(&thing);
             self.links.remove(&thing);
             self.scroll.remove(&thing);
+            self.scroll_bounces.remove(&thing);
             if let Some(measurer) = self.measurer.as_mut() {
                 measurer.remove(node);
             }
@@ -1927,15 +2030,17 @@ impl Pipeline {
         // Parents come before their children, as in the entries.
         for (index, style) in std::mem::take(&mut self.styles) {
             let Some(entry) = self.entries.get(index) else { continue };
-            let parent_node = entry.parent.and_then(|p| self.entries.get(p)).map(|p| p.node);
+            let parent = entry.parent;
+            let parent_node = parent.and_then(|p| self.entries.get(p)).map(|p| p.node);
             let node = entry.node;
+            let style = self.projected_drag_style(node, style);
             if self.tree.contains(node) && self.tree.parent(node) != parent_node {
                 let moved = self.tree.reparent(node, parent_node).is_ok();
                 changed |= moved;
                 self.complete &= moved;
             }
             if !self.tree.contains(node) {
-                let inserted = match (entry.parent, parent_node) {
+                let inserted = match (parent, parent_node) {
                     (None, _) => self.tree.insert_root(node, style),
                     (Some(_), Some(parent)) => self.tree.insert_child(parent, node, style),
                     (Some(_), None) => {
@@ -1950,6 +2055,18 @@ impl Pipeline {
                     *current = style;
                 }
                 changed = true;
+            }
+        }
+        if changed
+            && !structure_changed
+            && let Some(target) = self.drag.as_ref().and_then(|drag| drag.target)
+        {
+            // Reactive child.order edits reuse the actual native permutation;
+            // quiet reads do not reproject or invalidate the layout.
+            let mut order = self.tree.children(target).to_vec();
+            self.project_drag_order(target, &mut order);
+            if self.tree.children(target) != order.as_slice() {
+                self.complete &= self.tree.project_children(target, &order).is_ok();
             }
         }
         // Membership can change with layout input. A z-only edit leaves
@@ -1993,10 +2110,14 @@ impl Pipeline {
             let end = start + self.children[start..].iter().take_while(|&&(p, _)| p == parent).count();
             let Some(parent_node) = self.entries.get(parent).map(|e| e.node) else { break };
             let wanted = &self.children[start..end];
-            let current = self.tree.children(parent_node);
-            if current.len() != wanted.len() || current.iter().zip(wanted).any(|(a, (_, b))| a != b) {
-                let order: Vec<NodeId> = wanted.iter().map(|&(_, node)| node).collect();
-                changed |= self.tree.reorder_children(parent_node, &order).is_ok();
+            let mut order: Vec<NodeId> = wanted.iter().map(|&(_, node)| node).collect();
+            self.project_drag_order(parent_node, &mut order);
+            if self.tree.children(parent_node) != order.as_slice() {
+                changed |= if self.drag.as_ref().is_some_and(|drag| drag.target == Some(parent_node)) {
+                    self.tree.project_children(parent_node, &order).is_ok()
+                } else {
+                    self.tree.reorder_children(parent_node, &order).is_ok()
+                };
             }
             start = end;
         }

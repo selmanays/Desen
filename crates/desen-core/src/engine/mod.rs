@@ -134,6 +134,7 @@ pub struct Engine {
     source_update: Option<(crate::value::Record, crate::value::Record)>,
     source_clocks: Option<ClockSnapshot>,
     source_contacts: std::collections::BTreeMap<u64, crate::runtime::library_live::SourceOwner>,
+    source_drop: Option<crate::runtime::library_live::SourceOwner>,
     stream: Stream,
     /// The document of the last successful `load`.
     document: Option<LoadedDocument>,
@@ -187,6 +188,7 @@ impl Engine {
             source_update: None,
             source_clocks: None,
             source_contacts: Default::default(),
+            source_drop: None,
             stream: Stream::new(),
             document: None,
             program: Box::new(Inert(Nothing)),
@@ -1003,6 +1005,13 @@ impl Engine {
         }
         out.schedule.vsync |= self.program.data_animating();
         self.scroll_activity_task(t, out);
+        self.repaint |= self.pipeline.advance_scroll_bounces(t);
+        let (bounce, due) = self.pipeline.scroll_bounce_schedule(t);
+        out.schedule.vsync |= bounce;
+        if let Some(due) = due {
+            out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
+        }
+
         out.schedule.vsync |= self.input.scroll_motion_vsync();
         // The core gesture timer of text drag-selection (07 §3.5).
         let mut task = TaskOut::default();
@@ -1355,7 +1364,11 @@ impl Engine {
             self.source_input_task(owner, &native, input_ids, t, boundary, out);
             return;
         }
-        let pointer_owner = self.source_pointer_owner(&input.kind);
+        let pointer_owner = if matches!(input.kind, InputKind::Drop(_)) {
+            self.drop_source_owner(&input, t, out)
+        } else {
+            self.source_pointer_owner(&input.kind)
+        };
         let routed_owner = pointer_owner.or_else(|| self.source_focused_owner(&input.kind));
         if let InputKind::Pointer(pointer) = &input.kind
             && pointer.kind == desen_frame::PointerPhase::Down
@@ -1369,7 +1382,33 @@ impl Engine {
             self.flush_source_requests(t, out);
         }
         if let Some(owner) = routed_owner {
-            self.source_input_task(owner, &input, input_ids, t, boundary, out);
+            let accepted = self.source_input_task(owner, &input, input_ids, t, boundary, out);
+            if let InputKind::Drop(drop) = &input.kind {
+                self.source_drop = if accepted
+                    && !matches!(drop.phase, desen_frame::DropPhase::Leave | desen_frame::DropPhase::Drop)
+                {
+                    Some(owner)
+                } else {
+                    None
+                };
+                if accepted {
+                    let mut task = TaskOut::default();
+                    let changed = {
+                        let mut cx = Cx {
+                            boundary: None,
+                            program: &mut *self.program,
+                            pipeline: &self.pipeline,
+                            env: &self.environment,
+                            t,
+                            out: &mut task,
+                        };
+                        self.input.exit_drop_scope(&mut cx)
+                    };
+                    if changed {
+                        self.finish_task(task, t, out);
+                    }
+                }
+            }
             return;
         }
         let mut task = TaskOut::default();
@@ -1390,6 +1429,7 @@ impl Engine {
                 InputKind::Clipboard(clipboard) => self.input.clipboard_input(&mut cx, clipboard),
                 InputKind::SelectAll { token } => self.input.select_all_input(&mut cx, *token),
                 InputKind::Gesture(gesture) => self.input.gesture_input(&mut cx, gesture),
+                InputKind::Swipe(swipe) => self.input.swipe_input(&mut cx, swipe),
                 InputKind::Assist(assist) => {
                     if let Some(target) = self.semantics.link_target(&assist.node) {
                         self.input.assist_link(&mut cx, assist, Some(target));
@@ -1611,6 +1651,9 @@ impl Engine {
         if self.embedded.is_empty() {
             return None;
         }
+        if let InputKind::Swipe(swipe) = kind {
+            return self.source_hit_owner(swipe.position);
+        }
         let InputKind::Pointer(pointer) = kind else { return None };
         let saved = self.source_contacts.get(&pointer.pointer).copied().filter(|owner| {
             self.source_can_receive(*owner)
@@ -1620,24 +1663,7 @@ impl Engine {
         if saved.is_none() && self.input.capture_target().is_some() {
             return None;
         }
-        let owner = saved.or_else(|| {
-            let mut at =
-                self.pipeline.hit(Point::new(f64::from(pointer.position.x), f64::from(pointer.position.y)));
-            while let Some(thing) = at {
-                if let Some(owner) =
-                    self.embedded.owner(thing).filter(|owner| self.source_can_receive(*owner))
-                {
-                    return Some(owner);
-                }
-                at = self
-                    .pipeline
-                    .entry_of(thing)
-                    .and_then(|entry| entry.parent)
-                    .and_then(|parent| self.pipeline.entries.get(parent))
-                    .map(|entry| entry.thing);
-            }
-            None
-        });
+        let owner = saved.or_else(|| self.source_hit_owner(pointer.position));
         if pointer.kind == desen_frame::PointerPhase::Down {
             if let Some(owner) = owner {
                 self.source_contacts.insert(pointer.pointer, owner);
@@ -1648,6 +1674,66 @@ impl Engine {
         owner
     }
 
+    /// An external drag owns a real child scope until it leaves that scope.
+    /// Scope changes only clear native preview state; no file is imported twice.
+    fn drop_source_owner(
+        &mut self,
+        input: &desen_frame::Input,
+        t: f64,
+        out: &mut TickOutput,
+    ) -> Option<crate::runtime::library_live::SourceOwner> {
+        let InputKind::Drop(drop) = &input.kind else { return None };
+        let previous = self.source_drop.take().filter(|owner| self.source_can_receive(*owner));
+        let owner = if drop.phase == desen_frame::DropPhase::Leave {
+            previous
+        } else {
+            self.source_hit_owner(drop.position)
+        };
+        if previous != owner
+            && let Some(previous) = previous
+        {
+            // A real scope departure has no payload or activation grant.
+            let leave = desen_frame::Input {
+                id: input.id,
+                kind: InputKind::Drop(desen_frame::DropInput {
+                    phase: desen_frame::DropPhase::Leave,
+                    position: drop.position,
+                    offered: Vec::new(),
+                    files: Vec::new(),
+                    text: None,
+                    modifiers: drop.modifiers,
+                }),
+            };
+            self.source_input_task(previous, &leave, &[], t, None, out);
+        }
+        self.source_drop =
+            if matches!(drop.phase, desen_frame::DropPhase::Leave | desen_frame::DropPhase::Drop) {
+                None
+            } else {
+                owner
+            };
+        owner
+    }
+
+    fn source_hit_owner(
+        &self,
+        position: desen_frame::Point,
+    ) -> Option<crate::runtime::library_live::SourceOwner> {
+        let mut at = self.pipeline.hit(Point::new(f64::from(position.x), f64::from(position.y)));
+        while let Some(thing) = at {
+            if let Some(owner) = self.embedded.owner(thing).filter(|owner| self.source_can_receive(*owner)) {
+                return Some(owner);
+            }
+            at = self
+                .pipeline
+                .entry_of(thing)
+                .and_then(|entry| entry.parent)
+                .and_then(|parent| self.pipeline.entries.get(parent))
+                .map(|entry| entry.thing);
+        }
+        None
+    }
+
     fn source_input_task(
         &mut self,
         owner: crate::runtime::library_live::SourceOwner,
@@ -1656,7 +1742,7 @@ impl Engine {
         t: f64,
         outer: Option<&mut dyn input_boundary::InputBoundary>,
         out: &mut TickOutput,
-    ) {
+    ) -> bool {
         let geometry = self.pipeline.geometry();
         let given = input_boundary::child_input(&geometry, owner.thing, input.clone());
         let content = geometry.content(owner.thing, scene::Space::Local).ok();
@@ -1666,7 +1752,7 @@ impl Engine {
                 "The embedded input's actual content viewport is unavailable.",
             ));
             out.inputs.extend(ids.iter().map(|&id| InputResult { id, consumed: false, text_input: false }));
-            return;
+            return false;
         };
         let mut parent = TaskOut::default();
         let child = {
@@ -1688,11 +1774,28 @@ impl Engine {
                 capture: program::Outcome::default(),
                 kind: None,
                 started: false,
+                native_completed: false,
             };
-            self.embedded.input(owner, given, t, &mut boundary)
+            let child = self.embedded.input(owner, given, t, &mut boundary);
+            if child.is_some()
+                && !boundary.started
+                && !boundary.native_completed
+                && input_boundary::InputBoundary::active(&boundary)
+                && matches!(&input.kind, InputKind::Swipe(_) | InputKind::Drop(_))
+            {
+                let consumed =
+                    child.as_ref().and_then(|out| out.inputs.last()).is_some_and(|input| input.consumed);
+                input_boundary::InputBoundary::end_task(
+                    &mut boundary,
+                    program::Outcome { consumed, ..program::Outcome::default() },
+                    false,
+                );
+            }
+            child
         };
         let result = child.as_ref().and_then(|child| child.inputs.last());
-        let consumed = parent.consumed || result.is_some_and(|result| result.consumed);
+        let accepted = result.is_some_and(|result| result.consumed);
+        let consumed = parent.consumed || accepted;
         let text_input =
             result.is_some_and(|result| result.text_input) && self.program.identity(owner.thing).is_some();
         self.finish_task(parent, t, out);
@@ -1701,6 +1804,7 @@ impl Engine {
             out.schedule.vsync |= child.schedule.vsync;
         }
         out.inputs.extend(ids.iter().map(|&id| InputResult { id, consumed, text_input }));
+        accepted
     }
 
     /// One task (07 §3) for a queued message.
@@ -1808,6 +1912,12 @@ impl Engine {
             self.stream.push(Message { t, body: MessageBody::Data(reply) });
             out.schedule.vsync = true;
         }
+        if let Some(projection) = task.drag_projection {
+            match self.pipeline.set_drag_projection(projection) {
+                Ok(changed) => self.repaint |= changed,
+                Err(message) => self.diagnostics.push(Diagnostic::new("R7005", message)),
+            }
+        }
         self.input.queue_focus(task.focus, task.focus_activation);
         self.sync_pointer_readouts();
         out.requests.extend(task.requests);
@@ -1824,6 +1934,9 @@ impl Engine {
         }
         for scrolled in task.scrolls {
             self.pipeline.scrolled(scrolled, t);
+        }
+        for overscroll in task.overscrolls {
+            self.repaint |= self.pipeline.overscrolled(overscroll);
         }
         for thing in task.anchoring_skips {
             self.pipeline.suppress_anchoring(thing);
@@ -1871,12 +1984,16 @@ impl Engine {
         let point = Point::new(f64::from(pointer.x), f64::from(pointer.y));
         let hit = hit_test(hits, point).and_then(|thing| hits.iter().position(|h| h.id == thing));
         let capture = self.input.capture_target().and_then(|c| hits.iter().position(|h| h.id == c));
-        let gesture = self.input.claim().and_then(|kind| match kind {
-            ClaimKind::Resize => self.input.resize_cursor(&self.pipeline).map(cursor::GestureCursor::Fixed),
-            ClaimKind::Rotate => Some(cursor::GestureCursor::Fixed(Cursor::Rotate)),
-            ClaimKind::TextSelection => Some(cursor::GestureCursor::Fixed(Cursor::IBeam)),
-            ClaimKind::ScrollPan => Some(cursor::GestureCursor::Fixed(Cursor::Grabbing)),
-            _ => None,
+        let gesture = self.input.drag_cursor().map(cursor::GestureCursor::Fixed).or_else(|| {
+            self.input.claim().and_then(|kind| match kind {
+                ClaimKind::Resize => {
+                    self.input.resize_cursor(&self.pipeline).map(cursor::GestureCursor::Fixed)
+                }
+                ClaimKind::Rotate => Some(cursor::GestureCursor::Fixed(Cursor::Rotate)),
+                ClaimKind::TextSelection => Some(cursor::GestureCursor::Fixed(Cursor::IBeam)),
+                ClaimKind::ScrollPan => Some(cursor::GestureCursor::Fixed(Cursor::Grabbing)),
+                _ => None,
+            })
         });
         let effective = cursor::effective(
             gesture,

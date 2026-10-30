@@ -9,7 +9,7 @@ use desen_frame::{
     InputKind, Insets, KeyInput, KeyPhase, KeyRepeat, Launch, Load, Message, MessageBody, Modality,
     Modifiers, NetworkFailure, Os, PastedContent, Permission, Permissions, Point, PointerButton,
     PointerInput, PointerKind, PointerPhase, PointerType, ReplyValue, Response, ResponsePart, ShellKind,
-    TextEvent, TextRange, Viewport, WheelInput, WheelSource, WheelUnit,
+    SwipeDirection, SwipeInput, TextEvent, TextRange, Viewport, WheelInput, WheelSource, WheelUnit,
 };
 
 use super::codec::{Code, MAX_NESTING, Reader, WireError, WireResult, Writer, impl_code};
@@ -21,6 +21,7 @@ impl_code!(WheelUnit, "wheel unit", [Px, Line, Page]);
 impl_code!(WheelSource, "wheel source", [Mouse, Trackpad]);
 impl_code!(GesturePhase, "gesture phase", [Begin, Change, End, Cancel]);
 impl_code!(GestureKind, "gesture kind", [Pinch, Rotate]);
+impl_code!(SwipeDirection, "swipe direction", [Up, Down, Left, Right]);
 impl_code!(KeyPhase, "key phase", [Down, Up]);
 impl_code!(ClipboardCommand, "clipboard command", [Copy, Cut, Paste]);
 impl_code!(DropPhase, "drop phase", [Enter, Over, Leave, Drop]);
@@ -86,11 +87,14 @@ const INPUT_KEY: u8 = 3;
 const INPUT_TEXT: u8 = 4;
 const INPUT_CLIPBOARD: u8 = 5;
 const INPUT_SELECT_ALL: u8 = 6;
-const INPUT_DROP: u8 = 7;
+// Legacy tag7 carried no physical modifier/advertisement snapshot.
+// It is rejected rather than fabricating input facts from window state.
+const INPUT_DROP: u8 = 13;
 const INPUT_ASSIST: u8 = 8;
 const INPUT_BACK: u8 = 9;
 const INPUT_DEEP_LINK: u8 = 10;
 const INPUT_HISTORY_BACK: u8 = 11;
+const INPUT_SWIPE: u8 = 12;
 
 const MOD_SHIFT: u8 = 1;
 const MOD_ALT: u8 = 2;
@@ -609,6 +613,11 @@ fn write_input(w: &mut Writer, kind: &InputKind) {
             w.option(e.phase, Writer::code);
             w.bool(e.momentum);
         }
+        InputKind::Swipe(swipe) => {
+            w.u8(INPUT_SWIPE);
+            write_point(w, swipe.position);
+            w.code(swipe.direction);
+        }
         InputKind::Gesture(g) => {
             w.u8(INPUT_GESTURE);
             w.code(g.kind);
@@ -648,6 +657,8 @@ fn write_input(w: &mut Writer, kind: &InputKind) {
             w.u8(INPUT_DROP);
             w.code(d.phase);
             write_point(w, d.position);
+            write_formats(w, &d.offered);
+            write_modifiers(w, d.modifiers);
             w.list(&d.files, write_file);
             w.option(d.text.as_deref(), Writer::str);
         }
@@ -717,6 +728,8 @@ fn read_input(r: &mut Reader<'_>) -> WireResult<InputKind> {
         INPUT_DROP => InputKind::Drop(DropInput {
             phase: r.code()?,
             position: read_point(r)?,
+            offered: read_formats(r)?,
+            modifiers: read_modifiers(r)?,
             files: r.list(read_file)?,
             text: r.option(Reader::string)?,
         }),
@@ -724,6 +737,7 @@ fn read_input(r: &mut Reader<'_>) -> WireResult<InputKind> {
         INPUT_BACK => InputKind::Back,
         INPUT_DEEP_LINK => InputKind::DeepLink { url: r.string()? },
         INPUT_HISTORY_BACK => InputKind::HistoryBack { url: r.string()? },
+        INPUT_SWIPE => InputKind::Swipe(SwipeInput { position: read_point(r)?, direction: r.code()? }),
         tag => return Err(WireError::Tag { what: "input", tag }),
     })
 }

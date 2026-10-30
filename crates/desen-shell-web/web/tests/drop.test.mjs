@@ -1,0 +1,14 @@
+import { strictEqual,deepStrictEqual } from 'node:assert/strict';
+globalThis.document={visibilityState:'visible'};globalThis.window=globalThis;globalThis.innerWidth=640;globalThis.innerHeight=480;globalThis.devicePixelRatio=1;globalThis.requestAnimationFrame=()=>1;
+Object.defineProperty(globalThis,'navigator',{value:{platform:'MacIntel',userAgent:'test'},configurable:true});
+const {WebShell}=await import('../desen.js');
+const messages=[];const shell=new WebShell({engine:{send(message){messages.push(message);return Promise.resolve({type:'none'});}},canvas:{getContext:()=>null,contains:()=>false},panel:{note(){},contains:()=>false}});shell.launched=true;
+strictEqual(typeof shell.onDrop,'function','the actual browser must produce native Drop input');
+const bytes=new Uint8Array([0,1,127,255]);let reads=0;const file={name:'actual.bin',size:4,type:'application/octet-stream',arrayBuffer:async()=>{reads++;return bytes.buffer;}};
+const event={type:'dragenter',target:shell.canvas,relatedTarget:null,clientX:20,clientY:30,shiftKey:true,altKey:false,ctrlKey:false,metaKey:false,getModifierState:()=>false,preventDefault(){},dataTransfer:{types:['Files','text/plain'],files:[],getData:()=>{throw Error('protected payload must not be read');}}};
+shell.onDrop(event);await shell.outbox;let input=messages.at(-1).input;
+deepStrictEqual(input.offered,['files','plain-text']);deepStrictEqual(input.files,[]);strictEqual(input.text,null);strictEqual(reads,0);strictEqual(input.modifiers.shift,true);
+event.type='drop';event.dataTransfer={types:['Files'],files:[file],getData:()=>''};shell.onDrop(event);event.shiftKey=false;event.clientX=999;
+await shell.outbox;input=messages.at(-1).input;strictEqual(reads,1);strictEqual(input.position.x,20);strictEqual(input.modifiers.shift,true);strictEqual(input.files[0].name,'actual.bin');
+deepStrictEqual(Array.from(input.files[0].bytes),Array.from(bytes));strictEqual(shell.files.get(input.files[0].reference),file);
+console.log('actual external drop snapshot/file owner: ok');

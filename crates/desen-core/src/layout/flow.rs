@@ -663,6 +663,10 @@ impl Solver<'_> {
             let main_again =
                 if it.fit_main && it.main == it.basis { AxisIn::Fit(None) } else { AxisIn::Exact(it.main) };
             let (w_in, h_in) = axes(main, main_again, it.cross_in);
+            if matches!(style.flow, Flow::Wrap { .. }) {
+                let start = fb.origin.y + cross_start;
+                self.record_flow_band(id, it.id, start, start + line.cross);
+            }
             self.s.placed.push(Placed { id: it.id, rect, w_in, h_in, ctx: fb.ctx() });
         }
     }

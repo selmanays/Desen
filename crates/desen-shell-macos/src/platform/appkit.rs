@@ -699,6 +699,15 @@ impl NSEvent {
         }
     }
 
+    /// The physical modifier state at a drag callback, independent of our
+    /// previous key events. NSEvent declares this class method as NSUInteger.
+    pub fn current_modifier_flags() -> Option<u64> {
+        let cls = ClassRef::get(c"NSEvent").ok()?;
+        // SAFETY: +modifierFlags takes no arguments and returns NSUInteger.
+        let flags: usize = unsafe { send(cls.as_object(), sel!(c"modifierFlags"), ()) };
+        Some(flags as u64)
+    }
+
     pub fn modifier_flags(&self) -> u64 {
         // SAFETY: `-modifierFlags` returns NSEventModifierFlags (NSUInteger).
         let flags: usize = unsafe { send(self.as_object(), sel!(c"modifierFlags"), ()) };
@@ -805,6 +814,12 @@ impl NSEvent {
     pub fn magnification(&self) -> f64 {
         // SAFETY: `-magnification` returns CGFloat; valid for magnify events.
         unsafe { send(self.as_object(), sel!(c"magnification"), ()) }
+    }
+
+    /// Discrete swipe events: NSEvent.h declares CGFloat deltaX/deltaY.
+    pub fn swipe_delta(&self) -> (f64, f64) {
+        // SAFETY: called only for AppKit swipeWithEvent: NSEvent objects.
+        unsafe { (send(self.as_object(), sel!(c"deltaX"), ()), send(self.as_object(), sel!(c"deltaY"), ())) }
     }
 
     /// Rotate events: AppKit's relative counterclockwise degrees.

@@ -46,6 +46,7 @@ struct NodeData {
     /// removed thing never leaks to a new one with the same id.
     generation: u32,
     revision: u64,
+    projected_order: bool,
 }
 
 /// A forest: screen and layer roots, each laid out in the viewport (L13).
@@ -90,7 +91,15 @@ impl LayoutTree {
             .iter()
             .flatten()
             .map(|node| {
-                let NodeData { parent: _, children, style, depth: _, generation: _, revision: _ } = node;
+                let NodeData {
+                    parent: _,
+                    children,
+                    style,
+                    depth: _,
+                    generation: _,
+                    revision: _,
+                    projected_order: _,
+                } = node;
                 children.capacity() * std::mem::size_of::<NodeId>() + style.retained_heap_bytes()
             })
             .sum::<usize>();
@@ -165,6 +174,7 @@ impl LayoutTree {
                 depth,
                 generation: self.next_generation,
                 revision: self.revision.wrapping_add(1),
+                projected_order: false,
             });
         }
         self.invalidate_measurement(id);
@@ -216,6 +226,37 @@ impl LayoutTree {
         data.children = order.to_vec();
         self.invalidate_measurement(parent);
         Ok(())
+    }
+
+    /// Interaction-owned physical order, without changing any authored style.
+    pub(crate) fn project_children(&mut self, parent: NodeId, order: &[NodeId]) -> Result<(), TreeError> {
+        if self.children(parent) != order {
+            self.reorder_children(parent, order)?;
+        }
+        let Some(Some(node)) = self.slots.get_mut(parent as usize) else {
+            return Err(TreeError::Missing(parent));
+        };
+        let changed = !node.projected_order;
+        node.projected_order = true;
+        if changed {
+            self.invalidate_measurement(parent);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn clear_projected_order(&mut self, parent: NodeId) {
+        let changed = self
+            .slots
+            .get_mut(parent as usize)
+            .and_then(Option::as_mut)
+            .is_some_and(|node| std::mem::replace(&mut node.projected_order, false));
+        if changed {
+            self.invalidate_measurement(parent);
+        }
+    }
+
+    pub(crate) fn projected_order(&self, parent: NodeId) -> bool {
+        self.node(parent).is_some_and(|node| node.projected_order)
     }
 
     pub fn contains(&self, id: NodeId) -> bool {

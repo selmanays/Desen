@@ -117,8 +117,21 @@ impl PointerTree for Tree<'_> {
                 None => (false, false),
             },
             resizable: facts.editable_subtree && facts.resizable.is_some(),
-            draggable: false,
-            reorder_child: false,
+            draggable: facts.draggable,
+            reorder_child: facts.editable_subtree
+                && entry.position.in_flow()
+                && entry.parent.and_then(|parent| self.pipeline.entries.get(parent)).is_some_and(|parent| {
+                    parent.facts.reorderable
+                        && self.pipeline.tree.style(parent.node).is_some_and(|style| {
+                            matches!(
+                                style.flow,
+                                layout::Flow::Horizontal
+                                    | layout::Flow::Vertical
+                                    | layout::Flow::Wrap { .. }
+                                    | layout::Flow::Grid { .. }
+                            )
+                        })
+                }),
             text_selection: text_input || selectable,
             pan: facts.scroll.map(|s| s.pan).unwrap_or_default(),
         }

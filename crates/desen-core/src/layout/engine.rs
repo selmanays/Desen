@@ -350,6 +350,16 @@ pub(super) struct VirtCtx {
     origin: Point,
 }
 
+/// The native row a real wrap/grid placement assigned to one child.
+#[derive(Debug, Clone, Copy)]
+struct FlowBand {
+    parent: NodeId,
+    parent_generation: u32,
+    child_generation: u32,
+    start: f64,
+    end: f64,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Scratch {
     pub info: Vec<Info>,
@@ -363,6 +373,10 @@ pub(super) struct Scratch {
     /// First baselines by node and border-box size (L12), for `baseline_of`.
     pub baselines: Memo<[u64; 2], Option<f64>>,
     pub flow_list: Vec<NodeId>,
+    /// Real capability queries, in native id order; no request allocates nothing.
+    flow_band_parents: Vec<NodeId>,
+    /// Current placed rows requested by their actual native capability owner.
+    flow_bands: crate::base::hash::WordMap<NodeId, FlowBand>,
     pub out_list: Vec<NodeId>,
     pub work: Vec<Item>,
     pub placed: Vec<Placed>,
@@ -538,6 +552,7 @@ impl Layout {
         self.skip_anchoring.sort_unstable();
         self.skip_anchoring.dedup();
         self.scratch.revealed.clear();
+        self.scratch.flow_bands.clear();
         let mut report = LayoutReport::default();
         let fallback = Style::DEFAULT;
         let mut solver = Solver {
@@ -571,6 +586,9 @@ impl Layout {
         self.lay_out.clear();
         self.reveal = None;
         self.reveal_range = None;
+        if self.scratch.flow_bands.is_empty() {
+            self.scratch.flow_bands = Default::default();
+        }
         report
     }
 
@@ -662,6 +680,50 @@ impl Layout {
     /// that was laid out last.
     pub fn node(&self, id: NodeId) -> Option<&NodeLayout> {
         self.nodes.get(id as usize)
+    }
+
+    /// In-flow children in the current native preparation's layout order.
+    /// This borrows the solver's one existing child list; no topology is copied.
+    pub fn flow_children(&self, parent: NodeId) -> &[NodeId] {
+        let Some(info) = self.scratch.info.get(parent as usize) else { return &[] };
+        let start = info.flow_start as usize;
+        let end = start + info.flow_len as usize;
+        self.scratch.flow_list.get(start..end).unwrap_or(&[])
+    }
+
+    /// Retains native row metadata for a capability that actually reads it.
+    /// Call before settled layout; removing its last owner retires both buffers.
+    pub(crate) fn request_flow_bands(&mut self, parent: NodeId, requested: bool) -> bool {
+        let changed = match (requested, self.scratch.flow_band_parents.binary_search(&parent)) {
+            (true, Err(at)) => {
+                self.scratch.flow_band_parents.insert(at, parent);
+                true
+            }
+            (false, Ok(at)) => {
+                self.scratch.flow_band_parents.remove(at);
+                true
+            }
+            _ => false,
+        };
+        if changed && self.scratch.flow_band_parents.is_empty() {
+            self.scratch.flow_band_parents = Vec::new();
+            self.scratch.flow_bands = Default::default();
+        }
+        changed
+    }
+
+    /// The actual wrap/grid starting-row band in the parent's child space.
+    /// It excludes child visual offsets, baseline alignment and grid spans.
+    /// Linear/free/overlay placements have no row-band metadata.
+    pub fn flow_band(&self, parent: NodeId, child: NodeId) -> Option<(f64, f64)> {
+        self.scratch.flow_band_parents.binary_search(&parent).ok()?;
+        let band = self.scratch.flow_bands.get(&child)?;
+        let parent_node = self.nodes.get(parent as usize)?;
+        let child_node = self.nodes.get(child as usize)?;
+        (band.parent == parent
+            && band.parent_generation == parent_node.generation
+            && band.child_generation == child_node.generation)
+            .then_some((band.start, band.end))
     }
 
     pub fn environment(&self) -> &Environment {
@@ -843,6 +905,18 @@ impl<'a> Solver<'a> {
         self.s.info.get_mut(id as usize)
     }
 
+    pub(super) fn record_flow_band(&mut self, parent: NodeId, child: NodeId, start: f64, end: f64) {
+        if self.s.flow_band_parents.binary_search(&parent).is_err() {
+            return;
+        }
+        let (Some(parent_generation), Some(child_generation)) =
+            (self.tree.generation(parent), self.tree.generation(child))
+        else {
+            return;
+        };
+        self.s.flow_bands.insert(child, FlowBand { parent, parent_generation, child_generation, start, end });
+    }
+
     pub fn node_mut(&mut self, id: NodeId) -> Option<&mut NodeLayout> {
         self.nodes.get_mut(id as usize)
     }
@@ -926,7 +1000,7 @@ impl<'a> Solver<'a> {
                     self.s.out_list.push(child);
                 }
             }
-            if order.iter().any(|(o, _, _)| *o != 0.0) {
+            if !self.tree.projected_order(id) && order.iter().any(|(o, _, _)| *o != 0.0) {
                 order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             }
             let flow_start = self.s.flow_list.len() as u32;
@@ -2031,6 +2105,8 @@ impl Scratch {
         let Scratch {
             info,
             flow_list,
+            flow_band_parents,
+            flow_bands,
             out_list,
             work,
             placed,
@@ -2050,6 +2126,8 @@ impl Scratch {
         } = self;
         info.capacity() * std::mem::size_of::<Info>()
             + flow_list.capacity() * std::mem::size_of::<NodeId>()
+            + flow_band_parents.capacity() * std::mem::size_of::<NodeId>()
+            + count.table(flow_bands.capacity(), std::mem::size_of::<(NodeId, FlowBand)>())
             + out_list.capacity() * std::mem::size_of::<NodeId>()
             + work.capacity() * std::mem::size_of::<Item>()
             + placed.capacity() * std::mem::size_of::<Placed>()

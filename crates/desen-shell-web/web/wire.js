@@ -15,6 +15,7 @@ export const WHEEL_UNIT = ['px', 'line', 'page'];
 export const WHEEL_SOURCE = ['mouse', 'trackpad'];
 export const GESTURE_PHASE = ['begin', 'change', 'end', 'cancel'];
 export const GESTURE_KIND = ['pinch', 'rotate'];
+export const SWIPE_DIRECTION = ['up', 'down', 'left', 'right'];
 export const KEY_PHASE = ['down', 'up'];
 export const CLIPBOARD_COMMAND = ['copy', 'cut', 'paste'];
 export const DROP_PHASE = ['enter', 'over', 'leave', 'drop'];
@@ -52,8 +53,8 @@ export const HTTP_STREAM = ['sse', 'ndjson', 'websocket'];
 
 const MESSAGE = ['load', 'launch', 'input', 'environment', 'response', 'data', 'tick'];
 const INPUT = [
-  'pointer', 'wheel', 'gesture', 'key', 'text', 'clipboard', 'select-all', 'drop', 'assist', 'back',
-  'deep-link', 'history-back',
+  'pointer', 'wheel', 'gesture', 'key', 'text', 'clipboard', 'select-all', null, 'assist', 'back',
+  'deep-link', 'history-back', 'swipe', 'drop',
 ];
 const TEXT_EVENT = ['insert', 'delete', 'compose', 'compose-end', 'compose-cancel', 'replace', 'select'];
 const RESPONSE_PART = ['head', 'chunk', 'progress', 'end', 'error'];
@@ -192,7 +193,7 @@ export class Writer {
 
   code(table, name) {
     const index = table.indexOf(name);
-    if (index < 0) throw new WireError(`unknown name ${JSON.stringify(name)}`);
+    if (index < 0 || table[index] == null) throw new WireError(`unknown name ${JSON.stringify(name)}`);
     this.u8(index);
   }
 
@@ -320,7 +321,7 @@ export class Reader {
 
   code(table) {
     const tag = this.u8();
-    if (tag >= table.length) throw new WireError(`unknown tag ${tag}`);
+    if (tag >= table.length || table[tag] == null) throw new WireError(`unknown tag ${tag}`);
     return table[tag];
   }
 
@@ -587,6 +588,10 @@ function writeInput(w, input) {
       w.option(input.phase, (p) => w.code(GESTURE_PHASE, p));
       w.bool(input.momentum);
       break;
+    case 'swipe':
+      writePoint(w, input.position);
+      w.code(SWIPE_DIRECTION, input.direction);
+      break;
     case 'gesture':
       w.code(GESTURE_KIND, input.kind);
       w.code(GESTURE_PHASE, input.phase);
@@ -614,6 +619,8 @@ function writeInput(w, input) {
     case 'drop':
       w.code(DROP_PHASE, input.phase);
       writePoint(w, input.position);
+      w.list(input.offered, (format) => w.code(CLIPBOARD_FORMAT, format));
+      writeModifiers(w, input.modifiers);
       w.list(input.files, (f) => writeFile(w, f));
       w.option(input.text, (s) => w.str(s));
       break;
@@ -664,6 +671,8 @@ function readInput(r) {
         phase: r.option(() => r.code(GESTURE_PHASE)),
         momentum: r.bool(),
       };
+    case 'swipe':
+      return { type, position: readPoint(r), direction: r.code(SWIPE_DIRECTION) };
     case 'gesture':
       return {
         type,
@@ -698,6 +707,8 @@ function readInput(r) {
         type,
         phase: r.code(DROP_PHASE),
         position: readPoint(r),
+        offered: r.list(() => r.code(CLIPBOARD_FORMAT)),
+        modifiers: readModifiers(r),
         files: r.list(() => readFile(r)),
         text: r.option(r.str),
       };

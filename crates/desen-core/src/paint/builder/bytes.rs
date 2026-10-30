@@ -7,6 +7,8 @@ use std::mem::size_of;
 #[derive(Debug, Default)]
 pub(super) struct TableCapacities {
     slots: usize,
+    pub(super) preview_slots: usize,
+    pub(super) preview_frame_slots: usize,
     frame_slots: usize,
     frame_resources: usize,
 }
@@ -15,6 +17,10 @@ impl FrameBuilder {
     /// Record actual capacities before removals, never a component allowance.
     pub(super) fn retain_table_capacities(&mut self) {
         self.retained_tables.slots = self.retained_tables.slots.max(self.slots.capacity());
+        self.retained_tables.preview_slots =
+            self.retained_tables.preview_slots.max(self.preview_slots.capacity());
+        self.retained_tables.preview_frame_slots =
+            self.retained_tables.preview_frame_slots.max(self.preview_frame_slots.capacity());
         self.retained_tables.frame_slots = self.retained_tables.frame_slots.max(self.frame_slots.capacity());
         self.retained_tables.frame_resources =
             self.retained_tables.frame_resources.max(self.frame_resources.capacity());
@@ -31,6 +37,9 @@ impl FrameBuilder {
             last_density: _,
             root: _,
             slots,
+            preview_slots,
+            preview_frame_slots,
+            preview_interaction: _,
             glyphs,
             images,
             serial: _,
@@ -58,6 +67,14 @@ impl FrameBuilder {
                 size_of::<(u64, u64)>(),
             )
             + count.table(capacity(slots.capacity(), retained_tables.slots), size_of::<(u64, NodeSlots)>())
+            + count.table(
+                capacity(preview_slots.capacity(), retained_tables.preview_slots),
+                size_of::<(u64, NodeSlots)>(),
+            )
+            + count.table(
+                capacity(preview_frame_slots.capacity(), retained_tables.preview_frame_slots),
+                size_of::<(u64, FrameSlots)>(),
+            )
             + frame_errors.capacity() * size_of::<(u64, super::super::CaptureError)>()
             + vector_errors.capacity() * size_of::<(u64, String)>()
             + vector_errors.iter().map(|(_, s)| s.capacity()).sum::<usize>()
@@ -72,7 +89,7 @@ impl FrameBuilder {
             + open.capacity() * size_of::<OpenNode>()
             + steps.capacity() * size_of::<Step>()
             + interactions.capacity() * size_of::<Interaction>();
-        for slot in slots.values() {
+        for slot in slots.values().chain(preview_slots.values()) {
             let NodeSlots {
                 seen: _,
                 effect: _,

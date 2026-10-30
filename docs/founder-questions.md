@@ -1072,3 +1072,14 @@ Tasarım [performance.md](performance.md)'dedir.
 **Karar.** Önceki genel bypass yasağını bu oturum için açıkça değiştirdi; “bypass moduna al” isteğiyle doğru Claude oturumunda Bypass permissions seçildi. Yayın/push/npm, indirme/kurulum, sudo ve yeni hesap/yetki onayları aynı kaldı. Küçük rutin komutları gereğinden fazla parçalama yönetim hatasıdır.
 
 **Durum: kapandı — 21 Ekim.** Genel düzeltmeler ve taban regresyonları tamamlandı; kurucu fiziksel seçim/menü akışını kabul etti. Son kaynak main/uzak Git ve VPS'ye teslim edildi. Yeni test veya yardımcı betik kampanyası başlatılmaz.
+
+
+
+## 30 Ekim 2026 — Native trackpad swipe eşiği
+
+Mac’in `swipeWithEvent:` olayı yalnız sistemin tanıdığı yönü ve konumu bildirir; SWIPE’ın 30 screen px ve 300 screen px/s ölçümünü açmaz. Kurucuya, ham touch için sabiti aynen tutup gerçek OS swipe’ını ayrı giriş olarak kabul etme önerisi soruldu. Yanıt bekleniyor; [06 §5.10](language/06-behavior.md#510-diğer-pointer-inputu) ve [07 §17](language/07-runtime.md#17-engine-sabitleri) sessizce değiştirilmedi. Kaynak denemesi ve dar testler bir ürün kararı veya teslim kabulü değildir.
+
+
+## 30 Ekim 2026 — Seçili metinden sürükleme başlangıcı
+
+M2 seçili metni sürüklemeyi ister; I3 ve TX13 basışta seçimi siler. Kurucuya, seçimin içindeki basışı bırakmaya kadar koruma; gerçek SLOP aşılınca seçili metni sürükleme, kısa tıklamada normal caret yerleştirme önerisi soruldu. Touch için mevcut lift kuralı korunur. Yanıt bekleniyor; basış/selection kuralı onaysız değiştirilmedi.

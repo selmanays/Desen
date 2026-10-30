@@ -104,6 +104,8 @@ pub struct Facts {
     pub movable: Option<ScrollAxis>,
     /// The axes offered by edge and corner resize zones (M1).
     pub resizable: Option<ScrollAxis>,
+    pub draggable: bool,
+    pub reorderable: bool,
     /// Authored pointer hit widths, in physical screen px; none creates no zones.
     pub resize_hit_size: Option<f64>,
     /// Corner rotation zones explicitly enabled by the design.
@@ -256,6 +258,8 @@ pub(super) fn read_layer(
             Some("both") => Some(ScrollAxis::Both),
             _ => None,
         },
+        draggable: matches!(leaves.leaf(leaf!("manipulation.draggable.effect")),Value::Symbol(effect) if matches!(&*effect,"move"|"copy"|"link")),
+        reorderable: matches!(leaves.leaf(leaf!("manipulation.reorderable.scope")),Value::Symbol(scope) if matches!(&*scope,"within"|"across")),
         rotatable: boolean(&leaves.leaf(leaf!("manipulation.rotatable.enabled")), false),
         resize_hit_size: number(&leaves.leaf(leaf!("manipulation.resizable.hit-size")))
             .filter(|n| n.is_finite() && *n > 0.0),

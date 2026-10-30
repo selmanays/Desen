@@ -402,6 +402,7 @@ pub(crate) struct PaintedBox {
     pub matrix: layout::Matrix,
     pub local: Rect,
     pub bounds: Rect,
+    pub scroll: Option<crate::paint::Scroll>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -564,7 +565,19 @@ impl<'a> Geometry<'a> {
             SpaceRef::Space(layout::Space::World) => {
                 let mut at = Some(node);
                 while let Some(node) = at {
-                    if let Some(scroll) = self.layout.node(node).and_then(|laid| laid.scroll) {
+                    if let Some(scroll) = self
+                        .painted
+                        .and_then(|boxes| boxes.get(&node))
+                        .and_then(|painted| painted.scroll)
+                        .or_else(|| {
+                            self.layout.node(node).and_then(|laid| laid.scroll).map(|scroll| {
+                                crate::paint::Scroll {
+                                    offset: crate::paint::Point64::new(scroll.offset.x, scroll.offset.y),
+                                    zoom: scroll.zoom,
+                                }
+                            })
+                        })
+                    {
                         let content = layout::Matrix::scale(scroll.zoom, scroll.zoom)
                             .then_apply(&layout::Matrix::translate(-scroll.offset.x, -scroll.offset.y));
                         return Ok(self.painted_local(reader, node, space)?.then_apply(&content));

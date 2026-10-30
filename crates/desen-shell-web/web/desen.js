@@ -1141,6 +1141,29 @@ export class WebShell {
     });
   }
 
+  // External drag input. Snapshot the event before any asynchronous file read.
+  onDrop(event) {
+    if (this.panel.contains(event.target)) return;
+    const phase = { dragenter: 'enter', dragover: 'over', dragleave: 'leave', drop: 'drop' }[event.type];
+    if (!phase) return;
+    if (phase === 'leave' && event.relatedTarget && this.canvas.contains?.(event.relatedTarget)) return;
+    event.preventDefault();
+    const data = event.dataTransfer;
+    const types = Array.from(data?.types ?? []);
+    const offered = [];
+    if (types.includes('Files')) offered.push('files');
+    if (types.includes('text/plain')) offered.push('plain-text');
+    const snapshot = { type: 'drop', phase, position: this.position(event), offered,
+      modifiers: modifiersOf(event), text: phase === 'drop' && types.includes('text/plain') ? data.getData('text/plain') : null };
+    const files = phase === 'drop' ? Array.from(data?.files ?? []) : [];
+    if (files.length === 0) {
+      this.input({ ...snapshot, files: [] });
+    } else {
+      this.postAsync(async () => ({ type: 'input', id: BigInt(this.nextInputId++),
+        input: { ...snapshot, files: await Promise.all(files.map((file) => this.fileRecord(file))) } }));
+    }
+  }
+
   // Text input (spec 09 §6).
 
   createTextElements() {
@@ -1376,6 +1399,9 @@ export class WebShell {
       }
     });
     canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
+      canvas.addEventListener(type, (event) => this.onDrop(event));
+    }
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
       document.addEventListener(type, (e) => this.onGesture(e), { passive: false });
