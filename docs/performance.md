@@ -52,6 +52,21 @@ Desen'in hızı ve belleği, tek bir uygulamaya bağlı olmadan, farklı biçimd
 Hedef ölçekler 10.000 ve 100.000 öğedir, native ve WebAssembly'de ([engineering.md](engineering.md)).
 
 
+## 31 Ekim — 0.5.1 native/Wasm kesiti
+
+30 Ekim23:11–23:12UTC /31 Ekim02:11–02:12İstanbul’da, derleyici çalışmazken aynı altı vaka × üç tekrar ve vaka başına on değişiklik doğrulandı. [Native Core](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/final051-post-gate-native-and-artifact-20261030/architecture-metrics/receipt.json)1/0, [son ürün Wasm’ı](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/final051-post-gate-native-and-artifact-20261030/wasm-six-by-three/result.json)18 replay ile native public wire ve tam piksel hash’lerine eş çıktı. Programlar normal release Cargo artifact’ları ve1440 aynı kaynak girdisiyle bağlıdır.
+
+| Tasarım | Öğeler | Native Core değişiklik ortancası (ms) | Wasm değişiklik ortancası (ms) |
+|---|---:|---:|---:|
+| Liste | 1.000 | 4,80 | 8,02 |
+| Liste | 10.000 | 60,96 | 97,51 |
+| Zengin liste | 1.000 | 16,04 | 24,87 |
+| Zengin liste | 10.000 | 204,33 | 307,02 |
+| Türetilmiş liste | 10.000 | 3,86 | 4,85 |
+| Türetilmiş liste | 100.000 | 40,77 | 47,90 |
+
+Native sayan ayırıcı/Core kapsamıyla Wasm’ın decode/Core/CPU çizimi/wire kapsamı farklıdır; linear memory, native heap veya RSS değildir. Bu altı fit-root fixture yeni culled yeniden-ölçüm dalının özel kanıtı değildir; o dalın aynı testli iki BASE/GREEN’i [ayrı kayıtlıdır](tests.md#30-ekim--culled-öğenin-yeniden-ölçülen-boyutunun-korunması). Süre eşiği/ürün bütçesi değişmedi; App hızı ve tüm mount yol haritasının tamamlanması iddia edilmez. Önceki0.5.0 kesiti aşağıda korunur.
+
 ## 30 Ekim — Son native/Wasm ölçümü
 
 Son normal release kaynakta altı vaka × üç tekrar ve vaka başına on gerçek değişiklik tamamlandı. Native Core ölçümü 1/0; public native WebShell oracle’ı ve son ürün Wasm’ının wire/tam piksel karşılaştırması exit0 verdi. [Ham koşular ve kaynak/program bağları](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a6-final05-actual-six-case-measurements-20261030/receipt.json), [sonuç özeti](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/a6-final05-actual-six-case-measurements-20261030/independent-summary.json).

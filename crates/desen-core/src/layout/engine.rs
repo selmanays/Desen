@@ -1352,6 +1352,11 @@ impl<'a> Solver<'a> {
                     node.seen = true;
                     node.culled = true;
                     node.frame = rect;
+                    // Remeasurement is real even when the item stays outside
+                    // the window; later layouts must not replace it with an estimate.
+                    if info.live {
+                        node.measured = Some(rect.size());
+                    }
                 }
                 return;
             }

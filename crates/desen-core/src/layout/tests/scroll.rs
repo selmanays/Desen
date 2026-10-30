@@ -991,3 +991,54 @@ fn changed_descendants_invalidate_virtual_item_measurements() {
         assert_eq!(scene.frame(*group).y, i as f64 * 20.0);
     }
 }
+
+#[test]
+fn a_remeasured_culled_item_keeps_its_real_size_on_later_layouts() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (_, rows, inners) = virtual_list(&mut scene, 100, 0.0);
+    assert!(!scene.run().unsettled);
+    let row = rows[90];
+    assert!(scene.layout.node(row).unwrap().culled);
+    assert_eq!(scene.layout.node(row).unwrap().measured, None);
+
+    scene.style(inners[90]).height = px(80.0);
+    assert!(!scene.run().unsettled);
+    assert!(scene.layout.node(row).unwrap().culled);
+    assert_eq!(scene.frame(row).height, 80.0);
+    assert_eq!(scene.layout.node(row).unwrap().measured, Some(Size::new(300.0, 80.0)));
+    assert!(!scene.layout.laid_out_last(&scene.tree, inners[90]));
+
+    for _ in 0..3 {
+        assert!(!scene.run().unsettled);
+        assert!(scene.layout.node(row).unwrap().culled);
+        assert_eq!(scene.frame(row).height, 80.0);
+        assert_eq!(scene.layout.node(row).unwrap().measured, Some(Size::new(300.0, 80.0)));
+        assert!(!scene.layout.laid_out_last(&scene.tree, inners[90]));
+    }
+}
+
+#[test]
+fn moving_a_culled_item_preserves_its_previously_measured_size() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (_, rows, inners) = virtual_list(&mut scene, 100, 0.0);
+    scene.style(inners[90]).height = px(80.0);
+    assert!(!scene.run().unsettled);
+    let row = rows[90];
+    assert!(scene.layout.node(row).unwrap().culled);
+    assert_eq!(scene.frame(row).height, 50.0);
+
+    scene.lay_out(inners[90]);
+    scene.run();
+    assert_eq!(scene.layout.node(row).unwrap().measured, Some(Size::new(300.0, 80.0)));
+    scene.run();
+    assert!(scene.layout.node(row).unwrap().culled);
+    assert_eq!(scene.frame(row).height, 80.0);
+
+    scene.style(row).x = Length::px(1.0);
+    for _ in 0..3 {
+        assert!(!scene.run().unsettled);
+        assert!(scene.layout.node(row).unwrap().culled);
+        assert_eq!(scene.frame(row).height, 80.0);
+        assert_eq!(scene.layout.node(row).unwrap().measured, Some(Size::new(300.0, 80.0)));
+    }
+}
