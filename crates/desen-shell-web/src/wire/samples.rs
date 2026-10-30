@@ -3,6 +3,8 @@
 
 use desen_frame::*;
 
+use desen_shell::host::DragBitmap;
+
 use super::{Bitmap, CursorBitmap, FrameReport, Output, PixelRect, ShellRequest, TickReport};
 
 fn msg(t: f64, body: MessageBody) -> Message {
@@ -509,6 +511,32 @@ pub fn outputs() -> Vec<(&'static str, Output)> {
                     },
                     ShellRequest::HttpCancel { id: 7 },
                     ShellRequest::ImageFetch { id: 8, url: "https://example.com/a.png".into() },
+                    ShellRequest::DragOffer {
+                        id: 25,
+                        input: 26,
+                        pointer: 27,
+                        effect: DragEffect::Copy,
+                        text: Some("actual drag text".into()),
+                        files: vec![
+                            DragFile {
+                                name: "bytes.txt".into(),
+                                mime_type: "text/plain".into(),
+                                size: 2,
+                                source: PartContent::Bytes(b"hi".to_vec()),
+                            },
+                            DragFile {
+                                name: "a.png".into(),
+                                mime_type: "image/png".into(),
+                                size: 3,
+                                source: PartContent::File(file()),
+                            },
+                        ],
+                        image_required: true,
+                        image: Some(DragBitmap {
+                            bitmap: Bitmap { width: 1, height: 1, pixels: vec![10, 20, 30, 255] },
+                            hotspot: Point { x: -2.5, y: 3.0 },
+                        }),
+                    },
                 ],
                 inputs: vec![
                     InputResult { id: 1, consumed: true, text_input: true },

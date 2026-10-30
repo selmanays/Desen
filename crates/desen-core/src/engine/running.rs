@@ -1224,6 +1224,19 @@ impl Program for Running {
         }
     }
 
+    fn drag_offer(
+        &mut self,
+        payload: &Value,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+    ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
+        self.runtime.drag_offer(payload, input, pointer, effect)
+    }
+    fn close_drag_offer(&mut self, id: u64) {
+        self.runtime.close_drag_offer(id);
+    }
+
     fn data(&mut self, geometry: &Geometry<'_>, reply: &desen_frame::message::DataReply, t: f64) -> Effects {
         let previous = self.runtime.root();
         let mut host = Readouts { geometry, names: &self.names };

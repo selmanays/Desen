@@ -50,6 +50,7 @@ globalThis.document = Object.assign(new EventTarget(), {
 });
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
 const { WebShell } = await import('../desen.js');
+const { OutgoingDrag } = await import('../outgoing-drag.js');
 
 test('platform selectionchange moves the active text caret and range in code points', () => {
   const s = shell();
@@ -101,6 +102,8 @@ function shell() {
     planTick() {},
     input(value) { this.sent.push(value); return this.sent.length; },
   });
+  s.files = new Map();
+  s.outgoingDrag = new OutgoingDrag({ files: s.files, respond: (id, part) => s.data(id, part) });
   s.createTextElements();
   s.listen();
   return s;

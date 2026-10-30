@@ -9,6 +9,7 @@ import { HttpTransport } from './http.js';
 import { FileSaver } from './file-save.js';
 import { StoreAdapter, archiveOwner } from './store.js';
 import { BrowserNavigation } from './navigation.js';
+import { OutgoingDrag } from './outgoing-drag.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 import { checkRelease, loadArchives } from './release.js';
 
@@ -200,6 +201,7 @@ export class WebShell {
     this.tickReady = null;
     this.tickPending = false;
     this.tickInFlight = false;
+    this.pendingCalls = 0;
     this.dueTimer = 0;
     this.schedule = { due: null, vsync: false };
     this.zoomCandidates = new Map();
@@ -210,6 +212,7 @@ export class WebShell {
     this.layoutMap = null;
     this.permissions = { camera: 'unsupported', microphone: 'unsupported', notifications: 'unsupported' };
     this.files = new Map();
+    this.outgoingDrag = new OutgoingDrag({ files: this.files, respond: (id, part) => this.data(id, part) });
     this.nextFileRef = 1n;
     this.picking = false;
     this.stores = new StoreAdapter();
@@ -294,8 +297,16 @@ export class WebShell {
     };
     try {
       const out = body();
-      if (out?.then) out.then((reply) => this.launched && apply(reply)).catch(stopped);
-      else apply(out);
+      if (out?.then) {
+        this.pendingCalls = (this.pendingCalls ?? 0) + 1;
+        Promise.resolve(out).then((reply) => {
+          this.pendingCalls--;
+          if (this.launched) apply(reply);
+        }, (error) => {
+          this.pendingCalls--;
+          stopped(error);
+        }).catch(stopped);
+      } else apply(out);
     } catch (error) {
       stopped(error);
     }
@@ -508,7 +519,11 @@ export class WebShell {
         this.fetches.delete(q.id);
         this.http.cancel(q.id);
         break;
+      case 'drag-offer':
+        this.prepareOutgoingDrag(q);
+        break;
       case 'request-cancel':
+        this.outgoingDrag.cancel(q.id);
         this.fileSaver.cancel(q.id);
         break;
       // The browser cannot open its edit menu on request (spec 09 §5.10).
@@ -902,7 +917,41 @@ export class WebShell {
     } else if (phase === 'down' || this.capturedPointers.has(event.pointerId)) {
       this.capturedPointers.set(event.pointerId, input);
     }
-    return this.input(input);
+    const id = this.input(input);
+    this.outgoingDrag.pointer(event, input, id);
+    return id;
+  }
+
+  // Preparation remains at the real Core ClaimStart; native initiation
+  // eligibility is separate. Never synthesize a trusted browser event.
+  prepareOutgoingDrag(offer) {
+    return this.outgoingDrag.prepare(offer, this.pixelRatio);
+  }
+
+  onOutgoingDrag(event) {
+    if (event.target !== this.canvas) {
+      if (event.type === 'dragstart') event.preventDefault();
+      return false;
+    }
+    if (event.type === 'dragend') return this.outgoingDrag.end(event);
+    if (event.type !== 'dragstart') return false;
+    const press = this.outgoingDrag.press;
+    const busy = () => !this.launched || this.pendingAsync > 0
+      || this.pendingCalls > 0 || this.tickInFlight;
+    if (event.isTrusted !== true || !event.dataTransfer || !press
+        || this.outgoingDrag.active || busy()) {
+      event.preventDefault();
+      return false;
+    }
+    // Flush only input already delivered to this same engine. A Worker tick
+    // cannot finish inside this callback; its late result must not write here.
+    if (this.dirty) this.runTick(false);
+    if (busy() || this.dirty || this.outgoingDrag.press !== press
+        || press.epoch !== this.outgoingDrag.epoch) {
+      event.preventDefault();
+      return false;
+    }
+    return this.outgoingDrag.start(event);
   }
 
   // Capture and window loss end a press without a release (06 §5.5).
@@ -1384,6 +1433,9 @@ export class WebShell {
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) {
       canvas.addEventListener(type, (e) => this.onPointer(e));
     }
+    for (const type of ['dragstart', 'dragend']) {
+      canvas.addEventListener(type, (event) => this.onOutgoingDrag(event));
+    }
     // Safari can synthesize a mouse down after the text session opens.
     // The core owns focus. A confirmed touch can request the native keyboard
     // here without predicting a target or letting the DOM steal the sink.
@@ -1505,6 +1557,7 @@ export const report = (line) => console.info(`desen: ${line}`);
 export async function loadPackage(shell, archive, { source, fallback = true, bindings = null, registry = null } = {}) {
   const running = await loadArchives(shell, archive, { source, fallback, bindings, registry, report: shell.report ?? report });
   if (!running) return false;
+  shell.outgoingDrag?.reset();
   shell.stores?.reset(archiveOwner(running.bytes));
   shell.running = running;
   return true;

@@ -54,8 +54,20 @@ unsafe extern "C" {
 // attached.
 #[link(name = "GameController", kind = "framework")]
 unsafe extern "C" {
+    pub static GCKeyCodeLeftControl: isize;
+    pub static GCKeyCodeRightControl: isize;
+    pub static GCKeyCodeLeftShift: isize;
+    pub static GCKeyCodeRightShift: isize;
+    pub static GCKeyCodeLeftAlt: isize;
+    pub static GCKeyCodeRightAlt: isize;
+    pub static GCKeyCodeLeftGUI: isize;
+    pub static GCKeyCodeRightGUI: isize;
     pub static GCKeyboardDidConnectNotification: *mut Object;
     pub static GCKeyboardDidDisconnectNotification: *mut Object;
     pub static GCMouseDidConnectNotification: *mut Object;
     pub static GCMouseDidDisconnectNotification: *mut Object;
 }
+
+// Native MIME→UTType identifiers for actual platform file representations.
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}

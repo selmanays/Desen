@@ -29,6 +29,10 @@ mod image_area;
 mod media;
 pub use media::MediaError;
 
+#[path = "capture.rs"]
+mod capture;
+pub use capture::LayerSnapshot;
+
 #[cfg(test)]
 thread_local! {
     static PART_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -216,6 +220,7 @@ pub struct Renderer {
     region: RegionScratch,
     blur: BlurScratch,
     skipped: Skipped,
+    capture: Option<Box<capture::Request>>,
     #[cfg(test)]
     unprepared: bool,
 }
@@ -263,6 +268,22 @@ impl Renderer {
             self.add_resource(resource);
         }
         let result = self.paint_frame(frame, pixels);
+        let result = if result.is_err() && self.capture.is_some() {
+            // Failure of an optional expanded capture surface must not lose
+            // an otherwise drawable window. Reuse this same painter before
+            // retiring resources; additions/removals are consumed only once.
+            if let Some(request) = self.capture.take()
+                && let Some(previous) = request.sample
+            {
+                self.sample_rect = previous;
+            }
+            self.last_size = None;
+            self.skipped = Skipped::NONE;
+            self.opaque.clear();
+            self.paint_frame(frame, pixels)
+        } else {
+            result
+        };
         for id in &frame.resources.remove {
             self.images.remove(id);
             self.media.remove(id);
@@ -453,6 +474,18 @@ impl Renderer {
                 // of its own (09 §3.2 item 11 step 5).
                 let (m, clip) =
                     (top.m, top.isolation.as_ref().map_or(top.clip, |isolation| isolation.composite));
+                let clip = if self
+                    .capture
+                    .as_ref()
+                    .is_some_and(|request| request.layer == top.layer.id && request.sample.is_some())
+                {
+                    // Only the actual expanded capture owner paints its mask
+                    // over the full source; ordinary rendering uses the exact
+                    // original composite clip above.
+                    targets.get(top.target).map_or(clip, |source| source.rect)
+                } else {
+                    clip
+                };
                 let data = self.take_surface(clip)?;
                 let target = targets.push(data, clip);
                 let index =
@@ -499,6 +532,30 @@ impl Renderer {
                 Err(effects::AxesError::Resource) => return Err(RenderError::TooLarge),
             }
         };
+        let parent_clip = clip;
+        // Only an already-isolated capture owner may extend its actual
+        // source surface. The normal parent/window clip stays untouched.
+        let isolated_capture = blur.is_some()
+            || layer.backdrop.is_some()
+            || opacity < 255
+            || layer.mask.is_some()
+            || layer.blend != Blend::Normal
+            || !layer.filters.is_empty()
+            || layer
+                .clip
+                .as_ref()
+                .is_some_and(|clip| clip.radii.iter().any(|radius| radius.x > 0.0 || radius.y > 0.0));
+        let clip = if let Some(request) = self.capture.as_mut()
+            && request.layer == layer.id
+            && !request.visited
+            && isolated_capture
+        {
+            request.sample = Some(self.sample_rect);
+            self.sample_rect = self.sample_rect.union(&request.bounds);
+            request.bounds
+        } else {
+            clip
+        };
         let output = clip;
         let mut clip = clip;
         let mut clip_mask = None;
@@ -511,6 +568,7 @@ impl Renderer {
                 }
             }
             if clip.is_empty() {
+                self.finish_capture_layer(layer.id);
                 if let Some(mask) = clip_mask {
                     self.masks.push(mask);
                 }
@@ -537,7 +595,25 @@ impl Renderer {
                 Some(mask) => MaskStep::Pending(mask),
                 None => MaskStep::None,
             };
-            (target, Some(Isolation { dst, opacity, blend: layer.blend, clip_mask, mask, composite: rect }))
+            (
+                target,
+                Some(Isolation {
+                    dst,
+                    opacity,
+                    blend: layer.blend,
+                    clip_mask,
+                    mask,
+                    composite: if self
+                        .capture
+                        .as_ref()
+                        .is_some_and(|request| request.layer == layer.id && request.sample.is_some())
+                    {
+                        rect.intersect(&parent_clip)
+                    } else {
+                        rect
+                    },
+                }),
+            )
         } else {
             (dst, None)
         };
@@ -549,7 +625,10 @@ impl Renderer {
     /// painted: an isolated layer's surface is masked, then composited onto
     /// the target below it.
     fn close_layer(&mut self, done: Open<'_>, targets: &mut Targets<'_>) -> Result<(), RenderError> {
-        let Some(mut isolation) = done.isolation else { return Ok(()) };
+        let Some(mut isolation) = done.isolation else {
+            self.finish_capture_layer(done.layer.id);
+            return Ok(());
+        };
         if done.blur.is_some()
             && let Some(mask) = isolation.clip_mask.take()
         {
@@ -582,6 +661,22 @@ impl Renderer {
             self.surfaces.push(mask_data);
         }
         if let Some((mut data, rect, mut excess)) = targets.pop() {
+            if let Some(request) = self.capture.as_mut()
+                && request.layer == done.layer.id
+                && !request.visited
+            {
+                request.visited = true;
+                let source = Surface { data: &mut data, rect, opaque: None, excess: excess.as_deref_mut() };
+                request.snapshot = capture::snapshot(
+                    done.layer.id,
+                    capture::Source {
+                        surface: source,
+                        area: rect,
+                        clip: isolation.clip_mask.as_ref(),
+                        opacity: isolation.opacity,
+                    },
+                );
+            }
             if excess.is_some() {
                 targets.ensure_excess(isolation.dst).map_err(|()| RenderError::TooLarge)?;
             }
@@ -601,6 +696,7 @@ impl Renderer {
         if let Some(mask) = isolation.clip_mask {
             self.masks.push(mask);
         }
+        self.finish_capture_layer(done.layer.id);
         Ok(())
     }
 

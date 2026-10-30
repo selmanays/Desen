@@ -65,11 +65,14 @@ pub struct FrameBuilder {
     frame_store: Option<Box<super::frames::FrameStore>>,
     frame_context: Option<super::FrameContext>,
     last_density: Option<f64>,
+    last_snap: Option<Snap>,
     root: u64,
     slots: WordMap<u64, NodeSlots>,
     preview_slots: WordMap<u64, NodeSlots>,
     preview_frame_slots: WordMap<u64, FrameSlots>,
     preview_interaction: LayerIds,
+    preview_root: LayerIds,
+    preview_bounds: Option<Aabb>,
     glyphs: GlyphCache,
     images: BTreeMap<Digest, (u64, u64)>,
     serial: u64,
@@ -102,11 +105,14 @@ impl FrameBuilder {
             frame_store: None,
             frame_context: None,
             last_density: None,
+            last_snap: None,
             root: 0,
             slots: WordMap::default(),
             preview_slots: WordMap::default(),
             preview_frame_slots: WordMap::default(),
             preview_interaction: LayerIds::default(),
+            preview_root: LayerIds::default(),
+            preview_bounds: None,
             glyphs: GlyphCache::default(),
             images: BTreeMap::new(),
             serial: 0,
@@ -121,6 +127,87 @@ impl FrameBuilder {
             #[cfg(test)]
             retained_tables: Default::default(),
         }
+    }
+
+    pub(crate) fn drag_image(&self, position: frame::Point, density: f64) -> Option<frame::DragImage> {
+        if self.preview_root.layer == 0 {
+            return None;
+        }
+        let matrix = self.frame_context.map(|context| context.matrix).unwrap_or_else(|| {
+            let density = super::frames::normalized_density(density);
+            sent_matrix(&[density, 0.0, 0.0, 0.0, density, 0.0, 0.0, 0.0, 1.0])
+        });
+        let at = crate::layout::Matrix(matrix)
+            .apply(crate::layout::Point::new(f64::from(position.x), f64::from(position.y)))?;
+        let bounds = self.preview_bounds?;
+        if ![bounds.x0, bounds.y0, bounds.x1, bounds.y1].iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        Some(frame::DragImage {
+            layer: self.preview_root.layer,
+            bounds: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
+            position: frame::Point { x: at.x as f32, y: at.y as f32 },
+        })
+    }
+
+    /// The one requested box in the last real typed paint projection. Only
+    /// its ancestor path is replayed; no parts, ids or resources are emitted.
+    pub(crate) fn last_painted_pose(&self, tree: &PaintTree, key: u64) -> Option<(Matrix, Rect64)> {
+        let slot = self.slots.get(&key)?;
+        if slot.seen != self.serial || self.last_density.is_none() {
+            return None;
+        }
+        let mut index = tree.node_index(key)?;
+        let mut path = Vec::new();
+        loop {
+            let node = tree.node(index)?;
+            path.push(index);
+            if node.parent == NONE {
+                break;
+            }
+            index = node.parent;
+        }
+        let mut matrix = IDENTITY;
+        let mut snap = self.last_snap;
+        let mut origin = Point64::default();
+        let mut parent: Option<&NodeData> = None;
+        for index in path.into_iter().rev() {
+            let node = tree.node(index)?;
+            if node.boolean_suppressed || node.opacity == 0.0 {
+                return None;
+            }
+            let mut at = Point64::new(node.rect.x, node.rect.y);
+            if let Some(parent) = parent {
+                if let Some(scroll) = parent.scroll.filter(|_| !node.unscrolled) {
+                    let camera = scroll_matrix(origin, scroll);
+                    snap = layer_snap(snap, &camera, false);
+                    matrix = multiply(&matrix, &sent_matrix(&camera));
+                } else {
+                    at = at.offset(origin);
+                }
+            }
+            origin = at;
+            if needs_own_layer(node) {
+                let (effect, transformed) = effect_matrix(node, origin);
+                snap = layer_snap(snap, &effect, transformed && node.transform_in_motion);
+                matrix = multiply(&matrix, &sent_matrix(&effect));
+                if transformed {
+                    origin = Point64::default();
+                }
+            }
+            if node.key == key {
+                // Use the exact same snapping owner and final f32 boundary as
+                // the actual rect part, including a fractional snapped origin.
+                let shape = shape_rect(node, origin, snap);
+                let rect = frame_rect(shape);
+                let matrix =
+                    multiply(&matrix, &translation(Point64::new(f64::from(rect.x), f64::from(rect.y))));
+                let bounds = Rect64::new(0.0, 0.0, f64::from(rect.width), f64::from(rect.height));
+                return matrix.iter().all(|v| v.is_finite()).then_some((matrix, bounds));
+            }
+            parent = Some(node);
+        }
+        None
     }
 
     pub fn ids(&mut self) -> super::FrameIds {
@@ -182,10 +269,12 @@ impl FrameBuilder {
         glyphs: &mut dyn GlyphSource,
         drag: Option<DragPreview>,
     ) -> Option<Frame> {
+        self.preview_bounds = None;
         if drag.is_none() {
             self.preview_slots = WordMap::default();
             self.preview_frame_slots = WordMap::default();
             self.preview_interaction = LayerIds::default();
+            self.preview_root = LayerIds::default();
             #[cfg(test)]
             {
                 self.retained_tables.preview_slots = 0;
@@ -205,6 +294,7 @@ impl FrameBuilder {
             Some(_) => None,
             None => Snap::DEVICE.then(&sent_matrix(&[density, 0.0, 0.0, 0.0, density, 0.0, 0.0, 0.0, 1.0])),
         };
+        self.last_snap = snap;
         let width = i64::from(window.size.width);
         let height = i64::from(window.size.height);
         let mut records = std::mem::take(&mut self.spare);
@@ -222,6 +312,9 @@ impl FrameBuilder {
             preview_slots: &mut self.preview_slots,
             preview_frame_slots: &mut self.preview_frame_slots,
             preview_interaction: &mut self.preview_interaction,
+            preview_root: &mut self.preview_root,
+            preview_bounds: &mut self.preview_bounds,
+            preview_matrix: self.frame_context.map(|context| context.matrix),
             drag,
             drag_root: None,
             previewing: false,
@@ -583,6 +676,9 @@ struct Walk<'b> {
     preview_slots: &'b mut WordMap<u64, NodeSlots>,
     preview_frame_slots: &'b mut WordMap<u64, FrameSlots>,
     preview_interaction: &'b mut LayerIds,
+    preview_root: &'b mut LayerIds,
+    preview_bounds: &'b mut Option<Aabb>,
+    preview_matrix: Option<Matrix>,
     drag: Option<DragPreview>,
     drag_root: Option<u32>,
     previewing: bool,
@@ -623,6 +719,16 @@ impl Walk<'_> {
             // Use the SAME typed tree, geometry, glyph/image catalogue and
             // renderer. Only the physical render-use ID slots are distinct.
             self.previewing = true;
+            if self.preview_root.layer == 0 {
+                self.preview_root.layer = next(self.next_id);
+                self.preview_root.part = next(self.next_id);
+            }
+            self.push_layer(*self.preview_root, &IDENTITY, false);
+            if let Some(open) = self.stack.last_mut() {
+                // The normative M2 opacity makes this real wrapper isolated.
+                // Authored opacity remains on the ordinary subtree owner.
+                open.layer.opacity = self.drag.map_or(1.0, |drag| drag.opacity as f32);
+            }
             std::mem::swap(&mut self.slots, &mut self.preview_slots);
             std::mem::swap(&mut self.frame_slots, &mut self.preview_frame_slots);
             std::mem::swap(&mut self.interaction, &mut self.preview_interaction);
@@ -630,10 +736,11 @@ impl Walk<'_> {
             self.interactions.clear();
             self.steps.push(Step::Visit(index));
             self.run_steps();
-            while self.stack.len() > 1 {
+            while self.stack.len() > 2 {
                 self.pop_layer();
             }
             self.emit_interactions();
+            self.pop_layer();
             std::mem::swap(&mut self.slots, &mut self.preview_slots);
             std::mem::swap(&mut self.frame_slots, &mut self.preview_frame_slots);
             std::mem::swap(&mut self.interaction, &mut self.preview_interaction);
@@ -689,7 +796,6 @@ impl Walk<'_> {
                 actual.transform = Some(drag.matrix);
                 actual.transform_in_motion = true;
                 actual.unscrolled = true;
-                actual.opacity *= drag.opacity;
                 actual
             };
             &projected
@@ -718,13 +824,9 @@ impl Walk<'_> {
         let effect = needs_own_layer(node);
         if effect {
             let ids = self.layer_ids(node.key, LayerSlot::Effect);
-            let transform = node.transform.filter(|m| has_transform(m, node.transform_in_motion));
-            let matrix = match &transform {
-                Some(m) => multiply(&translation(origin), m),
-                None => IDENTITY,
-            };
-            self.push_layer(ids, &matrix, transform.is_some() && node.transform_in_motion);
-            if transform.is_some() {
+            let (matrix, transformed) = effect_matrix(node, origin);
+            self.push_layer(ids, &matrix, transformed && node.transform_in_motion);
+            if transformed {
                 origin = Point64::default();
             }
             self.set_effects(node);
@@ -1098,9 +1200,7 @@ impl Walk<'_> {
         }
         let Some(scroll) = self.tree.node(open.node).and_then(|n| n.scroll) else { return };
         let (key, origin, segment) = (open.key, open.origin, open.segments);
-        let z = scroll.zoom;
-        let matrix =
-            [z, 0.0, origin.x - scroll.offset.x * z, 0.0, z, origin.y - scroll.offset.y * z, 0.0, 0.0, 1.0];
+        let matrix = scroll_matrix(origin, scroll);
         let ids = self.layer_ids(key, LayerSlot::Scroll(segment));
         self.push_layer(ids, &matrix, false);
         if let Some(open) = self.open.get_mut(index) {
@@ -1131,7 +1231,7 @@ impl Walk<'_> {
             Some(p) => (p.layer.id, p.snap),
             None => (0, Some(Snap::DEVICE)),
         };
-        let snap = if in_motion { None } else { parent_snap.and_then(|s| s.then(&sent)) };
+        let snap = layer_snap(parent_snap, &sent, in_motion);
         let mut layer = Layer::plain(ids.layer);
         layer.transform = frame_matrix(matrix);
         let record = self.records.layers.len();
@@ -1212,6 +1312,28 @@ impl Walk<'_> {
     }
 
     fn emit(&mut self, id: u64, kind: PartKind, local: Option<Aabb>) {
+        if self.previewing
+            && let Some(mut b) = local
+        {
+            for (index, open) in self.stack.iter().enumerate().rev() {
+                if let Some(clip) = open.clip {
+                    let Some(clipped) = b.intersect(clip) else { break };
+                    b = clipped;
+                }
+                if open.blur > 0.0 {
+                    b = b.expand(blur_reach(open.blur));
+                }
+                let matrix = if index == 0 {
+                    self.preview_matrix.as_ref().unwrap_or(&open.matrix)
+                } else {
+                    &open.matrix
+                };
+                b = b.transform(matrix);
+                if index == 0 {
+                    *self.preview_bounds = Some(Aabb::union_opt(*self.preview_bounds, b));
+                }
+            }
+        }
         let bounds = local.and_then(|b| self.device(b));
         let Some(top) = self.stack.last_mut() else { return };
         self.records.parts.push(PartRecord {
@@ -1243,7 +1365,7 @@ impl Walk<'_> {
     }
 
     fn shape(&self, node: &NodeData, origin: Point64) -> Shape {
-        let rect = self.snap_rect(Rect64::new(origin.x, origin.y, node.rect.width, node.rect.height));
+        let rect = shape_rect(node, origin, self.snap());
         Shape { rect, radii: fit_radii(rect.width, rect.height, node.radii.map(|r| (r, r))) }
     }
 
@@ -1657,6 +1779,32 @@ impl Walk<'_> {
             let color = Rgba8 { a: alpha, ..bars.color };
             self.emit_highlight(node.key, slot, g.thumb.offset(origin), color, [(r, r); 4]);
         }
+    }
+}
+
+/// Shared actual Frame geometry operations, used by the painter and its
+/// one-source last-painted-box query. No layout/readout is changed.
+fn effect_matrix(node: &NodeData, origin: Point64) -> (Matrix, bool) {
+    match node.transform.filter(|m| has_transform(m, node.transform_in_motion)) {
+        Some(transform) => (multiply(&translation(origin), &transform), true),
+        None => (IDENTITY, false),
+    }
+}
+
+fn scroll_matrix(origin: Point64, scroll: super::Scroll) -> Matrix {
+    let z = scroll.zoom;
+    [z, 0.0, origin.x - scroll.offset.x * z, 0.0, z, origin.y - scroll.offset.y * z, 0.0, 0.0, 1.0]
+}
+
+fn layer_snap(parent: Option<Snap>, matrix: &Matrix, in_motion: bool) -> Option<Snap> {
+    if in_motion { None } else { parent.and_then(|s| s.then(&sent_matrix(matrix))) }
+}
+
+fn shape_rect(node: &NodeData, origin: Point64, snap: Option<Snap>) -> Rect64 {
+    let rect = Rect64::new(origin.x, origin.y, node.rect.width, node.rect.height);
+    match snap {
+        Some(snap) => snap.rect(rect),
+        None => rect,
     }
 }
 

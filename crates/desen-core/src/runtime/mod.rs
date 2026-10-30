@@ -1281,9 +1281,22 @@ impl Runtime {
         task::end(&mut cx, &mut self.g)
     }
 
-    /// The last allocated host request id. An owning engine must carry
-    /// this cursor across program replacement before launching the next
-    /// runtime, so replies from an old revision cannot match new requests.
+    /// A genuine M2 gesture uses the actual world's existing native ledger.
+    pub(crate) fn drag_offer(
+        &mut self,
+        payload: &Value,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+    ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
+        self.w.requests.drag_offer(payload, input, pointer, effect)
+    }
+    pub(crate) fn close_drag_offer(&mut self, id: u64) {
+        self.w.requests.close_drag_offer(id);
+    }
+
+    /// The last allocated host request id. An owning engine carries it
+    /// across replacement so old replies cannot match the new runtime.
     pub fn request_cursor(&self) -> u64 {
         self.w.requests.cursor()
     }

@@ -8,12 +8,12 @@
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    BodyPart, CredentialHeader, CredentialValue, Cursor, EditCommand, EditMenuKind, HttpBody, HttpMethod,
-    HttpRequest, HttpStream, InputResult, LoadFailure, LoadResult, MediaKind, MediaOpen, MediaSettings,
-    MediaSource, NavigationOperation, PartContent, Rect, RuntimeDiagnostic, Schedule, Severity, StoreFile,
-    StoreOperation, TextInputPhase, TextInputSession, TextInputType,
+    BodyPart, CredentialHeader, CredentialValue, Cursor, DragEffect, DragFile, EditCommand, EditMenuKind,
+    HttpBody, HttpMethod, HttpRequest, HttpStream, InputResult, LoadFailure, LoadResult, MediaKind,
+    MediaOpen, MediaSettings, MediaSource, NavigationOperation, PartContent, Rect, RuntimeDiagnostic,
+    Schedule, Severity, StoreFile, StoreOperation, TextInputPhase, TextInputSession, TextInputType,
 };
-pub use desen_shell::host::{Bitmap, CursorBitmap, FrameReport, ShellRequest, TickReport};
+pub use desen_shell::host::{Bitmap, CursorBitmap, DragBitmap, FrameReport, ShellRequest, TickReport};
 pub use desen_shell::pixels::PixelRect;
 
 use super::codec::{Reader, WireError, WireResult, Writer, impl_code};
@@ -28,6 +28,7 @@ impl_code!(EditCommand, "edit command", [Cut, Copy, Paste, SelectAll]);
 impl_code!(TextInputPhase, "text input phase", [Open, Update, Close]);
 impl_code!(TextInputType, "text input type", [Line, Multiline]);
 impl_code!(HttpMethod, "http method", [Get, Post, Put, Patch, Delete]);
+impl_code!(DragEffect, "drag effect", [Move, Copy, Link]);
 impl_code!(MediaKind, "media kind", [Video, Audio]);
 impl_code!(HttpStream, "http stream", [Sse, Ndjson, WebSocket]);
 impl_code!(StoreOperation, "store operation", [Create, Open, Read, Write, History, Export]);
@@ -339,6 +340,36 @@ fn write_request(w: &mut Writer, request: &ShellRequest) {
             w.u8(20);
             w.list(slots, |w, slot| w.str(slot));
         }
+        ShellRequest::DragOffer { id, input, pointer, effect, text, files, image_required, image } => {
+            w.u8(24);
+            w.varint(*id);
+            w.varint(*input);
+            w.varint(*pointer);
+            w.code(*effect);
+            w.option(text.as_deref(), Writer::str);
+            w.list(files, |w, file| {
+                w.str(&file.name);
+                w.str(&file.mime_type);
+                w.varint(file.size);
+                match &file.source {
+                    PartContent::Bytes(bytes) => {
+                        w.u8(PART_BYTES);
+                        w.bytes(bytes);
+                    }
+                    PartContent::File(file) => {
+                        w.u8(PART_FILE);
+                        write_file(w, file);
+                    }
+                }
+            });
+            w.bool(*image_required);
+            w.option(image.as_ref(), |w, image| {
+                w.u32(image.bitmap.width);
+                w.u32(image.bitmap.height);
+                write_point(w, image.hotspot);
+                w.bytes(&image.bitmap.pixels);
+            });
+        }
         ShellRequest::Navigation { operation, url, input } => {
             w.u8(18);
             w.code(*operation);
@@ -431,7 +462,10 @@ fn read_cursor_bitmap(r: &mut Reader<'_>) -> WireResult<CursorBitmap> {
     let height = r.u32()?;
     let hotspot = read_point(r)?;
     let pixels = r.bytes()?;
-    let expected = u64::from(width) * u64::from(height) * 4;
+    let expected = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(WireError::Length)?;
     if pixels.len() as u64 != expected {
         return Err(WireError::Length);
     }
@@ -502,6 +536,30 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
         })),
         22 => ShellRequest::MediaUpdate { id: r.varint()?, settings: read_media_settings(r)? },
         23 => ShellRequest::MediaClose { id: r.varint()? },
+        24 => ShellRequest::DragOffer {
+            id: r.varint()?,
+            input: r.varint()?,
+            pointer: r.varint()?,
+            effect: r.code()?,
+            text: r.option(Reader::string)?,
+            files: r.list(|r| {
+                Ok(DragFile {
+                    name: r.string()?,
+                    mime_type: r.string()?,
+                    size: r.varint()?,
+                    source: match r.u8()? {
+                        PART_BYTES => PartContent::Bytes(r.bytes()?),
+                        PART_FILE => PartContent::File(read_file(r)?),
+                        tag => return Err(WireError::Tag { what: "drag file", tag }),
+                    },
+                })
+            })?,
+            image_required: r.bool()?,
+            image: r.option(|r| {
+                let image = read_cursor_bitmap(r)?;
+                Ok(DragBitmap { bitmap: image.bitmap, hotspot: image.hotspot })
+            })?,
+        },
         tag => return Err(WireError::Tag { what: "request", tag }),
     })
 }

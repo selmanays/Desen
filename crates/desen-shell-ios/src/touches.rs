@@ -131,6 +131,12 @@ impl TouchTracker {
         TouchTracker { next: 1, down: BTreeMap::new() }
     }
 
+    /// The actual sole contact, for native gestures with no public touch id.
+    /// Ambiguous multi-contact native sessions cannot borrow another source.
+    pub(crate) fn sole_pointer(&self) -> Option<u64> {
+        (self.down.len() == 1).then(|| self.down.values().next().map(|(id, _)| *id)).flatten()
+    }
+
     /// The pointer input for one touch's phase: `down` on its begin,
     /// `move` while it moves, `up` or `cancel` at its end. A touch that did
     /// not move, or one whose begin the view never saw, sends nothing.

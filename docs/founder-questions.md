@@ -14,6 +14,12 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-30 — Tarayıcı sürüklemesinde veri sabitleme zamanı
+
+**Soru ve öneri.** Worker motoru, tarayıcının senkron native `dragstart` callback’inden sonra yanıtlayabilir. Hazırlanmış metin/dosyanın gerçek sürüklemeyle farklılaşmaması için basış task’ı tamamlandıktan sonra aynı kaynak sahibi payload/effect snapshot’ını hem yerel hem dış sürüklemede kullanma önerildi. Mevcut kaynak bunları SLOP’taki ClaimStart’ta alır; [M2](language/schema/03-interaction-input.md) bu erken sabitlemeyi açıkça seçmez.
+
+**Durum: açık.** Kurucuya iki seçenek soruldu; henüz yanıt yok. Veri zamanlaması değiştirilmedi, tarayıcı gesture bağlantısı tamamlandı sayılmaz. Diğer geliştirmeler sürer.
+
 ## 2026-10-29 — Sekiz açık neden günlerdir kapanmadı, vizyon korunuyor mu?
 
 **Soru.** Kurucu sekiz açığın kapanmasını istediğini; uzun süren alt işlerin gerekçesini ve mimarinin vizyona sadık kalıp kalmadığını sordu. Çalışmayı durdurmayı veya geri almayı istemedi.

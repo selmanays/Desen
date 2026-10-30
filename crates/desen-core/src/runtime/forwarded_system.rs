@@ -63,6 +63,7 @@ impl Forwarded {
 /// and download origins are checked again before a transport id is lent.
 pub(crate) fn system_id(request: &mut Request) -> Option<&mut u64> {
     match request {
+        Request::DragOffer(offer) => Some(&mut offer.id),
         Request::ClipboardRead { id }
         | Request::Window { id, .. }
         | Request::FileOpen { id, .. }

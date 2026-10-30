@@ -1131,6 +1131,9 @@ impl Engine {
                 self.frame_composition_error(thing, error);
             }
         }
+        if let Some(request) = self.input.take_drag_export(&mut self.pipeline, &view) {
+            out.requests.push(request);
+        }
         out.requests.extend(self.program.as_scene().take_image_requests());
         let (ghost_vsync, ghost_due) = self.pipeline.ghost_schedule();
         out.schedule.vsync |= ghost_vsync;
@@ -1875,6 +1878,22 @@ impl Engine {
                     }
                     // A recognised old generation never falls into the host
                     // ledger; parent ids are monotonic across source owners.
+                    return;
+                }
+                if self.input.owns_drag_reply(reply.request) {
+                    let mut task = TaskOut::default();
+                    {
+                        let mut cx = Cx {
+                            boundary: None,
+                            program: &mut *self.program,
+                            pipeline: &self.pipeline,
+                            env: &self.environment,
+                            t,
+                            out: &mut task,
+                        };
+                        self.input.drag_export_reply(&mut cx, &reply);
+                    }
+                    self.finish_task(task, t, out);
                     return;
                 }
                 let effects = self.program.data(&self.pipeline.geometry(), &reply, t);

@@ -9,6 +9,8 @@
 //! finds the session borrowed is queued and delivered when it is free,
 //! never a panic.
 
+mod outgoing;
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_void};
@@ -132,6 +134,7 @@ pub struct ViewState {
     external_drag: RefCell<Option<desen_frame::DropInput>>,
     drop_input_id: Cell<Option<u64>>,
     drop_consumed: Cell<bool>,
+    outgoing_drag: RefCell<outgoing::Outgoing>,
     /// A modal panel may run callbacks that deliver another request.
     picking: Cell<bool>,
     file_stores: RefCell<FileStoreWorker>,
@@ -195,6 +198,7 @@ impl ViewState {
             external_drag: RefCell::new(None),
             drop_input_id: Cell::new(None),
             drop_consumed: Cell::new(false),
+            outgoing_drag: RefCell::new(outgoing::Outgoing::default()),
             picking: Cell::new(false),
             file_stores: RefCell::new(FileStoreWorker::new()),
             file_saves: RefCell::new(FileSaveWorker::default()),
@@ -314,6 +318,9 @@ impl ViewState {
     /// smoke run's trace records it.
     fn drain(&self) {
         self.driver.drain(|now, pending, id| {
+            if let (Pending::Input(InputKind::Pointer(pointer)), Some(id)) = (pending, id) {
+                self.outgoing_drag.borrow_mut().input(id, pointer);
+            }
             if matches!(pending, Pending::Input(InputKind::Drop(_))) {
                 self.drop_input_id.set(id);
             }
@@ -348,6 +355,7 @@ fn register() -> Result<(ClassRef, isize), Error> {
     let mut builder = ClassBuilder::new(c"DesenView", ClassRef::get(c"NSView")?)?;
     builder.add_ivar::<*mut c_void>(STATE_IVAR)?;
     builder.add_protocol(c"NSWindowDelegate")?;
+    builder.add_protocol(c"NSDraggingSource")?;
     builder.add_protocol(c"NSTextInputClient")?;
     for m in methods() {
         // SAFETY: each IMP's Rust signature is the C signature AppKit's
@@ -384,6 +392,18 @@ pub fn methods() -> Vec<Method> {
         method(c"magnifyWithEvent:", magnify_with_event as Event),
         method(c"rotateWithEvent:", rotate_with_event as Event),
         method(c"swipeWithEvent:", swipe_with_event as Event),
+        method(
+            c"draggingSession:sourceOperationMaskForDraggingContext:",
+            outgoing::mask as extern "C" fn(Id_, Sel, Id_, isize) -> usize,
+        ),
+        method(
+            c"draggingSession:endedAtPoint:operation:",
+            outgoing::ended as extern "C" fn(Id_, Sel, Id_, super::objc::NSPoint, usize),
+        ),
+        method(
+            c"ignoreModifierKeysForDraggingSession:",
+            outgoing::ignore_modifiers as extern "C" fn(Id_, Sel, Id_) -> BOOL,
+        ),
         method(c"draggingEntered:", dragging_entered as extern "C" fn(Id_, Sel, Id_) -> usize),
         method(c"draggingUpdated:", dragging_updated as extern "C" fn(Id_, Sel, Id_) -> usize),
         method(c"draggingExited:", dragging_exited as Event),
@@ -726,7 +746,16 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             }
             ShellRequest::DirectoryOpen { id } => open_files(state, id, true, false, &[]),
             ShellRequest::FileSave { id, name, content, url } => file_save(state, id, &name, content, url),
-            ShellRequest::RequestCancel { id } => cancel_save(state, id),
+            ShellRequest::DragOffer { id, input, pointer, effect, text, files, image, image_required } => {
+                outgoing::prepare(
+                    state,
+                    outgoing::Offer { id, input, pointer, effect, text, files, image, image_required },
+                );
+            }
+            ShellRequest::RequestCancel { id } => {
+                state.outgoing_drag.borrow_mut().cancel(id);
+                cancel_save(state, id);
+            }
             ShellRequest::Store { id, operation, store, prefix, revision, label, files } => {
                 file_store(
                     state,
@@ -1157,6 +1186,10 @@ fn mouse(this: Id_, event: Id_, kind: MouseKind, cmd: Sel) {
             state.deliver(Pending::Input(InputKind::Pointer(input)));
         }
         after_messages(state);
+        if kind == MouseKind::Dragged && !inside {
+            // The genuine current NSEvent, never a retained/synthetic gesture.
+            outgoing::start(state, event.as_object(), fields.position);
+        }
     })
 }
 
@@ -1525,6 +1558,7 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         // The keys still down go up with the view: none is sent after it.
         *state.keys.borrow_mut() = KeysDown::new();
         text::secure_input(state, false);
+        *state.outgoing_drag.borrow_mut() = outgoing::Outgoing::default();
         state.frames.stop();
         if let Some(media) = state.media.borrow_mut().as_mut() {
             media.close_all();
@@ -1804,6 +1838,54 @@ mod native_external_drop_registration_regression {
             let matches: Vec<_> = methods.iter().filter(|method| method.sel == selector).collect();
             assert_eq!(matches.len(), 1, "actual external drag callback {selector:?}");
             assert_ne!(matches[0].imp as usize, 0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_outgoing_drag_registration_regression {
+    use super::*;
+    #[test]
+    fn the_actual_view_registers_native_outgoing_drag_source_callbacks_once() {
+        let methods = methods();
+        for selector in [
+            c"draggingSession:sourceOperationMaskForDraggingContext:",
+            c"draggingSession:endedAtPoint:operation:",
+            c"ignoreModifierKeysForDraggingSession:",
+        ] {
+            let actual: Vec<_> = methods.iter().filter(|method| method.sel == selector).collect();
+            assert_eq!(actual.len(), 1, "missing actual outgoing native drag callback {selector:?}");
+            assert_ne!(actual[0].imp as usize, 0);
+        }
+        assert_eq!(outgoing::ensure_promise_protocol(), Ok(()), "installed file-promise protocol anchor");
+        let promises = outgoing::promise_methods();
+        assert_eq!(promises.len(), 4, "actual file-promise delegate methods");
+        for selector in [
+            c"filePromiseProvider:fileNameForType:",
+            c"filePromiseProvider:writePromiseToURL:completionHandler:",
+            c"operationQueueForFilePromiseProvider:",
+            c"dealloc",
+        ] {
+            let actual: Vec<_> = promises.iter().filter(|method| method.sel == selector).collect();
+            assert_eq!(actual.len(), 1, "actual promise callback {selector:?}");
+            assert_ne!(actual[0].imp as usize, 0);
+            let declared = if selector == c"dealloc" {
+                ClassRef::get(c"NSObject")
+                    .ok()
+                    .and_then(|class| super::super::objc::inherited_method_types(class, selector))
+            } else {
+                let required = selector != c"operationQueueForFilePromiseProvider:";
+                super::super::objc::protocol_method_types(
+                    c"NSFilePromiseProviderDelegate",
+                    selector,
+                    required,
+                )
+            };
+            assert_eq!(
+                declared.map(|types| super::super::objc::strip_offsets(&types)),
+                Some(actual[0].types.clone()),
+                "installed file-promise ABI {selector:?}",
+            );
         }
     }
 }

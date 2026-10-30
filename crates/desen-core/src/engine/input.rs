@@ -9,6 +9,7 @@
 //! pipeline and the shell after the task.
 
 mod drag;
+mod drag_export;
 mod scroll_motion;
 mod selection;
 mod touch;
@@ -348,6 +349,7 @@ pub(super) struct InputState {
     bar_drag: Option<BarDrag>,
     external_drop: drag::ExternalDrop,
     internal_drag: Option<Box<drag::InternalDrag>>,
+    drag_press: Option<(u64, u64)>,
     moving: Option<Moving>,
     resizing: Option<Resizing>,
     rotating: Option<Rotating>,
@@ -415,6 +417,7 @@ impl InputState {
             bar_drag: None,
             external_drop: drag::ExternalDrop::default(),
             internal_drag: None,
+            drag_press: None,
             moving: None,
             resizing: None,
             rotating: None,
@@ -1056,6 +1059,7 @@ impl InputState {
         if input.kind == PointerPhase::Down && self.pointer.capture_target().is_none() {
             self.press_zone = hit.zip(zone);
             self.press_position = Some(input.position);
+            self.drag_press = Some((input.pointer, id));
         }
         let bar = at.and_then(|p| scrollbar_at(cx, hit, p));
         if !touch {

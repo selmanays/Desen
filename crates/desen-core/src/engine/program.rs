@@ -281,6 +281,18 @@ pub trait Program: Scene {
         }
     }
 
+    /// Actual M2 transferable data joins the same monotonic request ledger.
+    fn drag_offer(
+        &mut self,
+        _payload: &Value,
+        _input: u64,
+        _pointer: u64,
+        _effect: desen_frame::DragEffect,
+    ) -> crate::eval::EvalResult<Option<desen_frame::DragOffer>> {
+        Ok(None)
+    }
+    fn close_drag_offer(&mut self, _id: u64) {}
+
     /// Package-owned data matching the shell's current clipboard text.
     fn clipboard_payload(&self, _pasted: Option<&str>) -> Value {
         Value::None

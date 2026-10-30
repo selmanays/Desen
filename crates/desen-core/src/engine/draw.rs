@@ -589,6 +589,14 @@ impl Pipeline {
         self.build_prepared(view)
     }
 
+    pub(in crate::engine) fn drag_export_image(
+        &self,
+        view: &View,
+        position: desen_frame::Point,
+    ) -> Option<desen_frame::DragImage> {
+        self.builder.drag_image(position, view.density)
+    }
+
     fn build_prepared(&mut self, view: &View) -> Option<Frame> {
         let drag = self.drag_preview();
         let window = Window { size: device_size(view), density: view.density };

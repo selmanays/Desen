@@ -5,12 +5,34 @@
 use desen_frame::{Frame, ImageResource};
 use desen_render_cpu::Renderer;
 
+/// A frozen actual isolated layer, resolved by its owning window renderer.
+pub struct LayerSnapshot {
+    pub layer: u64,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
 /// A renderer (spec 09 §3).
 pub trait Raster {
     /// Paints `frame` into `pixels`: premultiplied RGBA8, row-major,
     /// `frame.size` large. The buffer holds the previous frame of the same
     /// size, so only the damage needs painting.
     fn render(&mut self, frame: &Frame, pixels: &mut [u8]);
+
+    /// Renders this actual window frame and captures its requested isolated
+    /// layer before parent composition. Missing capability never invents pixels.
+    fn render_capture(
+        &mut self,
+        frame: &Frame,
+        pixels: &mut [u8],
+        _image: &desen_frame::DragImage,
+    ) -> Option<LayerSnapshot> {
+        self.render(frame, pixels);
+        None
+    }
 
     /// A decoder-owned frame repaints the retained scene without a core
     /// message or new Frame. None explicitly means this renderer lacks it.
@@ -30,6 +52,45 @@ pub trait Raster {
 }
 
 impl Raster for Renderer {
+    fn render_capture(
+        &mut self,
+        frame: &Frame,
+        pixels: &mut [u8],
+        image: &desen_frame::DragImage,
+    ) -> Option<LayerSnapshot> {
+        let [x0, y0, x1, y1] = image.bounds;
+        if ![x0, y0, x1, y1].iter().all(|x| x.is_finite())
+            || x0.floor() < f64::from(i32::MIN)
+            || y0.floor() < f64::from(i32::MIN)
+            || x1.ceil() > f64::from(i32::MAX)
+            || y1.ceil() > f64::from(i32::MAX)
+        {
+            Raster::render(self, frame, pixels);
+            return None;
+        }
+        let bounds = desen_render_cpu::PixelRect::new(
+            x0.floor() as i32,
+            y0.floor() as i32,
+            x1.ceil() as i32,
+            y1.ceil() as i32,
+        );
+        let snapshot = match Renderer::render_capture(self, frame, pixels, image.layer, bounds) {
+            Ok((_, snapshot)) => snapshot,
+            Err(_) => {
+                self.invalidate();
+                return None;
+            }
+        }?;
+        Some(LayerSnapshot {
+            layer: snapshot.layer,
+            x: snapshot.bounds.x0,
+            y: snapshot.bounds.y0,
+            width: u32::try_from(snapshot.bounds.width()).ok()?,
+            height: u32::try_from(snapshot.bounds.height()).ok()?,
+            pixels: snapshot.pixels,
+        })
+    }
+
     fn media(
         &mut self,
         frame: &Frame,

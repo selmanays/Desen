@@ -89,6 +89,39 @@ pub struct CursorImage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DragEffect {
+    Move,
+    Copy,
+    Link,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragImage {
+    /// The actual isolated M2 preview layer in this window's FrameIds authority.
+    pub layer: u64,
+    /// Pre-window-clipped physical device bounds: x0,y0,x1,y1.
+    pub bounds: [f64; 4],
+    /// The actual pointer in physical window/device px, before snapshot cropping.
+    pub position: Point,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragFile {
+    pub name: String,
+    pub mime_type: String,
+    pub size: u64,
+    pub source: PartContent,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragOffer {
+    pub id: u64,
+    pub input: u64,
+    pub pointer: u64,
+    pub effect: DragEffect,
+    pub text: Option<String>,
+    pub files: Vec<DragFile>,
+    pub image: Option<Box<DragImage>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HttpMethod {
     Get,
     Post,
@@ -303,6 +336,8 @@ pub enum Request {
     CredentialClear {
         slots: Vec<String>,
     },
+    /// A prepared offer from the actual M2 gesture, carried by its request ledger.
+    DragOffer(Box<DragOffer>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

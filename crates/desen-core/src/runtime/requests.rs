@@ -112,6 +112,80 @@ impl Requests {
         self.next_id = self.next_id.max(cursor);
     }
 
+    pub(crate) fn close_drag_offer(&mut self, id: u64) {
+        self.active.remove(&id);
+    }
+
+    pub(crate) fn drag_offer(
+        &mut self,
+        payload: &Value,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+    ) -> EvalResult<Option<desen_frame::DragOffer>> {
+        use desen_frame::{DragFile, PartContent};
+        if self.system_allowed == Some(false) {
+            return Ok(None);
+        }
+        let file = |value: &FileRef| -> EvalResult<DragFile> {
+            let source = if let Some(bytes) = value.bytes() {
+                if bytes.len() as u64 != value.size() {
+                    return Err(EvalError::new(
+                        "R7303",
+                        "The exported file size does not match its actual bytes.",
+                    ));
+                }
+                PartContent::Bytes(bytes.to_vec())
+            } else {
+                let id = value.shell_reference().ok_or_else(|| {
+                    EvalError::new("R7303", "The exported file has neither actual bytes nor a shell grant.")
+                })?;
+                let held = self.files.get(&id).and_then(WeakFileRef::upgrade);
+                if !held.as_ref().is_some_and(|held| FileRef::ptr_eq(held, value)) {
+                    return Err(EvalError::new(
+                        "R7303",
+                        "The exported file is outside this world's actual grant ledger.",
+                    ));
+                }
+                PartContent::File(desen_frame::File {
+                    reference: id,
+                    name: value.name().into(),
+                    mime_type: value.mime_type().into(),
+                    size: value.size(),
+                    bytes: None,
+                })
+            };
+            Ok(DragFile {
+                name: value.name().into(),
+                mime_type: value.mime_type().into(),
+                size: value.size(),
+                source,
+            })
+        };
+        let (text, files) = match payload {
+            Value::Text(text) => (Some(text.to_string()), Vec::new()),
+            Value::File(value) => (None, vec![file(value)?]),
+            Value::List(values)
+                if !values.is_empty() && values.iter().all(|value| matches!(value, Value::File(_))) =>
+            {
+                let mut files = Vec::with_capacity(values.len());
+                for value in values.iter() {
+                    if let Value::File(value) = value {
+                        files.push(file(value)?);
+                    }
+                }
+                (None, files)
+            }
+            _ => return Ok(None),
+        };
+        if self.active.len() >= OPEN_HANDLES {
+            return Err(EvalError::new("R7005", "Too many open native requests."));
+        }
+        let id = self.allocate_id();
+        self.active.insert(id);
+        Ok(Some(desen_frame::DragOffer { id, input, pointer, effect, text, files, image: None }))
+    }
+
     pub(crate) fn allocate_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id

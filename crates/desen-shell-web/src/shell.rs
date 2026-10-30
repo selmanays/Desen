@@ -143,10 +143,15 @@ impl Shell {
     }
 }
 
-/// A cursor image crosses the wire as straight alpha.
+/// Cursor and native drag images cross the browser wire as straight alpha.
 fn straighten_cursor(request: &mut ShellRequest) {
-    if let ShellRequest::Cursor { image: Some(cursor), .. } = request {
-        for pixel in cursor.bitmap.pixels.chunks_exact_mut(4) {
+    let pixels = match request {
+        ShellRequest::Cursor { image: Some(image), .. } => Some(&mut image.bitmap.pixels),
+        ShellRequest::DragOffer { image: Some(image), .. } => Some(&mut image.bitmap.pixels),
+        _ => None,
+    };
+    if let Some(pixels) = pixels {
+        for pixel in pixels.chunks_exact_mut(4) {
             let straight = unpremultiply([pixel[0], pixel[1], pixel[2], pixel[3]]);
             pixel.copy_from_slice(&straight);
         }

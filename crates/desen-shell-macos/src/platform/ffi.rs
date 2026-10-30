@@ -9,6 +9,8 @@ pub use desen_shell_apple::platform::ffi::*;
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
+    /// Installed SDK metadata from the owner-built Objective-C bridge.
+    pub fn desen_file_promise_provider_protocol() -> *const Protocol;
     pub static NSAppearanceNameAqua: *mut Object;
     pub static NSAppearanceNameDarkAqua: *mut Object;
     pub static NSPasteboardTypeString: *mut Object;

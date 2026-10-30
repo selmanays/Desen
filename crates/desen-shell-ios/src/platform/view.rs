@@ -9,6 +9,8 @@
 //! Objective-C send; a message that finds the session borrowed waits in
 //! the driver's queue.
 
+mod outgoing;
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_void};
@@ -53,8 +55,12 @@ pub struct ViewState {
     /// The display link, the timer and the buffers the layer shows.
     frames: Frames,
     touches: RefCell<TouchTracker>,
+    outgoing_drag: RefCell<outgoing::Outgoing>,
+    drag_bridge: RefCell<Option<Id<Object>>>,
     http: RefCell<HttpClient>,
-    files: RefCell<desen_shell_native::files::Files>,
+    pub(super) files: RefCell<desen_shell_native::files::Files>,
+    pub(super) external_drop: RefCell<super::drop::State>,
+    drop_interaction: RefCell<Option<Id<Object>>>,
     media: RefCell<Option<desen_shell_apple::platform::media::MediaClient>>,
     media_frames: RefCell<BTreeMap<u64, desen_shell_apple::platform::media::VideoFrame>>,
     /// The release check's own requests (09 §7.4).
@@ -111,8 +117,12 @@ impl ViewState {
             driver: Driver::new(session, clock),
             frames: Frames::new(),
             touches: RefCell::new(TouchTracker::new()),
+            outgoing_drag: RefCell::new(outgoing::Outgoing::default()),
+            drag_bridge: RefCell::new(None),
             http: RefCell::new(http),
             files: RefCell::new(desen_shell_native::files::Files::new()),
+            external_drop: RefCell::new(super::drop::State::default()),
+            drop_interaction: RefCell::new(None),
             media: RefCell::new(
                 desen_shell_apple::platform::media::MediaClient::new()
                     .map_err(|error| report(&format!("native media unavailable: {error}")))
@@ -158,7 +168,16 @@ impl ViewState {
     /// Hands a message to the session behind any queued before it.
     fn deliver(&self, pending: Pending) {
         self.driver.push(pending);
-        self.driver.drain(|_, _, _| {});
+        self.drain();
+    }
+    pub(super) fn drain(&self) {
+        self.driver.drain(|_, pending, id| {
+            if let (Pending::Input(InputKind::Pointer(pointer)), Some(id)) = (pending, id) {
+                self.outgoing_drag.borrow_mut().input(id, pointer);
+            }
+            super::drop::delivered(self, pending, id);
+        });
+        outgoing::refresh(self);
     }
 }
 
@@ -173,6 +192,8 @@ fn register() -> Result<(ClassRef, isize), Error> {
     let mut builder = ClassBuilder::new(c"DesenView", ClassRef::get(c"UIView")?)?;
     builder.add_ivar::<*mut c_void>(STATE_IVAR)?;
     builder.add_protocol(c"UITextInput")?;
+    builder.add_protocol(c"UIDropInteractionDelegate")?;
+    builder.add_protocol(c"UIDragInteractionDelegate")?;
     for m in methods() {
         // SAFETY: each IMP's Rust signature is the C signature UIKit's
         // headers declare for that selector.
@@ -191,6 +212,32 @@ pub fn methods() -> Vec<Method> {
         method(c"layoutSubviews", layout_subviews as Plain),
         method(c"safeAreaInsetsDidChange", safe_area_changed as Plain),
         method(c"canBecomeFirstResponder", can_become_first_responder as extern "C" fn(Id_, Sel) -> BOOL),
+        method(
+            c"dragInteraction:itemsForBeginningSession:",
+            outgoing::items as extern "C" fn(Id_, Sel, Id_, Id_) -> Id_,
+        ),
+        method(
+            c"dragInteraction:previewForLiftingItem:session:",
+            outgoing::lift_preview as extern "C" fn(Id_, Sel, Id_, Id_, Id_) -> Id_,
+        ),
+        method(c"dragInteraction:sessionWillBegin:", outgoing::will_begin as Touches),
+        method(
+            c"dragInteraction:session:didEndWithOperation:",
+            outgoing::ended as extern "C" fn(Id_, Sel, Id_, Id_, usize),
+        ),
+        method(c"dragInteraction:sessionDidTransferItems:", outgoing::transferred as Touches),
+        method(
+            c"dragInteraction:sessionAllowsMoveOperation:",
+            outgoing::no_move as extern "C" fn(Id_, Sel, Id_, Id_) -> BOOL,
+        ),
+        method(
+            c"dragInteraction:sessionIsRestrictedToDraggingApplication:",
+            outgoing::external as extern "C" fn(Id_, Sel, Id_, Id_) -> BOOL,
+        ),
+        method(
+            c"dragInteraction:prefersFullSizePreviewsForSession:",
+            outgoing::full_size as extern "C" fn(Id_, Sel, Id_, Id_) -> BOOL,
+        ),
         method(c"touchesBegan:withEvent:", touches_began as Touches),
         method(c"touchesMoved:withEvent:", touches_moved as Touches),
         method(c"touchesEnded:withEvent:", touches_ended as Touches),
@@ -203,6 +250,7 @@ pub fn methods() -> Vec<Method> {
         method(c"dealloc", dealloc as Plain),
     ];
     methods.extend(text::methods());
+    methods.extend(super::drop::methods());
     methods
 }
 
@@ -253,14 +301,18 @@ impl DesenView {
         // SAFETY: the view is live and clears the link in `dealloc` before
         // its state is freed.
         let bridge = unsafe { super::menu::attach(_mt, this)? };
+        // SAFETY: this is the same live, main-thread view; the delegate is weak.
+        let drop_interaction = unsafe { super::drop::attach(this)? };
         let boxed = Box::into_raw(Box::new(ViewState {
             layer: Some(layer),
             menu_bridge: RefCell::new(Some(bridge)),
+            drop_interaction: RefCell::new(Some(drop_interaction)),
             ..state
         }));
         // SAFETY: `offset` is the pointer-sized `desenState` ivar of our
         // class; the instance is live and nothing else has written it.
         unsafe { this.cast::<u8>().offset(offset).cast::<*mut ViewState>().write(boxed) };
+        outgoing::attach(this)?;
         Ok(view)
     }
 
@@ -328,10 +380,20 @@ impl DesenView {
         });
         // SAFETY: the view is live and `state` is its own; main thread.
         unsafe { super::menu::close(self.as_object(), state) };
+        super::drop::cancel(state);
+        let interaction = state.drop_interaction.borrow_mut().take();
+        if let Some(interaction) = interaction {
+            // SAFETY: the interaction belongs to this live view; main thread.
+            unsafe {
+                send::<_, ()>(self.as_object(), sel!(c"removeInteraction:"), (interaction.as_ptr(),));
+            }
+        }
         // SAFETY: as above.
         if !unsafe { text::closed(self.as_object(), state) } {
             report("close: the text input was busy and is not closed");
         }
+        state.outgoing_drag.borrow_mut().clear();
+        outgoing::refresh(state);
         state.frames.stop();
         if let Some(media) = state.media.borrow_mut().as_mut() {
             media.close_all();
@@ -558,7 +620,7 @@ fn reread(this: Id_, state: &ViewState) {
 
 /// Delivers what was queued and plans the next tick.
 pub(super) fn after_messages(state: &ViewState) {
-    state.driver.drain(|_, _, _| {});
+    state.drain();
     schedule(state);
 }
 
@@ -567,12 +629,13 @@ pub(super) fn tick_now(state: &ViewState) {
     take_http_replies(state);
     take_media_replies(state);
     state.updates.pump(&state.driver, &report);
-    state.driver.drain(|_, _, _| {});
+    state.drain();
     // SAFETY: the layer is the view's own, retained by its state, which
     // lives while the view does; every tick runs in a main-thread callback.
     let Some(ticked) = (unsafe { state.frames.tick(&state.driver, state.layer(), &report) }) else { return };
     #[cfg(feature = "native-tests")]
     state.observed.ticked(&state.driver, &ticked);
+    super::drop::observed(state, &ticked.inputs);
     report_diagnostics(&ticked.diagnostics);
     apply_requests(state, ticked.requests);
     paint_media(state);
@@ -735,6 +798,16 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                 if let Err(error) = open_url(&url) {
                     report(&format!("cannot open URL: {error}"));
                 }
+            }
+            ShellRequest::DragOffer { id, input, pointer, effect, text, files, image, image_required } => {
+                outgoing::prepare(
+                    state,
+                    outgoing::Offer { id, input, pointer, effect, text, files, image, image_required },
+                );
+            }
+            ShellRequest::RequestCancel { id } => {
+                state.outgoing_drag.borrow_mut().cancel(id);
+                outgoing::refresh(state);
             }
             // The system requests this shell does not carry out yet end
             // with `unsupported` (09 §5.3).
@@ -1002,6 +1075,8 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
                 slot.write(std::ptr::null_mut());
                 // The edit menu's callbacks find no view before the state goes.
                 super::menu::forget_view(&*state);
+                super::drop::cancel(&*state);
+                (*state).outgoing_drag.borrow_mut().clear();
                 drop(Box::from_raw(state));
             }
         }
@@ -1075,5 +1150,94 @@ fn paint_media(state: &ViewState) {
         } else {
             report("native media frame was rejected by the current renderer");
         }
+    }
+}
+
+/// The native smoke verifies the actual installed delegate ABI, not only Rust signatures.
+#[cfg(feature = "native-tests")]
+pub(super) fn check_outgoing_drag_methods() -> Result<(), String> {
+    use super::objc::{protocol_method_types, strip_offsets};
+    let methods: Vec<_> = methods()
+        .into_iter()
+        .filter(|method| method.sel.to_bytes().starts_with(b"dragInteraction:"))
+        .collect();
+    if methods.len() != 8 {
+        return Err(format!("expected eight actual UIKit drag callbacks, got {}", methods.len()));
+    }
+    for method in methods {
+        let required = method.sel == c"dragInteraction:itemsForBeginningSession:";
+        let declared = protocol_method_types(c"UIDragInteractionDelegate", method.sel, required)
+            .ok_or_else(|| format!("no UIDragInteractionDelegate method {:?}", method.sel))?;
+        if method.types != strip_offsets(&declared) {
+            return Err(format!("{:?} is {} where UIKit declares {declared}", method.sel, method.types));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod native_external_drop_registration_regression {
+    use super::*;
+    #[test]
+    fn the_actual_uikit_view_registers_external_drop_callbacks_with_their_sdk_abis() {
+        extern "C" fn event(_: Id_, _: Sel, _: Id_, _: Id_) {}
+        extern "C" fn boolean(_: Id_, _: Sel, _: Id_, _: Id_) -> BOOL {
+            NO
+        }
+        extern "C" fn object(_: Id_, _: Sel, _: Id_, _: Id_) -> Id_ {
+            nil()
+        }
+        let void = method(c"void", event as extern "C" fn(Id_, Sel, Id_, Id_)).types;
+        let boolean = method(c"boolean", boolean as extern "C" fn(Id_, Sel, Id_, Id_) -> BOOL).types;
+        let object = method(c"object", object as extern "C" fn(Id_, Sel, Id_, Id_) -> Id_).types;
+        let actual = methods();
+        for (selector, expected) in [
+            (c"dropInteraction:canHandleSession:", &boolean),
+            (c"dropInteraction:sessionDidEnter:", &void),
+            (c"dropInteraction:sessionDidUpdate:", &object),
+            (c"dropInteraction:sessionDidExit:", &void),
+            (c"dropInteraction:performDrop:", &void),
+            (c"dropInteraction:sessionDidEnd:", &void),
+        ] {
+            let matching: Vec<_> = actual.iter().filter(|m| m.sel == selector).collect();
+            assert_eq!(matching.len(), 1, "actual UIKit external drop callback {selector:?}");
+            assert_eq!(&matching[0].types, expected, "UIKit delegate callback ABI {selector:?}");
+            assert_ne!(matching[0].imp as usize, 0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_outgoing_drag_registration_regression {
+    use super::*;
+    #[test]
+    fn the_actual_uikit_view_registers_outgoing_drag_lifecycle_callbacks_once() {
+        let actual = methods();
+        for selector in [
+            c"dragInteraction:itemsForBeginningSession:",
+            c"dragInteraction:previewForLiftingItem:session:",
+            c"dragInteraction:sessionWillBegin:",
+            c"dragInteraction:session:didEndWithOperation:",
+            c"dragInteraction:sessionDidTransferItems:",
+            c"dragInteraction:sessionAllowsMoveOperation:",
+        ] {
+            let found: Vec<_> = actual.iter().filter(|method| method.sel == selector).collect();
+            assert_eq!(found.len(), 1, "missing actual UIKit outgoing drag callback {selector:?}");
+            assert_ne!(found[0].imp as usize, 0);
+            let declared =
+                super::super::objc::protocol_method_types(c"UIDragInteractionDelegate", selector, true)
+                    .or_else(|| {
+                        super::super::objc::protocol_method_types(
+                            c"UIDragInteractionDelegate",
+                            selector,
+                            false,
+                        )
+                    });
+            assert_eq!(
+                declared.map(|types| super::super::objc::strip_offsets(&types)),
+                Some(found[0].types.clone())
+            );
+        }
+        assert!(outgoing::check_close_custody().is_ok());
     }
 }

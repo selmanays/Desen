@@ -676,6 +676,11 @@ impl PaintTree {
         matrix.iter().all(|n| n.is_finite()).then_some(matrix)
     }
 
+    /// A one-source preparation lookup; no retained second identity table.
+    pub(crate) fn node_index(&self, key: u64) -> Option<u32> {
+        self.nodes.iter().position(|node| node.key == key).and_then(|i| u32::try_from(i).ok())
+    }
+
     pub(crate) fn node(&self, index: u32) -> Option<&NodeData> {
         self.nodes.get(index as usize)
     }

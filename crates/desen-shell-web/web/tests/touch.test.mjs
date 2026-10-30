@@ -5,6 +5,7 @@ import { test } from 'node:test';
 globalThis.window = globalThis;
 globalThis.document = { createElement: () => ({}) };
 const { WebShell } = await import('../desen.js');
+const { OutgoingDrag } = await import('../outgoing-drag.js');
 let passed = 0;
 
 function shell() {
@@ -27,6 +28,8 @@ function shell() {
       return next++;
     },
   });
+  s.files = new Map();
+  s.outgoingDrag = new OutgoingDrag({ files: s.files, respond: (id, part) => s.data(id, part) });
   return s;
 }
 const keys = { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };

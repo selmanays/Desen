@@ -65,6 +65,13 @@ pub struct CursorBitmap {
     pub hotspot: Point,
 }
 
+/// Frozen M2 pixels keep a distinct platform purpose from cursor images.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragBitmap {
+    pub bitmap: Bitmap,
+    pub hotspot: Point,
+}
+
 /// A request as a platform receives it: `desen_frame::Request` with the
 /// cursor image rasterized. The variants keep `Request`'s order.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +165,16 @@ pub enum ShellRequest {
     CredentialClear {
         slots: Vec<String>,
     },
+    DragOffer {
+        id: u64,
+        input: u64,
+        pointer: u64,
+        effect: desen_frame::DragEffect,
+        text: Option<String>,
+        files: Vec<desen_frame::DragFile>,
+        image_required: bool,
+        image: Option<DragBitmap>,
+    },
 }
 
 impl ShellRequest {
@@ -199,6 +216,16 @@ impl ShellRequest {
                 ShellRequest::CredentialStore { slot, value, persist }
             }
             Request::CredentialClear { slots } => ShellRequest::CredentialClear { slots },
+            Request::DragOffer(offer) => ShellRequest::DragOffer {
+                id: offer.id,
+                input: offer.input,
+                pointer: offer.pointer,
+                effect: offer.effect,
+                text: offer.text,
+                files: offer.files,
+                image_required: offer.image.is_some(),
+                image: None,
+            },
             Request::Navigation { operation, url, input } => {
                 ShellRequest::Navigation { operation, url, input }
             }
@@ -318,7 +345,21 @@ impl Host {
             }
             Reply::Tick(tick) => {
                 let tick = *tick;
-                let frame = tick.frame.and_then(|frame| self.render(frame));
+                let requested = tick.requests.iter().find_map(|request| match request {
+                    Request::DragOffer(offer) => offer.image.as_deref().cloned(),
+                    _ => None,
+                });
+                let mut captured = None;
+                let frame = tick.frame.and_then(|frame| {
+                    if let Some(layer) = requested {
+                        self.render_capturing(frame, Some(&layer)).map(|(report, snapshot)| {
+                            captured = snapshot;
+                            report
+                        })
+                    } else {
+                        self.render(frame)
+                    }
+                });
                 let cursor_raster = &mut self.cursor_raster;
                 let cursor_target = &mut self.cursor_target;
                 let mut rasterize =
@@ -326,7 +367,43 @@ impl Host {
                 let requests = tick
                     .requests
                     .into_iter()
-                    .map(|r| ShellRequest::from_request(r, &mut rasterize))
+                    .map(|r| match r {
+                        Request::DragOffer(offer) => {
+                            let image_required = offer.image.is_some();
+                            let image = offer.image.as_ref().and_then(|source| {
+                                let snapshot =
+                                    captured.take().filter(|snapshot| snapshot.layer == source.layer)?;
+                                let bitmap = Bitmap {
+                                    width: snapshot.width,
+                                    height: snapshot.height,
+                                    pixels: snapshot.pixels,
+                                };
+                                let size = Size { width: bitmap.width, height: bitmap.height };
+                                if buffer_len(size) != Some(bitmap.pixels.len()) {
+                                    return None;
+                                }
+                                let hotspot = Point {
+                                    x: source.position.x - snapshot.x as f32,
+                                    y: source.position.y - snapshot.y as f32,
+                                };
+                                if !hotspot.x.is_finite() || !hotspot.y.is_finite() {
+                                    return None;
+                                }
+                                Some(DragBitmap { bitmap, hotspot })
+                            });
+                            ShellRequest::DragOffer {
+                                id: offer.id,
+                                input: offer.input,
+                                pointer: offer.pointer,
+                                effect: offer.effect,
+                                text: offer.text,
+                                files: offer.files,
+                                image_required,
+                                image,
+                            }
+                        }
+                        other => ShellRequest::from_request(other, &mut rasterize),
+                    })
                     .collect();
                 HostOutput::Tick(TickReport {
                     frame,
@@ -341,10 +418,23 @@ impl Host {
 
     /// Renders `frame` and reports its damage. A frame whose size cannot be
     /// allocated is dropped.
-    fn render(&mut self, mut frame: Frame) -> Option<FrameReport> {
+    fn render(&mut self, frame: Frame) -> Option<FrameReport> {
+        self.render_capturing(frame, None).map(|(report, _)| report)
+    }
+
+    fn render_capturing(
+        &mut self,
+        mut frame: Frame,
+        image: Option<&desen_frame::DragImage>,
+    ) -> Option<(FrameReport, Option<crate::raster::LayerSnapshot>)> {
         let size = frame.size;
         let resized = self.target.fit(size)?;
-        self.raster.render(&frame, &mut self.target.pixels);
+        let snapshot = if let Some(image) = image {
+            self.raster.render_capture(&frame, &mut self.target.pixels, image)
+        } else {
+            self.raster.render(&frame, &mut self.target.pixels);
+            None
+        };
         let full = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
         let mut damage: Vec<PixelRect> = if resized {
             vec![full]
@@ -370,7 +460,7 @@ impl Host {
         // or prolong encoded image/glyph buffers for no rendering purpose.
         frame.resources = Default::default();
         self.media_frame = (!self.media_resources.is_empty()).then_some(frame);
-        Some(FrameReport { width: size.width, height: size.height, damage })
+        Some((FrameReport { width: size.width, height: size.height, damage }, snapshot))
     }
 
     pub fn accepts_media(&self, id: u64) -> bool {

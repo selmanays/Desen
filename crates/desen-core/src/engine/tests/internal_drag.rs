@@ -406,3 +406,171 @@ fn internal_drag_autoscroll_uses_the_real_target_ancestor_and_stops_on_release()
         "no retained autoscroll after release"
     );
 }
+
+#[test]
+fn native_payload_drag_prepares_one_offer_and_local_drop_retires_its_transport() {
+    let source = payload_source("hidden")
+        .replace("$show = true", "$show = true, $changed = false")
+        .replace(
+            "manipulation.draggable.effect: copy",
+            "manipulation.draggable.effect: $changed ? move : copy",
+        )
+        .replace(
+            "manipulation.draggable.start: set $events = concat($events, [\"start\"])",
+            "manipulation.draggable.start: [set $changed = true, set $events = concat($events, [\"start\"])]",
+        );
+    let mut engine = running_app(&source);
+    dnd_pointer(&mut engine, 10.0, 1, PointerPhase::Down, 20.0, 20.0, false);
+    let active = dnd_pointer(&mut engine, 12.0, 2, PointerPhase::Move, 120.0, 20.0, false);
+    let offers: Vec<_> = active
+        .requests
+        .iter()
+        .filter(|request| !matches!(request, desen_frame::Request::Cursor { .. }))
+        .collect();
+    assert_eq!(offers.len(), 1, "the actual transferable payload prepares one native request: {offers:?}");
+    assert_eq!(
+        engine.state(APP, "changed"),
+        Some(Value::Boolean(true)),
+        "the actual start handler changed the authored effect"
+    );
+    let cursor = active.requests.iter().find_map(|request| match request {
+        desen_frame::Request::Cursor { kind, .. } => Some(*kind),
+        _ => None,
+    });
+    assert_eq!(
+        cursor,
+        Some(desen_frame::Cursor::Copy),
+        "the running local gesture retains its captured effect"
+    );
+    let offer = match offers[0] {
+        desen_frame::Request::DragOffer(offer) => offer,
+        other => panic!("expected actual native drag offer, got {other:?}"),
+    };
+    assert_eq!(
+        offer.effect,
+        desen_frame::DragEffect::Copy,
+        "native continuation must retain the same effect as the local gesture even after its start handler changes the leaf"
+    );
+    assert_eq!(engine.state(APP, "events"), Some(texts(&["start"])));
+    let ended = dnd_pointer(&mut engine, 14.0, 3, PointerPhase::Up, 120.0, 20.0, false);
+    let cancelled: Vec<_> = ended
+        .requests
+        .iter()
+        .filter(|request| matches!(request, desen_frame::Request::RequestCancel { .. }))
+        .collect();
+    assert_eq!(cancelled.len(), 1, "unused platform offer retires at actual local drop");
+    assert_eq!(engine.state(APP, "events"), Some(texts(&["start", "drop", "end"])));
+    assert_eq!(engine.state(APP, "accepted"), Some(Value::Boolean(true)));
+
+    // A retired native offer cannot acquire the next real gesture.
+    let mut retired = offers[0].clone();
+    let retired = *crate::runtime::forwarded_system::system_id(&mut retired).expect("actual native id");
+    native_drag_reply(
+        &mut engine,
+        15.0,
+        retired,
+        desen_frame::DataPart::Update { value: desen_frame::ReplyValue::Bool(true) },
+    );
+    let before = engine.find(CARD);
+    dnd_pointer(&mut engine, 20.0, 4, PointerPhase::Down, 20.0, 20.0, false);
+    let active = dnd_pointer(&mut engine, 22.0, 5, PointerPhase::Move, 120.0, 20.0, false);
+    let ids: Vec<_> = active
+        .requests
+        .into_iter()
+        .filter_map(|mut request| crate::runtime::forwarded_system::system_id(&mut request).copied())
+        .collect();
+    assert_eq!(ids.len(), 1);
+    assert!(ids[0] > retired, "the same ledger never reuses a retired offer id");
+    native_drag_reply(
+        &mut engine,
+        23.0,
+        ids[0],
+        desen_frame::DataPart::Update { value: desen_frame::ReplyValue::Bool(true) },
+    );
+    assert_eq!(engine.state(CARD, "dragging"), Some(Value::Boolean(true)));
+    dnd_pointer(&mut engine, 24.0, 6, PointerPhase::Up, 120.0, 20.0, false);
+    assert_eq!(engine.state(CARD, "dragging"), Some(Value::Boolean(true)), "OS owns the terminal");
+    native_drag_reply(
+        &mut engine,
+        25.0,
+        ids[0],
+        desen_frame::DataPart::End { value: desen_frame::ReplyValue::Bool(true) },
+    );
+    assert_eq!(engine.state(APP, "events"), Some(texts(&["start", "drop", "end", "start", "end"])));
+    assert_eq!(engine.state(APP, "accepted"), Some(Value::Boolean(true)));
+    assert_eq!(engine.state(CARD, "dragging"), Some(Value::Boolean(false)));
+    assert_eq!(engine.find(CARD), before);
+    native_drag_reply(
+        &mut engine,
+        26.0,
+        ids[0],
+        desen_frame::DataPart::End { value: desen_frame::ReplyValue::Bool(false) },
+    );
+    assert_eq!(engine.state(APP, "events"), Some(texts(&["start", "drop", "end", "start", "end"])));
+}
+
+fn native_drag_reply(engine: &mut Engine, t: f64, request: u64, part: desen_frame::DataPart) {
+    engine.send(Message { t, body: MessageBody::Data(desen_frame::DataReply { request, part }) });
+    let out = tick(engine, t + 0.5);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+}
+
+fn blue_widths(layer: &desen_frame::Layer, out: &mut Vec<f32>) {
+    for part in &layer.parts {
+        match &part.kind {
+            PartKind::Rect(rect)
+                if rect.fill == Some(desen_frame::Paint::Solid(Rgba8::new(0, 0, 255, 255))) =>
+            {
+                out.push(rect.bounds.width)
+            }
+            PartKind::Layer(layer) => blue_widths(layer, out),
+            _ => {}
+        }
+    }
+}
+#[test]
+fn native_drag_preview_captures_actual_painted_size_during_a_size_transition() {
+    let source = r#"thing app
+  geometry.size.width: 400
+  geometry.size.height: 240
+  state.local: { $wide = false }
+  interaction.keyboard.key("g"): set $wide = true
+
+  thing card
+    geometry.size.width: $wide ? 200 : 100
+    geometry.size.height: 40
+    appearance.fill.color: #0000FF
+    accessibility.label: "Card"
+    manipulation.draggable.effect: copy
+    manipulation.payload: "Card"
+    motion.transition.properties: [geometry.size.width]
+    motion.transition.duration: 100ms
+    motion.transition.easing: linear
+"#;
+    let mut engine = running_app(source);
+    let id = engine.find(CARD);
+    engine.send(key(10.0, 1, "g", false));
+    tick(&mut engine, 12.0);
+    let middle = tick(&mut engine, 62.0);
+    let mut widths = Vec::new();
+    blue_widths(&middle.frame.expect("actual transition").root, &mut widths);
+    assert_eq!(widths, [150.0]);
+    assert_eq!(own_bounds(&engine, CARD).width, 200.0, "settled size remains the authored target");
+    let press = dnd_pointer(&mut engine, 63.0, 2, PointerPhase::Down, 10.0, 10.0, false);
+    let mut pressed = Vec::new();
+    blue_widths(&press.frame.expect("current painted size at press").root, &mut pressed);
+    assert_eq!(pressed.len(), 1);
+    assert!(pressed[0] > 100.0 && pressed[0] < 200.0, "the actual source is mid-transition");
+    let moved = dnd_pointer(&mut engine, 64.0, 3, PointerPhase::Move, 60.0, 70.0, false);
+    let mut lifted = Vec::new();
+    blue_widths(&moved.frame.expect("actual live source and preview").root, &mut lifted);
+    assert_eq!(lifted.len(), 2);
+    assert!(
+        lifted.contains(&pressed[0]),
+        "preview must use the actual last-painted size {:?}, not target200: {lifted:?}",
+        pressed
+    );
+    assert_eq!(engine.find(CARD), id);
+    dnd_pointer(&mut engine, 65.0, 4, PointerPhase::Cancel, 60.0, 70.0, false);
+    assert_eq!(engine.find(CARD), id);
+}

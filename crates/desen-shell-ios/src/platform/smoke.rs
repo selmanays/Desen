@@ -225,6 +225,8 @@ fn fail(message: &str) {
 fn abi(_: &Smoke) -> Result<bool, String> {
     check_delegate().map_err(|e| format!("HTTP delegate: {e}"))?;
     text::check_methods().map_err(|e| format!("text input: {e}"))?;
+    super::drop::check_methods().map_err(|e| format!("external drop: {e}"))?;
+    super::view::check_outgoing_drag_methods().map_err(|e| format!("outgoing drag: {e}"))?;
     Ok(true)
 }
 

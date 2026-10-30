@@ -12,6 +12,7 @@
 //! - `observation` (`native-tests` feature): counts of what UIKit delivered.
 
 pub mod app;
+pub mod drop;
 pub mod ffi;
 pub mod menu;
 #[cfg(feature = "native-tests")]

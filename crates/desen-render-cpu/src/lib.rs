@@ -28,7 +28,7 @@ mod region;
 mod render;
 
 pub use geom::PixelRect;
-pub use render::{MediaError, Renderer};
+pub use render::{LayerSnapshot, MediaError, Renderer};
 
 /// Frame content this renderer leaves out. Everything else in the frame is
 /// still painted.

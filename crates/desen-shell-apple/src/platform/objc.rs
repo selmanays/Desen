@@ -179,6 +179,7 @@ encode! {
     isize => "q", usize => "Q", i64 => "q", u64 => "Q", f32 => "f", f64 => "d",
     *mut Object => "@", *const Object => "@", Sel => ":", *const Class => "#",
     *mut c_void => "^v", *const c_void => "^v", *mut u16 => "^S", *const u16 => "^S",
+    *const std::ffi::c_char => "*",
     *const *mut Object => "^@",
 }
 

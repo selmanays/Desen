@@ -110,7 +110,7 @@ impl InputState {
         accepts || kinds.text && config_of(cx, thing).is_some_and(|c| c.editable && !c.readonly)
     }
 
-    fn set_drop_target(&mut self, cx: &mut Cx<'_, '_>, target: Option<ThingId>) {
+    pub(super) fn set_drop_target(&mut self, cx: &mut Cx<'_, '_>, target: Option<ThingId>) {
         if self.external_drop.target == target {
             return;
         }
@@ -157,9 +157,10 @@ impl InputState {
 #[derive(Debug)]
 pub(super) struct InternalDrag {
     pub(super) projection: crate::engine::pipeline::DragProjection,
-    payload: Value,
+    pub(super) payload: Value,
     mode: InternalMode,
-    press: Point,
+    pub(super) press: Point,
+    pub(super) export: Option<Box<super::drag_export::NativeDrag>>,
 }
 
 #[derive(Debug)]
@@ -251,6 +252,7 @@ impl InputState {
             payload: payload.clone(),
             mode,
             press,
+            export: None,
         }));
         cx.readout(item, "manipulation.dragging", Value::Boolean(true));
         if !reorder {
@@ -268,6 +270,7 @@ impl InputState {
         if let Some(position) = self.pointer.position() {
             self.move_internal_drag(cx, position);
         }
+        self.prepare_drag_export(cx);
     }
 
     fn internal_target(
@@ -333,6 +336,9 @@ impl InputState {
     }
 
     pub(super) fn move_internal_drag(&mut self, cx: &mut Cx<'_, '_>, position: Point) {
+        if self.platform_drag_started() {
+            return;
+        }
         use crate::engine::pipeline::DragKind;
         let Some(mut drag) = self.internal_drag.take() else { return };
         let (target, to) = self.internal_target(cx, &drag, position);
@@ -360,10 +366,17 @@ impl InputState {
     }
 
     pub(super) fn end_internal_drag(&mut self, cx: &mut Cx<'_, '_>, cancelled: bool) {
+        if self.platform_drag_started() && !cancelled {
+            return;
+        }
         if !cancelled && let Some(position) = self.pointer.position().or(self.last_position) {
             self.move_internal_drag(cx, position);
         }
-        let Some(drag) = self.internal_drag.take() else { return };
+        let Some(mut drag) = self.internal_drag.take() else { return };
+        if let Some(export) = drag.export.take() {
+            cx.program.close_drag_offer(export.id);
+            cx.out.requests.push(Request::RequestCancel { id: export.id });
+        }
         let target = if cancelled { None } else { self.external_drop.target };
         cx.readout(drag.projection.item, "manipulation.dragging", Value::Boolean(false));
         match drag.mode {
@@ -473,6 +486,9 @@ impl InputState {
 
 impl InputState {
     pub(super) fn internal_drag_changed(&mut self, cx: &mut Cx<'_, '_>) -> bool {
+        if self.platform_drag_started() {
+            return self.internal_drag.as_ref().is_some_and(|d| !cx.tree().can_receive(d.projection.item));
+        }
         use crate::engine::pipeline::DragKind;
         let Some(drag) = self.internal_drag.take() else { return false };
         let lost = !cx.tree().can_receive(drag.projection.item)
@@ -537,6 +553,9 @@ impl InputState {
     }
 
     pub(super) fn drag_autoscroll(&mut self, cx: &mut Cx<'_, '_>) -> bool {
+        if self.platform_drag_started() {
+            return false;
+        }
         let position = if self.internal_drag.is_some() { self.pointer.position() } else { self.position };
         let Some(position) = position else {
             self.autoscroll_at = None;
@@ -624,7 +643,21 @@ impl InputState {
 }
 
 impl InputState {
+    /// Platform continuation uses the exact effect already captured by the
+    /// local ClaimStart owner, not a leaf changed by its start handler.
+    pub(super) fn captured_drag_effect(&self) -> Option<desen_frame::DragEffect> {
+        match self.internal_drag.as_ref()?.mode {
+            InternalMode::Payload { cursor: Cursor::Grabbing } => Some(desen_frame::DragEffect::Move),
+            InternalMode::Payload { cursor: Cursor::Copy } => Some(desen_frame::DragEffect::Copy),
+            InternalMode::Payload { cursor: Cursor::Alias } => Some(desen_frame::DragEffect::Link),
+            _ => None,
+        }
+    }
+
     pub(in crate::engine) fn drag_cursor(&self) -> Option<Cursor> {
+        if self.platform_drag_started() {
+            return None;
+        }
         let drag = self.internal_drag.as_ref()?;
         Some(match drag.mode {
             InternalMode::Payload { cursor } => {

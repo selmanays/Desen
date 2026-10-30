@@ -253,6 +253,16 @@ const OUTPUTS = {
       { type: 'file-save', id: 6n, name: 'a.txt', content: ascii('hi'), url: null },
       { type: 'http-cancel', id: 7n },
       { type: 'image-fetch', id: 8n, url: 'https://example.com/a.png' },
+      {
+        type: 'drag-offer', id: 25n, input: 26n, pointer: 27n, effect: 'copy',
+        text: 'actual drag text',
+        files: [
+          { name: 'bytes.txt', mimeType: 'text/plain', size: 2n, source: { type: 'bytes', bytes: ascii('hi') } },
+          { name: 'a.png', mimeType: 'image/png', size: 3n, source: { type: 'file', file: { reference: 9n, name: 'a.png', mimeType: 'image/png', size: 3n, bytes: Uint8Array.of(1, 2, 3) } } },
+        ],
+        imageRequired: true,
+        image: { width: 1, height: 1, hotspot: { x: -2.5, y: 3 }, pixels: Uint8Array.of(10, 20, 30, 255) },
+      },
     ],
     inputs: [{ id: 1n, consumed: true, textInput: true }, { id: 2n, consumed: false, textInput: false }],
     schedule: { due: 1700000000123.5, vsync: true },

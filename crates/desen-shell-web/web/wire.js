@@ -64,8 +64,9 @@ const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
   'http-cancel', 'image-fetch', 'http', 'directory-open', 'store', 'navigation',
-  'credential-store', 'credential-clear', 'media-open', 'media-update', 'media-close',
+  'credential-store', 'credential-clear', 'media-open', 'media-update', 'media-close', 'drag-offer',
 ];
+const DRAG_EFFECT = ['move', 'copy', 'link'];
 const MEDIA_KIND = ['video', 'audio'];
 const NAVIGATION_OPERATION = ['push', 'replace', 'back'];
 const STORE_OPERATION = ['create', 'open', 'read', 'write', 'history', 'export'];
@@ -1024,6 +1025,14 @@ function writeSession(w, s) {
 function readRequest(r) {
   const type = r.code(REQUEST);
   switch (type) {
+    case 'drag-offer': {
+      const q={type,id:r.varint(),input:r.varint(),pointer:r.varint(),effect:r.code(DRAG_EFFECT),
+        text:r.option(r.str),files:r.list(()=>({name:r.str(),mimeType:r.str(),size:r.varint(),source:readDragSource(r)})),
+        imageRequired:r.bool(),image:r.option(()=>{const width=r.u32(),height=r.u32(),hotspot=readPoint(r),pixels=r.bytesField();
+          if(pixels.length!==width*height*4)throw new WireError('drag image pixels do not match size');
+          return {width,height,hotspot,pixels};})};
+      return q;
+    }
     case 'media-open':
       return { type, id: r.varint(), kind: r.code(MEDIA_KIND), source: readMediaSource(r), settings: readMediaSettings(r) };
     case 'media-update':
@@ -1165,9 +1174,21 @@ function writePart(w, part) {
   }
 }
 
+function readDragSource(r) {
+  const type=r.code(PART_CONTENT);
+  return type==='bytes'?{type,bytes:r.bytesField()}:{type,file:readFile(r)};
+}
+
 function writeRequest(w, q) {
   w.code(REQUEST, q.type);
   switch (q.type) {
+    case 'drag-offer':
+      w.varint(q.id);w.varint(q.input);w.varint(q.pointer);w.code(DRAG_EFFECT,q.effect);
+      w.option(q.text,t=>w.str(t));
+      w.list(q.files,f=>{w.str(f.name);w.str(f.mimeType);w.varint(f.size);w.code(PART_CONTENT,f.source.type);
+        if(f.source.type==='bytes')w.bytes(f.source.bytes);else writeFile(w,f.source.file);});
+      w.bool(q.imageRequired);w.option(q.image,i=>{w.varint(i.width);w.varint(i.height);writePoint(w,i.hotspot);w.bytes(i.pixels);});
+      break;
     case 'media-open':
       w.varint(q.id); w.code(MEDIA_KIND, q.kind); writeMediaSource(w, q.source); writeMediaSettings(w, q.settings); break;
     case 'media-update':

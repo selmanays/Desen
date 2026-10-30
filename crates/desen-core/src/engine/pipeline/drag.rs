@@ -27,13 +27,11 @@ pub(super) struct DragLayout {
 impl Pipeline {
     pub(in crate::engine) fn drag_pose(&self, item: ThingId) -> Option<(Matrix, Rect)> {
         let entry = self.entry_of(item)?;
-        let frame = self.layout.node(entry.node)?.frame;
-        let matrix = self
-            .painted_boxes
-            .get(&entry.node)
-            .map(|painted| painted.matrix)
-            .or_else(|| self.layout.local_to_viewport(&self.tree, entry.node).ok())?;
-        Some((matrix, frame))
+        let mut frame = self.layout.node(entry.node)?.frame;
+        let (matrix, sent) = self.builder.last_painted_pose(&self.paint, item)?;
+        frame.width = sent.width;
+        frame.height = sent.height;
+        Some((Matrix(matrix), frame))
     }
 
     pub(in crate::engine) fn drag_members(&self, container: ThingId, omit: Option<ThingId>) -> Vec<ThingId> {
