@@ -63,7 +63,7 @@ Before merging anything, check it against the mistakes already made (details in 
 - Decide technical details yourself; bring product, UX and vision decisions to them with one recommendation.
 - Log important questions they raise in `docs/founder-questions.md`; topics they park ("şimdilik kalsın") live only there. Record your mistakes as lessons in `docs/lessons.md`.
 - They run manual checks on port 8000 (`sh apps/desen-app/scripts/web.sh`, http://127.0.0.1:8000/); use that same server for agent checks; do not start another port.
-- Do not download or install anything without asking. Ask before editing `~/.zshrc`. They run `sudo` themselves (for example the Xcode license after a macOS update).
+- The founder delegated verified, locally generated Desen SDK archive installations for this project on 31 October 2026; do not ask for each SDK archive again. Keep archive/source verification, immutable installed SDKs and independent consumer pins. Other downloads or installations still require approval. Ask before editing `~/.zshrc`. They run `sudo` themselves (for example the Xcode license after a macOS update).
 - Push only with their approval. After merging, delete the merged branch locally and on GitHub and remove its worktree.
 
 ## Conventions
