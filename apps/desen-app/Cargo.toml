@@ -1,6 +1,6 @@
 [package]
 name = "desen-app-server"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.90"
 publish = false
@@ -20,10 +20,10 @@ print_stdout = "warn"
 print_stderr = "warn"
 
 [dependencies]
-desen-agent = { path = ".desen/dependencies/source-f7ec117c50beacc7669002f5ad12482e59f7afae796cfbc287126836df2c2acd/crates/desen-agent" }
-desen-core = { path = ".desen/dependencies/source-f7ec117c50beacc7669002f5ad12482e59f7afae796cfbc287126836df2c2acd/crates/desen-core" }
-desen-store = { path = ".desen/dependencies/source-f7ec117c50beacc7669002f5ad12482e59f7afae796cfbc287126836df2c2acd/crates/desen-store" }
-desen-registry = { path = ".desen/dependencies/source-f7ec117c50beacc7669002f5ad12482e59f7afae796cfbc287126836df2c2acd/services/registry" }
+desen-agent = { path = ".desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-agent" }
+desen-core = { path = ".desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-core" }
+desen-store = { path = ".desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-store" }
+desen-registry = { path = ".desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/services/registry" }
 # Authentication is the approved dependency boundary; engine crates stay independent.
 argon2 = { version = "=0.5.3", default-features = false, features = ["std", "password-hash", "zeroize"] }
 openidconnect = { version = "=4.0.1", default-features = false, features = ["reqwest-blocking", "rustls-tls", "timing-resistant-secret-traits"] }

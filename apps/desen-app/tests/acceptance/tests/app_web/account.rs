@@ -390,3 +390,147 @@ fn account_autosave_waits_for_the_last_document_edit() {
     assert_eq!(reply.status, 200);
     assert_eq!(json::parse_bytes(&reply.body).unwrap().get("revision"), Some(&Json::String(saved)));
 }
+
+// The scratch account calls the actual backend; no live account is accessed.
+#[test]
+fn account_conflict_choice_adopts_one_live_document_undo_and_real_remote_revision() {
+    use desen_core::base::archive::{Archive, Entry};
+    use desen_frame::{HttpBody, HttpMethod};
+
+    fn source(label: &str, color: &str) -> Vec<u8> {
+        Archive::from_entries(vec![
+            Entry {
+                path: "package.dsn".into(),
+                bytes: b"desen 1\n\npackage test/account-merge\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec(),
+            },
+            Entry {
+                path: "pages/home.dsn".into(),
+                bytes: format!(
+                    "page home\n\nthing card\n  geometry.size.width: 200\n  geometry.size.height: 100\n  appearance.fill.color: {color}\n  content.text.value: \"{label}\"\n"
+                ).into_bytes(),
+            },
+        ]).unwrap().to_bytes()
+    }
+
+    fn press(p: &mut Direct, label: &str) {
+        let control = p.named_control("button", label);
+        let identity = p.engine.identity(control).unwrap().to_string();
+        let control = p.field(&identity);
+        p.press(control);
+    }
+
+    let base_archive = source("Base", "#FFFFFF");
+    let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
+    let project = p.cloud.as_mut().unwrap().seed(&base_archive, "Concurrent source");
+    let Json::String(id) = project.get("id").unwrap() else { panic!("project ID") };
+    let Json::String(base_revision) = project.get("revision").unwrap() else { panic!("base revision") };
+    let id = id.clone();
+    p.open_cloud_project(&id);
+    p.select("pages/home.dsn#card");
+    let editor_mount = p.engine.find(EDITOR_ROOT).unwrap();
+    let base = p.engine.state(ROOT, "document").unwrap();
+
+    // A genuine second writer changes both the conflicting text and an
+    // independent color through Store's normal expected-revision write.
+    let remote_files = Archive::read(&source("Remote", "#00FF00"))
+        .unwrap()
+        .into_entries()
+        .into_iter()
+        .map(|entry| (entry.path, entry.bytes))
+        .collect::<desen_store::Files>();
+    let reply = p.cloud.as_mut().unwrap().api(
+        "PUT",
+        &format!("/app/v1/projects/{id}"),
+        Json::Object(vec![
+            ("revision".into(), Json::String(base_revision.clone())),
+            ("files".into(), desen_app_server::encode_files(&remote_files)),
+            ("label".into(), Json::String("Remote author".into())),
+        ]),
+    );
+    assert_eq!(reply.status, 200, "{}", String::from_utf8_lossy(&reply.body));
+    let remote = json::parse_bytes(&reply.body).unwrap();
+    let Json::String(remote_revision) = remote.get("revision").unwrap() else { panic!("remote revision") };
+    let remote_revision = remote_revision.clone();
+
+    let field = p.row_field("content.text.value");
+    p.commit(field, "\"Mine\"");
+    let ours = p.engine.state(ROOT, "document").unwrap();
+    assert_ne!(ours, base);
+    p.press(part(&p, "sidebar/project-panel/storage-actions/save"));
+    assert!(matches!(p.engine.state(ROOT, "saveError"), Some(Value::Text(_))));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(ours.clone()), "a rejected save keeps the draft");
+    let requests_before_merge = p.cloud.as_ref().unwrap().requests.len();
+
+    press(&mut p, "Review remote changes");
+    assert!(
+        p.tree().nodes.values().any(|node| node.role == "dialog" && node.name == "Review remote changes")
+    );
+    assert_eq!(p.engine.find(EDITOR_ROOT), Some(editor_mount), "review never remounts the editor");
+    assert_eq!(
+        p.engine.state(ROOT, "document"),
+        Some(ours.clone()),
+        "remote read and native preview are read-only"
+    );
+    press(&mut p, "Keep mine: pages/home.dsn#card@content.text.value");
+    assert_eq!(
+        p.engine.state(ROOT, "document"),
+        Some(ours.clone()),
+        "a conflict choice is not an accepted document"
+    );
+    press(&mut p, "Apply merge");
+    let merged = p.engine.state(ROOT, "document").unwrap();
+    assert_ne!(merged, ours, "the nonconflicting remote color is included");
+    assert_eq!(p.engine.find(EDITOR_ROOT), Some(editor_mount), "acceptance preserves the live editor owner");
+    assert_eq!(
+        cloud_field(&mut p, "revision"),
+        remote_revision,
+        "the merge adopts the actual read remote revision"
+    );
+    let written = desen_core::eval::package_map::written_value(&merged).unwrap();
+    let card = written.package.pages["home"].trees[0].root().unwrap();
+    assert_eq!(card.property("content.text.value").unwrap().value, Value::text("Mine"));
+    assert_eq!(
+        card.property("appearance.fill.color").unwrap().value,
+        desen_core::syntax::parse_value("appearance.fill.color", "#00FF00").unwrap(),
+        "the independent remote color survives alongside the chosen local text"
+    );
+
+    // Exactly one ordinary history step belongs to the merge. The preceding
+    // actual local edit must remain as the next Undo, not be cleared/reopened.
+    press(&mut p, "Select");
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(ours.clone()), "one Undo removes the entire merge");
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(base), "the prior local history entry survives");
+    p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(ours));
+    p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(merged));
+
+    p.t += 501.0;
+    p.tick();
+    p.settle();
+    let save = p.cloud.as_ref().unwrap().requests[requests_before_merge..]
+        .iter()
+        .find(|request| {
+            request.method == HttpMethod::Put && request.url.ends_with(&format!("/projects/{id}"))
+        })
+        .expect("normal merge autosave through the real HTTP binding");
+    let Some(HttpBody::Bytes(bytes)) = &save.body else { panic!("normal Save JSON bytes") };
+    let request = json::parse_bytes(bytes).unwrap();
+    assert_eq!(
+        request.get("revision"),
+        Some(&Json::String(remote_revision)),
+        "the first merge Save is guarded by the real remote revision"
+    );
+    assert_eq!(p.engine.state(ROOT, "saveError"), Some(Value::None));
+    assert_eq!(
+        p.engine.state(ROOT, "savedDocument"),
+        p.engine.state(ROOT, "document"),
+        "real Store Save acknowledges the current draft"
+    );
+}

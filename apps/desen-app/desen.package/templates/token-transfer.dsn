@@ -1,0 +1,194 @@
+thing token-transfer
+  geometry.size: fill
+  layout.distribution.gap: var(ui-space.medium)
+  scroll.scrollable: true
+  state.local: {
+    $files: map<text | file> = {},
+    $filePick: handle<list<file>>?,
+    $folderPick: handle<map<file>>?,
+    $save: handle<none>?,
+    $source: text?,
+    $kind: tokens | resolver = tokens,
+    $commands: list<desen::Command> = [],
+    $base: desen::Package?,
+    $summary: list<any> = [],
+    $diagnostics: list<desen::Diagnostic> = [],
+    $exportTokens: text?,
+    $exportResolver: text?,
+    $error: text?,
+  }
+  logic.when($document, changes): [
+    set $commands = [],
+    set $base = none,
+    set $summary = [],
+    set $exportTokens = none,
+    set $exportResolver = none,
+  ]
+  events.custom: [imported: { document: desen::Package }, close]
+  network.response($filePick): if event.status == success then [
+    let $picked = event.result ?? [],
+    let $mapped = to-map($picked, $file -> $file.name, $file -> $file),
+    if count(entries($mapped)) != count($picked) then set $error = "Selected files have the same name. Choose their folder to retain relative paths." else [
+      set $files = $mapped,
+      set $source = none,
+      set $commands = [],
+      set $base = none,
+      set $error = none,
+    ],
+  ] else if event.status == error then set $error = event.error.message ?? "The selected files could not be read."
+  network.response($folderPick): if event.status == success then [
+    set $files = event.result ?? {},
+    set $source = none,
+    set $commands = [],
+    set $base = none,
+    set $error = none,
+  ] else if event.status == error then set $error = event.error.message ?? "The selected folder could not be read."
+  network.response($save): if event.status == error then set $error = event.error.message ?? "The token file could not be saved."
+  accessibility.role: group
+  accessibility.label: "DTCG token files"
+  structure.template: true
+  structure.parameters: { $document: desen::Package, $collections: list<text>? }
+
+  thing close
+    label: "Back to tokens"
+    events.on.press: emit close
+    structure.instance: tool-button
+
+  thing choose-files
+    label: "Choose token files"
+    events.on.press: [
+      set $commands = [],
+      set $base = none,
+      set $summary = [],
+      set $filePick = invoke system.file.open(multiple: true, accept: [".json"]),
+    ]
+    structure.instance: tool-button
+
+  thing choose-folder
+    label: "Choose token folder"
+    events.on.press: [
+      set $commands = [],
+      set $base = none,
+      set $summary = [],
+      set $folderPick = invoke system.directory.open(),
+    ]
+    structure.instance: tool-button
+
+  thing files
+    geometry.size.width: fill
+    layout.distribution.gap: var(ui-space.small)
+
+    thing file
+      active: $source == $file.key
+      label: "Import from {$file.key}"
+      events.on.press: [
+        set $source = $file.key,
+        set $commands = [],
+        set $base = none,
+        set $summary = [],
+      ]
+      structure.instance: tool-button
+      structure.each: entries($files) as $file key $file.key
+
+  thing format
+    active: $kind == tokens
+    label: "Format file"
+    events.on.press: [
+      set $kind = tokens,
+      set $commands = [],
+      set $base = none,
+      set $summary = [],
+    ]
+    structure.instance: tool-button
+
+  thing resolver
+    active: $kind == resolver
+    label: "Resolver file"
+    events.on.press: [
+      set $kind = resolver,
+      set $commands = [],
+      set $base = none,
+      set $summary = [],
+    ]
+    structure.instance: tool-button
+
+  thing preview
+    enabled: $source != none
+    label: "Review token import"
+    events.on.press: if $source != none then [
+      let $import = token-import($document, $files, $kind == tokens ? $source : none, $kind == resolver ? $source : none),
+      set $diagnostics = $import.diagnostics,
+      set $commands = [],
+      set $base = none,
+      set $summary = $import.collections,
+      if some($import.diagnostics, $issue -> $issue.severity == error) then set $error = "The token files could not be imported." else [
+        let $candidate = run-commands($document, $import.commands, none, none),
+        if $candidate.refusal != none then set $error = first($candidate.diagnostics).message ?? $candidate.refusal else [
+          set $commands = $import.commands,
+          set $base = $document,
+          set $error = none,
+        ],
+      ],
+    ]
+    structure.instance: tool-button
+
+  thing summary
+    geometry.size.width: fill
+    content.text.value: "{$collection.name}: {$collection.added} added, {$collection.changed} changed"
+    content.text.size: var(ui-font-size.caption)
+    structure.each: $summary as $collection key $collection.name
+
+  thing apply
+    enabled: $base != none and count($commands) > 0
+    label: "Apply token import"
+    events.on.press: if $base != none then [
+      if $document != $base then set $error = "The document changed. Review the import again." else [
+        let $done = run-commands($document, $commands, none, none),
+        if $done.refusal != none then set $error = first($done.diagnostics).message ?? $done.refusal else [
+          set $commands = [],
+          set $base = none,
+          set $error = none,
+          emit imported { document: $done.document },
+        ],
+      ],
+    ]
+    structure.instance: tool-button
+
+  thing export
+    label: "Prepare token export"
+    events.on.press: [
+      let $export = token-export($document, $collections),
+      set $diagnostics = $export.diagnostics,
+      set $exportTokens = $export.tokens,
+      set $exportResolver = $export.resolver,
+      set $error = some($export.diagnostics, $issue -> $issue.severity == error) ? "These tokens cannot be exported." : none,
+    ]
+    structure.instance: tool-button
+
+  thing save-tokens
+    enabled: $exportTokens != none
+    label: "Save token file"
+    events.on.press: if $exportTokens != none then set $save = invoke system.file.save(name: "tokens.tokens.json", content: $exportTokens)
+    structure.instance: tool-button
+
+  thing save-resolver
+    label: "Save resolver file"
+    existence.mounted: $exportResolver != none
+    events.on.press: if $exportResolver != none then set $save = invoke system.file.save(name: "tokens.resolver.json", content: $exportResolver)
+    structure.instance: tool-button
+
+  thing diagnostics
+    geometry.size.width: fill
+    content.text.value: "{$issue.code}: {$issue.message}"
+    content.text.size: var(ui-font-size.caption)
+    accessibility.role: $issue.severity == error ? alert : status
+    accessibility.label: "{$issue.code}: {$issue.message}"
+    structure.each: $diagnostics as $issue, $index key $index
+
+  thing error
+    existence.mounted: $error != none
+    geometry.size.width: fill
+    content.text.value: $error ?? ""
+    content.text.fill: var(ui-color.danger)
+    accessibility.role: alert
+    accessibility.label: $error ?? ""

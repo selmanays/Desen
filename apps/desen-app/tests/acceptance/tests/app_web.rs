@@ -449,6 +449,9 @@ struct Direct {
     tree: Option<Tree>,
     /// The codes of every runtime diagnostic the ticks reported, in order.
     reported: Vec<String>,
+    /// Opt-in failure diagnostics from the existing public layout API.
+    layout_trace: std::collections::BTreeMap<String, String>,
+    layout_trace_pending: bool,
     cloud: Option<support::cloud::Cloud>,
 }
 
@@ -560,6 +563,8 @@ impl Direct {
             stored: std::collections::BTreeMap::new(),
             tree: Some(Tree::default()),
             reported: Vec::new(),
+            layout_trace: std::collections::BTreeMap::new(),
+            layout_trace_pending: false,
             cloud,
         };
         direct.tick();
@@ -594,6 +599,57 @@ impl Direct {
             out.diagnostics.iter().filter(|d| d.severity == desen_frame::Severity::Error).collect();
         assert!(errors.is_empty(), "runtime errors: {errors:#?}");
         self.reported.extend(out.diagnostics.iter().map(|d| d.code.clone()));
+        if std::env::var_os("DESEN_APP_LAYOUT_TRACE").is_some() {
+            let pipeline = self.engine.pipeline();
+            let current = pipeline
+                .things()
+                .filter_map(|thing| {
+                    let identity = self.engine.identity(thing)?;
+                    let node = pipeline.node_of(thing)?;
+                    let layout = pipeline.layout().node(node)?;
+                    let style = pipeline.tree().style(node)?;
+                    Some((
+                        identity.to_string(),
+                        format!(
+                            "frame={:?} content={:?} culled={} measured={:?} local={:?} width={:?} height={:?} min={:?}/{:?} max={:?}/{:?}",
+                            layout.frame,
+                            layout.content_box,
+                            layout.culled,
+                            layout.measured,
+                            pipeline
+                                .geometry()
+                                .bounds(thing, desen_core::engine::scene::Space::Local),
+                            style.width,
+                            style.height,
+                            style.min_width,
+                            style.min_height,
+                            style.max_width,
+                            style.max_height,
+                        ),
+                    ))
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let overflow = out.diagnostics.iter().any(|diagnostic| diagnostic.code == "R7205");
+            if overflow || self.layout_trace_pending {
+                let changed = current
+                    .iter()
+                    .filter(|(identity, value)| self.layout_trace.get(*identity) != Some(*value))
+                    .collect::<Vec<_>>();
+                let reason = if overflow { "overflow" } else { "follow-up" };
+                eprintln!(
+                    "layout trace {reason} at {}: {} changed public layout records",
+                    self.t,
+                    changed.len()
+                );
+                // Bound diagnostic output only; every assertion and native
+                // layout/follow-up budget remains unchanged.
+                for (identity, value) in changed.into_iter().take(96) {
+                    eprintln!("{identity}\n  before={:?}\n  after={value}", self.layout_trace.get(identity));
+                }
+            }
+            self.layout_trace_pending = overflow;
+            self.layout_trace = current;
+        }
         if let Some(frame) = &out.frame {
             self.pixels.resize((frame.size.width * frame.size.height * 4) as usize, 0);
             self.renderer.render(frame, &mut self.pixels).unwrap();
@@ -3955,7 +4011,10 @@ fn darkest(p: &Direct, drawn: u64) -> u8 {
         .flat_map(|y| (x0..x1).map(move |x| (x, y)))
         .map(|(x, y)| pixel(&p.pixels, x, y)[0])
         .min()
-        .unwrap()
+        .unwrap_or_else(|| {
+            p.save("app-text-outside-test-viewport");
+            panic!("the drawn text has no viewport pixels: {:?}, {b:?}", p.engine.identity(drawn))
+        })
 }
 
 /// What `darkest` finds in a dimmed or muted text (#9A9A9A on the panels or
@@ -4363,8 +4422,6 @@ fn property_row_page_shows_the_invalid_and_refused_examples() {
     ] {
         assert_eq!(field(name).value.as_deref(), Some(text), "{name}");
         assert_eq!(node(name, "error").name, message, "{name}");
-        assert!(red(&p, drawn_in(&p, "property-row", name, "field")) > 20, "{name}: a red border");
-        assert!(red(&p, drawn_in(&p, "property-row", name, "error")) > 20, "{name}: a red message");
     }
     for name in ["written", "empty", "read-only", "name", "key"] {
         assert!(
@@ -4376,13 +4433,23 @@ fn property_row_page_shows_the_invalid_and_refused_examples() {
                 .is_none_or(|t| p.engine.bounds(t).is_none_or(|b| b.height == 0.0)),
             "{name} shows no error"
         );
-        assert_eq!(red(&p, drawn_in(&p, "property-row", name, "field")), 0, "{name}");
     }
     assert_eq!(node("name", "name").name, "Name");
     assert_eq!(field("name").value.as_deref(), Some("title"));
     assert_eq!(node("key", "name").name, "events.on.<custom-event>");
     assert_eq!(field("color").value.as_deref(), Some("#6B6B6B"));
     assert_eq!(field("color-empty").value.as_deref(), Some(""));
+    // New controls can make an authored example wider. Inspect its actual
+    // pixels only after bringing that example into view, as a person does.
+    for name in ["invalid", "refused"] {
+        p.show_example(&example("property-row", name));
+        assert!(red(&p, drawn_in(&p, "property-row", name, "field")) > 20, "{name}: a red border");
+        assert!(red(&p, drawn_in(&p, "property-row", name, "error")) > 20, "{name}: a red message");
+    }
+    for name in ["written", "empty", "read-only", "name", "key"] {
+        p.show_example(&example("property-row", name));
+        assert_eq!(red(&p, drawn_in(&p, "property-row", name, "field")), 0, "{name}");
+    }
     // Bring the authored examples into view through the canvas scroller.
     // Inspect real pixels, including the absence of an invented empty color.
     for (name, expected) in [("color", [0x6B, 0x6B, 0x6B, 255]), ("color-empty", [255; 4])] {
@@ -4473,10 +4540,15 @@ fn layers_dim_a_thing_with_no_drawn_node() {
     let row = p.page_row("closed");
     p.press(row);
     p.save("playground-layers-dimmed");
-    let rows: Vec<(String, bool)> = p
-        .layer_rows()
+    let sources =
+        ["pages/closed.dsn#closed", "pages/closed.dsn#closed/panel", "pages/closed.dsn#closed/panel/title"];
+    let rows = p.layer_rows();
+    assert_eq!(rows.len(), sources.len());
+    let rows: Vec<(String, bool)> = rows
         .into_iter()
-        .map(|r| {
+        .zip(sources)
+        .map(|(r, source)| {
+            assert_eq!(p.layer_row(source), r);
             let at = p.engine.find(&format!("{}/.name", p.engine.identity(r).unwrap())).unwrap();
             (p.tree().node(&p.engine.identity(r).unwrap()).name.clone(), MUTED.contains(&darkest(&p, at)))
         })
@@ -6315,4 +6387,588 @@ fn canvas_resize_release_survives_navigation_in_the_same_frame() {
         assert!(p.engine.state(ROOT, "document").as_ref() == Some(&before_document));
         assert!(!p.reported.iter().any(|c| c == "R7205"), "{:?}", p.reported);
     }
+}
+
+fn layer_actions_fixture() -> Direct {
+    layer_actions_fixture_with_page(
+        "page home\n\nthing main\n  structure.screen: true\n  geometry.size.width: 320\n  geometry.size.height: 240\n\n  thing first\n    content.text.value: \"First\"\n\n  // Preserve this authored note.\n  thing second\n    content.text.value: @first.content.text.value\n\nthing other\n  geometry.size: 100\n",
+    )
+}
+
+fn layer_actions_fixture_with_page(page: &str) -> Direct {
+    use desen_core::base::archive::{Archive, Entry};
+    let files = [
+        (
+            "package.dsn",
+            "desen 1\n\npackage test/layer-actions\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: main\n",
+        ),
+        ("pages/home.dsn", page),
+        ("pages/target.dsn", "page target\n\nthing destination\n  geometry.size: 100\n"),
+    ];
+    let project_archive = Archive::from_entries(
+        files
+            .into_iter()
+            .map(|(path, text)| Entry { path: path.into(), bytes: text.as_bytes().to_vec() })
+            .collect(),
+    )
+    .unwrap()
+    .to_bytes();
+    let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
+    p.open_project(&project_archive);
+    p
+}
+
+fn layer_actions_document(p: &mut Direct) -> desen_core::value::Value {
+    p.engine.state(ROOT, "document").unwrap()
+}
+
+fn layer_action(p: &mut Direct, label: &str) {
+    let control = p.named_control("button", label);
+    p.press(control);
+}
+
+fn layer_actions_tree<'a>(
+    package: &'a desen_core::syntax::document::Package,
+    page: &str,
+    root: &str,
+) -> &'a desen_core::syntax::document::ThingTree {
+    package.pages[page].trees.iter().find(|tree| tree.root().unwrap().name == root).unwrap()
+}
+
+fn layer_actions_children(
+    tree: &desen_core::syntax::document::ThingTree,
+) -> Vec<&desen_core::syntax::document::Thing> {
+    tree.root().unwrap().children.iter().map(|id| tree.get(*id).unwrap()).collect()
+}
+
+#[test]
+fn layer_actions_reorder_preserves_authored_subtrees_and_native_undo_redo() {
+    let mut p = layer_actions_fixture();
+    p.select("pages/home.dsn#main/second");
+    let before = layer_actions_document(&mut p);
+    layer_action(&mut p, "Move layer earlier");
+    let after = layer_actions_document(&mut p);
+    let package = desen_core::eval::package_map::written_value(&after).unwrap().package;
+    assert_eq!(
+        layer_actions_children(layer_actions_tree(&package, "home", "main"))
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect::<Vec<_>>(),
+        ["second", "first"]
+    );
+    let original = desen_core::eval::package_map::written_value(&before).unwrap().package;
+    assert_eq!(
+        layer_actions_children(layer_actions_tree(&package, "home", "main"))[0],
+        layer_actions_children(layer_actions_tree(&original, "home", "main"))[1]
+    );
+    assert_eq!(layer_actions_tree(&package, "home", "other"), layer_actions_tree(&original, "home", "other"));
+    layer_action(&mut p, "Select");
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(layer_actions_document(&mut p), before);
+    p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(layer_actions_document(&mut p), after);
+}
+
+#[test]
+fn layer_actions_reparent_uses_native_identity_and_preserves_references() {
+    let mut p = layer_actions_fixture_with_page(
+        "page home\n\nthing main\n  structure.screen: true\n  geometry.size.width: 320\n  geometry.size.height: 240\n\n  thing first\n    content.text.value: \"First\"\n\n    thing readback\n      content.text.value: @first.content.text.value\n\n  // Preserve this authored note.\n  thing second\n    content.text.value: \"Second\"\n\nthing other\n  geometry.size: 100\n",
+    );
+    p.select("pages/home.dsn#main/first");
+    layer_action(&mut p, "Move layer");
+    layer_action(&mut p, "other (home)");
+    layer_action(&mut p, "Move inside destination");
+    let written = desen_core::eval::package_map::written_value(&layer_actions_document(&mut p)).unwrap();
+    assert_eq!(
+        layer_actions_children(layer_actions_tree(&written.package, "home", "main"))
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect::<Vec<_>>(),
+        ["second"]
+    );
+    assert_eq!(
+        layer_actions_children(layer_actions_tree(&written.package, "home", "other"))[0].name,
+        "first"
+    );
+    let printed = desen_core::syntax::lines::print_package(&written.package).unwrap();
+    let text = printed.files.iter().find(|(file, _)| file == "pages/home.dsn").unwrap().1.as_str();
+    assert!(text.contains("@first.content.text.value"), "the authored reference is retained: {text}");
+    let files =
+        printed.files.iter().map(|(path, text)| (path.clone(), text.as_bytes().to_vec())).collect::<Vec<_>>();
+    let (_, diagnostics) = desen_core::check::check_folder(&files, &[]);
+    assert!(
+        diagnostics.iter().all(|issue| issue.severity != desen_core::diag::Severity::Error),
+        "{diagnostics:?}"
+    );
+    assert!(text.contains("// Preserve this authored note."));
+    assert!(p.engine.state(EDITOR_ROOT, "selection").is_some());
+
+    // A separate root cannot see a static @name. Explicit local editing may
+    // leave that diagnostic outside the moved subtree (05 §6.3, 08 §8.4).
+    let mut p = layer_actions_fixture();
+    p.select("pages/home.dsn#main/first");
+    layer_action(&mut p, "Move layer");
+    layer_action(&mut p, "other (home)");
+    layer_action(&mut p, "Move inside destination");
+    let written = desen_core::eval::package_map::written_value(&layer_actions_document(&mut p)).unwrap();
+    let printed = desen_core::syntax::lines::print_package(&written.package).unwrap();
+    let files =
+        printed.files.iter().map(|(path, text)| (path.clone(), text.as_bytes().to_vec())).collect::<Vec<_>>();
+    let (_, diagnostics) = desen_core::check::check_folder(&files, &[]);
+    assert!(diagnostics.iter().any(|issue| {
+        issue.code == "D1007"
+            && issue.identity.as_deref() == Some("pages/home.dsn#main/second@content.text.value")
+    }));
+}
+
+#[test]
+fn layer_actions_refuse_a_cycle_without_changing_source_and_cancel_discards_destination() {
+    let mut p = layer_actions_fixture();
+    p.select("pages/home.dsn#main");
+    let before = layer_actions_document(&mut p);
+    layer_action(&mut p, "Move layer");
+    layer_action(&mut p, "first (home)");
+    layer_action(&mut p, "Move inside destination");
+    assert_eq!(layer_actions_document(&mut p), before);
+    assert!(p.tree().nodes.values().any(|node| node.role == "alert"));
+    layer_action(&mut p, "Cancel move");
+    assert_eq!(layer_actions_document(&mut p), before);
+    layer_action(&mut p, "Move layer");
+    let before_button = p.named_control("button", "Move before destination");
+    let id = p.engine.identity(before_button).unwrap();
+    assert!(
+        p.tree().nodes[&id.to_string()]
+            .states
+            .iter()
+            .any(|(key, value)| key == "disabled" && value == "true")
+    );
+}
+
+#[test]
+fn layer_actions_move_root_to_another_workspace_retains_authored_size_and_role() {
+    let mut p = layer_actions_fixture();
+    p.select("pages/home.dsn#other");
+    let original =
+        desen_core::eval::package_map::written_value(&layer_actions_document(&mut p)).unwrap().package;
+    layer_action(&mut p, "Move layer");
+    layer_action(&mut p, "Move to target workspace");
+    let package =
+        desen_core::eval::package_map::written_value(&layer_actions_document(&mut p)).unwrap().package;
+    assert_eq!(package.pages["home"].trees.len(), 1);
+    assert_eq!(package.pages["target"].trees.len(), 2);
+    assert_eq!(
+        layer_actions_tree(&package, "target", "other"),
+        layer_actions_tree(&original, "home", "other")
+    );
+    assert_eq!(
+        layer_actions_tree(&package, "target", "destination"),
+        layer_actions_tree(&original, "target", "destination")
+    );
+}
+
+fn color_picker_fixture(fill: &str, variables: Option<&str>) -> Direct {
+    use desen_core::base::archive::{Archive, Entry};
+    let mut entries = vec![
+        Entry { path: "package.dsn".into(), bytes: b"desen 1\n\npackage test/color-picker\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec() },
+        Entry { path: "pages/home.dsn".into(), bytes: format!("page home\n\nthing card\n  geometry.size: 200\n{fill}\nthing second\n  geometry.size: 100\n  appearance.fill.color: #010203\n").into_bytes() },
+    ];
+    if let Some(text) = variables {
+        entries.push(Entry { path: "variables/color.dsn".into(), bytes: text.as_bytes().to_vec() });
+    }
+    let project = Archive::from_entries(entries).unwrap().to_bytes();
+    let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
+    p.open_project(&project);
+    p.select("pages/home.dsn#card");
+    p.open_group("appearance");
+    p
+}
+
+fn color_picker_control(p: &mut Direct, role: &str, label: &str) -> u64 {
+    let id = p.named_control(role, label);
+    let identity = p.engine.identity(id).unwrap().to_string();
+    p.field(&identity)
+}
+
+fn color_picker_press(p: &mut Direct, label: &str) {
+    let id = color_picker_control(p, "button", label);
+    p.press(id);
+}
+
+fn color_picker_fill(p: &mut Direct, label: &str, text: &str) {
+    let id = color_picker_control(p, "textbox", label);
+    p.commit(id, text);
+}
+
+#[test]
+fn color_picker_uses_actual_channels_and_commits_a_single_native_color_edit() {
+    use desen_core::value::{Color, Value};
+    let mut p = color_picker_fixture("  appearance.fill.color: #12345678\n", None);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    color_picker_press(&mut p, "Pick appearance.fill.color color");
+    let red = p.named_control("textbox", "appearance.fill.color Red (0–255)");
+    let identity = p.engine.identity(red).unwrap();
+    assert_eq!(p.tree().node(&identity).value.as_deref(), Some("18"));
+    for (label, text) in
+        [("Red (0–255)", "200"), ("Green (0–255)", "20"), ("Blue (0–255)", "10"), ("Alpha (0–1)", "0.5")]
+    {
+        color_picker_fill(&mut p, &format!("appearance.fill.color {label}"), text);
+    }
+    assert_eq!(
+        p.engine.state(ROOT, "document"),
+        Some(before.clone()),
+        "channel edits stay in the picker draft"
+    );
+    color_picker_press(&mut p, "Apply appearance.fill.color color");
+    let after = p.engine.state(ROOT, "document").unwrap();
+    let package = desen_core::eval::package_map::written_value(&after).unwrap().package;
+    assert_eq!(
+        package.pages["home"].trees[0].root().unwrap().property("appearance.fill.color").unwrap().value,
+        Value::Color(Color { r: 200, g: 20, b: 10, a: 128 })
+    );
+    p.press(p.named_control("button", "Select"));
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+    p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(after));
+}
+
+#[test]
+fn color_picker_empty_and_invalid_channels_have_no_invented_seed_or_document_effect() {
+    let mut p = color_picker_fixture("", None);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    color_picker_press(&mut p, "Pick appearance.fill.color color");
+    for label in ["Red (0–255)", "Green (0–255)", "Blue (0–255)", "Alpha (0–1)"] {
+        let id = p.named_control("textbox", &format!("appearance.fill.color {label}"));
+        let identity = p.engine.identity(id).unwrap();
+        assert_eq!(p.tree().node(&identity).value.as_deref(), Some(""));
+    }
+    for (label, text) in
+        [("Red (0–255)", "256"), ("Green (0–255)", "20"), ("Blue (0–255)", "10"), ("Alpha (0–1)", "0.5")]
+    {
+        color_picker_fill(&mut p, &format!("appearance.fill.color {label}"), text);
+    }
+    let apply = p.named_control("button", "Apply appearance.fill.color color");
+    let identity = p.engine.identity(apply).unwrap();
+    assert_eq!(state(p.tree().node(&identity), "disabled"), Some("true"));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()));
+    color_picker_press(&mut p, "Cancel appearance.fill.color color");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+}
+
+#[test]
+fn color_picker_respects_native_strict_token_controls_without_resolving_aliases() {
+    let mut p = color_picker_fixture(
+        "  appearance.fill.color: var(color.primary)\n",
+        Some("variables color: color\n  scope strict appearance.fill\n  primary: #123456\n"),
+    );
+    let before = p.engine.state(ROOT, "document").unwrap();
+    color_picker_press(&mut p, "Pick appearance.fill.color color");
+    assert!(!p.tree().nodes.values().any(|node| node.name == "appearance.fill.color Red (0–255)"));
+    assert!(p.tree().nodes.values().any(|node| node.role == "alert" && node.name.contains("Choose a token")));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+    assert_eq!(p.row_value("appearance.fill.color").as_deref(), Some("var(color.primary)"));
+}
+
+#[test]
+fn color_picker_subject_change_discards_the_old_draft_and_reads_the_new_authored_color() {
+    let mut p = color_picker_fixture("  appearance.fill.color: #123456\n", None);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    color_picker_press(&mut p, "Pick appearance.fill.color color");
+    color_picker_fill(&mut p, "appearance.fill.color Red (0–255)", "222");
+    p.select("pages/home.dsn#second");
+    assert!(!p.tree().nodes.values().any(|node| node.name == "appearance.fill.color Red (0–255)"));
+    color_picker_press(&mut p, "Pick appearance.fill.color color");
+    let red = p.named_control("textbox", "appearance.fill.color Red (0–255)");
+    let identity = p.engine.identity(red).unwrap();
+    assert_eq!(p.tree().node(&identity).value.as_deref(), Some("1"));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+}
+
+fn shared_builder_fixture(strict: bool) -> Direct {
+    use desen_core::base::archive::{Archive, Entry};
+    let palette = if strict { "  scope strict appearance.fill\n" } else { "" };
+    let entries = vec![
+        Entry { path: "package.dsn".into(), bytes: b"desen 1\n\npackage test/shared-builder\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec() },
+        Entry { path: "pages/home.dsn".into(), bytes: b"page home\n\nthing card\n  geometry.size: 200\n  existence.opacity: 1\n  appearance.fill.color: var(color.primary)\n  state.local: { $label: text = \"Actual label\" }\n  content.text.value: \"Old label\"\n\nthing other\n  geometry.size: 100\n".to_vec() },
+        Entry { path: "variables/color.dsn".into(), bytes: format!("variables color: color\n{palette}  primary: #123456\n  accent: #ABCDEF\n").into_bytes() },
+    ];
+    let project = Archive::from_entries(entries).unwrap().to_bytes();
+    let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
+    p.open_project(&project);
+    p.select("pages/home.dsn#card");
+    p.open_group("appearance");
+    p
+}
+
+fn shared_builder_press(p: &mut Direct, label: &str) {
+    let id = p.named_control("button", label);
+    let identity = p.engine.identity(id).unwrap().to_string();
+    let id = p.field(&identity);
+    p.press(id);
+}
+
+#[test]
+fn properties_shared_builder_uses_native_literal_question_review_and_single_undo() {
+    use desen_core::value::Value;
+    let mut p = shared_builder_fixture(false);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.open_group("existence");
+    shared_builder_press(&mut p, "Build existence.opacity value");
+    assert!(p.tree().nodes.values().any(|node| node.role == "group" && node.name == "Value choices"));
+    shared_builder_press(&mut p, "<number>");
+    let id = p.named_control("textbox", "Value");
+    let identity = p.engine.identity(id).unwrap().to_string();
+    let field = p.field(&identity);
+    p.commit(field, "0.4");
+    shared_builder_press(&mut p, "Use value");
+    shared_builder_press(&mut p, "Review value");
+    assert_eq!(
+        p.engine.state(ROOT, "document"),
+        Some(before.clone()),
+        "native builder/review keeps accepted source separate"
+    );
+    shared_builder_press(&mut p, "Apply value");
+    let after = p.engine.state(ROOT, "document").unwrap();
+    let package = desen_core::eval::package_map::written_value(&after).unwrap().package;
+    assert_eq!(
+        package.pages["home"].trees[0].root().unwrap().property("existence.opacity").unwrap().value,
+        Value::Number(0.4)
+    );
+    p.press(p.named_control("button", "Select"));
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+}
+
+#[test]
+fn properties_shared_builder_strict_token_question_keeps_native_reference_source() {
+    let mut p = shared_builder_fixture(true);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    shared_builder_press(&mut p, "Build appearance.fill.color value");
+    assert!(p.tree().nodes.values().any(|node| node.role == "button" && node.name == "var(color.accent)"));
+    assert!(!p.tree().nodes.values().any(|node| node.role == "button" && node.name == "<color>"));
+    shared_builder_press(&mut p, "var(color.accent)");
+    shared_builder_press(&mut p, "Review value");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+    shared_builder_press(&mut p, "Apply value");
+    let written =
+        desen_core::eval::package_map::written_value(&p.engine.state(ROOT, "document").unwrap()).unwrap();
+    let source = desen_core::syntax::lines::print_package(&written.package).unwrap().files;
+    let text = &source.iter().find(|(path, _)| path == "pages/home.dsn").unwrap().1;
+    assert!(text.contains("appearance.fill.color: var(color.accent)"), "{text}");
+}
+
+#[test]
+fn properties_shared_builder_cancel_and_selection_change_never_apply_partial_values() {
+    let mut p = shared_builder_fixture(false);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.open_group("existence");
+    shared_builder_press(&mut p, "Build existence.opacity value");
+    shared_builder_press(&mut p, "<number>");
+    shared_builder_press(&mut p, "Cancel value");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()));
+    shared_builder_press(&mut p, "Build existence.opacity value");
+    shared_builder_press(&mut p, "<number>");
+    p.select("pages/home.dsn#other");
+    assert!(!p.tree().nodes.values().any(|node| node.role == "group" && node.name == "Value builder"));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+}
+
+#[test]
+fn properties_shared_builder_native_references_are_browsed_and_applied_without_source_text() {
+    let mut p = shared_builder_fixture(false);
+    p.open_group("content");
+    let before = p.engine.state(ROOT, "document").unwrap();
+    shared_builder_press(&mut p, "Build content.text.value value");
+    shared_builder_press(&mut p, "Browse references");
+    let group = p
+        .tree()
+        .nodes
+        .values()
+        .find(|node| node.role == "group" && node.name == "Value references")
+        .unwrap()
+        .id
+        .clone();
+    let offered = p
+        .tree()
+        .nodes
+        .values()
+        .filter(|node| {
+            node.role == "button" && node.name == "$label" && node.id.starts_with(&format!("{group}/"))
+        })
+        .map(|node| node.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(offered.len(), 1, "the native reference browser offers the actual lexical cell");
+    let id = p.field(&offered[0]);
+    p.press(id);
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()), "browsing is read-only");
+    shared_builder_press(&mut p, "Use reference");
+    shared_builder_press(&mut p, "Review value");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()));
+    shared_builder_press(&mut p, "Apply value");
+    let after = p.engine.state(ROOT, "document").unwrap();
+    assert_ne!(after, before);
+    let written = desen_core::eval::package_map::written_value(&after).unwrap();
+    let source = desen_core::syntax::lines::print_package(&written.package).unwrap().files;
+    assert!(
+        source
+            .iter()
+            .find(|(path, _)| path == "pages/home.dsn")
+            .unwrap()
+            .1
+            .contains("content.text.value: $label")
+    );
+}
+
+#[test]
+fn properties_shared_builder_action_discovery_uses_native_operation_facts() {
+    let mut p = shared_builder_fixture(false);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.open_group("existence");
+    shared_builder_press(&mut p, "Build existence.opacity value");
+    shared_builder_press(&mut p, "Show value actions");
+    let group = p
+        .tree()
+        .nodes
+        .values()
+        .find(|node| node.role == "group" && node.name == "Available value actions")
+        .unwrap()
+        .id
+        .clone();
+    let labels = p
+        .tree()
+        .nodes
+        .values()
+        .filter(|node| node.id.starts_with(&format!("{group}/")))
+        .map(|node| node.name.as_str())
+        .collect::<Vec<_>>();
+    for expected in [
+        "Read available actions",
+        "Start value",
+        "Answer the current question",
+        "Browse references",
+        "Use a reference",
+        "Review a complete value",
+        "Close a value draft",
+    ] {
+        assert!(labels.contains(&expected), "missing native action {expected}: {labels:?}");
+    }
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+}
+
+#[test]
+fn properties_shared_builder_refuses_expression_source_in_a_literal_slot_and_recovers() {
+    let mut p = shared_builder_fixture(false);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.open_group("existence");
+    shared_builder_press(&mut p, "Build existence.opacity value");
+    shared_builder_press(&mut p, "<number>");
+    let value = p.named_control("textbox", "Value");
+    let identity = p.engine.identity(value).unwrap().to_string();
+    let value = p.field(&identity);
+    p.commit(value, "0.2 + 0.3");
+    shared_builder_press(&mut p, "Use value");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()));
+    assert!(p.tree().nodes.values().any(|node| node.role == "alert"));
+    let value = p.named_control("textbox", "Value");
+    let identity = p.engine.identity(value).unwrap().to_string();
+    let value = p.field(&identity);
+    p.commit(value, "0.5");
+    shared_builder_press(&mut p, "Use value");
+    shared_builder_press(&mut p, "Review value");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()));
+    shared_builder_press(&mut p, "Apply value");
+    assert_ne!(p.engine.state(ROOT, "document"), Some(before));
+}
+
+fn working_preview_fixture() -> Direct {
+    use desen_core::base::archive::{Archive, Entry};
+    let entries = vec![
+        Entry { path: "package.dsn".into(), bytes: b"desen 1\n\npackage test/working-preview\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: previewed\n".to_vec() },
+        Entry { path: "pages/home.dsn".into(), bytes: "page home\n\nthing previewed\n  structure.screen: true\n  geometry.size.width: 320\n  geometry.size.height: 240\n  state.local: { $count = 0 }\n\n  thing viewport\n    content.text.value: \"Viewport {self.responsive.viewport.width}×{self.responsive.viewport.height}\"\n\n  thing counter\n    geometry.size.width: 160\n    geometry.size.height: 40\n    interaction.pointer.click: increment $count\n    accessibility.role: button\n    accessibility.label: \"Preview count {$count}\"\n    content.text.value: \"{$count}\"\n".as_bytes().to_vec() },
+    ];
+    let project = Archive::from_entries(entries).unwrap().to_bytes();
+    let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
+    p.open_project(&project);
+    p.select("pages/home.dsn#previewed");
+    p
+}
+
+fn working_preview_button_center(p: &Direct, name: &str) -> (f32, f32) {
+    let drawn = format!("{EDITOR_ROOT}/.stage/workspace/");
+    let nodes = p
+        .tree()
+        .nodes
+        .values()
+        .filter(|node| node.role == "button" && node.name == name && !node.id.starts_with(&drawn))
+        .collect::<Vec<_>>();
+    let [node] = nodes.as_slice() else { panic!("one visible button named {name}; found {}", nodes.len()) };
+    let bounds = node.bounds;
+    let density = p.engine.environment().density;
+    assert!(density.is_finite() && density > 0.0);
+    assert!(bounds.width > 0.0 && bounds.height > 0.0);
+    let x = ((f64::from(bounds.x) + f64::from(bounds.width) / 2.0) / density) as f32;
+    let y = ((f64::from(bounds.y) + f64::from(bounds.height) / 2.0) / density) as f32;
+    assert!(x.is_finite() && y.is_finite());
+    (x, y)
+}
+
+fn working_preview_press(p: &mut Direct, name: &str) {
+    p.begin_click_sequence();
+    let (x, y) = working_preview_button_center(p, name);
+    p.click(x, y);
+    p.tick();
+}
+
+#[test]
+fn working_preview_runs_handlers_without_mutating_accepted_source_or_history() {
+    let mut p = working_preview_fixture();
+    let before = p.engine.state(ROOT, "document").unwrap();
+    let saved = p.engine.state(ROOT, "savedDocument");
+    let run = p.named_control("button", "Run selected root");
+    p.press(run);
+    assert!(p.tree().nodes.values().any(|node| node.role == "group" && node.name == "Working preview"));
+    working_preview_press(&mut p, "Preview count 0");
+    working_preview_button_center(&p, "Preview count 1");
+    working_preview_press(&mut p, "Preview count 1");
+    working_preview_button_center(&p, "Preview count 2");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()));
+    assert_eq!(p.engine.state(ROOT, "savedDocument"), saved);
+    p.press(p.named_control("button", "Back to editor"));
+    assert!(!p.tree().nodes.values().any(|node| node.role == "group" && node.name == "Working preview"));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+}
+
+#[test]
+fn working_preview_viewport_comes_from_the_selected_drawings_actual_settled_bounds() {
+    let mut p = working_preview_fixture();
+    let run = p.named_control("button", "Run selected root");
+    p.press(run);
+    assert!(
+        p.tree().nodes.values().any(|node| node.name == "Viewport 320×240"),
+        "the embedded program uses the authored drawing dimensions, not the App window"
+    );
+    let program = p.engine.find(&format!("{EDITOR_ROOT}/.stage/program-preview/program")).unwrap();
+    let bounds = p.engine.bounds(program).unwrap();
+    assert_eq!((bounds.width, bounds.height), (320.0, 240.0));
+    assert_ne!((bounds.width, bounds.height), (f64::from(W), f64::from(H)));
+}
+
+#[test]
+fn working_preview_is_invalidated_by_a_real_source_edit_and_keeps_that_edit_undoable() {
+    let mut p = working_preview_fixture();
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.press(p.named_control("button", "Run selected root"));
+    p.assign("existence.opacity", "0.6");
+    let edited = p.engine.state(ROOT, "document").unwrap();
+    assert_ne!(edited, before);
+    assert!(!p.tree().nodes.values().any(|node| node.role == "group" && node.name == "Working preview"));
+    p.press(p.named_control("button", "Select"));
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
 }

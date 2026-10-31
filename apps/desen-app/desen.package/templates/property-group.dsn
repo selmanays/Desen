@@ -7,7 +7,7 @@ thing property-group
   layout.distribution.gap: var(ui-space.xxs)
   state.local: { $open: boolean = some($rows, $row -> $texts[$row.id] != none) }
   logic.when($subject, changes): set $open = some($rows, $row -> $texts[$row.id] != none)
-  events.custom: [edit-row: { command: desen::Command, row: text }, pending-row: { key: text }]
+  events.custom: [edit-row: { command: desen::Command, row: text }, pending-row: { key: text }, build-row: { target: text, row: text, part: text? }]
   structure.template: true
   structure.parameters: {
     $document: desen::Package?,
@@ -90,6 +90,7 @@ thing property-group
     subject: $subject
     taken: $row.kind == key ? $taken : []
     existence.visible: $open
+    events.on.build: emit build-row { target: event.target, row: $row.id, part: event.part }
     events.on.pend: emit pending-row { key: event.key }
     events.on.run: emit edit-row { command: event.command, row: $row.id }
     structure.instance: property-row

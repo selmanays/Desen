@@ -1,29 +1,29 @@
 {
   "format": 1,
-  "version": "0.4.0",
-  "source_sha256": "3785e0c6f1af67b99950ee61ebbbfb2af5fb98891ee04e0e60a3b6b1cc889617",
-  "installed_sha256": "f7ec117c50beacc7669002f5ad12482e59f7afae796cfbc287126836df2c2acd",
-  "dependency_bundle": ".desen/dependencies/source-f7ec117c50beacc7669002f5ad12482e59f7afae796cfbc287126836df2c2acd",
+  "version": "0.5.2",
+  "source_sha256": "f1f0183344526340ba069d7f4a618d744c651f2d34b2fb4806b26ee16b8b96c8",
+  "installed_sha256": "cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3",
+  "dependency_bundle": ".desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3",
   "archive": {
-    "file": "desen-source-sdk-f7ec117c50beacc7669002f5ad12482e59f7afae796cfbc287126836df2c2acd.tar.gz",
-    "sha256": "16f7840d6bc6504e67d2e717f79b7189c226586b6553e7831eef01c302da8c2e",
-    "bytes": 8702391
+    "file": "desen-source-sdk-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3.tar.gz",
+    "sha256": "fca82e430a187339d8f02ff74729dcd1d6f7c5cf4ed4d35cb502b9f9517b3bfa",
+    "bytes": 9775261
   },
   "files": [
     {
       "path": "AGENTS.md",
-      "sha256": "30e5e18085fb1173844a500a7934782c153d501c05a69c300b5df0ac51d40de7",
-      "bytes": 19264
+      "sha256": "9d6819105539ebb427b3910f8829db451220e42314a9653415f1ba1eaa73ff43",
+      "bytes": 19671
     },
     {
       "path": "Cargo.lock",
-      "sha256": "f9b5ea36e59cd58d03e6482a13452fdd34e020b69c63548c1d4a0e34734e1860",
-      "bytes": 1915
+      "sha256": "4c8b2da0bcf6b87090d832c6517f1dfea82264c355ef2f09e91b222808130829",
+      "bytes": 2245
     },
     {
       "path": "Cargo.toml",
-      "sha256": "10f66981c306a9e99396d350543690a74d4919924f4fb6d707492cba4ef594f2",
-      "bytes": 1879
+      "sha256": "dcf0c49c444c437e57b7f7b6c0920da2ff2fe74e11215f34242ce95742ac40e0",
+      "bytes": 2116
     },
     {
       "path": "clippy.toml",
@@ -42,8 +42,8 @@
     },
     {
       "path": "crates/desen-agent/src/guidance.rs",
-      "sha256": "7cb5bcbf27a9466792a2cf33c485cf02d03ec21b74c703631538911647819de6",
-      "bytes": 16419
+      "sha256": "d9b9ef15e3f9b9dc5408f9744087b00c74594072078f8d34a75713998a493e34",
+      "bytes": 17505
     },
     {
       "path": "crates/desen-agent/src/lib.rs",
@@ -97,18 +97,28 @@
     },
     {
       "path": "crates/desen-cli/src/files.rs",
-      "sha256": "ec51f46ec17e9b05d77fa076d8f67e396e71452c05b7991327bd87d18bb4bcb5",
-      "bytes": 7681
+      "sha256": "c7ed7bf801ca160c1845779e188f58954c0b2635aa383fe9e839a3ac2041ce49",
+      "bytes": 9111
     },
     {
       "path": "crates/desen-cli/src/host.rs",
-      "sha256": "06636812278266126bf6b7ac547bb2f0b4eac65188793cfae462b091f9012b86",
-      "bytes": 94087
+      "sha256": "fef582f64f692320439c0c627afd0a93c18b0221842a389946cdf6ebaca50654",
+      "bytes": 99231
+    },
+    {
+      "path": "crates/desen-cli/src/host/driver.rs",
+      "sha256": "dcd3ca3b4c3139bdf3b0585540049812ee5f16396a58ade33fa6bbd3d0ca61e0",
+      "bytes": 1750
     },
     {
       "path": "crates/desen-cli/src/host/folder.rs",
       "sha256": "684963a33b3da1f0537a75ca6ad3b6f32ea3a98690be1de6153ae88b26717fd9",
       "bytes": 47579
+    },
+    {
+      "path": "crates/desen-cli/src/host/merge.rs",
+      "sha256": "a444a9711fa553d80292d01b8dee9ba457359d777347be9998302360f500fd81",
+      "bytes": 14671
     },
     {
       "path": "crates/desen-cli/src/lib.rs",
@@ -117,8 +127,8 @@
     },
     {
       "path": "crates/desen-cli/src/main.rs",
-      "sha256": "dbac0541ce3d1fd3b9fe113eac70783051135e7674a697fb644c4bd8103fcc39",
-      "bytes": 5477
+      "sha256": "fd4ca836c6c9881cec3b5dd6f1294b1dcb692c26006ca54beacfc83a607ec797",
+      "bytes": 5535
     },
     {
       "path": "crates/desen-cli/src/mcp.rs",
@@ -127,8 +137,8 @@
     },
     {
       "path": "crates/desen-cli/src/package.rs",
-      "sha256": "df36c9558146c9af53f68ab130e62d27042d14265ef4ad78627390f61a84d78d",
-      "bytes": 23484
+      "sha256": "1bcdad0f518294591de032dd3f34f6970cc2cc9369b8699d89c6d84f5b62ecaa",
+      "bytes": 24576
     },
     {
       "path": "crates/desen-cli/src/platform.rs",
@@ -137,8 +147,8 @@
     },
     {
       "path": "crates/desen-cli/src/run.rs",
-      "sha256": "228f7fc8a84044aab8ce420c122bda87c7cb12ca3597624978897c5f605821c4",
-      "bytes": 45747
+      "sha256": "c677f5a235ad046641582f2e278610ef0444c752c77e7111ebf784dccfab23d6",
+      "bytes": 46717
     },
     {
       "path": "crates/desen-cli/src/serve.rs",
@@ -162,8 +172,8 @@
     },
     {
       "path": "crates/desen-cli/tests/authoring_package.rs",
-      "sha256": "0e70fdb8d1a7cacf688442ff8f847bea6783c35d89aa5449f3f4e50542ddda2f",
-      "bytes": 77311
+      "sha256": "74e555569617675d839ecdb3b689ee505ab2068132b8f8aced368d42c6c816e4",
+      "bytes": 146707
     },
     {
       "path": "crates/desen-cli/tests/check.rs",
@@ -197,8 +207,8 @@
     },
     {
       "path": "crates/desen-core/Cargo.toml",
-      "sha256": "4e9dc46f568831d99a6ec11d01d588aeb1eb9c39c720872b82ebf311967834aa",
-      "bytes": 297
+      "sha256": "3ebeeab524051f2b21330ae358f8a98f807e9f986dcd72e55cfe62c3c206a10e",
+      "bytes": 370
     },
     {
       "path": "crates/desen-core/fonts/FONTS.md",
@@ -221,24 +231,39 @@
       "bytes": 108168
     },
     {
+      "path": "crates/desen-core/src/authoring/asset_import_fixtures/portrait.jpg",
+      "sha256": "a6b47a42c516d0521e1c92da3b3e4480446325bffe618a7e8081c08c5bcbdc77",
+      "bytes": 137
+    },
+    {
+      "path": "crates/desen-core/src/authoring/asset_import_fixtures/portrait.png",
+      "sha256": "4ff6ab670a58c14270e034e2090d9a432caa263a14e0a25785386b0c12f880b5",
+      "bytes": 70
+    },
+    {
+      "path": "crates/desen-core/src/authoring/asset_import_tests.rs",
+      "sha256": "3db7bfe38edb74db7372571c582e70e8ffe66fb7e246c10877c4f79e17a25e0c",
+      "bytes": 6452
+    },
+    {
       "path": "crates/desen-core/src/authoring/builder.rs",
-      "sha256": "a10780a5af65205da50f3634117ce658faed43688d2c284b672b630a5b40959a",
-      "bytes": 5553
+      "sha256": "4af88a23efc87ae54cd331653e47f9741a4881133e94a240e892a1c2bbe19173",
+      "bytes": 14699
     },
     {
       "path": "crates/desen-core/src/authoring/changes.rs",
-      "sha256": "b8e8b5590feb7c6538a3386891d673872d95da6ec9535ba73f90d6416f564ec7",
-      "bytes": 35338
+      "sha256": "d63724a90cd69803cfe2be63f3459fe9f00bf14e5bf97692f41e8eef0da032ac",
+      "bytes": 36164
     },
     {
       "path": "crates/desen-core/src/authoring/mod.rs",
-      "sha256": "222d98de56e7c951488ce7991acc0621bf8890d5a504d64f631c451698b60ea0",
-      "bytes": 43288
+      "sha256": "090833881cbf02ca2e304279b6965fa085d74c9c4dcce3436c7139b5d56c51a3",
+      "bytes": 51360
     },
     {
       "path": "crates/desen-core/src/authoring/options.rs",
-      "sha256": "8665c8e6c1519a1426f0b88dc7f12f23ece9b686609fe4cc23794530725e2a3f",
-      "bytes": 7082
+      "sha256": "44fcecd876398aff9f8284232d03909613a6c4e71986c9a9c257114262c3fb03",
+      "bytes": 7165
     },
     {
       "path": "crates/desen-core/src/authoring/outline.rs",
@@ -247,23 +272,23 @@
     },
     {
       "path": "crates/desen-core/src/authoring/review.rs",
-      "sha256": "5e70b95268365bb63cd9e0b46f336c47d8761e11e039d8100cf461d2fe2fb4ad",
-      "bytes": 31486
+      "sha256": "c746d69054c0fd3d344c1be306caa8e03e7bef4af0611d9dcffe1efbb5719dec",
+      "bytes": 33306
     },
     {
       "path": "crates/desen-core/src/authoring/scope.rs",
-      "sha256": "5e3280df4db0321309874514d2a19730aeee645c5f46a71a69de1b0ed5524ddc",
-      "bytes": 55282
+      "sha256": "e1a81746eb3eeb4a378e1691a819b0612109803ee54cc3c79e1ba1af920b33ab",
+      "bytes": 63068
     },
     {
       "path": "crates/desen-core/src/authoring/tests.rs",
-      "sha256": "019ad9d6471da8510b58a1901f100ea8682f3a6bbc7ae16d17537d2e7e058aad",
-      "bytes": 216780
+      "sha256": "3530e5f7c1453be3175a088e60ee2fed02268f641a0687a9562b3518946b2d9a",
+      "bytes": 430378
     },
     {
       "path": "crates/desen-core/src/authoring/wire.rs",
-      "sha256": "ac7b5c7d6948b373c5d62f8e874f758c62588b88f7a07f6c754450c57bed375a",
-      "bytes": 26236
+      "sha256": "41955a04ef7a681223652727bdb213ee2860b723f67fd8dfde63b1fb8ad22e3b",
+      "bytes": 28204
     },
     {
       "path": "crates/desen-core/src/base/archive.rs",
@@ -277,8 +302,8 @@
     },
     {
       "path": "crates/desen-core/src/base/bytes.rs",
-      "sha256": "3691e2f802d060e73bf9bc5043598f09f96fb713185e1bc360a2ed94e3d765a0",
-      "bytes": 6846
+      "sha256": "622c70a01aab2413fb75a2fb827bca21f49200cf6deb63bfa717cb4f6a50458f",
+      "bytes": 7316
     },
     {
       "path": "crates/desen-core/src/base/hash.rs",
@@ -287,13 +312,13 @@
     },
     {
       "path": "crates/desen-core/src/base/json.rs",
-      "sha256": "f8caf4501e0e1539cd8f1db7360728c0fcccc3be747cc107b3befc465904caa5",
-      "bytes": 33275
+      "sha256": "8fa2255946714468215d5cbd59f6fc20c62a8e682708d2ef408933f7dd95ec8b",
+      "bytes": 35470
     },
     {
       "path": "crates/desen-core/src/base/math/mod.rs",
-      "sha256": "c2178a44d12a85814e1a36e9b25435023e89b5f46d4e2028a8996bad005fd87f",
-      "bytes": 21901
+      "sha256": "95b5bf7aaf2240e58f2b670259566a2c9a841f43ce707c6ecbabbb243f3a72a5",
+      "bytes": 22500
     },
     {
       "path": "crates/desen-core/src/base/math/reference.rs",
@@ -316,9 +341,14 @@
       "bytes": 13743
     },
     {
+      "path": "crates/desen-core/src/base/memory.rs",
+      "sha256": "ecdae5d83fd477488047e1317cb45dcdde04ab5d9ad6d492c4a4d59755b02f8e",
+      "bytes": 2492
+    },
+    {
       "path": "crates/desen-core/src/base/mod.rs",
-      "sha256": "3681f1472a7507876ab573e04bdf90a45b87de863fb7b9e9a1671482a97c3b00",
-      "bytes": 465
+      "sha256": "9067d1d6fd952fcd7831410c908028ce8f9546f87419e4d296a38249bebb1649",
+      "bytes": 489
     },
     {
       "path": "crates/desen-core/src/base/number.rs",
@@ -337,13 +367,13 @@
     },
     {
       "path": "crates/desen-core/src/binding/adapter.rs",
-      "sha256": "c8fcbc4d218737559f94a4995bb146365fc6e56a6156abd32843fb0f44fdf1fa",
-      "bytes": 17486
+      "sha256": "acd3a7f186dc57c48f9328fb8d824b649926b2d8c1b3845e05391569ff134734",
+      "bytes": 31656
     },
     {
       "path": "crates/desen-core/src/binding/codec.rs",
-      "sha256": "375b0c83073ffe502a4a207e2248cae3d7e68b9cfa8455e6f7808b20b38e59b6",
-      "bytes": 27040
+      "sha256": "5ba0a5268e2d18fc3f806e60f26ae4a182797396c367af641d01a0c95d579698",
+      "bytes": 27321
     },
     {
       "path": "crates/desen-core/src/binding/contract.rs",
@@ -352,28 +382,38 @@
     },
     {
       "path": "crates/desen-core/src/binding/file.rs",
-      "sha256": "02c9709854020d281ddaa59a14f577b1cbc11a8b30fa7c0c971383e19c3c739e",
-      "bytes": 50953
+      "sha256": "aca6fb17b05a676c760b3e58e688dec1ead7ad2602530fc0970e01dbb7127c85",
+      "bytes": 52615
     },
     {
       "path": "crates/desen-core/src/binding/mod.rs",
-      "sha256": "2516dd2f1f0fb05fe1cea9f4ee526b2f547550d1d536d1deae5ffc550f31e3dd",
-      "bytes": 4369
+      "sha256": "8b007235531e302f6bb5daa747f1c3580f630e42321351f1d17669283d2eee71",
+      "bytes": 4725
+    },
+    {
+      "path": "crates/desen-core/src/binding/page.rs",
+      "sha256": "489be3fdf74c05e4c16e57d2a30e7c7b42d521fb7547500b13be70d860fd61b9",
+      "bytes": 1731
     },
     {
       "path": "crates/desen-core/src/binding/pointer.rs",
-      "sha256": "4fa56b05bed5ca9cb3c5f5defe91c3b660af43f0705057355772b759655f0cfa",
-      "bytes": 5012
+      "sha256": "ce9a28bd58496c7106d7aaf41715c2dcb69d7cdd554f8f749bacd299b586e442",
+      "bytes": 5169
     },
     {
       "path": "crates/desen-core/src/binding/response.rs",
-      "sha256": "0145b44526d706402c3467ec73356964ae0fd2a38a3ad8bd44606641186f727e",
-      "bytes": 4811
+      "sha256": "f2225380d451ee14451cbbf495de2a258331daf7d70f96ff8088e113be723821",
+      "bytes": 5396
+    },
+    {
+      "path": "crates/desen-core/src/binding/stream.rs",
+      "sha256": "2088e69953d994fe8d3b11e45eda9036d86216267dc47caa4162b6edb694949e",
+      "bytes": 8994
     },
     {
       "path": "crates/desen-core/src/binding/tests.rs",
-      "sha256": "9c6bcfdda1f59d9cf464db50fecd5099d3bae42184d16fde0fc5557bf9f65e5a",
-      "bytes": 50792
+      "sha256": "f35a12917a1d31684fc4296f11f89861fc9131cd7015c2a056fea80672a42790",
+      "bytes": 55320
     },
     {
       "path": "crates/desen-core/src/binding/tree.rs",
@@ -387,13 +427,18 @@
     },
     {
       "path": "crates/desen-core/src/check/actions.rs",
-      "sha256": "ef389f7334f194cb03ea4804c284573c3dc71bd4b3fc29449671f45f38d14207",
-      "bytes": 34326
+      "sha256": "d9f6a0f7c616bd6d941e81f7ec9a688a50f12d5025411117bdf35b7976ffd280",
+      "bytes": 35220
     },
     {
       "path": "crates/desen-core/src/check/calls.rs",
-      "sha256": "16b8b5f737d69a7d15af84705ec1a69deb11fef4dc9899b587ec02e79d2f3b3c",
-      "bytes": 22924
+      "sha256": "ddaf24bf7f10efcab63981c2857782f65294234792ecb9bb38ff0806913c0c2b",
+      "bytes": 25637
+    },
+    {
+      "path": "crates/desen-core/src/check/calls/construction.rs",
+      "sha256": "13292e0080873585e5ee9db52b144b3d273f3bb65379a7d60324c0613755a902",
+      "bytes": 26648
     },
     {
       "path": "crates/desen-core/src/check/constant.rs",
@@ -402,8 +447,8 @@
     },
     {
       "path": "crates/desen-core/src/check/context.rs",
-      "sha256": "8fe52b76ff341fa75ccb5dee93dc803eb64672dfa38b5bbb8c3d05fb87e027f9",
-      "bytes": 5412
+      "sha256": "e427bf78f4fb745cc3f7c0095276c9fd9156a381348c463a0cb4b7c0c7763133",
+      "bytes": 11930
     },
     {
       "path": "crates/desen-core/src/check/contract.rs",
@@ -412,18 +457,18 @@
     },
     {
       "path": "crates/desen-core/src/check/env.rs",
-      "sha256": "66127f54ca32ee0a3e743f22de9332062cde2b5c471e99b55f43792355bef455",
-      "bytes": 13950
+      "sha256": "a9293dd6b714c3a712d4a8b34982fec4961756cd1eda642bfd3fa7aa1c0049fc",
+      "bytes": 15400
     },
     {
       "path": "crates/desen-core/src/check/expr.rs",
-      "sha256": "1c1313be3997201c76db764df15cfd14e063025cb89af3163be0a032a29825a6",
-      "bytes": 80349
+      "sha256": "bad38c9951445bc14190598ce1f49c543f00618522a4bf3f44c904e5caa7c89e",
+      "bytes": 80057
     },
     {
       "path": "crates/desen-core/src/check/formats.rs",
-      "sha256": "0fce96e0276a15aa57a004a26372f7f1a021746ac61ebdb49de9335fae9bd617",
-      "bytes": 12079
+      "sha256": "859a303f1cf6a5e2ff54f58c0e094355e1b3c170f7b751c409c658a938af886d",
+      "bytes": 9566
     },
     {
       "path": "crates/desen-core/src/check/keys.rs",
@@ -436,39 +481,69 @@
       "bytes": 2761
     },
     {
+      "path": "crates/desen-core/src/check/lvalues.rs",
+      "sha256": "fc6f9691c930c6d2ec6a7ae0ad28aadc6f58a4a4b410d737648f3f80056011cf",
+      "bytes": 3283
+    },
+    {
       "path": "crates/desen-core/src/check/members.rs",
-      "sha256": "47bba88439757e68654bb3acb33eace77ee36af9fe977aa7963a6d0cdb1e46c0",
-      "bytes": 74648
+      "sha256": "60492d8ff6e89b35fa501798560d35ba4e36b300988068e86475d62245b8c175",
+      "bytes": 75621
     },
     {
       "path": "crates/desen-core/src/check/mod.rs",
-      "sha256": "7f1cd03b7ac9934ce43bb9c9b8d13862a0097177bb1a1c6a0d7aa56e6b002d55",
-      "bytes": 26011
+      "sha256": "5edfd71cab7ef3e9d8811e7436c4a4f6128d81e34da52df5b7ffa438492c8e4b",
+      "bytes": 26696
     },
     {
       "path": "crates/desen-core/src/check/model.rs",
-      "sha256": "d51133a233e00afef406df26a2e1e2209984f00d4881001649556b3e1570cb17",
-      "bytes": 25957
+      "sha256": "b78603805e0f232ddb263df12b622493da2446d812c86c6de3a50128716758a7",
+      "bytes": 28972
     },
     {
       "path": "crates/desen-core/src/check/names.rs",
-      "sha256": "f061861b28ff318e9a161bf2089c21766a26973d7f7fca085e9558dde80f9c10",
-      "bytes": 24581
+      "sha256": "5d9e8eaf4eb4af08047417a672d7a8ddb552a0ce1ce654831b962cba0cd0a758",
+      "bytes": 25717
+    },
+    {
+      "path": "crates/desen-core/src/check/operators.rs",
+      "sha256": "86033ef3ffc8ff47403a23cf433e817dc781f5a0ab7f8446c9b039a5710e9da1",
+      "bytes": 6571
     },
     {
       "path": "crates/desen-core/src/check/package.rs",
-      "sha256": "c899fcd2bf116b65213a66540317ebd0be2598bb4495eb3c20942a3cc94a29da",
-      "bytes": 78573
+      "sha256": "b89614262d50f732b8547805ef489c29ecffe351f9cac34ced2c96552cfdedcc",
+      "bytes": 83907
+    },
+    {
+      "path": "crates/desen-core/src/check/pagination.rs",
+      "sha256": "049ff30dcebf374f2cac39848ec6c4bd4e172e9a81210085402ea7db04cdbfcf",
+      "bytes": 4938
+    },
+    {
+      "path": "crates/desen-core/src/check/patterns.rs",
+      "sha256": "ea16df26a3381fd686d72648ca04d1a2d69dc514e0373f803b92c59b6a448738",
+      "bytes": 12291
+    },
+    {
+      "path": "crates/desen-core/src/check/query.rs",
+      "sha256": "cfe1775026f241b0a34e776e5bb99d33b4a896d6eb338252007f17a5cb42d9b6",
+      "bytes": 46951
     },
     {
       "path": "crates/desen-core/src/check/sig.rs",
-      "sha256": "04e0a9023995cb2393a2b1d3e015ad2b9185da16b27d3f7080405ba5fa154c38",
-      "bytes": 13030
+      "sha256": "5b18cbc25746d58d6f99210bc35f9f1f14007f4a104ec8ba587c108148cfc1f4",
+      "bytes": 14169
     },
     {
       "path": "crates/desen-core/src/check/tests.rs",
-      "sha256": "11dd351c17d797ec2ca4306ed9ee4dacd40eed2e6cee33c3397a3a4c7b778ead",
-      "bytes": 140437
+      "sha256": "47a4e2e1e78d2fe270abea9d8b7b194e7ccd9493b3707416bec4b6c736da8199",
+      "bytes": 166170
+    },
+    {
+      "path": "crates/desen-core/src/check/tests/pagination.rs",
+      "sha256": "865f75ddbff317c1ba31cff66eefcfdce42dce1bd4dadaa51956c00da1088321",
+      "bytes": 7347
     },
     {
       "path": "crates/desen-core/src/check/token_parts.rs",
@@ -482,13 +557,13 @@
     },
     {
       "path": "crates/desen-core/src/check/types.rs",
-      "sha256": "251597654883e2dc935814ab2a06fd40463111198e8bfbc19cbef0d33db08cf9",
-      "bytes": 24065
+      "sha256": "9911cc63dcc5eff31941c2d2a0917c18ca7eb75008af250fd518e5bb8d2920f2",
+      "bytes": 27481
     },
     {
       "path": "crates/desen-core/src/check/typing.rs",
-      "sha256": "71619433c22b9758a16401e471b0b1746a11a5295c831c3463a6349ac44a2d1c",
-      "bytes": 16362
+      "sha256": "63bc59c287943f777ea6bb444f82ceb71e2d4e87c75b101ba5ccbc89fd5641ad",
+      "bytes": 21754
     },
     {
       "path": "crates/desen-core/src/check/value.rs",
@@ -497,8 +572,13 @@
     },
     {
       "path": "crates/desen-core/src/check/variables.rs",
-      "sha256": "405e9403c2bd76d057a1c8d3926c011132f13934e24388466413b6891dee8856",
-      "bytes": 23037
+      "sha256": "bd540144da71c0386284a3b6edd84bcc403283ddab1e81710ad9f876a6ebdffb",
+      "bytes": 23461
+    },
+    {
+      "path": "crates/desen-core/src/compile/assets.rs",
+      "sha256": "82ee5634ed7d9ffd163c32b14a1f5c33db92ca0c034483ae10465580bc70401c",
+      "bytes": 7340
     },
     {
       "path": "crates/desen-core/src/compile/faulty.rs",
@@ -507,13 +587,18 @@
     },
     {
       "path": "crates/desen-core/src/compile/leaves.rs",
-      "sha256": "f300dac871463d48ca1ffd7c485eeb975b39918630dbf01f5f84a55a74642c93",
-      "bytes": 9626
+      "sha256": "7d50cf823404251cd64bda8e0911f0c514082a042e404a1717f5d7ae09345043",
+      "bytes": 11569
+    },
+    {
+      "path": "crates/desen-core/src/compile/library.rs",
+      "sha256": "bb2c46108d7f5aebce4602c742ae37b0833a5c893fc00ef0b0af11ec65c45de4",
+      "bytes": 9052
     },
     {
       "path": "crates/desen-core/src/compile/mod.rs",
-      "sha256": "bbe77e9aa58af30078f735f1d352aa8e8f7d327b7369e8f7f4c614ec98ab3c85",
-      "bytes": 61452
+      "sha256": "9add85b093ca1fabce1a595b452a870c217696daab5b0539fa4e506254deab9e",
+      "bytes": 72949
     },
     {
       "path": "crates/desen-core/src/compile/names.rs",
@@ -522,18 +607,18 @@
     },
     {
       "path": "crates/desen-core/src/compile/support.rs",
-      "sha256": "c28e0bfe363e35fff43ba3099ae64476116875a0556647f3fa5498ccaab791c2",
-      "bytes": 15350
+      "sha256": "64beaac68dc6f8d7aa0589b3e36a6f935719db64156ada05d5dd202d4c0a96d1",
+      "bytes": 13114
     },
     {
       "path": "crates/desen-core/src/compile/tests.rs",
-      "sha256": "a78d5654997de345aa9c4c7ef349a12e72e257201f77a102f39eeab1b5171677",
-      "bytes": 13796
+      "sha256": "2769196d3119b6663ad18d65859a2b9c46b7128c86d31018c719cfdd628cdc27",
+      "bytes": 13787
     },
     {
       "path": "crates/desen-core/src/compile/types.rs",
-      "sha256": "8edb67f51d09fbe60d55302e1b2b13e408485c872b83a7abff7f05673a934bb4",
-      "bytes": 9159
+      "sha256": "64e87ad6f6ea55701dbbbfb7c365af95613024a366f05636db0560678315d27f",
+      "bytes": 9810
     },
     {
       "path": "crates/desen-core/src/diag/mod.rs",
@@ -542,38 +627,93 @@
     },
     {
       "path": "crates/desen-core/src/diag/registry.rs",
-      "sha256": "f96c6e3cf2cd83aa87e2b16c470b26a982015254ba2e86696d0077b43181a196",
-      "bytes": 53105
+      "sha256": "0cf2db9b690774dc87d562270f2b9f79c332df83c9055a3561e8804713cecf66",
+      "bytes": 53302
+    },
+    {
+      "path": "crates/desen-core/src/editor/assets.rs",
+      "sha256": "0ff35da1d8cfe68041528c5b0013afa108e4a69d172dc96d87a7b5f06b116907",
+      "bytes": 7533
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/adapter.rs",
+      "sha256": "67ba56b40deb3bd8418cc1267a37b0c59a0ec3c5ab530662cf24492fbc8c239b",
+      "bytes": 8847
     },
     {
       "path": "crates/desen-core/src/editor/builder/context.rs",
-      "sha256": "61bb19c1e811b237c4f9703d1f219d1697b0c7a748a5d2983e94d3a1e6cb07bb",
-      "bytes": 8642
+      "sha256": "8ed1df3111bce52506d7268e4907356495fdee38b3cb6bd6ece810e6ff508083",
+      "bytes": 8240
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/declaration.rs",
+      "sha256": "64f34e227086708d8bfb79e414ccfeef0ec048ce6c40c87d12410cda2da4293e",
+      "bytes": 7208
     },
     {
       "path": "crates/desen-core/src/editor/builder/draft.rs",
-      "sha256": "dd94a2596874719f75a4b268982b96ab7ce61788a9a5ae3280d98036ef848a04",
-      "bytes": 6489
+      "sha256": "67fd41ec6e5826c98338f0a16a1ac892f871fc99fa15e36f797ac0c6e8aa337e",
+      "bytes": 23497
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/language.rs",
+      "sha256": "b79e286e9e8cdab2d19dd022cbc5cac6441d158a0809f193aea658a09d712ad1",
+      "bytes": 25863
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/matching.rs",
+      "sha256": "c4c502bc54828f4b16f34ac88955334297f8983444d5d879bf63b3e8a4b1ade9",
+      "bytes": 13942
     },
     {
       "path": "crates/desen-core/src/editor/builder/mod.rs",
-      "sha256": "e0408cf632794f139887ec822a136f2764afd9fc753ca52aaaf224d6cd434f30",
-      "bytes": 24159
+      "sha256": "76f8df699b07ed2087c6b19d022a330b199993959ac2fc1f1cd56af9ab861e07",
+      "bytes": 85007
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/object.rs",
+      "sha256": "82acab76a5384d7201eb2c38e593d45449361dc49bea490fbd4f56a97a9254fc",
+      "bytes": 3939
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/reference.rs",
+      "sha256": "897651d27ddd508ca8cb29b3142057eea2aeb1d881d2813a0acc00c80a83ed9d",
+      "bytes": 26200
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/target.rs",
+      "sha256": "fdc81504817f875d01ef672f2381e6d06e5eb969103c03c7d824db06483a323e",
+      "bytes": 6341
     },
     {
       "path": "crates/desen-core/src/editor/builder/tests.rs",
-      "sha256": "d9dffba3945d79c7ca9f4118a320d73cecf26928cebf9b128ea2ecda854966a9",
-      "bytes": 16887
+      "sha256": "3c55b8a4620dc4de06be53623ae0d521e6375dc0260c7e3a8869cad2c39e383d",
+      "bytes": 44675
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/text.rs",
+      "sha256": "7cc976d3807a605c17e6eee693e634d635d1b46c151a2e9b54ce27dd2aaff62d",
+      "bytes": 2745
+    },
+    {
+      "path": "crates/desen-core/src/editor/builder/types.rs",
+      "sha256": "69811e794fe112f9a3c1999bc82676b2389938fb91b14e3161f8d36a8848c01c",
+      "bytes": 6203
     },
     {
       "path": "crates/desen-core/src/editor/collection.rs",
-      "sha256": "970dd3a2b4b82463830711a6c40f5d8cb26f4cda0133c07b6feceff7b95f2a37",
-      "bytes": 21978
+      "sha256": "0eb5ea886376693d791f6bf0e6852a22d94ca672ece48ccd190969f5ab23707c",
+      "bytes": 22367
+    },
+    {
+      "path": "crates/desen-core/src/editor/collection/modes.rs",
+      "sha256": "6fc778128c97a056eb1b92e20cccebe5d514540efd6f8ec607e630bd5b9e9cf2",
+      "bytes": 37525
     },
     {
       "path": "crates/desen-core/src/editor/command.rs",
-      "sha256": "58569b3aa397ac18511f6700a4692414f5b26068defb1acfc2d39f9f89b75d3c",
-      "bytes": 12794
+      "sha256": "fee166baa5bc5d517e6796a4e55583439a9848a6c25b9360b6e881d67d8abaa6",
+      "bytes": 13376
     },
     {
       "path": "crates/desen-core/src/editor/controls.rs",
@@ -587,18 +727,33 @@
     },
     {
       "path": "crates/desen-core/src/editor/declaration.rs",
-      "sha256": "afbe068f6298fabc2e88ed42624d62051f1233c3f43d15066eaf819c26384614",
-      "bytes": 16430
+      "sha256": "caef825a1aa0d19cbca0fbdb55d3cf696dca17deaf71ecaa43d0015b40be1e4c",
+      "bytes": 17679
     },
     {
       "path": "crates/desen-core/src/editor/facet.rs",
-      "sha256": "de17a1d02899e48d302a433412ecf0e5598dbc17b1cf88822de8458467b7e1a1",
-      "bytes": 30008
+      "sha256": "3087d8555db1dcdfac5b159f9679b6a04d7beba3c110db64b20593f4b97c32f0",
+      "bytes": 31718
+    },
+    {
+      "path": "crates/desen-core/src/editor/merge.rs",
+      "sha256": "fe7ed05e9da8409f2c35b1d4abdc0d74a6289d427ca686109e43aa73409983e4",
+      "bytes": 48878
+    },
+    {
+      "path": "crates/desen-core/src/editor/merge_document.rs",
+      "sha256": "00e2a154418496c95a322422806d068219df2e696275207606e47df056b57d2c",
+      "bytes": 13328
+    },
+    {
+      "path": "crates/desen-core/src/editor/merge_driver.rs",
+      "sha256": "b04db7f38de7def133e921cacf1c96b30e354f1ec1487f13ecc8084c0dedf1fc",
+      "bytes": 6718
     },
     {
       "path": "crates/desen-core/src/editor/mod.rs",
-      "sha256": "9e0bc09d0b5e53841cd9aa88a69365f714d7515d9ff73668ae354ceb8cb05859",
-      "bytes": 27969
+      "sha256": "7a31361ce26da196323a87fe4c61fa3b7ba6aa0445bac2b34f40c3cac1f01b16",
+      "bytes": 31984
     },
     {
       "path": "crates/desen-core/src/editor/names.rs",
@@ -607,8 +762,8 @@
     },
     {
       "path": "crates/desen-core/src/editor/options.rs",
-      "sha256": "9629bfc7b7a370bcb3e62ee9459174fa031f6990c02c8a0bf6c4e1e4b9f68a3f",
-      "bytes": 20832
+      "sha256": "778245eb77d858eab5c375632b35bca2689a9b3c05fedf310d2c355402d581a2",
+      "bytes": 21942
     },
     {
       "path": "crates/desen-core/src/editor/refs.rs",
@@ -616,9 +771,19 @@
       "bytes": 26263
     },
     {
+      "path": "crates/desen-core/src/editor/requirements.rs",
+      "sha256": "5232a18fe89c3d797d0204971226cf6037b702e6829ba70495b38b44293bb5a5",
+      "bytes": 7444
+    },
+    {
       "path": "crates/desen-core/src/editor/run.rs",
-      "sha256": "fc69c3040cb2cbb3b36dfa9c43ba72e487076a96f86dec95b4cc1f975803977a",
-      "bytes": 26067
+      "sha256": "acdd5c0ea08c2ff661ebab6368ee8e02282004e98f4c19069a1bd48b80618195",
+      "bytes": 30322
+    },
+    {
+      "path": "crates/desen-core/src/editor/selection.rs",
+      "sha256": "acc68da7ebf618b07a018e52b825080f820313c88a2cc1ddfe52204902b0dc5f",
+      "bytes": 5077
     },
     {
       "path": "crates/desen-core/src/editor/state.rs",
@@ -627,13 +792,13 @@
     },
     {
       "path": "crates/desen-core/src/editor/tests.rs",
-      "sha256": "81c4bcadb5e3a9f9f51fa2ef47c6cefd98dda5997de7c263fbb140e5077e5111",
-      "bytes": 128168
+      "sha256": "c44f0d07f14575093710a4a1e7546f058dd6bb496b422d2fbf5e3298dccce12b",
+      "bytes": 141933
     },
     {
       "path": "crates/desen-core/src/editor/tree.rs",
-      "sha256": "83b4e52685fbc0c8a0d77b6ecdc0cae2634e05aecc2fd2cbed152474bda13167",
-      "bytes": 40434
+      "sha256": "829bb9ae2bf9d403b67ba724b83b7de4842facbd08f548f470a75c9172176f9e",
+      "bytes": 40006
     },
     {
       "path": "crates/desen-core/src/editor/validity.rs",
@@ -647,13 +812,28 @@
     },
     {
       "path": "crates/desen-core/src/engine/draw.rs",
-      "sha256": "0764776325761704dead235a8209303cae23eca4181c9f7832cb9f10e4a935f9",
-      "bytes": 28727
+      "sha256": "cde8bab04debbe06529a1204f601af73766a110cc6f2ab162cd8c4a637f7acc5",
+      "bytes": 55679
+    },
+    {
+      "path": "crates/desen-core/src/engine/embedded_semantics.rs",
+      "sha256": "59031e557eaf74277912ac42e904658c1d4bd0cbcdbd145596013034253c3bfc",
+      "bytes": 17855
     },
     {
       "path": "crates/desen-core/src/engine/facts.rs",
-      "sha256": "aea314461c1e42182e792910d4d21834b5f9d232dd176b229413eb08289f0ced",
-      "bytes": 12277
+      "sha256": "1f7dfdebef0913391a25bf727a75c280c747015811f619d12f7e86cad8d0c9e8",
+      "bytes": 13250
+    },
+    {
+      "path": "crates/desen-core/src/engine/frozen.rs",
+      "sha256": "eb0e40dd01ee37ae4c471f40ccce951acd092ebe65558c55079bf2594f9f3b18",
+      "bytes": 7899
+    },
+    {
+      "path": "crates/desen-core/src/engine/ghost.rs",
+      "sha256": "499b6f85d50f9949975bd39079b53e61b27fd41a385827aed57d540558eb1ef4",
+      "bytes": 39783
     },
     {
       "path": "crates/desen-core/src/engine/hit.rs",
@@ -662,58 +842,118 @@
     },
     {
       "path": "crates/desen-core/src/engine/input.rs",
-      "sha256": "30d4043d0100b098ecca9e3c7a1bbb1a1181cc1353dde41e6cd55364f2a71565",
-      "bytes": 169710
+      "sha256": "a5786a72ac461b5326bbe659e3dbe8b61112e0e883f06b59d2aeac73cae41e49",
+      "bytes": 207623
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/drag.rs",
+      "sha256": "0c0dc361ccbb32c632192e0bb4a8b00835553b577de88c7cefbac0ed29971e50",
+      "bytes": 40220
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/drag_export.rs",
+      "sha256": "01abd99d046a02563090af2018ce5e020365a11117acb4d9a2eacbc481e2f5af",
+      "bytes": 20183
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/scroll_motion.rs",
+      "sha256": "09d3d545b2dd2ec339c4888bde7364b4e4685a3b27f99bfc3d2c794acff641fa",
+      "bytes": 14772
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/selected_text.rs",
+      "sha256": "f9f19bbed145a60a15b376f510d9b696ed033421b59a2f8e6c88c77f1a4e6b1e",
+      "bytes": 4220
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/selection.rs",
+      "sha256": "76a0f97a7c7a07170188f28d91781f097e10c901301b69ac519a8d856a81636e",
+      "bytes": 10419
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/touch.rs",
+      "sha256": "5b67f672e53ad02b01e9243fb2eb4779cd0444012db6bf7cf11418579ddea556",
+      "bytes": 10470
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/window_text.rs",
+      "sha256": "5557b5991aa2d08f809765cb1d48c3c9cafd412b50b7835be3122f52ea54bd88",
+      "bytes": 22448
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/window_text/owner.rs",
+      "sha256": "c481f30cef51e79ca7a34a2da92e13633d0a25f2a64ae5ba1f5c9f7ea9ea9b68",
+      "bytes": 6653
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/window_text/retire.rs",
+      "sha256": "157c5fa359529f64bc2fe66d6ea88b5ab65a69945899bc6014f010d43a5422ee",
+      "bytes": 789
+    },
+    {
+      "path": "crates/desen-core/src/engine/input/window_text/touch.rs",
+      "sha256": "bb9b42747dc10e4f621212c3c6df3327a9b63e4f42301460b190af7264cafab9",
+      "bytes": 7140
+    },
+    {
+      "path": "crates/desen-core/src/engine/input_boundary.rs",
+      "sha256": "ba16b1c203448d68090c89b88dc158e3a89ccf998083018403d5ac2aa834834d",
+      "bytes": 15547
     },
     {
       "path": "crates/desen-core/src/engine/links.rs",
-      "sha256": "d2baebb02f1c92adb742ac73643cdde13dad36505cc7ebbf02b96d9bd432a0a8",
-      "bytes": 3822
+      "sha256": "83603271583973da0f7c5cfe776746255df854455e3cc9fdb534d6e2b7b04756",
+      "bytes": 3939
     },
     {
       "path": "crates/desen-core/src/engine/load.rs",
-      "sha256": "8bdddd3157938db984ce91a294dfbd5091b8960abac596cb38097b9297f96c9a",
-      "bytes": 12157
+      "sha256": "53082944a51a009f537e4ef085fc6d6716b0b0d5d977a7d23f6dd4aba2f31c4a",
+      "bytes": 12985
     },
     {
       "path": "crates/desen-core/src/engine/mod.rs",
-      "sha256": "83aee10b7918411c2be7f5db8162b6d2f5039a8927216dfb07046a23a3177cb4",
-      "bytes": 40231
+      "sha256": "b04a4b3b4bd3c31d3107d4a6885123c5e7e5d5d9a17cb5b98f0e3ddb4d5e8756",
+      "bytes": 91737
     },
     {
       "path": "crates/desen-core/src/engine/package.rs",
-      "sha256": "c09e46a33fb5c8609cd108f3fb8c7d522048557b16a8bbc81542e7b469a443bc",
-      "bytes": 3465
+      "sha256": "8c68ea04ca7b0579288cdd8210749caab4539b6540f18b7238a07e1ae2eee725",
+      "bytes": 3890
     },
     {
       "path": "crates/desen-core/src/engine/pipeline.rs",
-      "sha256": "78887c03af61f883d224b0185b4a5d54ba26c789d942bb97f61725dfa288eb91",
-      "bytes": 71189
+      "sha256": "8d23cf5b38e66f535fe95fc0f634961977c8b56318e8796d3130faabdfb39d5e",
+      "bytes": 116543
+    },
+    {
+      "path": "crates/desen-core/src/engine/pipeline/drag.rs",
+      "sha256": "4954dbd9eb5a4d676a353f04aff3019da2e7850bba6191fff445556ec435987d",
+      "bytes": 13449
     },
     {
       "path": "crates/desen-core/src/engine/program.rs",
-      "sha256": "d0c920b2c530669c7b476977693075d66b83ecc7565e21707a10f49bbb80e82a",
-      "bytes": 15432
+      "sha256": "3d857804b70266eb782dbf191ff39f8229f56cb3f7e56217a5bf34f3505ed6ef",
+      "bytes": 21903
     },
     {
       "path": "crates/desen-core/src/engine/resizing.rs",
-      "sha256": "d9037a2b5842c2fcd27bf7285f55488cb07755de1dc48bd484797768a2285845",
-      "bytes": 9255
+      "sha256": "6ca3e94d31c49bcd3cccee4ec43295922360e8ebeee9f13ac60ca594ad7e93b9",
+      "bytes": 9282
     },
     {
       "path": "crates/desen-core/src/engine/running.rs",
-      "sha256": "d3744d3748ed44339c66285d4832be77981610ddd0b834c5ec4a9b4b57d3f554",
-      "bytes": 33117
+      "sha256": "7d4af6e9cc9f8eef50d2ac4884bdda6d5d012616ac59dc47ccf0d561dead0a48",
+      "bytes": 53283
     },
     {
       "path": "crates/desen-core/src/engine/scene.rs",
-      "sha256": "0c1a38346886ea0c49ead9051c32d347b7c58f2c1cbb4ef13a5983ea7d0135ab",
-      "bytes": 20902
+      "sha256": "aee548ac7a59eae2c19d35f0db633944ebbd5f9eb0b33a583c63c0e83cee294d",
+      "bytes": 34765
     },
     {
       "path": "crates/desen-core/src/engine/semantics.rs",
-      "sha256": "c69702d44740eda80da99db56413906b8a0481fdecf6a99b5d62c4826f370ebe",
-      "bytes": 42223
+      "sha256": "646da420c8215944a695d342e2d76b4512c645e6563276d14bce5882dbd548ce",
+      "bytes": 47360
     },
     {
       "path": "crates/desen-core/src/engine/stream.rs",
@@ -722,18 +962,38 @@
     },
     {
       "path": "crates/desen-core/src/engine/style.rs",
-      "sha256": "de53db88ba92559058297f8ea1726366751feebd341c553f2ec695a6eec5de94",
-      "bytes": 19837
+      "sha256": "b2d6a44a1d47c3fc1c52b14b080d7adf909fddec9e08b18c9e4cf23a575be166",
+      "bytes": 27982
     },
     {
       "path": "crates/desen-core/src/engine/tests.rs",
-      "sha256": "0f16e9cd1baddd0a12e075513d83bb51bafcdfbc267193ee61fc40661f219295",
-      "bytes": 110409
+      "sha256": "7bb2381bdb206a66822449d039eeb46d0e7c4c702b3f5f1ff069096d98808710",
+      "bytes": 111908
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/action_timers.rs",
+      "sha256": "d64fb724fc19090b4a49473cccc2351ce75e60bde90bc2d5fd94f3360f94a0c6",
+      "bytes": 9940
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/animation_stop.rs",
+      "sha256": "b3defc2233dbaae782b71219b1c81b7a3eca2f2a489ed9dcc76b963246e639a2",
+      "bytes": 7445
     },
     {
       "path": "crates/desen-core/src/engine/tests/clocks.rs",
       "sha256": "f965dbaeabba1f8498532605ce7d2734f3dd14242238fce038b030a97354b1cf",
       "bytes": 8625
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/credential_causality.rs",
+      "sha256": "53804e259560cb1f1422dbb405b62dbadb2c9f50293ecdc0da82a51fd5eba57a",
+      "bytes": 3555
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/dependencies.rs",
+      "sha256": "ca5edada1636915c74bc2aaaa362910f5bdf2ee82da48a58068657945b1c3ec7",
+      "bytes": 5944
     },
     {
       "path": "crates/desen-core/src/engine/tests/depth.rs",
@@ -746,14 +1006,24 @@
       "bytes": 27628
     },
     {
+      "path": "crates/desen-core/src/engine/tests/external_drop.rs",
+      "sha256": "632fcbe188894212a6957253be9a816579b5f79e9e4db61a42e53d92a8e363a1",
+      "bytes": 9609
+    },
+    {
       "path": "crates/desen-core/src/engine/tests/fixed_consumer.rs",
       "sha256": "2127d2e72e40c8732bc3293d1c7bc2fc3f286478339fe0c3b5972a73ce463f7a",
       "bytes": 11857
     },
     {
       "path": "crates/desen-core/src/engine/tests/focus.rs",
-      "sha256": "d3002516bd96afc1594579fda07c296cff0d56deaeff612232e81bee5a7af6f9",
-      "bytes": 20713
+      "sha256": "fe5c47eb5ec8cd0c8913d5a2ee1f23920f1f5a39c8584a9d86e020c9f8979ecd",
+      "bytes": 24752
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/frame_motion.rs",
+      "sha256": "b5231162cfd93e5041a72c2ad7f2bbe07cf7e105e31cfa58351f85ddfe6fbd73",
+      "bytes": 6256
     },
     {
       "path": "crates/desen-core/src/engine/tests/geometry.rs",
@@ -762,13 +1032,63 @@
     },
     {
       "path": "crates/desen-core/src/engine/tests/history.rs",
-      "sha256": "1ebc66b0a6526d866610d43011b289402ce55f0b1fe9798acf023f4c54ac9cd4",
-      "bytes": 16606
+      "sha256": "7be62c1cbc0386b3f596ed6c6c6ab886cbb5508093b7bf72c7af3ca544b54a6a",
+      "bytes": 16654
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/internal_drag.rs",
+      "sha256": "4a5504143bfd4a101fda56c78d65e42278b425e977731678a55f9d56a22b83d5",
+      "bytes": 29430
     },
     {
       "path": "crates/desen-core/src/engine/tests/layout_completion.rs",
       "sha256": "77aa4013bbd2b9a38e23abeb2ba7587dd56b80c135b9e904834d2a76a3dbf7b6",
       "bytes": 21030
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/libraries.rs",
+      "sha256": "b08187a1b8adce5432226ed845e6d8764835ea87a0da441ff33a2446ada0b1c4",
+      "bytes": 6477
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/libraries_assets.rs",
+      "sha256": "6980eaa997e4bd91b92012eab3bffe2ce01c57060d1bc086a4c55effb7d89938",
+      "bytes": 2455
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/libraries_authority.rs",
+      "sha256": "b52569aaf64a616bc2f5c2617a7e7ee7fd6703c43227732e525e6ce4ab12c8d2",
+      "bytes": 5819
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/libraries_cache.rs",
+      "sha256": "0ecc5a94dded7d5b03f222842a85ad34d9b915c95aa101ecb69ab468b09bb7c8",
+      "bytes": 2467
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/libraries_check.rs",
+      "sha256": "7013376993bc226ed3a2a1f0ca55829f47e0ec8844a6b186150caa62d8053cc7",
+      "bytes": 3391
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/libraries_embedding.rs",
+      "sha256": "6a50afb340f28f2b91689727d03b61d092dacf9aac4826adc7ffd739b232c724",
+      "bytes": 3939
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/libraries_typing.rs",
+      "sha256": "efbaa347f23312858d510c00b4194bbeea1fb562eca6aead37fb82e12b3f6e0c",
+      "bytes": 4818
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/library_live.rs",
+      "sha256": "bf2d6e8a1eebbd7c1299fbf5c7bdc1951476282b6707ba5bb049e61d08a3f69f",
+      "bytes": 230826
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/lifecycle_update.rs",
+      "sha256": "b5c9bb66e1dab6fe0206db8ed1f92515cacbb580158f374085c09c4b77252701",
+      "bytes": 9924
     },
     {
       "path": "crates/desen-core/src/engine/tests/listing.rs",
@@ -777,8 +1097,118 @@
     },
     {
       "path": "crates/desen-core/src/engine/tests/metrics.rs",
-      "sha256": "310b33e60e7b70e96f40084aae06d8fcff525c82c44dfbf413f27ecb9e14060b",
-      "bytes": 13598
+      "sha256": "36fac5da90b03c18017296656be17903749c34f1e43f7229adfb4faa441cc386",
+      "bytes": 45802
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/metrics/fixtures.rs",
+      "sha256": "8532d9a9ebeb39767f872dc786d9c1c37f1b3c614a23bd75b45097b1946d2297",
+      "bytes": 3648
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/metrics/motion.rs",
+      "sha256": "1ddde5121d38713dd67e596e8437de6bfa4d4e5fc9bb015b7c113bfdb5c87545",
+      "bytes": 10337
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/metrics/oracle_evict_tests.rs",
+      "sha256": "96ff14dbccf808afad81ab7eaabb78b88cfa9544c180466732cd1dcb52a545af",
+      "bytes": 3103
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_appearance.rs",
+      "sha256": "d420f6547fd1e28d6502192f1b56c76b6e6cededc8c610e45dca880db2cfd385",
+      "bytes": 4476
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_clock.rs",
+      "sha256": "15d5cbf1ceb49ae89cbf09bfd81602fe54e8595974cab5850a5a212db634c9ae",
+      "bytes": 6188
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_enter.rs",
+      "sha256": "417dcc7cc31c27002379d097c5d123d351745eebc6d2a21dcaf8db187881be31",
+      "bytes": 5739
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_exit.rs",
+      "sha256": "0b9479b56584d35b7987ecd3ae701fc21fd6845d260a9057ad0d89b71ceb84f9",
+      "bytes": 7745
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_frozen_controls.rs",
+      "sha256": "4bb3a0f624db5c9a2db8c8969f1b2b8e0405ed5a060360192308c0a8bfe80476",
+      "bytes": 8540
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_frozen_effects.rs",
+      "sha256": "3c0ddcc8da46fd117e07bbeb65ef2c1ea0bbd4fcdf451bfaea9a2cc116ce4cc0",
+      "bytes": 7803
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_frozen_geometry.rs",
+      "sha256": "53e9349ac41141242d286c31b633f5c715d2553cac8a070bc78e113b25c5eaa2",
+      "bytes": 6422
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_frozen_images.rs",
+      "sha256": "ff371ac7c608d8b42bef5b3a0fe20a60b12851d56a5128473ae8499fd8daee36",
+      "bytes": 8110
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_frozen_native.rs",
+      "sha256": "544065c31a81099d3e19662df1010ed20b802a54bf0064d9df0a38c8f97dd3c3",
+      "bytes": 7852
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_frozen_text.rs",
+      "sha256": "e6b3fc7ce8025bec36556e053bc8b1c1733ff311b25253e354d16faa5ce53206",
+      "bytes": 8730
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_frozen_url_images.rs",
+      "sha256": "de68c7277ec5ec65c32771595f678989ab9b51f1734e9dacc96bd794d93598c6",
+      "bytes": 8586
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_ghost_batch.rs",
+      "sha256": "8c36ab422953c3ea757198859abcad17ecb3d8ed0b91d23109263287cf43eb46",
+      "bytes": 6436
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_hide.rs",
+      "sha256": "ffd7c6d9411e15a449ce2c953b97a281101323aca638fc5cf1899ccfe05e293f",
+      "bytes": 8419
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_image_repeat.rs",
+      "sha256": "1ef7446bea3d75569ba832b365f4119707e9436a1b07939996946305966bab59",
+      "bytes": 7420
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_plan.rs",
+      "sha256": "12985ae46333c4035da3179675cf229612c27a4d357ad8a6048f8bc41995ac70",
+      "bytes": 4552
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_progress.rs",
+      "sha256": "d825a97c95f43d466b851f2d6a075e0260b3ef6950074fb15369877678e9e5c7",
+      "bytes": 7230
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_remount.rs",
+      "sha256": "1b3382d88edc3a1b26ef52ba89386b006e22739b5896fccf073fc05b5cbf9c60",
+      "bytes": 10065
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_slots.rs",
+      "sha256": "9765de9395c10f3ccf76438c1912dfb1a780194bd26a559e6715efdc634017fe",
+      "bytes": 6055
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/motion_transition.rs",
+      "sha256": "88a2f8295161aa92e107fc3477443a086f9fe32cfea3eb368f3f28ad4616af1c",
+      "bytes": 7542
     },
     {
       "path": "crates/desen-core/src/engine/tests/movable.rs",
@@ -792,13 +1222,28 @@
     },
     {
       "path": "crates/desen-core/src/engine/tests/navigation.rs",
-      "sha256": "134884aa041b9a69d4050153b8682e067898818c6bfcf0dc2ccf69ac294c587c",
-      "bytes": 26885
+      "sha256": "68e5c978248c8e9879565e8dbfb8d4daeb89a3e21695f105976b655fa41a61bd",
+      "bytes": 27313
     },
     {
       "path": "crates/desen-core/src/engine/tests/package.rs",
-      "sha256": "63f79d02c2e7e10a492de4977152dcf71e10b62a5f99195c15ebe03f393b997f",
-      "bytes": 3892
+      "sha256": "f30b32547cf6e46e9df5171e811b9ae8572d12804cd15c61524d3ba20781adb3",
+      "bytes": 3929
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/pagination.rs",
+      "sha256": "a495001d8a7e25cee3a031f876fabc864501c16b5dd33129ccc4e4b41db23b0b",
+      "bytes": 7231
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/paint_trace.rs",
+      "sha256": "1a4011ee9691c7e6abeaaf583839da1cabef53f534d1d228e4aadf26af470093",
+      "bytes": 3863
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/painted_coordinates.rs",
+      "sha256": "10bc8a469f49a390b4a755b8e1be1e1b4645d5e2badcf58994fa6337e4072fa5",
+      "bytes": 7096
     },
     {
       "path": "crates/desen-core/src/engine/tests/presentation.rs",
@@ -807,8 +1252,8 @@
     },
     {
       "path": "crates/desen-core/src/engine/tests/requests.rs",
-      "sha256": "19d7f386a42f7837f5cb70e0261eff7b82e5195992aa394489ea0508e0a39b13",
-      "bytes": 9853
+      "sha256": "eb1659d43bcc6702681d04d81516dc358babc154ef405686c9c618bfb7a4ad61",
+      "bytes": 9614
     },
     {
       "path": "crates/desen-core/src/engine/tests/resizable.rs",
@@ -817,8 +1262,13 @@
     },
     {
       "path": "crates/desen-core/src/engine/tests/rich_text.rs",
-      "sha256": "75a7594344eafc63cda37705fdcb48c9d987e14ca4f0616473d98ca73aa9451f",
-      "bytes": 13289
+      "sha256": "cb1a858a3182d1e5f21f362c3eb75da7c311331504a9faf30a36131d3b03275c",
+      "bytes": 13337
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/samples_timeline.rs",
+      "sha256": "2ccb9f2c485ed65a9360900a9710b53803df018dc4a8af0529b1690499c05995",
+      "bytes": 3673
     },
     {
       "path": "crates/desen-core/src/engine/tests/secure_text.rs",
@@ -832,8 +1282,8 @@
     },
     {
       "path": "crates/desen-core/src/engine/tests/touch.rs",
-      "sha256": "e1e7feab4cf75bcc09cc70fcf4f5d0a86f9ea9da3cca9b5cdd2ab97369358d57",
-      "bytes": 33299
+      "sha256": "f3191b24abab9dd318c716e3bece5f36361880ecceefdbf97a96fc4454ff238d",
+      "bytes": 33374
     },
     {
       "path": "crates/desen-core/src/engine/tests/touch_selection.rs",
@@ -846,9 +1296,29 @@
       "bytes": 31652
     },
     {
+      "path": "crates/desen-core/src/engine/tests/transform_projective_3d.rs",
+      "sha256": "02d9c7fd335e3a1198d28ca2871cea65decc2ad12f5f495d672057793c2bf6bb",
+      "bytes": 9541
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/vector_boolean.rs",
+      "sha256": "1aa399a1830948ce6814ce5dc27dec0e358df366c74f1b66b60991f22db0f35d",
+      "bytes": 9638
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/vector_path.rs",
+      "sha256": "5ff7803cdc200dc7d8c6def2fd1440dfd3b5dccbfbcdd8cff74df26665d529c5",
+      "bytes": 16755
+    },
+    {
+      "path": "crates/desen-core/src/engine/tests/vector_svg.rs",
+      "sha256": "122187f4ddf1e67098d55a5e5742491e5fbb0d7a5c15ac047c2859330ad93bd4",
+      "bytes": 10155
+    },
+    {
       "path": "crates/desen-core/src/engine/text.rs",
-      "sha256": "f674fdf4decab43af3fe1d9df5f9b76775d6e77194c5074e9cadc5b370ff8ff1",
-      "bytes": 12976
+      "sha256": "f4675b88f01c2d742a707e66fa50f121b22e97f077805175a91961f5b2c9884e",
+      "bytes": 21374
     },
     {
       "path": "crates/desen-core/src/engine/text_handles.rs",
@@ -857,23 +1327,38 @@
     },
     {
       "path": "crates/desen-core/src/engine/tree.rs",
-      "sha256": "06bdadac0895267ae542f17651ecae35a4041423f3c81b55dd19668a511d0a13",
-      "bytes": 8278
+      "sha256": "d2f77670b4cb943090a56ed1d5bf98218d31d09789abaaca819ed57ae095bdf9",
+      "bytes": 9023
+    },
+    {
+      "path": "crates/desen-core/src/engine/vector.rs",
+      "sha256": "71c13ac782d3ee566bb794353eba629825d68a52eb42d34c8017fcc12dabea26",
+      "bytes": 8268
+    },
+    {
+      "path": "crates/desen-core/src/engine/window_focus.rs",
+      "sha256": "1719948756d9b1a4cb011fa2ec0b655e0100f06db7f07111c3c3601ff0390e50",
+      "bytes": 12271
+    },
+    {
+      "path": "crates/desen-core/src/engine/window_tab.rs",
+      "sha256": "6d396d4590e7e524adc6c6c8bad49d214e81a7c38f36c61dc8fbe7c7e9e1ed26",
+      "bytes": 5469
     },
     {
       "path": "crates/desen-core/src/eval/cast.rs",
-      "sha256": "c7b96f057353a72ba6acb6bfcc5acc3cefd8da55270c70e636c7ce07c60a006c",
-      "bytes": 22040
+      "sha256": "81f9e17825f1653308ebd6c8e3b038f4569cc4bbcb390339e1d2269f92382b2c",
+      "bytes": 24736
     },
     {
       "path": "crates/desen-core/src/eval/env.rs",
-      "sha256": "14b800e0849a59d1352103516d32b9592a2ed7d545fdf66358403abd288bc242",
-      "bytes": 9291
+      "sha256": "382d38188525ebe8216425456edb5ec496063663bf7815a871f2206d6a33bcb7",
+      "bytes": 11026
     },
     {
       "path": "crates/desen-core/src/eval/expr.rs",
-      "sha256": "f0a59d6b0cddde624061fef6d4eb596595b0dd2e4cafaf163744e7da17f1bd3a",
-      "bytes": 22639
+      "sha256": "c341418edefe8e4803ae73972c925e9546e0d83553a6bec6392b5fbdec85afe7",
+      "bytes": 22227
     },
     {
       "path": "crates/desen-core/src/eval/library/collection.rs",
@@ -892,8 +1377,8 @@
     },
     {
       "path": "crates/desen-core/src/eval/library/document.rs",
-      "sha256": "80f04dba24e3812c39988ca130a8379317f072f08672ad0b5d467e1a1e1f433b",
-      "bytes": 13288
+      "sha256": "70ce8c437453de9f6eeae17a38ad8629c7133dfe531cda3b851805cf162ad476",
+      "bytes": 14145
     },
     {
       "path": "crates/desen-core/src/eval/library/geometry.rs",
@@ -922,13 +1407,13 @@
     },
     {
       "path": "crates/desen-core/src/eval/library/math.rs",
-      "sha256": "7bccee0c4d8964f545dce8a74eeec2740651cc5b740fdaeea4c658bfb8944a46",
-      "bytes": 6489
+      "sha256": "40ac2274037da52efb8cc5fa23fce27ea89693fc748a8db4828b5fd5c14e220b",
+      "bytes": 7084
     },
     {
       "path": "crates/desen-core/src/eval/library/mod.rs",
-      "sha256": "265320f6e1427db276dbcb78d809499dada42cb50e85faa3e83e3f55a5e68eec",
-      "bytes": 13608
+      "sha256": "d85fd0437fff68f20900570c68989566cd1e98a65f6049648311eb0a4c062292",
+      "bytes": 14250
     },
     {
       "path": "crates/desen-core/src/eval/library/shortcut.rs",
@@ -937,43 +1422,53 @@
     },
     {
       "path": "crates/desen-core/src/eval/library/text.rs",
-      "sha256": "83480d1080f4d894f8de02f7be5ab5c2f23989cae26d470955644949c9496066",
-      "bytes": 11797
+      "sha256": "9bdcbfaf264ce6cae8e4268830f530bb6e3d48a0f4fbb4e99c9d14fb8dc0df42",
+      "bytes": 11876
     },
     {
       "path": "crates/desen-core/src/eval/library/time.rs",
-      "sha256": "1457b726e244b267b2b7b92fd9af969afac006e72dc8035432602fa0b5a4c7bc",
-      "bytes": 9533
+      "sha256": "61c4f66486ddd091457347db81d97979a55fa18cdef5b64a370134adec86a61f",
+      "bytes": 10050
+    },
+    {
+      "path": "crates/desen-core/src/eval/library/tokens.rs",
+      "sha256": "37e21adf4217aefc4f36759402aa995817ef46d169e060d4326bc111f5163371",
+      "bytes": 12593
     },
     {
       "path": "crates/desen-core/src/eval/limits.rs",
-      "sha256": "b69a4d675a0c46eb6886f77d172b9b0a0eed2f60bfbeb90e5c2230d7a8e123df",
-      "bytes": 2469
+      "sha256": "c64ab19b6bc46ece4e7bd26d222562071e53adda42cea406e1072df1e4ccfc27",
+      "bytes": 8909
     },
     {
       "path": "crates/desen-core/src/eval/mod.rs",
-      "sha256": "a3649cc497e07bca9e32a010bdb1dd609ff9fadd1408348752b7a1a2cc5f7068",
-      "bytes": 3503
+      "sha256": "c42a865027768f41dd0722e88f81e76586b76563ab0df2582236019016aa839e",
+      "bytes": 3592
     },
     {
       "path": "crates/desen-core/src/eval/node_map.rs",
-      "sha256": "cb7bacdc7de734eb5864bda994eab5733a9427436634b9a5d7fa56d42dc51c07",
-      "bytes": 23501
+      "sha256": "b8cea9dac4e2722b1c5ae9e350660d9668d5ff8a6fb3ebcf8db5b875546aa9d7",
+      "bytes": 27218
     },
     {
       "path": "crates/desen-core/src/eval/ops.rs",
-      "sha256": "cc09804b35d6c6ca522095acc71aa64f819cd4b0a72bdafc2d2c4b99998484bb",
-      "bytes": 16528
+      "sha256": "27672269d9f6624d6e08d4a02e96630a4e81f2a57a0436e18c7ff3bb9ceb9b54",
+      "bytes": 18119
     },
     {
       "path": "crates/desen-core/src/eval/package_map.rs",
-      "sha256": "bfa35c91c75076d2b0931cfd313e757a4714400ac3c6b3dc25de986aa49d789c",
-      "bytes": 33446
+      "sha256": "ac7d6c4d89d60e3a89e3871c4fdd3a5bc4841824e474d872faa63da649d7c6fa",
+      "bytes": 27495
+    },
+    {
+      "path": "crates/desen-core/src/eval/package_map/fields.rs",
+      "sha256": "35f9f41c916aa5be04a88e7a6a919740ffe85c965ffbb04eaa5c1078e05e869d",
+      "bytes": 20675
     },
     {
       "path": "crates/desen-core/src/eval/select.rs",
-      "sha256": "af7bbd99119e3900841c97ada37cb133bf72eb31cfe38f730a3eebd1ebb7d0dc",
-      "bytes": 11367
+      "sha256": "acee58f2f12683cf509e47849b9118ed3b49980bc8278f5b3a19c259054c2675",
+      "bytes": 15074
     },
     {
       "path": "crates/desen-core/src/eval/statics.rs",
@@ -982,8 +1477,8 @@
     },
     {
       "path": "crates/desen-core/src/eval/tests/command.rs",
-      "sha256": "0b47bd320d46bc614b99fe000c3c9c7852255699cbc6b0d337c617b4aa18013f",
-      "bytes": 24910
+      "sha256": "db2354fd90f791102d19871fcfabfce9197aac8a76052abcd49251885ffbe559",
+      "bytes": 88020
     },
     {
       "path": "crates/desen-core/src/eval/tests/controls.rs",
@@ -997,8 +1492,8 @@
     },
     {
       "path": "crates/desen-core/src/eval/tests/expressions.rs",
-      "sha256": "8a1c19ae2088b98c2266ac77c025efe924a32f856228dbc2ab08085c9020d22e",
-      "bytes": 20045
+      "sha256": "b8cb38cc13023decf576b009bbf32acab90929eb7e5ed37a5ecc520b5115369f",
+      "bytes": 20026
     },
     {
       "path": "crates/desen-core/src/eval/tests/library.rs",
@@ -1012,18 +1507,18 @@
     },
     {
       "path": "crates/desen-core/src/eval/tests/mod.rs",
-      "sha256": "ad1352ec19aa3c4fcc2f436bae7b505f01c309a5da14c692cbcecd5d51044036",
-      "bytes": 10481
+      "sha256": "fab315c2524bf891ef17c51486ac116d314a56e3c14a2a7250ff0ef7552dde78",
+      "bytes": 10643
     },
     {
       "path": "crates/desen-core/src/eval/tests/package.rs",
-      "sha256": "345df1c5ddf76b6b56fa6050986af4b31f4338258e04f13f1c5fc754e4d35a82",
-      "bytes": 43628
+      "sha256": "c0b77b0728ebb2009005c1faa086b2aadcf5c4168facffd6c1bcbd413aa45972",
+      "bytes": 63824
     },
     {
       "path": "crates/desen-core/src/eval/tests/properties.rs",
-      "sha256": "1e441873061ace393efb004a73bbc58a28246c5debe307c8da883231c332a0db",
-      "bytes": 20976
+      "sha256": "61a64380063d5bdbb79f31f3ff08a582fa1c9530e10666e521f22bb24698e274",
+      "bytes": 22071
     },
     {
       "path": "crates/desen-core/src/eval/tests/select.rs",
@@ -1037,18 +1532,18 @@
     },
     {
       "path": "crates/desen-core/src/interaction/constants.rs",
-      "sha256": "f075755d6d9ae0b61280266b84da570a1dbf66147018022a41d986eda192325e",
-      "bytes": 4574
+      "sha256": "692d86b990c529dbd9b5cbef10751e9ec90fe7cec77af1c5a090e0dcdfc8367a",
+      "bytes": 5293
     },
     {
       "path": "crates/desen-core/src/interaction/focus.rs",
-      "sha256": "5bcbb39aa21e97bcfdb7ae47064179919f2f36270c19335455a8dbbd7aba83df",
-      "bytes": 36564
+      "sha256": "e69668c527a133ba0629bf6546da1fea492929b9c51c098ea6c70ee06bcc8f27",
+      "bytes": 39428
     },
     {
       "path": "crates/desen-core/src/interaction/keys.rs",
-      "sha256": "ef3c36408582f8de43849a83815fae9b6dad980c8149e56125528f2443543530",
-      "bytes": 36638
+      "sha256": "40b2af540d56f4b4bcd7fec964363f6790402fe39883c1d6e5c19fe1e68d51e2",
+      "bytes": 36853
     },
     {
       "path": "crates/desen-core/src/interaction/mod.rs",
@@ -1057,28 +1552,28 @@
     },
     {
       "path": "crates/desen-core/src/interaction/pointer.rs",
-      "sha256": "012c2bd2fec18172b00e1cce97e1b0bca6e8f7595989ac02ddd8e6db52ad6d93",
-      "bytes": 69873
+      "sha256": "8bf8e3a67e39afd1a8c8d10156e6803716de647e981662d4550db1205d500e16",
+      "bytes": 75182
     },
     {
       "path": "crates/desen-core/src/interaction/scroll.rs",
-      "sha256": "f31392cfb602911b9211c6495e9b3125444650a335cf8b0f4ab1787309a0a699",
-      "bytes": 48347
+      "sha256": "81b707c18db817c7733a84611dce2d7b9b73ffb3da4592111589ea189c1a0469",
+      "bytes": 49650
     },
     {
       "path": "crates/desen-core/src/interaction/text_edit.rs",
-      "sha256": "49268361d43915ca20c329169253fa47174ae609f63301c91338a4b2ecae23e2",
-      "bytes": 80433
+      "sha256": "d212f44f55627ce3349ea4142ac857e8fd00d459b09cd8c3b7dc16748e369117",
+      "bytes": 81248
     },
     {
       "path": "crates/desen-core/src/layout/engine.rs",
-      "sha256": "2336b6b083705f8f21eeaa54e9c0a3a86da38b6555b9ffabd2719e4b83545616",
-      "bytes": 67472
+      "sha256": "d57cd5a8effd3bf38d508b3411896f2331c47e1da649697162cb4db4ea18c2bc",
+      "bytes": 96324
     },
     {
       "path": "crates/desen-core/src/layout/flow.rs",
-      "sha256": "4cc294c50b3e71860719a399e81b2093737826c7b14261e5e039b7c2462c6994",
-      "bytes": 39691
+      "sha256": "b1964cd2d3cc680376ee5633604d899902991f37828234682a1528e4e21416ed",
+      "bytes": 40200
     },
     {
       "path": "crates/desen-core/src/layout/geom.rs",
@@ -1087,8 +1582,13 @@
     },
     {
       "path": "crates/desen-core/src/layout/grid.rs",
-      "sha256": "c76e38b960c9cafe886a70bd6dfefaea8d36ac307db04a1890e3a202440a4bc5",
-      "bytes": 12506
+      "sha256": "b19eafdd6a31ef7b85205ddb64001347e184f9d923daf42f9f8f9ff609c96817",
+      "bytes": 12703
+    },
+    {
+      "path": "crates/desen-core/src/layout/index.rs",
+      "sha256": "2a3f70386fe131b498d320a0d9e3d5699875b33311459d9f6427329979910b0a",
+      "bytes": 2170
     },
     {
       "path": "crates/desen-core/src/layout/measure.rs",
@@ -1097,28 +1597,28 @@
     },
     {
       "path": "crates/desen-core/src/layout/memo.rs",
-      "sha256": "35f98af92a1098461ad22be12c31e9863ae55bb8ad435dd094d0868c8c4ffeba",
-      "bytes": 3532
+      "sha256": "5007657ade5cdbbc96f5d1de37e985bb98b026746f47e4b43fb3b121372aba1a",
+      "bytes": 5441
     },
     {
       "path": "crates/desen-core/src/layout/mod.rs",
-      "sha256": "7b43f262bccabf5c2fd6f30e95f95d2aea85e56f2e03d4a0f6956e73b2c33125",
-      "bytes": 1252
+      "sha256": "12f77906b8ac03234a857ab1586ef9baeac85de45095070c9a0ac10445077ab7",
+      "bytes": 1353
     },
     {
       "path": "crates/desen-core/src/layout/space.rs",
-      "sha256": "00ad8c19851cdc3001b8c7705b7d6e5a60a4ee652f67376e579cc2122d0690d2",
-      "bytes": 10776
+      "sha256": "82e409a6fcd124957b9ebf005229df44174973b71da33d28f181e4fd9f0e4275",
+      "bytes": 10849
     },
     {
       "path": "crates/desen-core/src/layout/style.rs",
-      "sha256": "c0e45254b45a700f11e6aa7c02c929f96c6e3769ce938638a6fd38967c14e06f",
-      "bytes": 13780
+      "sha256": "1c2c46548a445047c1d2bc1402ca0d9117aca9a71f445a14ad2378fd9e024e2b",
+      "bytes": 17634
     },
     {
       "path": "crates/desen-core/src/layout/tests/depth.rs",
-      "sha256": "909e75c66f8fe9278a6538ef4c542f3c0f483a8ce63ef4e4230dca4e8bf187a9",
-      "bytes": 9257
+      "sha256": "335012e2934a931a0d7277e36bb172b9cc0606d020c7439a49de97415c82d821",
+      "bytes": 11038
     },
     {
       "path": "crates/desen-core/src/layout/tests/flows.rs",
@@ -1152,8 +1652,8 @@
     },
     {
       "path": "crates/desen-core/src/layout/tests/scroll.rs",
-      "sha256": "33fe2a7465ab5151873653c696c221b0cfedc37bb5927c775476cf19ebb17d53",
-      "bytes": 40360
+      "sha256": "655774887eb0bb7fd60f6ef1e58e4253a7e897e1f101531afec25e6b099078b6",
+      "bytes": 44074
     },
     {
       "path": "crates/desen-core/src/layout/tests/spaces.rs",
@@ -1162,23 +1662,108 @@
     },
     {
       "path": "crates/desen-core/src/layout/tree.rs",
-      "sha256": "b0228980eea9cedfd040ed2d3e7625dfe89c42754a44f68387d5cb85941f62ca",
-      "bytes": 9459
+      "sha256": "e513b7aafea6653f9de7be924b1b3c00a323d689274bc59b74c9d9c4d8c01fae",
+      "bytes": 18489
     },
     {
       "path": "crates/desen-core/src/lib.rs",
-      "sha256": "666fa309d33b59d6dd29ade5d9cb0637254b25721412a43da06e2e821550a565",
-      "bytes": 1735
+      "sha256": "c25aa453bc9564ee9b50ab480278d119c7a233aa613535f8580612101c2e68fc",
+      "bytes": 1763
+    },
+    {
+      "path": "crates/desen-core/src/motion/easing.rs",
+      "sha256": "b58c726f90f7729869c356a1e689c0b1ed8b4d5842ad81eb1c96ab039d0b1864",
+      "bytes": 6165
+    },
+    {
+      "path": "crates/desen-core/src/motion/exit.rs",
+      "sha256": "b28153b778df054765053a9b17c6cf18db97f04581c53b11b9723174b16e0f03",
+      "bytes": 2212
+    },
+    {
+      "path": "crates/desen-core/src/motion/mod.rs",
+      "sha256": "f303f8fea68caea42e9b2dbac1d55f66606dbed9026ddcb057f76f4796f709b0",
+      "bytes": 227
+    },
+    {
+      "path": "crates/desen-core/src/motion/navigation.rs",
+      "sha256": "7aede166861d0e332f40599586a172fb37d010ff81bc2af469deb0b194c3e7db",
+      "bytes": 1458
+    },
+    {
+      "path": "crates/desen-core/src/motion/plan.rs",
+      "sha256": "64e9d6752e3a0693ec294e264c7239f823dad33b5d4a86979b9bf7227e1b673b",
+      "bytes": 5051
+    },
+    {
+      "path": "crates/desen-core/src/motion/progress.rs",
+      "sha256": "109ded364777e24bb7f1e9a646263472ef9683e7fda0fe806b96bfd988640b05",
+      "bytes": 10829
+    },
+    {
+      "path": "crates/desen-core/src/motion/timeline.rs",
+      "sha256": "cd75a52ad9d16fb24c0e7f7b6d596d3dbc70d0191d611cbffc7c9fa3ee81cb39",
+      "bytes": 1565
+    },
+    {
+      "path": "crates/desen-core/src/motion/value.rs",
+      "sha256": "1f118f0e8dacab65ff46aedda73a708a44d256a0b42b434e82fd5aa864707f35",
+      "bytes": 11687
+    },
+    {
+      "path": "crates/desen-core/src/paint/booleans.rs",
+      "sha256": "33763a209d4bf6614186050c8322135e931a3cc6d57a00c755a56d51c5eacec8",
+      "bytes": 13732
     },
     {
       "path": "crates/desen-core/src/paint/builder.rs",
-      "sha256": "06051ed1fd373e1f77a066c7fb09a9d56d7b3af419d97a799211f73db504aa32",
-      "bytes": 42725
+      "sha256": "6759ed59649a202a443dc2666f1568ed0ae87c19da33f804f9d01bb28d31b5f0",
+      "bytes": 73323
+    },
+    {
+      "path": "crates/desen-core/src/paint/builder/booleans.rs",
+      "sha256": "a9ae9e83d79906571e3b83ad405ae48d73f50bc6707731d1e5737e7961ff2581",
+      "bytes": 2355
+    },
+    {
+      "path": "crates/desen-core/src/paint/builder/bytes.rs",
+      "sha256": "cbcc8abdf5fc53c22db383740c5eef917fb7020a176e85d3b6a3ded6634e3fd7",
+      "bytes": 10988
+    },
+    {
+      "path": "crates/desen-core/src/paint/controls.rs",
+      "sha256": "a9a6e775e1217c11eecd8d19fba485dc8452abe8737395de702abd068c5d04cc",
+      "bytes": 483
     },
     {
       "path": "crates/desen-core/src/paint/damage.rs",
-      "sha256": "3ee88d0a281ac31b1a3cffbcfe3deca15ff30b90ff9ea03895b4675757c719f7",
-      "bytes": 11110
+      "sha256": "542ff9233797020a5d6d37e07021757171839402bded7c5254c13e5d0265f582",
+      "bytes": 12000
+    },
+    {
+      "path": "crates/desen-core/src/paint/effects.rs",
+      "sha256": "906bffb383dd54f5cd4245c682b0646101fcb22061faf4db8eedd0e084ab414f",
+      "bytes": 5406
+    },
+    {
+      "path": "crates/desen-core/src/paint/file_image_tests.rs",
+      "sha256": "fd09cbe916bb9c49e5f18354faeab976b8ece715b99898bb2b3e47f3fe16870f",
+      "bytes": 16155
+    },
+    {
+      "path": "crates/desen-core/src/paint/frames.rs",
+      "sha256": "c0b211ddf6b4451b0ffa91f60c02986a414eaf73bcf098ab4ba8b4fe423b507c",
+      "bytes": 7176
+    },
+    {
+      "path": "crates/desen-core/src/paint/frames/bytes.rs",
+      "sha256": "b24f1cce4f0fda1ccdae91216e6fef99543f9341412cb772eb47d68377e3e787",
+      "bytes": 4717
+    },
+    {
+      "path": "crates/desen-core/src/paint/frames/bytes/tests.rs",
+      "sha256": "dd6d531dcf169cef576a288aeb62883876f9b539ab384397e57303a4632ece28",
+      "bytes": 6812
     },
     {
       "path": "crates/desen-core/src/paint/geom.rs",
@@ -1187,13 +1772,78 @@
     },
     {
       "path": "crates/desen-core/src/paint/glyphs.rs",
-      "sha256": "f4412004b4b42bdc035f6002dfa8c94457a8145350cbd83c60e0d037ff47015d",
-      "bytes": 3347
+      "sha256": "6332074625eb9623f8483489523e2fe8c12bbf8a24db2101862af6844f3c18fd",
+      "bytes": 3695
+    },
+    {
+      "path": "crates/desen-core/src/paint/ids.rs",
+      "sha256": "5928ad7510700f52b0cbe30bd847659b30992007e594144f74ec066485e218d5",
+      "bytes": 2483
+    },
+    {
+      "path": "crates/desen-core/src/paint/image_content_fit_tests.rs",
+      "sha256": "f4566f2fed7a942f72be656832d59638eea820383ca1e90ba7b6eedb9c99bb32",
+      "bytes": 6705
+    },
+    {
+      "path": "crates/desen-core/src/paint/image_fill_tests.rs",
+      "sha256": "5fa092aecf9f148fe6de3bccbc0ed05d578f311ae64b8c5888cb205eb88ac7f1",
+      "bytes": 6767
+    },
+    {
+      "path": "crates/desen-core/src/paint/image_ownership_tests.rs",
+      "sha256": "442cca3e4c9a93c472b24142b9a3a880f04d7a2994505edadd9befd379f2b45b",
+      "bytes": 12633
+    },
+    {
+      "path": "crates/desen-core/src/paint/image_source_use_tests.rs",
+      "sha256": "77f8aea6e56e6f6506c9014c256c11413133e44cab7873f9dd3d0967c22a87c0",
+      "bytes": 8264
+    },
+    {
+      "path": "crates/desen-core/src/paint/image_task_tests.rs",
+      "sha256": "d5a4fd599dfa2a9bfb7a47065cc1bc9e0726ed687ac3175e90d5daa6e9b52c96",
+      "bytes": 6158
+    },
+    {
+      "path": "crates/desen-core/src/paint/image_url_tests.rs",
+      "sha256": "719b143c5babddedfd4e00d76debba13fb8d50a7b36b2944debe03ae3ebd131d",
+      "bytes": 11644
+    },
+    {
+      "path": "crates/desen-core/src/paint/image_validation_tests.rs",
+      "sha256": "73111988284061a9a9fa03cd8f456fc0d1fd08baef899e760d351a784fdd86d3",
+      "bytes": 9835
+    },
+    {
+      "path": "crates/desen-core/src/paint/images.rs",
+      "sha256": "94f7e1a71735cb78529d13af05ea52dda6de0170ab8367c86d3e9845c48e4556",
+      "bytes": 5042
+    },
+    {
+      "path": "crates/desen-core/src/paint/jpeg_deferred_tests.rs",
+      "sha256": "6d9d8cd700c1d78741ff72200f00f73dd4af6ab49c706eae7d627e37e53dfdf3",
+      "bytes": 10852
+    },
+    {
+      "path": "crates/desen-core/src/paint/jpeg_ingress_tests.rs",
+      "sha256": "c6ed21bcebfe0fb40b211fec56f51d524a1211ca03a780b96145c293e4fb59ca",
+      "bytes": 91914
     },
     {
       "path": "crates/desen-core/src/paint/mod.rs",
-      "sha256": "70a37733f1f54ff674095809d376feeb167f387ec8049a5a9388bb2e8f2cb8b9",
-      "bytes": 1538
+      "sha256": "369095164aa0b057264ecd7829df52e0db0c49496e85a916d65d78f17a6bd437",
+      "bytes": 2720
+    },
+    {
+      "path": "crates/desen-core/src/paint/png_ingress_tests.rs",
+      "sha256": "60532c00af943bf6cecac07d274112bc4c7e275367947115bd1e9b2a8e8ff410",
+      "bytes": 64273
+    },
+    {
+      "path": "crates/desen-core/src/paint/png_reserved_tests.rs",
+      "sha256": "507c5a985fe39bfdc276f771d67a66031471a311e8efcccfcf3c399e59240843",
+      "bytes": 6357
     },
     {
       "path": "crates/desen-core/src/paint/scrollbar.rs",
@@ -1201,39 +1851,84 @@
       "bytes": 6577
     },
     {
+      "path": "crates/desen-core/src/paint/svg.rs",
+      "sha256": "011bfdd35491e19f68199707c51dbc8a05424b1f10f00f76642fde6a5c137694",
+      "bytes": 29996
+    },
+    {
       "path": "crates/desen-core/src/paint/tests.rs",
-      "sha256": "ab89682f7e409b31daa8e7c35ffd75345f899cbc6db7c3b4fd10dc33e7a05870",
-      "bytes": 42413
+      "sha256": "26cb5f1137c76e53298dbfec9d6d9f917af2ac2a070cabdbdc197219c2ee0ded",
+      "bytes": 48171
     },
     {
       "path": "crates/desen-core/src/paint/tree.rs",
-      "sha256": "01ad26c793580e1146237b1313454b7808bb1a9ffcecb974990c358148d1c079",
-      "bytes": 22727
+      "sha256": "7251d89a670703c0ff4ffddc57eaefc44454ee8bc5ade4c9c6f87afaf9e6e958",
+      "bytes": 43259
+    },
+    {
+      "path": "crates/desen-core/src/paint/vectors.rs",
+      "sha256": "2217f9c55b82e2f5c5a1c3e201e26c6ba695c2772f63e2db386249f3d5819264",
+      "bytes": 12733
+    },
+    {
+      "path": "crates/desen-core/src/paint/vectors/arc.rs",
+      "sha256": "3ef882a9c8334a0af86d076c739f90b5121479d000b3b9d62a3719d6f34eb3f1",
+      "bytes": 4575
+    },
+    {
+      "path": "crates/desen-core/src/paint/visual.rs",
+      "sha256": "c943d8b5e7294d15b05a9eb0a7f57cbdd0db11eaa6d481903968676e423381da",
+      "bytes": 1580
+    },
+    {
+      "path": "crates/desen-core/src/raster/inflate.rs",
+      "sha256": "0f06994649e60213f69d5383858cab27265079ad07a91798c08b0bfe8558e0d7",
+      "bytes": 9687
+    },
+    {
+      "path": "crates/desen-core/src/raster/jpeg.rs",
+      "sha256": "215cd9df361e68b2e4ea420fa72d75c723839b0063318c3c60a70922653a6166",
+      "bytes": 33718
+    },
+    {
+      "path": "crates/desen-core/src/raster/mod.rs",
+      "sha256": "1aa3866ae95d4a08b9ba06852fba69421d279e7bdbaa30986cd1fd77d93434c6",
+      "bytes": 2297
+    },
+    {
+      "path": "crates/desen-core/src/raster/png.rs",
+      "sha256": "36b946e0b06b960be0a8d0703459a07f875e3399fb5508727e95478a6536beaa",
+      "bytes": 15345
     },
     {
       "path": "crates/desen-core/src/reactive/mod.rs",
-      "sha256": "70dff0f75f4b7afbb4dcbdc691672f0d1cee608f0b9d7c8da7b41bd01feaf26a",
-      "bytes": 78867
+      "sha256": "ff310f2a311030421657393ef8878805ed402a771108b4f04acd7ecad50887ef",
+      "bytes": 94604
     },
     {
       "path": "crates/desen-core/src/runtime/actions.rs",
-      "sha256": "fd82cc0dec3db02f62cc83ba38ec6a65a3fa821f805cfbfa3e8abb0714118bc6",
-      "bytes": 31440
+      "sha256": "ef2d3080aeed258b5c9cb294c56d5b46e77475e41cfcffd67fbe2a4bade7f5a0",
+      "bytes": 41487
+    },
+    {
+      "path": "crates/desen-core/src/runtime/authorization.rs",
+      "sha256": "adaf323bfcefcb5842b4bdba874056def9a81910618e79f5e9b542ba108f3c05",
+      "bytes": 2839
     },
     {
       "path": "crates/desen-core/src/runtime/canvas.rs",
-      "sha256": "f08cee68b981377afe8efdf3c7b6df57008c4debcd2cf1a317d42097ec46042e",
-      "bytes": 88238
+      "sha256": "6df8d995675f12388d21f7d0b2dec81bad3326586a46c14000834bcbb967217a",
+      "bytes": 87497
     },
     {
       "path": "crates/desen-core/src/runtime/clocks.rs",
-      "sha256": "2f515db78482a2bd75b97d4ad4fd2b3a616775bd83eddc806afc7bd379b076ff",
-      "bytes": 3431
+      "sha256": "38c6f5529000c543cf992e0e64493ee4556e749222bfe5cbaa7ca162f2e5f14d",
+      "bytes": 19015
     },
     {
       "path": "crates/desen-core/src/runtime/dispatch.rs",
-      "sha256": "f21e0abd463009ecbd16e18fc62c489f888f815a912cd004033e7b5cab5f4a37",
-      "bytes": 23663
+      "sha256": "1505e9a09cdac798eb07097d2a3f708e89d6e0258dc90f9f5b60e678022c8f4e",
+      "bytes": 24768
     },
     {
       "path": "crates/desen-core/src/runtime/evaluate.rs",
@@ -1241,24 +1936,79 @@
       "bytes": 1883
     },
     {
+      "path": "crates/desen-core/src/runtime/focus_closure.rs",
+      "sha256": "e174954946e613c241754169c4b4463160335aa0e18c2ed4c2fdcdea4b89c1f8",
+      "bytes": 1678
+    },
+    {
+      "path": "crates/desen-core/src/runtime/forwarded_system.rs",
+      "sha256": "5ec50bc934b556baf7db86b51a87913c7ef7428302a1a9d22e1b53ea53fc3998",
+      "bytes": 3179
+    },
+    {
       "path": "crates/desen-core/src/runtime/globals.rs",
-      "sha256": "c79cc728ab6295f52dfe2faa1df4e5db20a43f11296ddef52dcdd5d2d3f47d2c",
-      "bytes": 31315
+      "sha256": "231ad61c97007a4ecb37247367850ff0cb2504b232de7e3a44bb215b1e8a7469",
+      "bytes": 32304
     },
     {
       "path": "crates/desen-core/src/runtime/history.rs",
-      "sha256": "4c018893755737d1c8e68d057f623419429170899900a8ea2b56bee4264e4f1f",
-      "bytes": 28242
+      "sha256": "ff6a16e46e12bcf798a13867411f990af0d36d320816af614949246770a6e21f",
+      "bytes": 31266
+    },
+    {
+      "path": "crates/desen-core/src/runtime/images.rs",
+      "sha256": "a89d74806050c806b2040634abbf5100bdec832b8e459e89c199be0a6874626a",
+      "bytes": 39071
+    },
+    {
+      "path": "crates/desen-core/src/runtime/images/fetch.rs",
+      "sha256": "638cf288df81d9d4eea2fce257125773195a987e9492cc67f12f423e01092209",
+      "bytes": 15076
+    },
+    {
+      "path": "crates/desen-core/src/runtime/images/value_tests.rs",
+      "sha256": "1a9b0a904cdc11537a8dec16cbbb3bae35921c7896188e6fdc580e336c1cd864",
+      "bytes": 6984
+    },
+    {
+      "path": "crates/desen-core/src/runtime/library.rs",
+      "sha256": "eab9036a343201e7793fac9b1e7ae79288d41fa2044c55316b47754b7733c42c",
+      "bytes": 5319
+    },
+    {
+      "path": "crates/desen-core/src/runtime/library_assets.rs",
+      "sha256": "268fffb992f46c3f6c4ac17e75086737731b3df7ac262c56949e1c4d7c2f0d57",
+      "bytes": 8227
+    },
+    {
+      "path": "crates/desen-core/src/runtime/library_instance.rs",
+      "sha256": "4475e6f7cb0831b8f073da9ca95b38e484738268e000033c163d072e5bd86650",
+      "bytes": 14143
+    },
+    {
+      "path": "crates/desen-core/src/runtime/library_live.rs",
+      "sha256": "efd72efc3bf3c3db064b08dedf27bd67a2c1bfb2784812d3b104ac58960808d3",
+      "bytes": 33667
+    },
+    {
+      "path": "crates/desen-core/src/runtime/library_program.rs",
+      "sha256": "7767f6ef56ca62f7f635fde10cc7c6887b0c81592d41650537acd86a1e32077e",
+      "bytes": 3045
+    },
+    {
+      "path": "crates/desen-core/src/runtime/library_sources.rs",
+      "sha256": "59efb5db22e0890ba82369b940ee5de3a6d3bccfe0f44e01e437484f8e2277ee",
+      "bytes": 14092
     },
     {
       "path": "crates/desen-core/src/runtime/mod.rs",
-      "sha256": "4cb39e8b578806b103f90dcbec8e832ab9465da70c2a721008066e0575a5532a",
-      "bytes": 54889
+      "sha256": "d341bdd9190081f087cab68c2b8afcaa604a87d2284c402089f84c7550411e3d",
+      "bytes": 88979
     },
     {
       "path": "crates/desen-core/src/runtime/mount.rs",
-      "sha256": "bc46d80cd5688bfb743a0cd18175f6b397903580b535b653cac683448ed11f24",
-      "bytes": 54457
+      "sha256": "0b973b1fe7155cc9b7c8121ead336ecf404425ea96cdb71726f4dbf736310a63",
+      "bytes": 56651
     },
     {
       "path": "crates/desen-core/src/runtime/names.rs",
@@ -1266,14 +2016,39 @@
       "bytes": 5451
     },
     {
+      "path": "crates/desen-core/src/runtime/native_values.rs",
+      "sha256": "a7ce12ae80f3553d9ab49c46d05fc89c61c4cc8042860ab0904b0ac51806b303",
+      "bytes": 12375
+    },
+    {
       "path": "crates/desen-core/src/runtime/navigation.rs",
-      "sha256": "ab6d8ab9b0eacb5de8dbb4222e9a34c582ea2f78245a79392543bd6b4550b194",
-      "bytes": 18922
+      "sha256": "767f4f73a260be22b9f706bebcbbe2c0ea0b97083005c8ed8a92c4664c818d33",
+      "bytes": 37819
+    },
+    {
+      "path": "crates/desen-core/src/runtime/optimistic.rs",
+      "sha256": "a53b31553913a8bfc75b4d8c878a9c1b6d78198d512f6c667162c43882ef8669",
+      "bytes": 22099
+    },
+    {
+      "path": "crates/desen-core/src/runtime/oracle.rs",
+      "sha256": "5703fce9698de82ae57924e383b04b26e000b69a94d94f84ef6c1f3c0546b82c",
+      "bytes": 25636
+    },
+    {
+      "path": "crates/desen-core/src/runtime/oracle/file_expr_tests.rs",
+      "sha256": "d5a8ab8ce454771683ea31666ba9a5972af447179ae777efc6716a598ba6c4d8",
+      "bytes": 4360
+    },
+    {
+      "path": "crates/desen-core/src/runtime/pagination.rs",
+      "sha256": "978b2a912d54ae3c4bb18e0f4f63872b0974b4e6066708c6db553667cfa91d0c",
+      "bytes": 2345
     },
     {
       "path": "crates/desen-core/src/runtime/persist/mod.rs",
-      "sha256": "d7caf27c2ff25afac7ed380c87d95dd235b4e093b1dc2af6b428bf3d17c38a53",
-      "bytes": 10738
+      "sha256": "9d011c1963b76cf871732947720a4572254b640a2b67ff8629478663342d773e",
+      "bytes": 15356
     },
     {
       "path": "crates/desen-core/src/runtime/persist/tests.rs",
@@ -1281,24 +2056,84 @@
       "bytes": 4498
     },
     {
+      "path": "crates/desen-core/src/runtime/presentation.rs",
+      "sha256": "268820113fca99c473c1c9a049a20eb360d386b177fdf29f9b8ca8fe3a63fe22",
+      "bytes": 16818
+    },
+    {
+      "path": "crates/desen-core/src/runtime/presentation/animation.rs",
+      "sha256": "cb3b69754e2bea6b75b4c5abcf6f0d6b7ca6e3903fb37455aec86bc2d0e5ee82",
+      "bytes": 6457
+    },
+    {
+      "path": "crates/desen-core/src/runtime/presentation/clock.rs",
+      "sha256": "c73de5942f29ae72cd5a4d44e5eb6821bc6f3f9ecf1a8c1cea15e145215343aa",
+      "bytes": 12955
+    },
+    {
+      "path": "crates/desen-core/src/runtime/presentation/exit.rs",
+      "sha256": "e53f12bb6e1fbbafa2c676bc9ef7c60cbf448925eec2b693acb59eff4b716427",
+      "bytes": 10994
+    },
+    {
+      "path": "crates/desen-core/src/runtime/presentation/frame.rs",
+      "sha256": "e99dcbabfbe39c0931a771b0728ed6899fa4679f828c4d428bb547e0f2edca4a",
+      "bytes": 13245
+    },
+    {
+      "path": "crates/desen-core/src/runtime/presentation/transition.rs",
+      "sha256": "5f06958e7a31dd54cc8cd5dc117fc03bbda9b45265a6a46e986042bfeb29d38a",
+      "bytes": 45289
+    },
+    {
       "path": "crates/desen-core/src/runtime/props.rs",
-      "sha256": "c2341dd27a81e60be7ccd8e1774be0eb3fbcc7a253385259abf42ede2169bcd4",
-      "bytes": 56306
+      "sha256": "5e0eacfe98ec24357e89e0266d149134ab4e901b64bf8c2b9561f89661dee650",
+      "bytes": 60221
+    },
+    {
+      "path": "crates/desen-core/src/runtime/read_reports.rs",
+      "sha256": "1732670fff59f8e4bc4074f04cad9783410c61de67fa23df5046fde34e0be97b",
+      "bytes": 774
+    },
+    {
+      "path": "crates/desen-core/src/runtime/reload.rs",
+      "sha256": "95c7be1e67cf36d20aaf16ea95706f22243094960cca7f8c85edebaef46f16d5",
+      "bytes": 8998
     },
     {
       "path": "crates/desen-core/src/runtime/requests.rs",
-      "sha256": "bafa110a82d3cee8b687c62ec0fded11dfd1026770eb73c9240e8a87b290c001",
-      "bytes": 46249
+      "sha256": "3adcf37b73541e694f5eccc33f72443a882d0f85337907972187570deb84edb9",
+      "bytes": 78387
+    },
+    {
+      "path": "crates/desen-core/src/runtime/samples.rs",
+      "sha256": "b647829fd2e0b4485441aa314bb1e805f91b1a4f4c46aba35ada36ceb183894e",
+      "bytes": 23988
     },
     {
       "path": "crates/desen-core/src/runtime/scope.rs",
-      "sha256": "5b90c48e4b91dc30beff4691643922a31039de665a1ed615c4eb83fda913126c",
-      "bytes": 31086
+      "sha256": "6f36f9295bfc6cf3345f6ecaec83a0db9554b19ebffbd867afaa64df3de0f72c",
+      "bytes": 33189
+    },
+    {
+      "path": "crates/desen-core/src/runtime/selection.rs",
+      "sha256": "72c62907887ea7976f7977772bbf585f1e65b59152d92d8dedb9ccad0d7135c0",
+      "bytes": 4271
+    },
+    {
+      "path": "crates/desen-core/src/runtime/source_snapshot.rs",
+      "sha256": "b365817d554a837a01fafff817259d4d3dbc97a54559f17ac37238da9bfa1791",
+      "bytes": 3217
+    },
+    {
+      "path": "crates/desen-core/src/runtime/sources.rs",
+      "sha256": "95e9d41deef1917e49145938edf545fb58051b7aa2dde559323521cf614448a5",
+      "bytes": 44153
     },
     {
       "path": "crates/desen-core/src/runtime/task.rs",
-      "sha256": "1f52b61cc7b3a4058be3bb4264af62bfbf7ac5a24ba8b65a1aeb9f1d66e6075d",
-      "bytes": 8463
+      "sha256": "42437728697ce09715c2b378c3dd501c80e05f58351c083e9333cf2b17d8f18c",
+      "bytes": 9588
     },
     {
       "path": "crates/desen-core/src/runtime/tests/basics.rs",
@@ -1307,13 +2142,18 @@
     },
     {
       "path": "crates/desen-core/src/runtime/tests/canvas.rs",
-      "sha256": "69e16e98c37a37274ae6a01307d362a9f8b42a5fa6b4cc3255b8ff1a9ceeef9f",
-      "bytes": 192557
+      "sha256": "91854e9b2c0c37f90b425567a48c53964a516698cb6f7d032ae1121acd4b4303",
+      "bytes": 198545
+    },
+    {
+      "path": "crates/desen-core/src/runtime/tests/credential_causality.rs",
+      "sha256": "e7209fa67390caa2d32dc25b138dc97fc0b50e024cb4e688297d5ce2ebd59776",
+      "bytes": 6641
     },
     {
       "path": "crates/desen-core/src/runtime/tests/history.rs",
-      "sha256": "162d10ac8df1f1476af9213fc6f5963f429c08d937697cbe404f54070a8a5825",
-      "bytes": 40886
+      "sha256": "1adf78492d09f320740bc168c9a7881aad5933dacc9a584c02d2e25e011e0c3a",
+      "bytes": 40896
     },
     {
       "path": "crates/desen-core/src/runtime/tests/id_index.rs",
@@ -1324,6 +2164,16 @@
       "path": "crates/desen-core/src/runtime/tests/leaves.rs",
       "sha256": "d82b74bff10f708537fd1096dc64a8cfbe3bd0a15c26dc3a73db6bc3bd4462ff",
       "bytes": 25973
+    },
+    {
+      "path": "crates/desen-core/src/runtime/tests/library_asset_identity.rs",
+      "sha256": "d172e0d90fcb85058bf8a700dd5f0a82186faf147b829f4a6381fca2baab191b",
+      "bytes": 12805
+    },
+    {
+      "path": "crates/desen-core/src/runtime/tests/library_sharing.rs",
+      "sha256": "6f30ebeb60070835be28cf1ec9d3b99c96d4f734b2e870106efcf02155629c86",
+      "bytes": 9960
     },
     {
       "path": "crates/desen-core/src/runtime/tests/lists.rs",
@@ -1337,8 +2187,18 @@
     },
     {
       "path": "crates/desen-core/src/runtime/tests/mod.rs",
-      "sha256": "c3038fb0aa42724e2dace50f44aabbf88c206126ba0a1f7f5ac8f50187fa0cdb",
-      "bytes": 4908
+      "sha256": "51463a2cde9961f33abcd55ed7bb2426762bfc8fdce0abae9f0ba384e50c02ab",
+      "bytes": 5470
+    },
+    {
+      "path": "crates/desen-core/src/runtime/tests/optimistic.rs",
+      "sha256": "7c3d606fad12c3ab8ef76c6d9aed32170e7fbfb7d90a8f8c2fee4dc9c7b95aa5",
+      "bytes": 9041
+    },
+    {
+      "path": "crates/desen-core/src/runtime/tests/optimistic_order.rs",
+      "sha256": "a9f5838201519c80b164d2d380a72f6270ac35a94fb52f2f53d013d45d13b959",
+      "bytes": 1483
     },
     {
       "path": "crates/desen-core/src/runtime/tests/ordering.rs",
@@ -1347,18 +2207,28 @@
     },
     {
       "path": "crates/desen-core/src/runtime/tests/package.rs",
-      "sha256": "f8fb563649eecd515fc2ddce9466651448610b42449726b1763bb5bb4ad7f379",
-      "bytes": 5544
+      "sha256": "830321b7fbf1d1b41dc1016eaba471782377a6f4d645e37b5bbfb5c893ec12c3",
+      "bytes": 5593
     },
     {
       "path": "crates/desen-core/src/runtime/tests/requests.rs",
-      "sha256": "59368cbe4ba913d5e8bc97b1f50d7685e9044d7e760f98d58a50d71e47f2859c",
-      "bytes": 40824
+      "sha256": "03d95ccfc09220f4cc4b83fd1f5f6f80521fe42bfb1206e3ee0ac9347b8eee61",
+      "bytes": 63713
+    },
+    {
+      "path": "crates/desen-core/src/runtime/tests/review_p1.rs",
+      "sha256": "4d29a837c8ce793f0b424fe4c614bf5018f408ae5013619b3ac23c1c5d292f20",
+      "bytes": 4723
     },
     {
       "path": "crates/desen-core/src/runtime/tests/rules.rs",
-      "sha256": "7ff6b60408d784fbea45405f4bad5e36fd2fc20f92e5bec2c9cdcc3e31658060",
-      "bytes": 96848
+      "sha256": "d6562cab872eb53587a69b0c0d77eaa213cab729e0786dc43b8416de969e496a",
+      "bytes": 104622
+    },
+    {
+      "path": "crates/desen-core/src/runtime/tests/samples_timeline.rs",
+      "sha256": "13192af6d81dffe64cf93c57946f35a5cba9f80024ecbcb9e05ff55487dbbd02",
+      "bytes": 13137
     },
     {
       "path": "crates/desen-core/src/runtime/tests/scope_lookup.rs",
@@ -1366,9 +2236,19 @@
       "bytes": 18071
     },
     {
+      "path": "crates/desen-core/src/runtime/tests/source_identity.rs",
+      "sha256": "1fb2b9914a4d46d9c7576548e89debe03459cad379df30844faed47f50915ec2",
+      "bytes": 4688
+    },
+    {
+      "path": "crates/desen-core/src/runtime/tests/sources.rs",
+      "sha256": "d2dc7936c850c840e102d781685b16496a1482316d8c25cf34f72b9696af4dd5",
+      "bytes": 8304
+    },
+    {
       "path": "crates/desen-core/src/runtime/transaction.rs",
-      "sha256": "ba523756874f02d7836f17a2bbc39b845c6665399ffb1673c1221f2751d7bcca",
-      "bytes": 40963
+      "sha256": "77564e28746f2862bdda76cef546fefaf70545ca1f44132798ba5e1b02fa8ed3",
+      "bytes": 42524
     },
     {
       "path": "crates/desen-core/src/runtime/watch.rs",
@@ -1376,9 +2256,14 @@
       "bytes": 5494
     },
     {
+      "path": "crates/desen-core/src/runtime/window_range.rs",
+      "sha256": "0c8020cf20de753b184588ca55b12264b827427e9b613855740d01f6e3b7d600",
+      "bytes": 4236
+    },
+    {
       "path": "crates/desen-core/src/runtime/world.rs",
-      "sha256": "f5efda4abc0f430d7fa485f0810bbca67063d00166532bdc14c65d0e6877b849",
-      "bytes": 70810
+      "sha256": "34402587df20b830c59c4d3223f8b0058eeb495b10b4b2530437f020cf52aba2",
+      "bytes": 77508
     },
     {
       "path": "crates/desen-core/src/schema/lint.rs",
@@ -1387,13 +2272,13 @@
     },
     {
       "path": "crates/desen-core/src/schema/mod.rs",
-      "sha256": "80f675f3cb434d5dd47a93d6ee4bd33eaea249ae0c74de2dd412ccb84d71cc18",
-      "bytes": 15671
+      "sha256": "b8bd89fabceb544a789c1b33b576c701642b991880b27c50cb7397b4cf8f973e",
+      "bytes": 16353
     },
     {
       "path": "crates/desen-core/src/schema/table.rs",
-      "sha256": "5a4fed965e1b56be1c6a7f39da1b0a99d00b7576cc9419b4538746be6131666d",
-      "bytes": 849628
+      "sha256": "0535efbdc3e36614356ba785598ac96796955b6875b7d87cedd21e12f020ac56",
+      "bytes": 855215
     },
     {
       "path": "crates/desen-core/src/schema/tests.rs",
@@ -1402,13 +2287,13 @@
     },
     {
       "path": "crates/desen-core/src/syntax/document.rs",
-      "sha256": "df07c7470413f6e547e751f8a2e76a56a2d312f96495d564a23d8c4c2c951ca3",
-      "bytes": 15279
+      "sha256": "d6a22872b64252caf9d0f908574ace896e53a2db7618b84edb4e57beb82df013",
+      "bytes": 15293
     },
     {
       "path": "crates/desen-core/src/syntax/folder.rs",
-      "sha256": "6bd0a32fc46871c76d0e34eb1ee228a7cd18939aa50e8f76ca6935984ff3ecda",
-      "bytes": 19435
+      "sha256": "86edfdb5fd386d8df2f872bab8f9eac641aaae09d88c4e7159d31795d77131b8",
+      "bytes": 20626
     },
     {
       "path": "crates/desen-core/src/syntax/identity.rs",
@@ -1422,13 +2307,13 @@
     },
     {
       "path": "crates/desen-core/src/syntax/lines.rs",
-      "sha256": "a450f689f76d26bb8821b5d4cde5cd215c9d9d7f00e28a05181040fb0a2861c6",
-      "bytes": 19365
+      "sha256": "b9f23d6825c9f566fcb30feacc7689f778c6c24117637027286af6b3354cf860",
+      "bytes": 28992
     },
     {
       "path": "crates/desen-core/src/syntax/mod.rs",
-      "sha256": "aa6b90fb7b80f42705c567c07c5d07fa9379bcec39b25f130bd9a29d136d8282",
-      "bytes": 9206
+      "sha256": "3cab2c9dec311949f4a086b0b47ae82b65bcaa11efe6c5416bdd88708760556c",
+      "bytes": 9359
     },
     {
       "path": "crates/desen-core/src/syntax/node.rs",
@@ -1437,8 +2322,8 @@
     },
     {
       "path": "crates/desen-core/src/syntax/normal.rs",
-      "sha256": "3b0e1073672cdf98cd0d1dd32059bbf0cf8d80e1ea6772356de8742e93e23879",
-      "bytes": 40382
+      "sha256": "12fc0ca97ac5c3f73ba376e06091149235d9356753012c7dc76d42d7ba45434b",
+      "bytes": 40392
     },
     {
       "path": "crates/desen-core/src/syntax/notes.rs",
@@ -1462,13 +2347,23 @@
     },
     {
       "path": "crates/desen-core/src/syntax/printer.rs",
-      "sha256": "e372e16f376fa5d6e8de32027549d5f6ece7cce420493e9a1378afc939ee546c",
-      "bytes": 82843
+      "sha256": "f96f8b4372d2f4196195e175277816843c6ad2486ea9ad5dc5b84e42ee93577c",
+      "bytes": 100128
     },
     {
       "path": "crates/desen-core/src/syntax/source.rs",
       "sha256": "035c394f0aad5f4df2273325c7cea78ab16da6b4299b6ae61e0b7427ad2baf31",
       "bytes": 4338
+    },
+    {
+      "path": "crates/desen-core/src/syntax/svg_path.rs",
+      "sha256": "1aad2b0a5be03245cc6f6c40943819eea9ed85b6a88ffca422d60b2e546f1dfa",
+      "bytes": 3692
+    },
+    {
+      "path": "crates/desen-core/src/syntax/zero.rs",
+      "sha256": "84537139f1ed99684e4fd90683b2b87d1937e34cf023487f32e97db1e956b0c4",
+      "bytes": 1516
     },
     {
       "path": "crates/desen-core/src/text/bundled.rs",
@@ -1517,18 +2412,18 @@
     },
     {
       "path": "crates/desen-core/src/text/measure.rs",
-      "sha256": "9423ab96bb0ae32daee851efbae008940d4ba4721af326a453a5ad2c8745b390",
-      "bytes": 18645
+      "sha256": "9c07d48b08a371822be2ff35715b9126663cffc08c8263eddce15e43b7352928",
+      "bytes": 19166
     },
     {
       "path": "crates/desen-core/src/text/mod.rs",
-      "sha256": "5c0e90556c690e067a222007e5b82143f132b4007320f52f15bd5ef01cf94f0f",
-      "bytes": 1843
+      "sha256": "f912c472c8ef13af532f7fb997968a1171f61901e8dcbc68e5f12cdb7252dc91",
+      "bytes": 1862
     },
     {
       "path": "crates/desen-core/src/text/paragraph/cache.rs",
-      "sha256": "a4507e78d98bfe2a649190d439413fbb072fc84b7b1569586ecc2039078a6150",
-      "bytes": 11849
+      "sha256": "b63bfc8eb188c5e2a7422801e09182421228462166a619f9352759e5e7160bb8",
+      "bytes": 11986
     },
     {
       "path": "crates/desen-core/src/text/paragraph/lines.rs",
@@ -1576,6 +2471,11 @@
       "bytes": 3275
     },
     {
+      "path": "crates/desen-core/src/text/selection.rs",
+      "sha256": "a939110e5a886339af890f386010607f2642c40b11d1a33164e3bf79c33aecb9",
+      "bytes": 587
+    },
+    {
       "path": "crates/desen-core/src/text/shape.rs",
       "sha256": "9afb0f28705a6ee2a3a7e406d540b46e41929f937f4a7d13f5e2cd30fe9635f6",
       "bytes": 7541
@@ -1587,13 +2487,13 @@
     },
     {
       "path": "crates/desen-core/src/text/tests/mod.rs",
-      "sha256": "f4d8be7e3eb427ce98e82f74431136b07ba6d7ad5a4cb350d0111eab93fd0d87",
-      "bytes": 29539
+      "sha256": "6116c078a1facf897b81c61a49ce9fb133eeba9ec502d6c3ab0dca056a86f4a8",
+      "bytes": 29560
     },
     {
       "path": "crates/desen-core/src/text/tests/raster.rs",
-      "sha256": "6ed7d191b039a7b52d16e02ff7e49177b452c63d4dd7889ff41bb2ebcd520127",
-      "bytes": 5807
+      "sha256": "00d5fedf99af6e60e5803bbd74201eead382c94337b76d4c7c5332d2399c2621",
+      "bytes": 5828
     },
     {
       "path": "crates/desen-core/src/tokens/color.rs",
@@ -1602,8 +2502,8 @@
     },
     {
       "path": "crates/desen-core/src/tokens/export.rs",
-      "sha256": "3a548a3c79ff7af622a95ee559dc1742a09596d03bf69dd7e77ce575eb7aa8ea",
-      "bytes": 23843
+      "sha256": "e78393b26ebc9b8458ebef29c74449be0f401e658431fa93441d7ac4a120ec10",
+      "bytes": 37696
     },
     {
       "path": "crates/desen-core/src/tokens/format.rs",
@@ -1616,14 +2516,24 @@
       "bytes": 78546
     },
     {
+      "path": "crates/desen-core/src/tokens/legacy_export.rs",
+      "sha256": "f7c60d29ecafd0a12c36073801cc3780beae3a7ef9fb9c4dd8fca4b24b5c210e",
+      "bytes": 23934
+    },
+    {
+      "path": "crates/desen-core/src/tokens/legacy_json.rs",
+      "sha256": "72e33dfe1816e962e970d6c098069ba37678e4a2838e5fc0e481abc47818c8b0",
+      "bytes": 4940
+    },
+    {
       "path": "crates/desen-core/src/tokens/map.rs",
       "sha256": "87b50dc36a5fa9dfa78884ebf7879aee57506438c810060fdca69713552fe1b3",
       "bytes": 4639
     },
     {
       "path": "crates/desen-core/src/tokens/mod.rs",
-      "sha256": "337d461d43775fb94e5d3ae5ba04ab97d95652a0697c3b8311c11e95695e312e",
-      "bytes": 14881
+      "sha256": "06847f953337ffcd995c984a5c813baf36244dbb40f01464baae8ea19b1ba4b9",
+      "bytes": 15024
     },
     {
       "path": "crates/desen-core/src/tokens/resolver.rs",
@@ -1632,13 +2542,13 @@
     },
     {
       "path": "crates/desen-core/src/tokens/shadow.rs",
-      "sha256": "c9eff3c606fd3851e85d10a54669b28b0a29f59fc96295c74d1e838ff74d5e85",
-      "bytes": 13575
+      "sha256": "e1888fbd7603a042b99067b319b532f6ecd5f5c044dfc589f9c568f1d7961b39",
+      "bytes": 14303
     },
     {
       "path": "crates/desen-core/src/tokens/tests.rs",
-      "sha256": "f26b2463d26096c2017629c15692c285e9543f69ec15d5f73b8d5ac4dd1e57f6",
-      "bytes": 24514
+      "sha256": "40e337e5d7abb86db57a08fcd1a23cdd06e12e56901e22e5c444623abadb6dae",
+      "bytes": 28829
     },
     {
       "path": "crates/desen-core/src/types/engine.rs",
@@ -1652,8 +2562,8 @@
     },
     {
       "path": "crates/desen-core/src/types/mod.rs",
-      "sha256": "86d9f41f078c0e4306f63459fd299cd52440bb4693233a052ca39d168afba157",
-      "bytes": 35059
+      "sha256": "bc1cc26621c2a3a76bcd6bc135b6d0b7ed718ab88412ae02d6d2b2147402dde7",
+      "bytes": 39842
     },
     {
       "path": "crates/desen-core/src/unicode/case.rs",
@@ -1741,9 +2651,14 @@
       "bytes": 17118
     },
     {
+      "path": "crates/desen-core/src/value/image.rs",
+      "sha256": "30bdc7188244239e6e3bf0eccb08b7bf40582c67eb1b940969a0c4fdf3c1123e",
+      "bytes": 2464
+    },
+    {
       "path": "crates/desen-core/src/value/mod.rs",
-      "sha256": "bf92ad481286fc88d63a7cfb3002e8d26f800059c032ec66d71cf928e6439669",
-      "bytes": 53672
+      "sha256": "e1cf6e1bd28ceaaefbadbad50ee884e00ebc43d3a683529ca8d2455c3380eb3a",
+      "bytes": 71520
     },
     {
       "path": "crates/desen-core/tests/authored_transactions.rs",
@@ -1752,13 +2667,83 @@
     },
     {
       "path": "crates/desen-core/tests/check.rs",
-      "sha256": "dc3aa8f53dc79071b4e87425cfba9a71c22a002514b328830121afeb8d766d10",
-      "bytes": 13084
+      "sha256": "5657e3cce479acb92ba35ce6a1600bd5c34da6de05ca5faed0e71816858fa293",
+      "bytes": 13815
     },
     {
       "path": "crates/desen-core/tests/data/normalization.txt",
       "sha256": "2ff733a7def58ca5f46b3edea9a5ed7949f131f04f4e10e8652143a7c22891f3",
       "bytes": 1753694
+    },
+    {
+      "path": "crates/desen-core/tests/external_drop_scope.rs",
+      "sha256": "ce6b03bd74c16f2150f3314e4c3a1c90e121bc4b36b63045de5cf5f415fc14bc",
+      "bytes": 7559
+    },
+    {
+      "path": "crates/desen-core/tests/merge_fragments.rs",
+      "sha256": "45cf9a82684a20454e0fc657eb1b59349611b32710720f3b3d4a201da81602ab",
+      "bytes": 1508
+    },
+    {
+      "path": "crates/desen-core/tests/native_drag/admission.rs",
+      "sha256": "2730690404fdd4eb2082189f559badb3781dfd3c9d739a6f83a0c444977d5256",
+      "bytes": 6327
+    },
+    {
+      "path": "crates/desen-core/tests/native_drag/preparation.rs",
+      "sha256": "e79cd669452756c8a19df49838e8042439cfbc66e04b80ca2bc637dacfeecf1e",
+      "bytes": 35467
+    },
+    {
+      "path": "crates/desen-core/tests/native_drag/selection.rs",
+      "sha256": "09d67df0e6184b26ac15ad7200bdd40bf93ec1e2410ba7991861a19b230a75d9",
+      "bytes": 17174
+    },
+    {
+      "path": "crates/desen-core/tests/native_drag/snapshot.rs",
+      "sha256": "3f2ff83fd07863fc70678bae351c9683cbd6ea5684db8bcaa0c7b4162f6509f9",
+      "bytes": 12484
+    },
+    {
+      "path": "crates/desen-core/tests/native_drag/window_selection.rs",
+      "sha256": "44678bdd11d53f124bcaa0e310ac76cb00fdaf6280a32ca7f182b2b14965f68c",
+      "bytes": 24846
+    },
+    {
+      "path": "crates/desen-core/tests/native_drag_press.rs",
+      "sha256": "aba7831f373f0a3b9f20588ba65597496a887bbacd75a9b8c0fb0aba6de14b63",
+      "bytes": 356
+    },
+    {
+      "path": "crates/desen-core/tests/native_scroll_bounce.rs",
+      "sha256": "d8a215e14db7a3ca24d309d03cd9fba921821ec36f015aa4f70f576739d96a97",
+      "bytes": 13316
+    },
+    {
+      "path": "crates/desen-core/tests/navigation_chain.rs",
+      "sha256": "c436cc664d1c1bca4140e1a4173315dc518f72afe9d25f6532ef72caa522c04d",
+      "bytes": 9225
+    },
+    {
+      "path": "crates/desen-core/tests/navigation_layers.rs",
+      "sha256": "cafd8f4054321575f22ea74cf05485eba7b8618ae6595669fa9d6364bfa34448",
+      "bytes": 8018
+    },
+    {
+      "path": "crates/desen-core/tests/navigation_replace_pose.rs",
+      "sha256": "b974b70b931b37aa9cc1c7460358f7862bd86996f2313003ae083c54621f2ddd",
+      "bytes": 8171
+    },
+    {
+      "path": "crates/desen-core/tests/navigation_transitions.rs",
+      "sha256": "fd308785a664c16bd8240db4da20c3ceac4100f1a14278a48ad5847e63120bdb",
+      "bytes": 12318
+    },
+    {
+      "path": "crates/desen-core/tests/overlay_native_defaults.rs",
+      "sha256": "c3e5997cdf6dad50c95f1b413eb756f711e78f1c155cf78ee90678dd23a7ba28",
+      "bytes": 5941
     },
     {
       "path": "crates/desen-core/tests/page_creation_regression.rs",
@@ -1787,8 +2772,18 @@
     },
     {
       "path": "crates/desen-core/tests/syntax.rs",
-      "sha256": "531e02bcfde52d7012a4fc9f243f4b92ddd2858f86e3dd1ad3545ded8468c157",
-      "bytes": 59599
+      "sha256": "4446fd1c2d059cda2b040bcfce02ab8e2e389836cbcf74bc653fd0490a1978dc",
+      "bytes": 61919
+    },
+    {
+      "path": "crates/desen-core/tests/touch_rotation.rs",
+      "sha256": "25c203501b370ae260527179d77a42a09f240c35cec734381302f0cd68a475f2",
+      "bytes": 13991
+    },
+    {
+      "path": "crates/desen-core/tests/touch_scroll_motion.rs",
+      "sha256": "31b83d09c5e5ec09bba357e14ac97cf5f29d4f6a3fd048fe70e0848013d8ac6e",
+      "bytes": 12193
     },
     {
       "path": "crates/desen-core/tests/unicode_normalize.rs",
@@ -1802,23 +2797,28 @@
     },
     {
       "path": "crates/desen-frame/src/frame.rs",
-      "sha256": "f619a979cb0cefc5ead95f708c0cedb635fb8e121f8285a7c915a2f9572d5e36",
-      "bytes": 8268
+      "sha256": "22c487d90e4552a0246cb530626de319381e456f307e90396b92999cbfd58e27",
+      "bytes": 8697
     },
     {
       "path": "crates/desen-frame/src/lib.rs",
-      "sha256": "5f6f60240de534efb603775954899b13f53410da3d05d52d564865c5d238ccac",
-      "bytes": 545
+      "sha256": "65bf389063a14b21e1ef9e452bdfa21e548ae85073e9dd94c15a5b75dec3a395",
+      "bytes": 624
+    },
+    {
+      "path": "crates/desen-frame/src/media.rs",
+      "sha256": "8d17c1c214d65839d6d274a17a844b6d99c0fe477e738a79f01a5cfff46ac123",
+      "bytes": 1402
     },
     {
       "path": "crates/desen-frame/src/message.rs",
-      "sha256": "d7e6cd5d33e1650c3cd78d02bb532c398262b1e59e26d6e5e2acb9b9ef118901",
-      "bytes": 11290
+      "sha256": "a2ce6f9e63a50ed0c299ac11375e67f795cd98b9a9f9b6b6e1efd1b2e9eb9b27",
+      "bytes": 12112
     },
     {
       "path": "crates/desen-frame/src/output.rs",
-      "sha256": "3d66ac0eb6b7b222f389a37c2d502ce582ea7a8c7cfa830cec7d2c21da79f031",
-      "bytes": 7798
+      "sha256": "999a3e307d8086dd7ff590c9e5d19bfdab0ce0249a44dd5b72904a27be171e6c",
+      "bytes": 10901
     },
     {
       "path": "crates/desen-frame/src/text_input.rs",
@@ -1827,8 +2827,8 @@
     },
     {
       "path": "crates/desen-render-cpu/Cargo.toml",
-      "sha256": "d96ce5afbc2e3e6e1b21e0f5490cc2d6544e223a28ea64285b6e71dec0e03603",
-      "bytes": 212
+      "sha256": "301a0679fa2cfbbc41ad09d364e396fa0657450f5e8e2a9611fe26b699a13b7e",
+      "bytes": 251
     },
     {
       "path": "crates/desen-render-cpu/examples/throughput.rs",
@@ -1837,8 +2837,8 @@
     },
     {
       "path": "crates/desen-render-cpu/src/blend.rs",
-      "sha256": "3e35470dc124c70cd5c22d338fcc276ad18e7f52cdaf838ef19427de8d073d75",
-      "bytes": 5392
+      "sha256": "8925365aeea9bcf09dbed07950e060762e43e1fe5507aa0a9d198c4062490265",
+      "bytes": 6468
     },
     {
       "path": "crates/desen-render-cpu/src/blur.rs",
@@ -1847,8 +2847,13 @@
     },
     {
       "path": "crates/desen-render-cpu/src/border.rs",
-      "sha256": "bcf040a5de0463333774ffdb31b29f75ce3d009d380f5d27ae3203588039ffa4",
-      "bytes": 8697
+      "sha256": "2828e0d939e47a152cd867562e4067a798dc96a7620f948dacf66d1b478f5b07",
+      "bytes": 100
+    },
+    {
+      "path": "crates/desen-render-cpu/src/capture.rs",
+      "sha256": "f66b345f3fab2afa4b68be60747238546bff8f0fc25c31d18df2565604a887ea",
+      "bytes": 7294
     },
     {
       "path": "crates/desen-render-cpu/src/clear_preflight_tests.rs",
@@ -1857,48 +2862,68 @@
     },
     {
       "path": "crates/desen-render-cpu/src/composite.rs",
-      "sha256": "3cad344d0b20e2daa78c2cd491a549298525c74297c725cd7f9842bb4c612f59",
-      "bytes": 26458
+      "sha256": "61b7c533e338f1951fdc62bd59e3ce61a80869144e5bcbc04cef92b193d1f0e1",
+      "bytes": 31153
     },
     {
       "path": "crates/desen-render-cpu/src/composite_span_tests.rs",
-      "sha256": "588c821975e15b40e04e638ac6472de16d4f31c1860a4324b0f07eb354a248c9",
-      "bytes": 2937
+      "sha256": "1b855cc8004ebd52faeb34de9f48e0972ee9bed45aab90ee5f3ea2a962670d2c",
+      "bytes": 3082
+    },
+    {
+      "path": "crates/desen-render-cpu/src/effects.rs",
+      "sha256": "6e101f0b9107f019bfad860e6701f2a7b218f620990225f576b2dc76385e19f9",
+      "bytes": 16978
+    },
+    {
+      "path": "crates/desen-render-cpu/src/filters.rs",
+      "sha256": "d4cd6b4ad21f34750ebff7db5301c6c83d5aefb7393126b91ebd4c3711ead5c5",
+      "bytes": 3344
     },
     {
       "path": "crates/desen-render-cpu/src/geom.rs",
-      "sha256": "0e1eb07dc7f40117f4103541bd27855c4fd0b4d5e59ae44d1e7a058cda534466",
-      "bytes": 9336
+      "sha256": "10c1f566b54cb974eb6d8861a2ea5d1b9e8906cd12b60ad5c6dff46ad4833b85",
+      "bytes": 1496
     },
     {
       "path": "crates/desen-render-cpu/src/glyph.rs",
-      "sha256": "12404612ff874c791354147b6f9a3e74aba6a12989da07ebebf6ec04febff87e",
-      "bytes": 8189
+      "sha256": "0aaf355e1c6c9c4d837eacde8e80b84de10466c159172b4cd60cea76875aace1",
+      "bytes": 8255
+    },
+    {
+      "path": "crates/desen-render-cpu/src/image_area.rs",
+      "sha256": "9c2d764f0cd813e848cace8c6c96802dc24e9c63d94048f9922ca286edf2c376",
+      "bytes": 9262
     },
     {
       "path": "crates/desen-render-cpu/src/lib.rs",
-      "sha256": "79c23d2117edde9505298495493da0c9cb47b9eeae23ed3214c47421c7f63d72",
-      "bytes": 3253
+      "sha256": "5d108428bc698c2ac5fbab62da700283e7a3a943743e9155c3938b1de8005b7f",
+      "bytes": 3718
+    },
+    {
+      "path": "crates/desen-render-cpu/src/media.rs",
+      "sha256": "7e5e3be02d7cdc3312a4d7a727ff1a3ccf41acda72fdca9d9f2a5b5a0c36fd6f",
+      "bytes": 4740
     },
     {
       "path": "crates/desen-render-cpu/src/paint.rs",
-      "sha256": "6112bf60f8f3812f75eb915873206c25e6fabd3a73d34e08deb3b9ac1f020d93",
-      "bytes": 11255
+      "sha256": "a01ba00cf074ebcc02d0c045bf6bf11b78dcffece62eeb3de58cf33092ec444c",
+      "bytes": 3989
     },
     {
       "path": "crates/desen-render-cpu/src/path.rs",
-      "sha256": "297d634d0b432901cc1a819e83d5aeced8366850ec352d8a364168fc743f3535",
-      "bytes": 19944
+      "sha256": "6e532720fb1923f0ebdc26e082483a1cedddd9efe63aed7e7d5f8c4009238003",
+      "bytes": 4341
     },
     {
       "path": "crates/desen-render-cpu/src/preparation_tests.rs",
-      "sha256": "b96e95ac7387b265720907adb228f2b97b220af219568d132dc2e83afde93125",
-      "bytes": 19352
+      "sha256": "0e48f4fa47c56237a01f76fc5f69ed8f3157bf015a196c2c1634d7618ec13588",
+      "bytes": 20358
     },
     {
       "path": "crates/desen-render-cpu/src/raster.rs",
-      "sha256": "e55384ff57ace9e4b9a52b293ebf9d9b9bc3ebf9b500e03720aa3794b0257f74",
-      "bytes": 18066
+      "sha256": "538ef488c8661e0f9609c614320936f3ecf63f9091f2609a7201d9dee283f64d",
+      "bytes": 17842
     },
     {
       "path": "crates/desen-render-cpu/src/region.rs",
@@ -1907,8 +2932,18 @@
     },
     {
       "path": "crates/desen-render-cpu/src/render.rs",
-      "sha256": "29a180baa15a4d593daf57e4ff4fb96008677187e23e6af3d26d23f0fcdc4cbd",
-      "bytes": 45892
+      "sha256": "b7c0830abaecae8d849c058fb8ee4508086441ea89f5b0206cd6ba218ff11959",
+      "bytes": 65841
+    },
+    {
+      "path": "crates/desen-render-cpu/tests/effect_resource_guards.rs",
+      "sha256": "f11f6d9b1956db041642e91148d755b57d3a738c6587cf707b2d8b4dddb396c0",
+      "bytes": 2231
+    },
+    {
+      "path": "crates/desen-render-cpu/tests/filters.rs",
+      "sha256": "946a518bf320e2d7a9fedf78f5ebb8a9d317b4096fd5f02de2ad68e5d51dd2c7",
+      "bytes": 3649
     },
     {
       "path": "crates/desen-render-cpu/tests/frames.rs",
@@ -1916,9 +2951,34 @@
       "bytes": 4320
     },
     {
+      "path": "crates/desen-render-cpu/tests/image_minification.rs",
+      "sha256": "5e67ac6599173d2b3ed66df530ae3c23660beb28cda8b8a47ff350cfad64e80d",
+      "bytes": 1068
+    },
+    {
+      "path": "crates/desen-render-cpu/tests/images.rs",
+      "sha256": "8440d90e04db37ab9d6df493b3b7a71ea76289c3f7670f1c94e5ec897b3cb188",
+      "bytes": 5312
+    },
+    {
+      "path": "crates/desen-render-cpu/tests/layer_capture.rs",
+      "sha256": "0c4bf63db3795f3f617ae6cfa4ebeb9af92ba69dfe1b5852ca375a5d7923639b",
+      "bytes": 9348
+    },
+    {
+      "path": "crates/desen-render-cpu/tests/layer_effects.rs",
+      "sha256": "b176c942aa9fe07c28817129458bfb88a8e8bf0bf6172949def13e0bd2729106",
+      "bytes": 6610
+    },
+    {
       "path": "crates/desen-render-cpu/tests/pixels.rs",
-      "sha256": "69375776d381a9f2c0022facaf25f6fa32fa43f8f8b72d2905d0030a71f8ef87",
-      "bytes": 29012
+      "sha256": "ee9c362df27974bf082cf3e413a24a76efe8586c21e5214db5fedef85a7a921a",
+      "bytes": 29093
+    },
+    {
+      "path": "crates/desen-render-cpu/tests/projection_capture.rs",
+      "sha256": "fc3dabf748546b061188d51fe64b2290bbbe468889b823ac02d44178b27d5231",
+      "bytes": 6854
     },
     {
       "path": "crates/desen-render-cpu/tests/reference/borders.png",
@@ -1986,6 +3046,16 @@
       "bytes": 6244
     },
     {
+      "path": "crates/desen-render-cpu/tests/stroke_numeric_pixels.rs",
+      "sha256": "fee254ddc21722b4afa3aad41d957175f22aba7ad35c690a3f2bb408e006b5b5",
+      "bytes": 4127
+    },
+    {
+      "path": "crates/desen-render-cpu/tests/stroke_pixels.rs",
+      "sha256": "b82b858968f65e2431fddd2f6c065d89844ecdd312ec948520353e08d7e59191",
+      "bytes": 5204
+    },
+    {
       "path": "crates/desen-render-cpu/tests/support/mod.rs",
       "sha256": "e5009d81f5dd8a4f7f580f6e35409ff2191079522104762bcdf4bcf392ca9c1c",
       "bytes": 5625
@@ -2001,9 +3071,124 @@
       "bytes": 7233
     },
     {
+      "path": "crates/desen-render-geometry/Cargo.toml",
+      "sha256": "7aa23657eedcb9afb6aa4670de691888158f34a0a9868f45f318da8305f06885",
+      "bytes": 210
+    },
+    {
+      "path": "crates/desen-render-geometry/src/boolean.rs",
+      "sha256": "80d75ce21ba56e9310ec2c38351354f9fd6438713a622601188e3f67bdd53269",
+      "bytes": 10638
+    },
+    {
+      "path": "crates/desen-render-geometry/src/border.rs",
+      "sha256": "213e764a6fc575dea8c9ae1add7dff0d1dc64652216398bada8f21d05fd88195",
+      "bytes": 8822
+    },
+    {
+      "path": "crates/desen-render-geometry/src/conic.rs",
+      "sha256": "25903dc4df6b6b9ccaca252241a6baa3499efa6c6539553e4cca8e4c7146d682",
+      "bytes": 3090
+    },
+    {
+      "path": "crates/desen-render-geometry/src/gaussian.rs",
+      "sha256": "e810086e098a1b347be92e5622490fd22db99875491b451cbde5661b09a41c74",
+      "bytes": 2840
+    },
+    {
+      "path": "crates/desen-render-geometry/src/geom.rs",
+      "sha256": "cc927ccede0786c699317017e3c4a0ce6ac4b3780137cf1e5a3a955e72b185ea",
+      "bytes": 7872
+    },
+    {
+      "path": "crates/desen-render-geometry/src/lib.rs",
+      "sha256": "266296ad9afe9a5db6851a7289dadf0dee005ec96ee638e56f88c61fb6b583cc",
+      "bytes": 329
+    },
+    {
+      "path": "crates/desen-render-geometry/src/paint.rs",
+      "sha256": "bdcb21aca585d5c1322f7c5253505f4d25f01a9b5fe3ff63bdea5c0da0c27cfa",
+      "bytes": 7415
+    },
+    {
+      "path": "crates/desen-render-geometry/src/path.rs",
+      "sha256": "aaaef8ac86bbf8de5da2ff5232cf411cc610849e487671464065cf035d01ecec",
+      "bytes": 18268
+    },
+    {
+      "path": "crates/desen-render-geometry/src/raster.rs",
+      "sha256": "77f76539bc9c7c719d3b2a3d4cabb0162f6e4005703c6cbb31808917a15da36e",
+      "bytes": 206
+    },
+    {
+      "path": "crates/desen-render-geometry/src/stroke.rs",
+      "sha256": "63e88557d409266a7ca46dc18854ffbce92e61edb50e71131c105d4110dd4a29",
+      "bytes": 20953
+    },
+    {
+      "path": "crates/desen-render-gpu/Cargo.toml",
+      "sha256": "a2136c61e2f90c2119aeb483337a2d83752c040bcbae4bdee919ab54fef3b4a6",
+      "bytes": 251
+    },
+    {
+      "path": "crates/desen-render-gpu/src/blur_layout.rs",
+      "sha256": "d7eba6cab0f67c94e45aa2f3f0466e49c99cea8355c7451fd7b1072aba79380e",
+      "bytes": 15861
+    },
+    {
+      "path": "crates/desen-render-gpu/src/filters.rs",
+      "sha256": "0bf0ac88a73d13d9aed30988074e70fc2781d6ffa2c8d274d7c76f493deb8a20",
+      "bytes": 3882
+    },
+    {
+      "path": "crates/desen-render-gpu/src/gaussian.rs",
+      "sha256": "d8dc9bbad08776b3d67fb38bbe57733df07dc295bdfdfe34a8a20c1771e355e3",
+      "bytes": 114
+    },
+    {
+      "path": "crates/desen-render-gpu/src/lib.rs",
+      "sha256": "9b7cd2b27de7df89e9703844ca8074cb73046958f50ebfc6df7823486cffe4f1",
+      "bytes": 890
+    },
+    {
+      "path": "crates/desen-render-gpu/src/plan.rs",
+      "sha256": "5180cd7efa20ba4233044541fb4ff202b76d29d49319dec61507ef40057ec161",
+      "bytes": 13579
+    },
+    {
+      "path": "crates/desen-render-gpu/src/primitive.rs",
+      "sha256": "7de526d06a232972fbce5e625be23e63012d7315f897a4316b8c4690c82ac34f",
+      "bytes": 18070
+    },
+    {
+      "path": "crates/desen-render-gpu/src/projective.rs",
+      "sha256": "5f12fa479d2db9e32448734f614021d64c8861aeab3f2611bd40842a7c77dbf1",
+      "bytes": 5396
+    },
+    {
+      "path": "crates/desen-render-gpu/src/quad.metal",
+      "sha256": "08fef8cd117e802e4e866d814cd03e2854f0411e9a6324ca7592b31867fd39d2",
+      "bytes": 32403
+    },
+    {
+      "path": "crates/desen-render-gpu/src/quad.rs",
+      "sha256": "0eb34b4d09b7c80e314abd79b48fb6583c86667b67f959795a165bba796ddea3",
+      "bytes": 5145
+    },
+    {
       "path": "crates/desen-shell-apple/Cargo.toml",
-      "sha256": "e440d949deaf459f3db3d9e34914c7f94d0355dc9f00543dfaae15a629256fc7",
-      "bytes": 501
+      "sha256": "b653eb20e15e0790e1139e0ef85914a3fe837506fb7017206c0bd4296867ff7e",
+      "bytes": 750
+    },
+    {
+      "path": "crates/desen-shell-apple/build.rs",
+      "sha256": "7bcda6d1cb7db699bfac3a278de1a188c45662a5406c86b87b8a16964bd70dbf",
+      "bytes": 4516
+    },
+    {
+      "path": "crates/desen-shell-apple/examples/gpu_oracle.rs",
+      "sha256": "d5e86786b79ebbb2462206f990223561e5628afdf06c7536143bf4cd45816332",
+      "bytes": 66435
     },
     {
       "path": "crates/desen-shell-apple/src/frame_bytes.rs",
@@ -2021,9 +3206,19 @@
       "bytes": 10038
     },
     {
+      "path": "crates/desen-shell-apple/src/platform/credentials.rs",
+      "sha256": "32215ef0dd78fdd8e82721d4512921e21b91be3713e03741df15f59061e93486",
+      "bytes": 21675
+    },
+    {
       "path": "crates/desen-shell-apple/src/platform/ffi.rs",
-      "sha256": "5294f517fc16e2c5eb173addde7fe2700db5f8f46e1da5e6535d4d5add971049",
-      "bytes": 9534
+      "sha256": "636fabd23af0bb92283112d234c6b8e71e53a70bc3bc8873df167172cb42a17f",
+      "bytes": 14247
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/file_protocols.m",
+      "sha256": "718f63609b561f1839c701990f9e6bb5b0da13c29b83d72d0fa63dd613b4a2f1",
+      "bytes": 290
     },
     {
       "path": "crates/desen-shell-apple/src/platform/foundation.rs",
@@ -2037,18 +3232,103 @@
     },
     {
       "path": "crates/desen-shell-apple/src/platform/http.rs",
-      "sha256": "a2cddd5c388e3cb725d392493d5042dbcddeab40405a7be3a2a6ade209995370",
-      "bytes": 43974
+      "sha256": "080696d17e183b5e767d35d8a671c9df6ecd404d35b4f4f2ef673a87ca6bd3d1",
+      "bytes": 125158
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/http/acceptance.rs",
+      "sha256": "9c434648d0a42477b1bba81450bda223fb040acbb4f2637f1ebf05a94e4d7cf0",
+      "bytes": 15123
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/http/acceptance/tests.rs",
+      "sha256": "b775fe680a77a2dbd93acc6c4e8a3369e8c935ea0d082927e43e0cc98ec3fd2c",
+      "bytes": 18885
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/http/cookies.rs",
+      "sha256": "885fa1ede4b11ea47c0f0cf878ca88c24448320a9f59359524519bedacc115ac",
+      "bytes": 30365
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/http/cookies/transport_tests.rs",
+      "sha256": "29fe1da0388d03ed73cf2b9da3063fe929e28a4d4410c8cd5765243c685950c8",
+      "bytes": 35702
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/http/websocket.rs",
+      "sha256": "4b14127971a0d4ca991906c9f9331cc7070fe8a81e09beac257aa7e657769e20",
+      "bytes": 9542
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/http_cookies.m",
+      "sha256": "eb0cf08a4b254e4d3b24229dc6e78e8f0c77c57ab67e7fb144b2844c01d9a4f6",
+      "bytes": 5357
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/http_protocols.m",
+      "sha256": "d37b4f7affb6729c9938845e8196ca395d3c2f298a19f8da5d702ac307486700",
+      "bytes": 494
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/media/composition.rs",
+      "sha256": "204021ec0154371561066e55a812176ffa804a75163ddb058e8755e583d51c35",
+      "bytes": 7004
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/media/events.rs",
+      "sha256": "3d06e7683190b534cf346710fde20125a3551a4d5cc63067b2b9ca6791975d85",
+      "bytes": 7103
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/media/loader.rs",
+      "sha256": "274aaead4c1dc7733e97b357c235bbd176bf2ffe9de07e2e88d57ca2b09ff254",
+      "bytes": 18841
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/media/mod.rs",
+      "sha256": "9c96af63cf1636fa3118e0329925207a02468fa6098ee328d80d5520c646d5fa",
+      "bytes": 33620
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/media/pixels.rs",
+      "sha256": "6de76bcb4f640c453771df420d140acf20b54b0308c15bdf405c74e53717ad99",
+      "bytes": 8630
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/media/protocols.m",
+      "sha256": "509e4ddb8edfdacc24367e200bbfe7a2c0b50ee1a90412671536823a8735936c",
+      "bytes": 225
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/media/seek.rs",
+      "sha256": "0854eab69c189579df3fc0bccf00e9d70c00920bcacda38360352a6bed21c92e",
+      "bytes": 3316
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/media/time.rs",
+      "sha256": "0e902dd54fc14dc78aa9fe9bd5e5ef3c4d1395f0ae76c8c85662cd07b67aa934",
+      "bytes": 1737
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/metal.rs",
+      "sha256": "16923970f0f1501132c12649650d697c2d15d6537ea848fffd9359d627ad84da",
+      "bytes": 69334
     },
     {
       "path": "crates/desen-shell-apple/src/platform/mod.rs",
-      "sha256": "06e19cf7303094cd03d51866b1c3d1abedb69eb3dead96af11a62ba0cafa4864",
-      "bytes": 1021
+      "sha256": "66882405eb14dd5324d480fd5195e6fbcdb347eac31212d4e9a93042a02016fe",
+      "bytes": 1093
+    },
+    {
+      "path": "crates/desen-shell-apple/src/platform/multipart.rs",
+      "sha256": "0f8ae46b021d6fdcab6ba232c3463fcebf11ecfc8d617f2adcbf5f35774095f4",
+      "bytes": 10858
     },
     {
       "path": "crates/desen-shell-apple/src/platform/objc.rs",
-      "sha256": "5bbc96d20e65e9e124944a15a7934b8c978c3bc5938b03d6a94824f19bf23b59",
-      "bytes": 21980
+      "sha256": "9f102fea6ca784baf606157f6f31aa8b86afa07dd156e29075bd664100ab90c2",
+      "bytes": 22016
     },
     {
       "path": "crates/desen-shell-apple/src/platform/quartz.rs",
@@ -2086,9 +3366,44 @@
       "bytes": 51276
     },
     {
+      "path": "crates/desen-shell-apple/tests/fixtures/generate-media-legacy-movie.py",
+      "sha256": "4e618ef97e5ec528576978bd34bbb5948312cf3b935291ebbbf7f8d1845ced70",
+      "bytes": 3127
+    },
+    {
+      "path": "crates/desen-shell-apple/tests/fixtures/generate-media-movie.swift",
+      "sha256": "626df22f123fa66a3cec9eb41f783f1b261b30bb96844a7c7e28c8b015251729",
+      "bytes": 10336
+    },
+    {
+      "path": "crates/desen-shell-apple/tests/fixtures/media-legacy-rgb24.mov",
+      "sha256": "d9b254c250e37e676cf343925f0aa5e99111dc11b244ba61842da6a870b69649",
+      "bytes": 873
+    },
+    {
+      "path": "crates/desen-shell-apple/tests/fixtures/media.mov",
+      "sha256": "de2f7d2a2405661aea1c92e0836a9977b5a00b0718d0db6b382b7812843c4c7b",
+      "bytes": 2063
+    },
+    {
+      "path": "crates/desen-shell-apple/tests/fixtures/media.wav",
+      "sha256": "56d4af65701c26df20bd4021eda95b6e830348ce3a746086079fe89285548dc9",
+      "bytes": 16044
+    },
+    {
+      "path": "crates/desen-shell-apple/tests/native_image_repeat.rs",
+      "sha256": "798f9a544545c56fbc11e49e32a0a7a25c8f74b0693306432fe2620309d5e8c0",
+      "bytes": 8133
+    },
+    {
+      "path": "crates/desen-shell-apple/tests/native_media.rs",
+      "sha256": "344b72039ba8da3ff5e7d7d4d5a8aa9a2df592972e4f4217e182b4896877e7c5",
+      "bytes": 16837
+    },
+    {
       "path": "crates/desen-shell-ios/Cargo.toml",
-      "sha256": "28b01de733e8e57abb59efb78c6e28beb6095ee5ff418805f4cf5b6003d282b2",
-      "bytes": 550
+      "sha256": "7a83488d3f5ec8242c2674c06d2fc68b95f0a60a8e79ac780b16113315826842",
+      "bytes": 709
     },
     {
       "path": "crates/desen-shell-ios/build.rs",
@@ -2121,9 +3436,14 @@
       "bytes": 11763
     },
     {
+      "path": "crates/desen-shell-ios/src/platform/drop.rs",
+      "sha256": "f07bcdebf9b0d49f3706459b27a2dd7636503b8ff979f4547fb9fffcd450c8a8",
+      "bytes": 27731
+    },
+    {
       "path": "crates/desen-shell-ios/src/platform/ffi.rs",
-      "sha256": "836ba975378b8534720e9a67622d8621227f56d0fdf2b80744103c758f2978b0",
-      "bytes": 2742
+      "sha256": "99cc1455d73a3bc9e6a8ca16a07235149dff7b3c71eb182ab401d074f3c2eb12",
+      "bytes": 3239
     },
     {
       "path": "crates/desen-shell-ios/src/platform/menu.rs",
@@ -2132,8 +3452,8 @@
     },
     {
       "path": "crates/desen-shell-ios/src/platform/mod.rs",
-      "sha256": "5c086ab6b277ebd7a5a507612908533e7f48b82ed069ec262c6c9920220a7dc3",
-      "bytes": 1002
+      "sha256": "0dd4f8e4d979c4abf369d0fdd5dfafe97167f2f4dbb719003852ad2998b87b02",
+      "bytes": 1016
     },
     {
       "path": "crates/desen-shell-ios/src/platform/observation.rs",
@@ -2142,8 +3462,8 @@
     },
     {
       "path": "crates/desen-shell-ios/src/platform/smoke.rs",
-      "sha256": "727973101ded08d87aedd87ca8bd7260b7e5e9d0314202eec4e4243bbf76320a",
-      "bytes": 105888
+      "sha256": "7a75ea896d6b9a479ab89bdb413d0a8cc0a461cc9c370c5ee0df6e4b61374c42",
+      "bytes": 106194
     },
     {
       "path": "crates/desen-shell-ios/src/platform/text.rs",
@@ -2152,8 +3472,28 @@
     },
     {
       "path": "crates/desen-shell-ios/src/platform/view.rs",
-      "sha256": "7da8891bfe2b80f780c4bb2fae3734435c479f3ef1d97a42b1881295d4496b1a",
-      "bytes": 38790
+      "sha256": "b08c376589aefdf723b55276d88316e7b064c79c021a4f2a599bffa983528484",
+      "bytes": 56254
+    },
+    {
+      "path": "crates/desen-shell-ios/src/platform/view/outgoing.rs",
+      "sha256": "b68b81932c6e8500e7be217b3583b9e0b824cb98130f26ee81a2dd8722dedc6c",
+      "bytes": 26869
+    },
+    {
+      "path": "crates/desen-shell-ios/src/platform/view/outgoing/preparation.rs",
+      "sha256": "e43ba17547bbb09bad1ffe589f17015db0ca12a8d974bdda940b6b0a8a955e5b",
+      "bytes": 9765
+    },
+    {
+      "path": "crates/desen-shell-ios/src/platform/view/outgoing/provider.rs",
+      "sha256": "5e7f4bc2d840deed5f1e9329128b57b1b3659f1593649428ec494672a408fb05",
+      "bytes": 17227
+    },
+    {
+      "path": "crates/desen-shell-ios/src/platform/view/outgoing/provider/phase_test.rs",
+      "sha256": "ad87e191c1e0148721fa19e9ac24ab1a9b807f006298c2d45aaca1e04df2b386",
+      "bytes": 5342
     },
     {
       "path": "crates/desen-shell-ios/src/readings.rs",
@@ -2167,8 +3507,8 @@
     },
     {
       "path": "crates/desen-shell-ios/src/touches.rs",
-      "sha256": "ac98231a9a5c0872715805d9281653ee25dfe867cdddf12d7b727c52f5ee0b28",
-      "bytes": 11055
+      "sha256": "3b5a9b1a954b87488aec13da06a493c7d1b851ca9328c69e93bd4d33622aa128",
+      "bytes": 11398
     },
     {
       "path": "crates/desen-shell-ios/tests/fixtures/close-resources.desen/contract.dsn",
@@ -2196,6 +3536,11 @@
       "bytes": 2266
     },
     {
+      "path": "crates/desen-shell-ios/tests/uikit_precontact.rs",
+      "sha256": "5bdd100e9f53dd00df5608ddbf47a057f43b7dd8cb5188742e9b0f4495d6a4d2",
+      "bytes": 1709
+    },
+    {
       "path": "crates/desen-shell-macos/Cargo.toml",
       "sha256": "5c3d94b99f9eb2daa86b3b7fc9abffb01f02e1298a6d18e9d8091db287ce8a30",
       "bytes": 643
@@ -2212,8 +3557,8 @@
     },
     {
       "path": "crates/desen-shell-macos/src/events.rs",
-      "sha256": "0450836b8e2fab3fa256e60c888f03ef17de1338a2c9800ad2991e9fc7109b65",
-      "bytes": 23260
+      "sha256": "77f9b451b1cd897741a1281d2ab17dc9d2c235c54f07730f591240b237b6172d",
+      "bytes": 31138
     },
     {
       "path": "crates/desen-shell-macos/src/keys.rs",
@@ -2237,8 +3582,8 @@
     },
     {
       "path": "crates/desen-shell-macos/src/platform/appkit.rs",
-      "sha256": "5504b0cccc9f15401c1213e363e8a0e8250d0d9a7544f3780b1589ca041159b7",
-      "bytes": 38609
+      "sha256": "77f4c1c0e019410373a0dfbfa2a54058c1a3fe258555b339ac0f27bc65bb34a6",
+      "bytes": 39624
     },
     {
       "path": "crates/desen-shell-macos/src/platform/cursor.rs",
@@ -2252,8 +3597,8 @@
     },
     {
       "path": "crates/desen-shell-macos/src/platform/ffi.rs",
-      "sha256": "b8a2932523922f501b55d0b1d8265ff79b853ae9179ac11ce59c7aa3ee61630d",
-      "bytes": 1627
+      "sha256": "6b0dcc963ca2671aa553a16b51a1a3c69ecf70281176b98fcc2cf47c7bb2a001",
+      "bytes": 1822
     },
     {
       "path": "crates/desen-shell-macos/src/platform/foundation.rs",
@@ -2287,8 +3632,8 @@
     },
     {
       "path": "crates/desen-shell-macos/src/platform/pasteboard.rs",
-      "sha256": "bd34c064fab68c23e584bcc1393e8807b191665c929171121cf304b2a1b84a11",
-      "bytes": 8413
+      "sha256": "f7b89e4bb5148ba64a7b4f286373ecad094c7b1ffd0e489543153c38022aa486",
+      "bytes": 9753
     },
     {
       "path": "crates/desen-shell-macos/src/platform/picker.rs",
@@ -2307,8 +3652,8 @@
     },
     {
       "path": "crates/desen-shell-macos/src/platform/smoke.rs",
-      "sha256": "d4a1497451a3be373f2503ace3898765c885a9589a72dac5455ac2a5115d004d",
-      "bytes": 65034
+      "sha256": "9df52220d58223f78e12ecc21afa08c46d2f09c76d67b4db2173bd3a91be9d19",
+      "bytes": 65928
     },
     {
       "path": "crates/desen-shell-macos/src/platform/surface.rs",
@@ -2317,8 +3662,8 @@
     },
     {
       "path": "crates/desen-shell-macos/src/platform/tests.rs",
-      "sha256": "3232ac23f63cbee3a7fe336a021af5ba708ef759cef3606d7ef34b24703d315f",
-      "bytes": 11651
+      "sha256": "c2786be5c6b91b56656284f47d2d4774308ab6d9328b49b2278dc8262fa61d7f",
+      "bytes": 11869
     },
     {
       "path": "crates/desen-shell-macos/src/platform/text.rs",
@@ -2332,8 +3677,13 @@
     },
     {
       "path": "crates/desen-shell-macos/src/platform/view.rs",
-      "sha256": "c556f896b25b4801a4f3c57d3f3fb5e115708362edc9b76df7dba6f047ffb4c6",
-      "bytes": 58843
+      "sha256": "5d5fa2ffe8e181e745444adf3534430a0aed32736f200108921c37acb35d8de6",
+      "bytes": 81805
+    },
+    {
+      "path": "crates/desen-shell-macos/src/platform/view/outgoing.rs",
+      "sha256": "2d7da3e85d16528b8c17a4b3729e6c32349568db57974cb362fc980124d60e3b",
+      "bytes": 32705
     },
     {
       "path": "crates/desen-shell-macos/src/runtime.rs",
@@ -2437,8 +3787,8 @@
     },
     {
       "path": "crates/desen-shell-native/src/files.rs",
-      "sha256": "bf250fb67be27471516f47bc0681b576ba8c29551fc8b1027a093b4122ba8165",
-      "bytes": 10699
+      "sha256": "c0984df9f0e1ffdcd04141e43069d55e5bff95e9e291eebd2db1194deaa0ba3d",
+      "bytes": 18038
     },
     {
       "path": "crates/desen-shell-native/src/lib.rs",
@@ -2462,8 +3812,8 @@
     },
     {
       "path": "crates/desen-shell-native/src/session.rs",
-      "sha256": "5530536b1564d59da6fdb7f6f43fa1ad306707a04434e2842092ab6050da8c87",
-      "bytes": 29698
+      "sha256": "9f01af02e73560c6694c9c9d6a6be13eaa3d33e0f21e50b3d985c8a9882b4590",
+      "bytes": 30075
     },
     {
       "path": "crates/desen-shell-native/src/storage.rs",
@@ -2486,14 +3836,19 @@
       "bytes": 341
     },
     {
+      "path": "crates/desen-shell-web/examples/architecture_trace.rs",
+      "sha256": "7a419cd12389ff324e51ce4ee6961b9cba799bf344f67314907fa4b50ac790c2",
+      "bytes": 9833
+    },
+    {
       "path": "crates/desen-shell-web/src/lib.rs",
       "sha256": "7bd141bc776e3d7113bbdd0490103bc832ea30a792b0ca71637f0399ed73f4b8",
       "bytes": 719
     },
     {
       "path": "crates/desen-shell-web/src/opaque_source_tests.rs",
-      "sha256": "35f98722f54bc4b6ada26e6c4a138a2721b3776de254835c1d3198de5f9c3b5d",
-      "bytes": 8280
+      "sha256": "301f9098ae87112c525807c157937b19106be864c3daa4897aeb1240f976c1e4",
+      "bytes": 8340
     },
     {
       "path": "crates/desen-shell-web/src/pixels.rs",
@@ -2512,8 +3867,8 @@
     },
     {
       "path": "crates/desen-shell-web/src/shell.rs",
-      "sha256": "8ab3be030125179d4db2a59a19eb2056467ecd080e61a11606b6465d7f9323e6",
-      "bytes": 18485
+      "sha256": "422dc9a8ede2b4af451d1bf4ac13305582811417b3755283c5ecb6ae2fbc103f",
+      "bytes": 18920
     },
     {
       "path": "crates/desen-shell-web/src/update.rs",
@@ -2522,13 +3877,13 @@
     },
     {
       "path": "crates/desen-shell-web/src/wire/codec.rs",
-      "sha256": "1bac49a472c10b7e96bf413bd16176964e23b40aeec22d40dbd00742a83f059b",
-      "bytes": 11165
+      "sha256": "b16de204720eeb2019eeab7878a8293106e75bfcab881973da520029ad1425e3",
+      "bytes": 11167
     },
     {
       "path": "crates/desen-shell-web/src/wire/message.rs",
-      "sha256": "d008be906976ebbae5cb11800684c166ed12d30b835977085df9a1d500c00cb4",
-      "bytes": 27877
+      "sha256": "3a20fe07dd254f129d16c0ce713bd22c34ef4dd11451dd89c49722e64811c459",
+      "bytes": 28587
     },
     {
       "path": "crates/desen-shell-web/src/wire/mod.rs",
@@ -2537,13 +3892,13 @@
     },
     {
       "path": "crates/desen-shell-web/src/wire/output.rs",
-      "sha256": "d397411a98adcedf54dbbf238940b36b7ac179ef6694adc88c824dda7adaa29a",
-      "bytes": 15558
+      "sha256": "c5c48f9667273f8e135d0e553f8c8b19e8f5caba3531b7525afc44213861b477",
+      "bytes": 24198
     },
     {
       "path": "crates/desen-shell-web/src/wire/samples.rs",
-      "sha256": "fa239ebda00b46e11292a599fdc8daeeb84ca35be77f7b5649d77695c4ae4321",
-      "bytes": 22385
+      "sha256": "637f203a4b73b10fde6556168b34cdb01134747d35b266473d909a6eaf7c2cff",
+      "bytes": 26667
     },
     {
       "path": "crates/desen-shell-web/src/wire/tests.rs",
@@ -2556,6 +3911,11 @@
       "bytes": 3895
     },
     {
+      "path": "crates/desen-shell-web/tests/drop_snapshot.rs",
+      "sha256": "8970bc2ae7d9556f3969ebd4c6fa0585e739a396750b5e3f5e11e85d5e470638",
+      "bytes": 4204
+    },
+    {
       "path": "crates/desen-shell-web/tests/engine.rs",
       "sha256": "f777b2529b19f3f3ee4b6779c228488f3a4521f188468170fb6d71a357ab103d",
       "bytes": 7080
@@ -2564,6 +3924,11 @@
       "path": "crates/desen-shell-web/tests/lists.rs",
       "sha256": "e6121c51a9b0ce8ca167d0a939971e0dcf8fd3fb7d281a195c13e74fc28d8a04",
       "bytes": 10618
+    },
+    {
+      "path": "crates/desen-shell-web/tests/native_swipe.rs",
+      "sha256": "2062a762c0ed720128455655ba7c23dedb238f60b01865aba7f949de3b59ccfc",
+      "bytes": 5954
     },
     {
       "path": "crates/desen-shell-web/tests/pipeline.rs",
@@ -2601,9 +3966,14 @@
       "bytes": 12096
     },
     {
+      "path": "crates/desen-shell-web/web/credentials.js",
+      "sha256": "0b48207ac044f2310bb67132183824be9d742982f3647b9b4d9c43e24f1aefc7",
+      "bytes": 1184
+    },
+    {
       "path": "crates/desen-shell-web/web/desen.js",
-      "sha256": "8d12861018dd4883e8bb0f58dd2a9adf284528e3925825f2b54606c7741ccbc9",
-      "bytes": 59611
+      "sha256": "04716745e849fb4fdd215fa8cc58adbbc66189915c73112ead956fbd2c6cf56a",
+      "bytes": 70994
     },
     {
       "path": "crates/desen-shell-web/web/engine.js",
@@ -2617,8 +3987,8 @@
     },
     {
       "path": "crates/desen-shell-web/web/http.js",
-      "sha256": "0978c0691d71088943aa726d8c00271a9b0b73a3815130c407e4115a969520a0",
-      "bytes": 8829
+      "sha256": "2fcc7ffbc3e39da106388633ba8d80e62bf1c3c5abb2515a6458e6287ba3bfb2",
+      "bytes": 9279
     },
     {
       "path": "crates/desen-shell-web/web/index.html",
@@ -2636,6 +4006,11 @@
       "bytes": 5874
     },
     {
+      "path": "crates/desen-shell-web/web/outgoing-drag.js",
+      "sha256": "893331a13f863f0631e99fd17da74e9c3c27b35c904e3f25135d0eed57668722",
+      "bytes": 12634
+    },
+    {
       "path": "crates/desen-shell-web/web/release.js",
       "sha256": "0b807d0a17a95cacdac7b2a1653a98f775dd304e20bab4bd347a2b5ba8c224f0",
       "bytes": 15148
@@ -2646,9 +4021,19 @@
       "bytes": 39828
     },
     {
+      "path": "crates/desen-shell-web/web/tests/approved-drag-reservation.test.mjs",
+      "sha256": "9e9743018dcafa7ce1423723de7961cbcd6f25b60eb9bfe001cbe75a89c9a8cc",
+      "bytes": 7574
+    },
+    {
       "path": "crates/desen-shell-web/web/tests/cursor.test.mjs",
       "sha256": "621e7a015096c17e6fb750bac3bb931a5adabfe8cabf5c321870cc0fb35c31bf",
       "bytes": 1630
+    },
+    {
+      "path": "crates/desen-shell-web/web/tests/drop.test.mjs",
+      "sha256": "c48686fd1ce25e1462cca6e5c03a722d0cf22a1bc175f3cb14a71905ffea8cbe",
+      "bytes": 2017
     },
     {
       "path": "crates/desen-shell-web/web/tests/fallback.test.mjs",
@@ -2662,13 +4047,13 @@
     },
     {
       "path": "crates/desen-shell-web/web/tests/fixtures.json",
-      "sha256": "99dd6923ab2399b600d61f7008444d828db84474166deeafe47437b659f4fb1b",
-      "bytes": 6749
+      "sha256": "eaa200cd6ca51c2d9bc70963a637e1d1326e03a48db803223a94b057b88af857",
+      "bytes": 7571
     },
     {
       "path": "crates/desen-shell-web/web/tests/http.test.mjs",
-      "sha256": "be278a4f5649d3657bda6980a68e67212bcdb5f094d7ba4164bf97f3d44f7bd1",
-      "bytes": 18457
+      "sha256": "15a5f61dab743557daad23edc6d99430feb07b93db4268c57fa99945bced25da",
+      "bytes": 20122
     },
     {
       "path": "crates/desen-shell-web/web/tests/kept.mjs",
@@ -2681,9 +4066,29 @@
       "bytes": 2744
     },
     {
+      "path": "crates/desen-shell-web/web/tests/native-drag-eligibility.test.mjs",
+      "sha256": "0b974232a31864b0fbb557382bff2cab31068e84b6b68c4dc81cff24bcbc3a5e",
+      "bytes": 5473
+    },
+    {
       "path": "crates/desen-shell-web/web/tests/navigation.test.mjs",
       "sha256": "ae3603ab77dfb20e93c420a51e0c0a8f614d113dff395992c2a4726117bbde16",
       "bytes": 7796
+    },
+    {
+      "path": "crates/desen-shell-web/web/tests/outgoing-drag-refresh.test.mjs",
+      "sha256": "91c827fbcd3aad23457790fc3eed8ed1047b8b96c24a60bb3069f153f79bcaa0",
+      "bytes": 4846
+    },
+    {
+      "path": "crates/desen-shell-web/web/tests/outgoing-drag.test.mjs",
+      "sha256": "2bc8f7841428522578f3a60dc19b275d5f3e40b5d139330862c6e07649898146",
+      "bytes": 10229
+    },
+    {
+      "path": "crates/desen-shell-web/web/tests/outgoing-wire.test.mjs",
+      "sha256": "06459ec752510d8fc5b0b7770eeeffb8bb9fdb181347fb01f87a6087b04b772f",
+      "bytes": 1330
     },
     {
       "path": "crates/desen-shell-web/web/tests/picker.test.mjs",
@@ -2722,33 +4127,33 @@
     },
     {
       "path": "crates/desen-shell-web/web/tests/text-input.test.mjs",
-      "sha256": "8e260a911d6b7a5ce8ecbdea6cf61baac2630e157d220e7abadf61931a87c627",
-      "bytes": 11149
+      "sha256": "22714098383011bcbe14782009f5136a645e2ecb5cef3e6353fbc64eb078d62e",
+      "bytes": 11332
     },
     {
       "path": "crates/desen-shell-web/web/tests/touch.test.mjs",
-      "sha256": "991f6e8dc23677ba8988353c03fd4e5ce94a2187901d4960c7ab479d98515c18",
-      "bytes": 7515
+      "sha256": "3e79df6fe5eedfd5abec3d641698e14cb0cb12bd7a7599205f09b5b39b07007b",
+      "bytes": 7698
     },
     {
       "path": "crates/desen-shell-web/web/tests/wire.test.mjs",
-      "sha256": "96b1d8558cd18882c72c46c472f7a5480c7c810fbdae33e64817e1b9a16709aa",
-      "bytes": 15909
+      "sha256": "191a68959c78f5b77335071cc328f0afc2c853af573fcbb297f80776489d7915",
+      "bytes": 18857
     },
     {
       "path": "crates/desen-shell-web/web/tests/worker-canvas.test.mjs",
-      "sha256": "14a3691c3cf2ef6d0e580e23b3d3dbd5f27fcd1d77106cf56518e1bdb7f923c8",
-      "bytes": 13176
+      "sha256": "47a4f446be97d26af1188725efc1fa359f7d8f31e8f56347f1d9bb211f9f4353",
+      "bytes": 13248
     },
     {
       "path": "crates/desen-shell-web/web/tests/worker.test.mjs",
-      "sha256": "5b41b30bbef6a043d50dfe26cb0177c8362e5f6741e30eaa7303a889e689bb16",
-      "bytes": 14105
+      "sha256": "d30fe572fe16b99c493ed370e1facad0c715bedcecc7c18187fe8acd5d963751",
+      "bytes": 14153
     },
     {
       "path": "crates/desen-shell-web/web/wire.js",
-      "sha256": "047220b0b4f98ce6418601e9b0cfe759f0465b9496653c8c076c79ed3c4c2714",
-      "bytes": 34119
+      "sha256": "0240824c313b65fec9d9396be94b55996867690be0c46d5f1394c4037c89634e",
+      "bytes": 39218
     },
     {
       "path": "crates/desen-shell-web/web/worker-engine.js",
@@ -2757,8 +4162,8 @@
     },
     {
       "path": "crates/desen-shell-web/web/worker.js",
-      "sha256": "e2b6e86a534ca213249d558698393bd0229398a46581871618523a38f28d541c",
-      "bytes": 3052
+      "sha256": "fe89157ca352b3a89e6b5e5937b9d1fce773a36c7b4bdf1dda9dd9404e8ededc",
+      "bytes": 3342
     },
     {
       "path": "crates/desen-shell/Cargo.toml",
@@ -2767,8 +4172,8 @@
     },
     {
       "path": "crates/desen-shell/src/host.rs",
-      "sha256": "373b4279450733c41c011f780f1ca646e7cf113237e817decd32fd1c1e37ef4a",
-      "bytes": 20506
+      "sha256": "240e763fe941487ed48cd8db97994ff778e86dbe5de6cb176f65ae1746451316",
+      "bytes": 41048
     },
     {
       "path": "crates/desen-shell/src/lib.rs",
@@ -2787,8 +4192,8 @@
     },
     {
       "path": "crates/desen-shell/src/raster.rs",
-      "sha256": "898efdad3cdce56eb11502f44c529edb9ec024f8899ce7c0ac3c752bba9c1e78",
-      "bytes": 2487
+      "sha256": "c74183cbf4221d6e4cbfdf7c254d15a03802b06b40695b5d68b6fe6311f79819",
+      "bytes": 6870
     },
     {
       "path": "crates/desen-shell/src/update.rs",
@@ -2832,8 +4237,8 @@
     },
     {
       "path": "desen-sdk.json",
-      "sha256": "1a31ba30a45d1ef8106f7ccea00d6697ca5367d4ab96aac080f1b193c4a97ef3",
-      "bytes": 144312
+      "sha256": "d1977953242f19801ed325ed73953558df000ae5f80d7f328ded223a8ac85a87",
+      "bytes": 279319
     },
     {
       "path": "docs/.obsidian/app.json",
@@ -2872,13 +4277,13 @@
     },
     {
       "path": "docs/agent.md",
-      "sha256": "2c6281f121225518ec361776add120addae58294626f3138f140147deb842386",
-      "bytes": 16006
+      "sha256": "647eebea5d4e3d38300588a5358724e9448757ed138fd4f299e4af6ab24ce918",
+      "bytes": 16916
     },
     {
       "path": "docs/architecture-api-plan.md",
-      "sha256": "539ccf4dcacb30c7dece718849dab1da3f2708ba7d47fab5833c4f1c9b9992ee",
-      "bytes": 4673
+      "sha256": "3fc2f1dc515bae801825e7323d96586bde11aa89e26cb683a861f1dba7a1b563",
+      "bytes": 23205
     },
     {
       "path": "docs/archive/README.md",
@@ -2917,13 +4322,13 @@
     },
     {
       "path": "docs/authoring-api-tests.md",
-      "sha256": "247c4f4ac5c596590738380b16d3ec0e897f7a98a92eba178a4f6f3cd54432ec",
-      "bytes": 24633
+      "sha256": "68463fe124e968570103b42ec3530beced6c0be9c1d437eecba93da353df32ad",
+      "bytes": 84500
     },
     {
       "path": "docs/authoring-api.md",
-      "sha256": "ff2dae67869464f89a8710e6a54f7d4705075367b319eaaa421ecac1043df97c",
-      "bytes": 57605
+      "sha256": "366a7b531b6208523a3298c314d4a62965c1fa53f4154247213ffbf22f00c913",
+      "bytes": 82418
     },
     {
       "path": "docs/build-log.md",
@@ -2977,8 +4382,8 @@
     },
     {
       "path": "docs/decisions/shared-agent-pipeline.md",
-      "sha256": "1bde1f7aa991ff0ba13f236cb469ce4d52c8d32bc7ccd5f92a690530984ce2f3",
-      "bytes": 7154
+      "sha256": "5e905f98d909f16457940dd959c550e5de8aa7fa3d70db7d9bac41a7dbcee1c0",
+      "bytes": 7258
     },
     {
       "path": "docs/decisions/source-and-knowledge-architecture.md",
@@ -3002,13 +4407,13 @@
     },
     {
       "path": "docs/engine-scope.md",
-      "sha256": "ce02c71a98ff219d7a9da84b914f59d327ef3aa339402c6f942809e50757ea70",
-      "bytes": 73796
+      "sha256": "f78da4d69253cfdc9d971dc67c6e27b9afaa168ac8eb7cc4b493c997c7cdcd55",
+      "bytes": 108631
     },
     {
       "path": "docs/engineering.md",
-      "sha256": "d97738167dbc228e700f20349d1f5a7a91e471a054dbec920fbbf9ca198212bb",
-      "bytes": 13645
+      "sha256": "efdcbd1dea942ec4904841c03465cffed9894765474776a69d22f553d7d835f8",
+      "bytes": 15303
     },
     {
       "path": "docs/flows.md",
@@ -3017,8 +4422,8 @@
     },
     {
       "path": "docs/founder-questions.md",
-      "sha256": "d5f0accd9c9da5d1300b47a9c5135b6683276e4f5a6f98c134fbe7a31033bfaa",
-      "bytes": 140015
+      "sha256": "1d6edf9a1eefc5df4e919702d07dd141cc0f39543ef630b9d1a9f39573bab34f",
+      "bytes": 154767
     },
     {
       "path": "docs/knowledge.base",
@@ -3037,48 +4442,48 @@
     },
     {
       "path": "docs/language/02-package.md",
-      "sha256": "688a1ec247a035cad22c299050e6a7a0bdade5ecf819113ae834965c4b835a34",
-      "bytes": 45528
+      "sha256": "8ac96f04de16746bd7d43eb5d1db0ac665731a5944850e762525cbd56d3d1566",
+      "bytes": 45923
     },
     {
       "path": "docs/language/03-things.md",
-      "sha256": "915d66c1101a026a3af6b28f30018afae230ab4dfe4330d13aa2540a3130fd33",
-      "bytes": 47572
+      "sha256": "49c34c9a29c8128c33e2f9f7b654dceb2177162a2050c6e7937e386806a9b6dc",
+      "bytes": 47947
     },
     {
       "path": "docs/language/04-state-data-contract.md",
-      "sha256": "133c1f52b8e2c8e906b3ade9a9738cb93a798d1e315a5f67a5e416e0315508b6",
-      "bytes": 68782
+      "sha256": "5be72518cf4684de2842206f77743cb539434aa97715b955eef636f77769f8cf",
+      "bytes": 70661
     },
     {
       "path": "docs/language/05-expressions-types-functions.md",
-      "sha256": "c972f9d1825041f4a8159cefe348185d99658fc69841fae73b29079c0b98490a",
-      "bytes": 129257
+      "sha256": "6c12f70fe263fdc2b8ba995bcfb469ae93536ccbb8a7b93a53f01763f1542fe8",
+      "bytes": 140093
     },
     {
       "path": "docs/language/06-behavior.md",
-      "sha256": "59c6e4ea5ab33c33e2a97cea8d38df57ecfbd1e63f69125761bd5cd9b3f69063",
-      "bytes": 116755
+      "sha256": "c1e5b035ec818168e3d1de0214d3b5227a9ca252c43e3f7f4851a0eb1845ff16",
+      "bytes": 117252
     },
     {
       "path": "docs/language/07-runtime.md",
-      "sha256": "7440084db2a4ede7cfbdf500cc67ba0a2eebcf481b16a97082532c1dfe6fcf65",
-      "bytes": 72199
+      "sha256": "e7ab3e170ab77f507ff2881f18eed8594d48baed2ab26b38ee5e0656ba4fc48b",
+      "bytes": 72451
     },
     {
       "path": "docs/language/08-document-editor.md",
-      "sha256": "1a193d999002c87b1e778ff68d947de5c3caf4b31c661ad61e814c1177d9056b",
-      "bytes": 129971
+      "sha256": "3d66285b3cb63393adffb4b4d87f4212acc8f2eac2c0905f9efe92e667399483",
+      "bytes": 132783
     },
     {
       "path": "docs/language/09-engine-publish-security.md",
-      "sha256": "d0f47edcdf90424d7b79a14e8ee97c6114430a9bf81e94f9b63b9044ee8f20b6",
-      "bytes": 98177
+      "sha256": "5134e211afc072a4e1d7e5db30c23608016f7d0fdc8e81e83be6faf229c401f9",
+      "bytes": 105728
     },
     {
       "path": "docs/language/10-diagnostics.md",
-      "sha256": "f9c8e1b5d5802a62e9fe2315578ed895d64b1c51388fbc9f95d2e01b08bc4699",
-      "bytes": 55463
+      "sha256": "429d53653e0b1ab832a053b87f2ca95c9d74674f1f5cb41ab3796b12cc247847",
+      "bytes": 55571
     },
     {
       "path": "docs/language/README.md",
@@ -3087,8 +4492,8 @@
     },
     {
       "path": "docs/language/schema/00-model.md",
-      "sha256": "d8d44223fca44fe36fbe1a182aff39d5f40e7899e020e8598e10473f54d00669",
-      "bytes": 84526
+      "sha256": "b97398a7e0584006b3bbc548486528c77b9afcdc4998ffb74d6ed471230dcb25",
+      "bytes": 85043
     },
     {
       "path": "docs/language/schema/01-geometry-layout.md",
@@ -3097,18 +4502,18 @@
     },
     {
       "path": "docs/language/schema/02-appearance-content.md",
-      "sha256": "f928355a9971ba83655f473c7159bd39bb1ff9eb0d4361b5b63f6a5b35197187",
-      "bytes": 65249
+      "sha256": "28d86c0ea4da722efaed9e62a4869f13884bc3c22d8ee8f81a7a5424e8751eec",
+      "bytes": 65618
     },
     {
       "path": "docs/language/schema/03-interaction-input.md",
-      "sha256": "0081ce2c5612a38e62e7affbbd0e57e1aa245e84704ce00f3174a5fb7ed487d8",
-      "bytes": 120296
+      "sha256": "a3148d67558ece20b9f1a4196ab0258c2970a1ab524a00019703ff959566ab68",
+      "bytes": 123793
     },
     {
       "path": "docs/language/schema/04-state-logic-data.md",
-      "sha256": "4230a4a67fdec41e24fe7c575b19fb2af6b8a06c027e177485a712b515a140fa",
-      "bytes": 48528
+      "sha256": "50c1496f21096dad9f04ef0f8deef656e3762b4ebcf6abeda6e6c6fd87aad3ed",
+      "bytes": 49393
     },
     {
       "path": "docs/language/schema/05-motion-responsive-system-structure.md",
@@ -3117,13 +4522,13 @@
     },
     {
       "path": "docs/lessons.md",
-      "sha256": "84ba437a3519f9da5009da46799f859ddf12a73ea298ff61839b2a6206bf37f0",
-      "bytes": 106117
+      "sha256": "5312c3c2111217a6ce6cdb8a39488bd6f007aba0d51fcb59240c68fb189f3a8f",
+      "bytes": 127280
     },
     {
       "path": "docs/performance.md",
-      "sha256": "f6dfde4558b0555e4d58c11e0042e860867c600d9197f322c522b238c87c5a18",
-      "bytes": 13894
+      "sha256": "cf1add7c7d426e41cd3dad5633fccc8c063173fc4206f6724e4ac74e53a69cb3",
+      "bytes": 20703
     },
     {
       "path": "docs/records/development-version-migration/README.md",
@@ -3157,8 +4562,98 @@
     },
     {
       "path": "docs/samples/README.md",
-      "sha256": "e7ce708935857493604f2c6db549ff2d50c4eb91b9b2d8c5655643687ec95b9f",
-      "bytes": 3133
+      "sha256": "1c9eaefec6d3140ec54b0479b346c8f08e8bacafe8bd58f1566904cc0fbacb46",
+      "bytes": 4336
+    },
+    {
+      "path": "docs/samples/assets/vectors/arrow-down.svg",
+      "sha256": "e106a8745de842b8b1ec49dbb40259ec6e85bd8199ee1cd16fa697cfb1806c96",
+      "bytes": 209
+    },
+    {
+      "path": "docs/samples/assets/vectors/arrow-up.svg",
+      "sha256": "2128cbcb581d84ae7cf71b05bd9683e5c23fb1df9dcf1d828a8c963156cb1278",
+      "bytes": 208
+    },
+    {
+      "path": "docs/samples/assets/vectors/check.svg",
+      "sha256": "ecce5bb0c855b3e0d629df35657c1b7c78de3dc386a2a5b623affdbdad6c403f",
+      "bytes": 200
+    },
+    {
+      "path": "docs/samples/assets/vectors/chevron-down.svg",
+      "sha256": "ff4e734c70993c43eb33f9b46d3e2b5626321fe82b04d0dd1af1149d0281902d",
+      "bytes": 200
+    },
+    {
+      "path": "docs/samples/assets/vectors/chevron-right.svg",
+      "sha256": "acfdc250a732c558cdf002a6fd8796c8fe7caf6603af6d2c1084ec5416734a64",
+      "bytes": 200
+    },
+    {
+      "path": "docs/samples/assets/vectors/close.svg",
+      "sha256": "12c4fd1ccb2e8a216dd401e3ebbe868f00265cea21ae79493a3208e944a786fb",
+      "bytes": 200
+    },
+    {
+      "path": "docs/samples/assets/vectors/copy.svg",
+      "sha256": "cbc3faa348780a7b566a826d01163fc8082bee2da8af1745c2d3c8998a146fff",
+      "bytes": 254
+    },
+    {
+      "path": "docs/samples/assets/vectors/cursor.svg",
+      "sha256": "a9d4541baf7d47b65b80540700c0acd6740d5cad9de339f000eb523782957531",
+      "bytes": 257
+    },
+    {
+      "path": "docs/samples/assets/vectors/document.svg",
+      "sha256": "653939d7ebda23351b0cf2af0a4fc3eac02862c8fc4d6bedccf9735e86affcfe",
+      "bytes": 252
+    },
+    {
+      "path": "docs/samples/assets/vectors/more.svg",
+      "sha256": "1da2a25235091ec394758c2cfa87474bd1f7535ed60e1c70d824d971b84003d4",
+      "bytes": 304
+    },
+    {
+      "path": "docs/samples/assets/vectors/paperclip.svg",
+      "sha256": "fef4bd360a06220de3fda903d9e77eb59747ca5241e64db80a26dd1a14f254c8",
+      "bytes": 259
+    },
+    {
+      "path": "docs/samples/assets/vectors/pencil.svg",
+      "sha256": "01a90d69c224caef5954b57a88ea9eb02b79fc97189840cb90ecfdab82046db4",
+      "bytes": 221
+    },
+    {
+      "path": "docs/samples/assets/vectors/plus.svg",
+      "sha256": "2da97c3b4e4214ea6bdc90c6fd97792b9d176e92ac25f3fb5ceaf4e23329c8b9",
+      "bytes": 202
+    },
+    {
+      "path": "docs/samples/assets/vectors/refresh.svg",
+      "sha256": "6f18ecf715cf927f4f2f775d3324545c4155be85d1ab9c55b525593cc277684e",
+      "bytes": 252
+    },
+    {
+      "path": "docs/samples/assets/vectors/sidebar.svg",
+      "sha256": "b81a3abcd8d6829d1ec1be9ceb10ab0b3bd0d4aef3411bf5e9dc4982fdf396c1",
+      "bytes": 236
+    },
+    {
+      "path": "docs/samples/assets/vectors/spinner.svg",
+      "sha256": "05291e08931bc90847947ce7b0c95979ff3620066e3bc3ca400ee7f7495d5887",
+      "bytes": 252
+    },
+    {
+      "path": "docs/samples/assets/vectors/square.svg",
+      "sha256": "8832df54a14e6882a48d2fd711dd67b421856716627503755d50026203a84108",
+      "bytes": 214
+    },
+    {
+      "path": "docs/samples/assets/vectors/stop.svg",
+      "sha256": "05ca3f443907aeb3ac097b2705378c51b1da1999f4477a5e4e46079bf3a3253d",
+      "bytes": 248
     },
     {
       "path": "docs/samples/button.md",
@@ -3172,13 +4667,13 @@
     },
     {
       "path": "docs/samples/chat.md",
-      "sha256": "00e65cb9b1dad8d95863e58235b33ccfaa83dedc0470711ec088a65f3bbb3b72",
-      "bytes": 116422
+      "sha256": "8666a1590eab7918f3655cbce41c0172eb84ef950e53e463addebed1c2fe2237",
+      "bytes": 116570
     },
     {
       "path": "docs/samples/context-menu.md",
-      "sha256": "eea5050e6529fc04629d06be5b719f51c618480a70aff764bd84adf2a3b20d43",
-      "bytes": 66583
+      "sha256": "ec81987ed15299faf14be3c433bfa6afc92719e2065f834a063a0371005a95bc",
+      "bytes": 66614
     },
     {
       "path": "docs/samples/dropdown.md",
@@ -3192,8 +4687,8 @@
     },
     {
       "path": "docs/source-map.md",
-      "sha256": "4be5cef1b449afdb72ab5c93294e3053423207b0b4f3a8fdd8d4af9da8ae8d50",
-      "bytes": 8085
+      "sha256": "a476f732fa148fc5875bfc75027f3d058da4fc6897af24a5660ebbde6a5adce9",
+      "bytes": 8554
     },
     {
       "path": "docs/templates/document.md",
@@ -3202,8 +4697,8 @@
     },
     {
       "path": "docs/tests.md",
-      "sha256": "da4e4766fc8cfa216ab6b55ea594c81d23e37dd40edf4b1adfc61cb8592ea21c",
-      "bytes": 11646
+      "sha256": "c62dd631554434c7b3f8adad645fda38238a29aadbdcdc8ffaa59ee1637abdbd",
+      "bytes": 76969
     },
     {
       "path": "docs/thing-ontology.md",
@@ -3212,8 +4707,8 @@
     },
     {
       "path": "docs/tokens.md",
-      "sha256": "ab4887794693b5740cc3af27c66f2546b5b47c46162db7a5b56ab0655509efac",
-      "bytes": 11471
+      "sha256": "9e9cb73178698a402c907af75495dc8462054fd425f4f89a2c4731bee816fb21",
+      "bytes": 12519
     },
     {
       "path": "docs/versioning.md",
@@ -3272,13 +4767,13 @@
     },
     {
       "path": "services/registry/src/interface.rs",
-      "sha256": "03127c0904d3737ecc0f8e46d5761d3aae3c41baa56506379ccf9a830c88b7fa",
-      "bytes": 16152
+      "sha256": "f7fb5223e4d94c8d9782258c913f90714594b444681935a3e8c8f85d9a61fb3c",
+      "bytes": 16531
     },
     {
       "path": "services/registry/src/lib.rs",
-      "sha256": "fbc921d4551e42ffe857f84ff02a4bb8d246a2c603804f375a3ea7c25050500b",
-      "bytes": 22552
+      "sha256": "0279a9c127ea9dd06741dd9326c85e59d92b32bdc72f5a4e2c37e8b2ef445063",
+      "bytes": 22811
     },
     {
       "path": "services/registry/src/main.rs",

@@ -330,14 +330,14 @@ dependencies = [
 
 [[package]]
 name = "desen-agent"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-core",
 ]
 
 [[package]]
 name = "desen-app-server"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "desen-agent",
@@ -352,6 +352,7 @@ name = "desen-app-tests"
 version = "0.1.0"
 dependencies = [
  "desen-app-server",
+ "desen-cli",
  "desen-core",
  "desen-frame",
  "desen-registry",
@@ -363,19 +364,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "desen-cli"
+version = "0.5.2"
+dependencies = [
+ "desen-agent",
+ "desen-core",
+]
+
+[[package]]
 name = "desen-core"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-frame",
+ "desen-render-geometry",
 ]
 
 [[package]]
 name = "desen-frame"
-version = "0.4.0"
+version = "0.5.2"
 
 [[package]]
 name = "desen-registry"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-core",
  "desen-store",
@@ -383,14 +393,30 @@ dependencies = [
 
 [[package]]
 name = "desen-render-cpu"
-version = "0.4.0"
+version = "0.5.2"
+dependencies = [
+ "desen-frame",
+ "desen-render-geometry",
+]
+
+[[package]]
+name = "desen-render-geometry"
+version = "0.1.0"
 dependencies = [
  "desen-frame",
 ]
 
 [[package]]
+name = "desen-render-gpu"
+version = "0.5.2"
+dependencies = [
+ "desen-frame",
+ "desen-render-geometry",
+]
+
+[[package]]
 name = "desen-shell"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -399,17 +425,18 @@ dependencies = [
 
 [[package]]
 name = "desen-shell-apple"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-core",
  "desen-frame",
+ "desen-render-gpu",
  "desen-shell",
  "desen-shell-native",
 ]
 
 [[package]]
 name = "desen-shell-macos"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -421,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "desen-shell-native"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -432,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "desen-shell-web"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -442,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "desen-store"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "desen-core",
 ]

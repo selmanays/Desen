@@ -29,11 +29,13 @@ thing token-manager
   interaction.focus.focus-scope.trap: true
   state.local: {
     $collection: text?,
+    $transferOpen: boolean = false,
     $newCollection: text = "",
     $newType: text = "",
     $entryName: text = "",
     $entryValue: text = "",
     $renameEntry: text = "",
+    $groupPath: text = "",
     $axisName: text = $selected.axis.name ?? "",
     $modeName: text = "",
     $modeRename: text = "",
@@ -55,6 +57,7 @@ thing token-manager
     set $error = none,
     set $entryName = "",
     set $entryValue = "",
+    set $groupPath = "",
     set $axisName = $selected.axis.name ?? "",
     set $scopePaths = join($selected.scope.paths ?? [], ", "),
     set $strict = $selected.scope.strict ?? false,
@@ -85,12 +88,25 @@ thing token-manager
       content.text.weight: var(ui-font-weight.semibold)
       content.text.size: var(ui-font-size.section)
 
+    thing transfer
+      label: "DTCG files"
+      events.on.press: set $transferOpen = true
+      structure.instance: tool-button
+
     thing close
       label: "Close"
       events.on.press: emit close
       structure.instance: tool-button
 
+  thing transfer
+    document: $document
+    existence.mounted: $transferOpen
+    events.on.close: set $transferOpen = false
+    events.on.imported: emit change { document: event.document }
+    structure.instance: token-transfer
+
   thing body
+    existence.mounted: not $transferOpen
     geometry.size: fill
     layout.flow: horizontal
     layout.distribution.gap: var(ui-space.large)
@@ -236,6 +252,20 @@ thing token-manager
         events.on.edit: set $axisName = event.value
         structure.instance: token-field
 
+      thing rename-axis
+        enabled: $selected.axis != none and count(trim($axisName)) > 0 and trim($axisName) != $selected.axis.name
+        label: "Rename shared axis"
+        events.on.press: if $identity != none and $selected.axis != none then emit run {
+          commands: [{ op: rename, target: "{$identity}/axis", name: trim($axisName) }],
+        }
+        structure.instance: tool-button
+
+      thing replacement-mode
+        label: "Replacement mode name"
+        value: $modeRename
+        events.on.edit: set $modeRename = event.value
+        structure.instance: token-field
+
       thing mode-name
         label: "New mode name"
         value: $modeName
@@ -281,6 +311,14 @@ thing token-manager
             content.text.value: $axisMode
             content.text.size: var(ui-font-size.body-small)
 
+          thing rename
+            enabled: count(trim($modeRename)) > 0 and trim($modeRename) != $axisMode
+            label: "Rename mode {$axisMode}"
+            events.on.press: if $identity != none then emit run {
+              commands: [{ op: rename, target: "{$identity}/axis/mode:{escape-identity($axisMode)}", name: trim($modeRename) }],
+            }
+            structure.instance: tool-button
+
           thing delete
             label: "Delete mode"
             events.on.press: if $selected != none and $selected.axis != none then emit run {
@@ -324,6 +362,53 @@ thing token-manager
         events.on.edit: set $renameEntry = event.value
         structure.instance: token-field
 
+      thing collection-metadata
+        label: $selected.name ?? "Collection"
+        metadata: $selected
+        showDescription: false
+        target: $identity ?? ""
+        events.on.commit: emit run { commands: event.commands }
+        structure.instance: token-metadata
+
+      thing group-path
+        label: "Group path"
+        value: $groupPath
+        events.on.edit: set $groupPath = event.value
+        structure.instance: token-field
+
+      thing create-group
+        enabled: count(trim($groupPath)) > 0
+        label: "Create group"
+        events.on.press: if $identity != none then [
+          if some($selected.groups ?? [], $group -> $group.path == trim($groupPath)) then set $error = "This group already exists." else emit run {
+            commands: [{ op: set, target: "{$identity}/group:{escape-identity(trim($groupPath))}/description", value: "" }],
+          },
+        ]
+        structure.instance: tool-button
+
+      thing groups
+        geometry.size.width: fill
+        layout.distribution.gap: var(ui-space.medium)
+
+        thing group
+          geometry.size.width: fill
+          layout.distribution.gap: var(ui-space.small)
+          structure.each: $selected.groups ?? [] as $group key $group.path
+
+          thing metadata
+            label: "Group {$group.path}"
+            metadata: $group
+            target: "{$identity}/group:{escape-identity($group.path)}"
+            events.on.commit: emit run { commands: event.commands }
+            structure.instance: token-metadata
+
+          thing remove
+            label: "Delete group {$group.path}"
+            events.on.press: emit run {
+              commands: [{ op: remove, target: "{$identity}/group:{escape-identity($group.path)}" }],
+            }
+            structure.instance: tool-button
+
       thing table
         geometry.size.width: fill
         layout.distribution.gap: var(ui-space.medium)
@@ -332,7 +417,7 @@ thing token-manager
         thing entry
           geometry.size.width: fill
           layout.distribution.gap: var(ui-space.xs)
-          structure.each: $tokenRows as $tokenEntry key $tokenEntry.name
+          structure.each: $tokenRows as $tokenEntry, $entryIndex key $tokenEntry.name
 
           thing header
             geometry.size.width: fill
@@ -358,6 +443,44 @@ thing token-manager
                 commands: [{ op: delete, target: "{$identity}/entry:{escape-identity($tokenEntry.name)}" }],
               }
               structure.instance: tool-button
+
+          thing order
+            geometry.size.width: fill
+            layout.flow: horizontal
+            layout.distribution.gap: var(ui-space.medium)
+
+            thing earlier
+              enabled: $entryIndex > 0
+              label: "Move {$tokenEntry.name} earlier"
+              events.on.press: if $identity != none and $entryIndex > 0 then [
+                let $neighbor = get($tokenRows, [$entryIndex - 1]),
+                if $neighbor != none then emit run {
+                  commands: [
+                    { op: move, target: "{$identity}/entry:{escape-identity($tokenEntry.name)}", placement: { at: before, target: "{$identity}/entry:{escape-identity($neighbor.name)}" } },
+                  ],
+                },
+              ]
+              structure.instance: tool-button
+
+            thing later
+              enabled: $entryIndex + 1 < count($tokenRows)
+              label: "Move {$tokenEntry.name} later"
+              events.on.press: if $identity != none and $entryIndex + 1 < count($tokenRows) then [
+                let $neighbor = get($tokenRows, [$entryIndex + 1]),
+                if $neighbor != none then emit run {
+                  commands: [
+                    { op: move, target: "{$identity}/entry:{escape-identity($tokenEntry.name)}", placement: { at: after, target: "{$identity}/entry:{escape-identity($neighbor.name)}" } },
+                  ],
+                },
+              ]
+              structure.instance: tool-button
+
+          thing metadata
+            label: $tokenEntry.name
+            metadata: $tokenEntry
+            target: "{$identity}/entry:{escape-identity($tokenEntry.name)}"
+            events.on.commit: emit run { commands: event.commands }
+            structure.instance: token-metadata
 
           thing values
             geometry.size.width: fill

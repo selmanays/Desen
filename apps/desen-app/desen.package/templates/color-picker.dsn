@@ -1,0 +1,73 @@
+thing color-picker
+  geometry.size.width: fill
+  layout.distribution.gap: var(ui-space.small)
+  state.local: { $red: text = $parts == none ? "" : "{$parts.r}", $green: text = $parts == none ? "" : "{$parts.g}", $blue: text = $parts == none ? "" : "{$parts.b}", $alpha: text = $parts == none ? "" : "{$parts.a}" }
+  state.derived: {
+    $parts = match $color { color: rgb-parts($color), _: none },
+    $r = parse($red, json),
+    $g = parse($green, json),
+    $b = parse($blue, json),
+    $a = parse($alpha, json),
+    $preview: color? = match $r {
+      number: match $g {
+        number: match $b { number: match $a { number: $r >= 0 and $r <= 255 and $g >= 0 and $g <= 255 and $b >= 0 and $b <= 255 and $a >= 0 and $a <= 1 ? rgb($r, $g, $b, $a) : none, _: none }, _: none },
+        _: none,
+      },
+      _: none,
+    },
+  }
+  logic.when($color, changes): [
+    set $red = $parts == none ? "" : "{$parts.r}",
+    set $green = $parts == none ? "" : "{$parts.g}",
+    set $blue = $parts == none ? "" : "{$parts.b}",
+    set $alpha = $parts == none ? "" : "{$parts.a}",
+  ]
+  events.custom: [pick: { color: color }, close]
+  accessibility.role: group
+  accessibility.label: "{$label} color picker"
+  structure.template: true
+  structure.parameters: { $color: color?, $label: text }
+
+  thing red
+    label: "{$label} Red (0–255)"
+    value: $red
+    events.on.edit: set $red = event.value
+    structure.instance: token-field
+
+  thing green
+    label: "{$label} Green (0–255)"
+    value: $green
+    events.on.edit: set $green = event.value
+    structure.instance: token-field
+
+  thing blue
+    label: "{$label} Blue (0–255)"
+    value: $blue
+    events.on.edit: set $blue = event.value
+    structure.instance: token-field
+
+  thing alpha
+    label: "{$label} Alpha (0–1)"
+    value: $alpha
+    events.on.edit: set $alpha = event.value
+    structure.instance: token-field
+
+  thing preview
+    geometry.size.width: fill
+    geometry.size.height: var(ui-size.field-height)
+    appearance.fill.color: $preview
+    appearance.border.width: var(ui-size.hairline)
+    appearance.border.color: var(ui-color.border)
+    accessibility.role: img
+    accessibility.label: $preview == none ? "Enter every channel within its range" : join(["Selected color ", format-value("value", $preview, true)], "")
+
+  thing apply
+    enabled: $preview != none
+    label: "Apply {$label} color"
+    events.on.press: match $preview { color: emit pick { color: $preview }, _: [] }
+    structure.instance: tool-button
+
+  thing cancel
+    label: "Cancel {$label} color"
+    events.on.press: emit close
+    structure.instance: tool-button

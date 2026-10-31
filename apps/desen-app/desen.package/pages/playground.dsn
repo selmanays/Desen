@@ -98,6 +98,12 @@ thing playground
     $newProjectOpen: boolean = false,
     $projectError: text?,
     $savedDocument: desen::Package?,
+    $mergeReading: handle<ProjectSnapshot>?,
+    $mergeProject: text?,
+    $mergeBase: desen::Package?,
+    $mergeOurs: desen::Package?,
+    $mergeReview: { base: desen::Package, ours: desen::Package, theirs: desen::Package, remote: Project }?,
+    $mergeError: text?,
     $saveAfter: time?,
     $writingDocument: desen::Package?,
     $writing: handle<ProjectSnapshot>?,
@@ -154,11 +160,11 @@ thing playground
     $aiUsageHeight: number = min(800, max(0, ($height ?? self.responsive.viewport.height) - 48)),
     $aiChosenConnection = find($aiConnections, $connection -> $connection.id == $aiConnection),
     $aiChosenModel = $aiChosenConnection == none ? none : find($aiChosenConnection.models, $model -> $model.id == $aiModel),
-    $projectBusy: boolean = $writing != none or $reading != none or $cloudReading != none or $creating != none or $publishing != none,
+    $projectBusy: boolean = $mergeReading != none or $writing != none or $reading != none or $cloudReading != none or $creating != none or $publishing != none,
     $currentFiles: map<text | file> = $document.language == 1 ? format-package($document).files : {},
     $savedFiles: map<text | file>? = $savedDocument != none and $savedDocument.language == 1 ? format-package($savedDocument).files : none,
     $dirty: boolean = $document.language == 1 and ($savedFiles == none or count(keys($savedFiles)) == 0 or count(keys($currentFiles)) == 0 or $currentFiles != $savedFiles),
-    $saveSource: desen::Package? = $cloud != none and ($dirty or $aiSaveCheckpoint != none and $aiReceiptSequence < $aiSaveCheckpoint.sequence) and $saveError == none and not $projectBusy and $aiApplying == none ? $document : none,
+    $saveSource: desen::Package? = $cloud != none and ($dirty or $aiSaveCheckpoint != none and $aiReceiptSequence < $aiSaveCheckpoint.sequence) and $saveError == none and not $projectBusy and $aiApplying == none and $mergeReview == none ? $document : none,
     $saveStatus: text = $writing != none ? "Saving…" : $saveError != none ? "Save failed" : $cloud == none ? "Not saved yet" : $dirty ? "Unsaved changes" : "Saved",
     $launch = $document.manifest.options.entry.value,
     $archiveName: text = $published == none ? "" : join([replace($published.identity, "/", "-"), $published.version], "-"),
@@ -186,6 +192,14 @@ thing playground
     if $exporting != none then cancel $exporting,
     set $exporting = none,
     set $exportFile = none,
+  ]
+  logic.when($mergeOurs != none and $document != $mergeOurs, changes): if event.value then [
+    if $mergeReading != none then cancel $mergeReading,
+    set $mergeReading = none,
+    set $mergeReview = none,
+    set $mergeOurs = none,
+    set $mergeBase = none,
+    set $mergeProject = none,
   ]
   logic.when($saveAfter != none and now(16ms) >= $saveAfter): if $saveSource != none and $cloud != none and not $projectBusy then [
     let $files = $aiSaveCheckpoint != none ? format-package($document).files : format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
@@ -276,7 +290,27 @@ thing playground
     set $aiUsageAccount = $account.id,
     set $aiUsageRequest = invoke ai-usage(),
   ]
+  events.on.merge-close: [
+    if $mergeReading != none then cancel $mergeReading,
+    set $mergeReading = none,
+    set $mergeProject = none,
+    set $mergeBase = none,
+    set $mergeOurs = none,
+    set $mergeReview = none,
+    set $mergeError = none,
+  ]
+  events.on.merge-open: if $cloud != none and $savedDocument != none and not $projectBusy then [
+    emit ai-close,
+    set $mergeBase = $savedDocument,
+    set $mergeOurs = $document,
+    set $mergeProject = $cloud.id,
+    set $mergeReview = none,
+    set $mergeError = none,
+    set $saveAfter = none,
+    set $mergeReading = invoke open-project(project: $cloud.id),
+  ]
   events.on.project-files: [
+    emit merge-close,
     let $read = parse-package(event.result.files),
     let $errors = filter(concat($read.diagnostics, check($read.document).diagnostics), $d -> $d.severity == error),
     if $read.document.language == 1 and count($read.unparsed) == 0 and ($restoring or event.result.id != none or count($errors) == 0) then [
@@ -394,6 +428,8 @@ thing playground
     ai-usage-refresh,
     ai-usage-close,
     project-files: { result: any },
+    merge-open,
+    merge-close,
     ai-close,
     ai-auth-close,
     ai-auth-result: { login: AiLogin },
@@ -644,6 +680,19 @@ thing playground
     ],
     set $listing = none,
   ]
+  network.response($mergeReading): [
+    if event.status == success and event.result != none and $cloud.id == $mergeProject and $mergeOurs != none and $mergeBase != none and $mergeOurs == $document and $mergeBase == $savedDocument then [
+      let $read = parse-package(event.result.files),
+      if $read.document.language == 1 then [
+        set $mergeReview = { base: $mergeBase, ours: $mergeOurs, theirs: $read.document, remote: { id: event.result.id, name: event.result.name, revision: event.result.revision, time_ms: event.result.time_ms } },
+        set $mergeError = none,
+      ] else set $mergeError = "The remote project cannot be read as a package.",
+    ] else if event.status == error then [
+      set $mergeError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ] else set $mergeError = "The draft changed. Review the remote changes again.",
+    set $mergeReading = none,
+  ]
   network.response($publishing): [
     if event.status == success and event.result != none then [
       set $published = event.result,
@@ -719,6 +768,7 @@ thing playground
     set $checking = none,
   ]
   lifecycle.destroy: [
+    emit merge-close,
     if $aiLease != none then invoke ai-editor-close(editor: $aiLease.id),
     if $aiLogin != none and $aiLogin.phase == pending then invoke ai-auth-cancel(login: $aiLogin.id),
   ]
@@ -891,6 +941,9 @@ thing playground
     documentRevision: $sourceRevision
     initialDocument: $sourceDocument
     interactionEnabled: not $aiUsageOpen
+    mergeBlocked: $aiClosing != none or $aiCleanupError != none
+    mergeError: $aiCleanupError != none ? $aiCleanupError : $mergeError
+    mergeReview: $mergeReview
     resetHistory: $resetHistory
     resetWorkspace: $resetWorkspace
     existence.enabled: not $newProjectOpen
@@ -984,6 +1037,18 @@ thing playground
       set $aiRequest = invoke ai-status(job: $aiJob.id, editor: $aiLease.id, revision: event.revision, applied: event.applied),
     ]
     events.on.change: set $document = event.document
+    events.on.merge-accepted: if $cloud != none and event.remote.id == $cloud.id then [
+      set $cloud = event.remote,
+      set $savedDocument = event.theirs,
+      set $document = event.document,
+      set $saveError = none,
+      set $mergeReview = none,
+      set $mergeBase = none,
+      set $mergeOurs = none,
+      set $mergeProject = none,
+      set $mergeError = none,
+    ]
+    events.on.merge-close: emit merge-close
     structure.instance: editor-workspace
 
     thing project-controls
@@ -1096,6 +1161,20 @@ thing playground
         content.text.value: "Saved to your account"
         content.text.size: var(ui-font-size.micro)
         content.text.fill: var(ui-color.text-muted)
+
+      thing review-remote
+        enabled: not $projectBusy
+        label: "Review remote changes"
+        existence.mounted: $saveError != none and $cloud != none and $savedDocument != none
+        events.on.press: emit merge-open
+        structure.instance: tool-button
+
+      thing merge-error
+        existence.mounted: $mergeError != none
+        geometry.size.width: fill
+        content.text.value: $mergeError ?? ""
+        content.text.size: var(ui-font-size.caption)
+        content.text.fill: var(ui-color.danger)
 
       thing save-error
         existence.mounted: $saveError != none

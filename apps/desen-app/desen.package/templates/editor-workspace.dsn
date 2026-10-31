@@ -12,6 +12,7 @@ thing editor-workspace
   interaction.focus.focusable: true
   state.local: {
     $document: desen::Package = $initialDocument,
+    $programPreview: { document: desen::Package, entry: text, width: number, height: number }?,
     $aiSequence: number = 0,
     $aiPollAfter: time?,
     $aiBaseRevision: text?,
@@ -136,6 +137,7 @@ thing editor-workspace
     $edited = $picked.node,
     $selectedRoot = find($things, $t -> $t.depth == 0 and ($source == $t.id or starts-with($source ?? "", "{$t.id}/"))),
     $selectedDrawing = $selection.canvas == true ? find($drawings, $d -> $d.node.id == $selection.id or tree-path($d.node, $n -> $n.id == $selection.id) != none) : none,
+    $programPreviewBounds = $selectedDrawing == none ? none : @{$selectedDrawing.node.id}.geometry.space.bounds(local),
     $exampleOwner = $selectedDrawing == none ? $selectedRoot : find($things, $t -> $t.id == "{$open.file}#{$selectedDrawing.root}"),
     $exampleIndex: any = match { $selectedDrawing != none: $selectedDrawing.index, $exampleContext != none and $exampleContext.root == $exampleOwner.id: $exampleContext.index, _: none },
     $exampleValue = $exampleOwner.node.properties["structure.example"].value,
@@ -389,7 +391,10 @@ thing editor-workspace
     emit ai-cancel,
   ]
   logic.when($completedResize != none and (count(keys($documentFiles)) == 0 or $documentFiles != format-package($completedResize.document).files)): set $completedResize = none
-  logic.when($document, changes): emit change { document: $document }
+  logic.when($document, changes): [
+    emit change { document: $document },
+    if $programPreview != none then set $programPreview = none,
+  ]
   logic.when($hoverPointer == none): set $hoverPosition = none
   logic.when($selection.id, changes): if $selection != none then [
     set $expandedLayers = to-map(concat(entries($expandedLayers), map($selectedLayerAncestors, $a -> { key: $a, value: true }), $selectedLayer.branch == true ? [{ key: "{$selectedLayer.id}", value: true }] : []), $e -> $e.key, $e -> $e.value),
@@ -504,6 +509,8 @@ thing editor-workspace
   ]
   events.custom: [
     change: { document: desen::Package },
+    merge-close,
+    merge-accepted: { document: desen::Package, theirs: desen::Package, remote: Project },
     ai-providers,
     ai-start: { revision: text, files: PackageFiles, page: text?, selection: text?, prompt: text, mode: new | existing | selection, roots: list<text> },
     ai-status: { revision: text, applied: number },
@@ -532,6 +539,9 @@ thing editor-workspace
   structure.template: true
   structure.parameters: {
     $initialDocument: desen::Package,
+    $mergeReview: { base: desen::Package, ours: desen::Package, theirs: desen::Package, remote: Project }?,
+    $mergeBlocked: boolean = false,
+    $mergeError: text?,
     $interactionEnabled: boolean = true,
     $aiEnabled: boolean = false,
     $aiAuthBusy: boolean = false,
@@ -572,7 +582,7 @@ thing editor-workspace
   ]
 
   thing sidebar
-    existence.enabled: $interactionEnabled and not $tokensOpen
+    existence.enabled: $interactionEnabled and not $tokensOpen and $mergeReview == none
     geometry.size.width: var(ui-size.sidebar)
     geometry.size.height: fill
     appearance.fill.color: var(ui-color.canvas)
@@ -737,6 +747,20 @@ thing editor-workspace
         content.text.fill: var(ui-color.text-muted)
         accessibility.role: heading
 
+      thing preview-diagnostic
+        existence.mounted: $programPreview != none
+        geometry.size.width: fill
+        content.text.value: "{$issue.code}: {$issue.message}"
+        content.text.size: var(ui-font-size.caption)
+        accessibility.role: $issue.severity == error ? alert : status
+        structure.each: $programPreview == none ? [] : @program.structure.package.diagnostics as $issue, $issueIndex key $issueIndex
+
+      thing run-preview
+        enabled: $selectedDrawing != none and $programPreviewBounds != none and $programPreviewBounds.width > 0 and $programPreviewBounds.height > 0
+        label: "Run selected root"
+        events.on.press: if $selectedDrawing != none and $programPreviewBounds != none and $programPreviewBounds.width > 0 and $programPreviewBounds.height > 0 then set $programPreview = { document: $document, entry: $selectedDrawing.node.name, width: $programPreviewBounds.width, height: $programPreviewBounds.height }
+        structure.instance: tool-button
+
       thing add-root
         enabled: $open != none
         label: "+ Thing"
@@ -818,13 +842,51 @@ thing editor-workspace
         structure.instance: layer-row
         structure.each: $layerRows as $layer key $layer.id
 
+      thing layer-actions
+        document: $document
+        page: $open.file
+        selected: $source
+        targets: $things
+        workspaces: $workspaces
+        events.on.change: [
+          set $document = event.document,
+          set $page = event.page,
+          set $selection = event.selection == none ? none : { id: event.selection, canvas: false },
+          set $refusal = none,
+        ]
+        structure.instance: layer-actions
+
   thing stage
-    existence.enabled: $interactionEnabled and not $tokensOpen
+    existence.enabled: $interactionEnabled and not $tokensOpen and $mergeReview == none
     geometry.size: fill
     layout.flow: overlay
     appearance.clipping: true
 
+    thing program-preview
+      existence.mounted: $programPreview != none
+      geometry.size: fill
+      layout.flow: free
+      scroll.scrollable: true
+      scroll.axis: both
+      accessibility.role: group
+      accessibility.label: "Working preview"
+
+      thing program
+        geometry.size.width: $programPreview.width
+        geometry.size.height: $programPreview.height
+        structure.package.source: $programPreview.document
+        structure.package.entry: $programPreview.entry
+
+    thing stop-preview
+      label: "Back to editor"
+      existence.mounted: $programPreview != none
+      geometry.position: absolute
+      geometry.position.alignment: top-end
+      events.on.press: set $programPreview = none
+      structure.instance: tool-button
+
     thing workspace
+      existence.visible: $programPreview == none
       geometry.size: fill
       layout.flow: free
       appearance.fill.color: var(ui-color.surface-selected)
@@ -951,13 +1013,15 @@ thing editor-workspace
         $hoverWorldBox: desen::Rect? = $hoverBox != none ? rect(self.geometry.space.convert({ x: $hoverBox.x, y: $hoverBox.y }, local, world), self.geometry.space.convert({ x: $hoverBox.x + $hoverBox.width, y: $hoverBox.y + $hoverBox.height }, local, world)) : none,
         $hoverMarkBox: desen::Rect = $hoverWorldBox != none ? rect($hoverWorldBox.x - self.geometry.space.content(local).x, $hoverWorldBox.y - self.geometry.space.content(local).y, $hoverWorldBox.width, $hoverWorldBox.height) : rect(0, 0, 0, 0),
         $pixelScale: number = 1 / self.scroll.zoom.value,
+        $drawingPositions: map<desen::Point> = to-map($drawings, $d -> $d.node.id, $d -> { x: $d.position.x + sum(filter($drawings, $previous -> $previous.root == $d.root and ($previous.index < $d.index or $previous.index == $d.index and $previous.copy < $d.copy)), $previous -> (@{$previous.node.id}.geometry.space.bounds(local).width ?? 0) + var(ui-metric.drawing-gap)), y: $d.position.y }),
+        $drawingOrigins: map<desen::Point> = self.geometry.space.bounds(local).height > 0 ? to-map($drawings, $d -> $d.node.id, $d -> self.geometry.space.convert({ x: ($drawingPositions[$d.node.id] ?? $d.position).x + self.geometry.space.content(local).x, y: ($drawingPositions[$d.node.id] ?? $d.position).y + self.geometry.space.content(local).y }, world, viewport)) : {},
       }
       accessibility.label: "Design workspace"
 
       thing board
         node: $drawing.node
         geometry.position: relative
-        geometry.position.x: $drawing.position.x + sum(filter($drawings, $d -> $d.root == $drawing.root and ($d.index < $drawing.index or $d.index == $drawing.index and $d.copy < $drawing.copy)), $d -> (@{$d.node.id}.geometry.space.bounds(local).width ?? 0) + var(ui-metric.drawing-gap))
+        geometry.position.x: ($drawingPositions[$drawing.node.id] ?? $drawing.position).x
         geometry.position.y: $drawing.position.y
         geometry.position.alignment: top-left
         structure.instance: node-view
@@ -1004,45 +1068,47 @@ thing editor-workspace
           let $node = @{$selection.id},
           let $target = find($things, $t -> $t.id == $source),
           let $drawing = find($canvases, $c -> $c.id == $selection.id or tree-path($c, $n -> $n.id == $selection.id) != none),
-          let $path = tree-path($drawing, $n -> $n.id == $selection.id) ?? [],
-          let $parent = count($path) > 0 ? @{get($drawing, slice($path, 0, -2)).id} : none,
-          let $root = $target.depth == 0,
-          let $fitWidth = $node.geometry.size.width == fit,
-          let $fitHeight = $node.geometry.size.height == fit,
-          let $ratio = $node.geometry.size.aspect-ratio,
-          let $align = $node.geometry.position.alignment,
-          let $flow = $parent.layout.flow,
-          let $freely = $node.geometry.position in [absolute, fixed] or $flow in [free, overlay, grid],
-          let $rtl = $node.layout.direction == rtl,
-          let $h = $align == none ? 0 : $align in [top-left, left, bottom-left] ? 0 : $align in [top-right, right, bottom-right] ? 1 : $align in [top-start, start, bottom-start] ? $rtl ? 1 : 0 : $align in [top-end, end, bottom-end] ? $rtl ? 0 : 1 : 0.5,
-          let $v = $align == none ? 0 : $align in [
-            top-start,
-            top,
-            top-end,
-            top-left,
-            top-right,
-          ] ? 0 : $align in [
-            bottom-start,
-            bottom,
-            bottom-end,
-            bottom-left,
-            bottom-right,
-          ] ? 1 : 0.5,
-          let $bounds = $node.geometry.space.bounds(local),
-          if $bounds != none then set $resizing = {
-            source: $picked.id,
-            node: $selection.id,
-            kind: $root ? $open.kind == page ? place : presentation : geometry,
-            origin: $root ? find($drawings, $d -> $d.node.id == $drawing.id).position : { x: $node.geometry.position.x, y: $node.geometry.position.y },
-            size: { width: $bounds.width, height: $bounds.height },
-            fitWidth: $fitWidth,
-            fitHeight: $fitHeight,
-            ratio: $ratio != none and $ratio > 0 and ($fitWidth or $fitHeight) ? $ratio : none,
-            zone: event.zone,
-            locked: find($nodes, $n -> $n.id == $selection.id).properties["manipulation.resizable.lock-aspect-ratio"] == true,
-            alignment: { x: $root ? 0 : $freely or $flow == vertical ? $h : 0, y: $root ? 0 : $freely or $flow in [horizontal, wrap] ? $v : 0 },
-            document: $document,
-          },
+          if $drawing != none then [
+            let $path = tree-path($drawing, $n -> $n.id == $selection.id) ?? [],
+            let $parent = count($path) > 0 ? @{get($drawing, slice($path, 0, -2)).id} : none,
+            let $root = $target.depth == 0,
+            let $fitWidth = $node.geometry.size.width == fit,
+            let $fitHeight = $node.geometry.size.height == fit,
+            let $ratio = $node.geometry.size.aspect-ratio,
+            let $align = $node.geometry.position.alignment,
+            let $flow = $parent.layout.flow,
+            let $freely = $node.geometry.position in [absolute, fixed] or $flow in [free, overlay, grid],
+            let $rtl = $node.layout.direction == rtl,
+            let $h = $align == none ? 0 : $align in [top-left, left, bottom-left] ? 0 : $align in [top-right, right, bottom-right] ? 1 : $align in [top-start, start, bottom-start] ? $rtl ? 1 : 0 : $align in [top-end, end, bottom-end] ? $rtl ? 0 : 1 : 0.5,
+            let $v = $align == none ? 0 : $align in [
+              top-start,
+              top,
+              top-end,
+              top-left,
+              top-right,
+            ] ? 0 : $align in [
+              bottom-start,
+              bottom,
+              bottom-end,
+              bottom-left,
+              bottom-right,
+            ] ? 1 : 0.5,
+            let $bounds = $node.geometry.space.bounds(local),
+            if $bounds != none then set $resizing = {
+              source: $picked.id,
+              node: $selection.id,
+              kind: $root ? $open.kind == page ? place : presentation : geometry,
+              origin: $root ? find($drawings, $d -> $d.node.id == $drawing.id).position : { x: $node.geometry.position.x, y: $node.geometry.position.y },
+              size: { width: $bounds.width, height: $bounds.height },
+              fitWidth: $fitWidth,
+              fitHeight: $fitHeight,
+              ratio: $ratio != none and $ratio > 0 and ($fitWidth or $fitHeight) ? $ratio : none,
+              zone: event.zone,
+              locked: find($nodes, $n -> $n.id == $selection.id).properties["manipulation.resizable.lock-aspect-ratio"] == true,
+              alignment: { x: $root ? 0 : $freely or $flow == vertical ? $h : 0, y: $root ? 0 : $freely or $flow in [horizontal, wrap] ? $v : 0 },
+              document: $document,
+            },
+          ],
         ]
         manipulation.resizable.resize: if $resizing != none then [
           let $offset = event.offset(@{$resizing.node} ?? self),
@@ -1114,15 +1180,27 @@ thing editor-workspace
           }), $t -> $t.box != none),
         }
 
+        thing caption-space
+          identity.id: "caption-space:{$spaceDrawing.node.id}"
+          geometry.position: absolute
+          geometry.position.x: ($origin != none ? $origin.x : self.geometry.space.bounds(viewport).x) - parent.geometry.space.content(viewport).x
+          geometry.position.y: ($origin != none ? $origin.y : self.geometry.space.bounds(viewport).y) - parent.geometry.space.content(viewport).y
+          geometry.position.alignment: top-left
+          geometry.size.height: fill
+          interaction.pointer.passthrough: true
+          state.derived: { $origin: desen::Point? = $drawingOrigins[$spaceDrawing.node.id] }
+          structure.each: filter($drawings, $d -> $d.node.mounted) as $spaceDrawing key $spaceDrawing.node.id
+
         thing name
           color: $markColors[$title.root] ?? var(ui-color.accent)
           hovered: $hoverTitle.node.id == $title.root
           label: "{$title.name}"
           selected: $selection != none and $selection.canvas and $selection.id == $title.root
           identity.id: "caption:{$title.root}"
-          geometry.position.x: $title.box.x - parent.geometry.space.content(viewport).x
-          geometry.position.y: $title.box.y - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height - var(ui-metric.handle-half)
+          geometry.position.x: ($origin != none and $relativeBox != none ? $origin.x + $relativeBox.x : $title.box.x) - parent.geometry.space.content(viewport).x
+          geometry.position.y: ($origin != none and $relativeBox != none ? $origin.y + $relativeBox.y : $title.box.y) - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height - var(ui-metric.handle-half)
           geometry.position.alignment: bottom-left
+          state.derived: { $origin: desen::Point? = $drawingOrigins[$title.root], $space: thing? = @{"caption-space:{$title.root}"}, $root: thing? = @{$title.root}, $relativeBox: desen::Rect? = $space != none and $root != none and $space.geometry.space.bounds(local).height > 0 and $root.geometry.space.bounds(local).height > 0 ? $root.geometry.space.bounds($space) : none }
           events.on.press: set $selection = { id: $title.root, canvas: true }
           events.on.rename: emit rename-label { subject: $title.source, name: event.name, index: $title.index }
           structure.instance: example-name
@@ -1399,7 +1477,7 @@ thing editor-workspace
     subject: $source
     taken: $taken
     texts: $texts
-    existence.enabled: $interactionEnabled and not $tokensOpen
+    existence.enabled: $interactionEnabled and not $tokensOpen and $mergeReview == none
     existence.mounted: $picked != none
     geometry.size.height: fill
     events.on.edit: [
@@ -1418,6 +1496,48 @@ thing editor-workspace
     events.on.pending: set $pending = concat($pending, [event.key])
     events.on.rename: emit rename-thing { command: event.command }
     structure.instance: properties-panel
+
+  thing merge-backdrop
+    existence.mounted: $mergeReview != none
+    geometry.position: absolute
+    geometry.position.z: var(ui-layer.modal-backdrop)
+    geometry.size: fill
+    appearance.fill.color: var(ui-color.scrim-strong)
+    interaction.pointer.click: [
+      emit merge-close,
+      stop,
+    ]
+
+  thing merge-review
+    base: $mergeRequest.base
+    blocked: $mergeBlocked
+    document: $document
+    error: $mergeError
+    height: max(var(ui-metric.zero), min(var(ui-metric.token-max-height), @stage.geometry.space.bounds(local).height - var(ui-metric.viewport-inset)))
+    ours: $mergeRequest.ours
+    theirs: $mergeRequest.theirs
+    width: max(var(ui-metric.zero), min(var(ui-metric.token-max-width), @stage.geometry.space.bounds(local).width - var(ui-metric.viewport-inset)))
+    existence.mounted: $mergeReview != none
+    geometry.position: absolute
+    geometry.position.z: var(ui-layer.modal)
+    geometry.position.alignment: center
+    events.on.accept: if $mergeReview != none and not $mergeBlocked and event.basis == $document and event.basis == $mergeReview.ours then [
+      let $review = $mergeReview,
+      let $selected = $selection,
+      let $selectedSource = $source,
+      set $document = event.document,
+      if $page != none and not some($workspaces, $workspace -> $workspace.file == $page) then set $page = none,
+      if $selectedSource == none or not some($things, $thing -> $thing.id == $selectedSource) then set $selection = none else if $selected != none and $selected.canvas and not some($nodes, $node -> $node.id == $selected.id) then [
+        let $node = $firsts[$selectedSource],
+        set $selection = $node == none ? { id: $selectedSource, canvas: false } : { id: $node, canvas: true },
+      ],
+      set $pending = [],
+      set $refusal = none,
+      emit merge-accepted { document: $document, theirs: $review.theirs, remote: $review.remote },
+    ]
+    events.on.close: emit merge-close
+    structure.instance: document-merge
+    structure.each: compact([$mergeReview]) as $mergeRequest key $mergeRequest.remote.revision
 
   thing tokens
     document: $document

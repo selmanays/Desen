@@ -1,0 +1,158 @@
+thing document-merge
+  geometry.size.width: $width
+  geometry.size.height: $height
+  layout.distribution.gap: var(ui-space.medium)
+  layout.distribution.padding: var(ui-space.large)
+  appearance.fill.color: var(ui-color.surface)
+  appearance.border.width: var(ui-size.hairline)
+  appearance.border.color: var(ui-color.border)
+  appearance.border.radius: var(ui-radius.panel)
+  interaction.keyboard.key("Escape"): [
+    emit close,
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+shift+z"): [
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+y"): [
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+z"): [
+    stop,
+    prevent,
+  ]
+  interaction.focus.focusable: true
+  interaction.focus.autofocus: true
+  interaction.focus.focus-scope.trap: true
+  state.local: {
+    $resolutions: map<ours | theirs> = {},
+    $preview: any?,
+    $conflicts: list<any> = [],
+    $selectedFile: text?,
+    $localError: text?,
+  }
+  state.derived: {
+    $baseFiles = format-package($base).files,
+    $oursFiles = format-package($ours).files,
+    $theirsFiles = format-package($theirs).files,
+    $changedFiles = filter(keys(to-map(concat(entries($baseFiles), entries($oursFiles), entries($theirsFiles)), $entry -> $entry.key, $entry -> $entry.value)), $file -> get($baseFiles, [$file]) != get($oursFiles, [$file]) or get($baseFiles, [$file]) != get($theirsFiles, [$file])),
+    $diagnostics = concat($preview.diagnostics ?? [], $preview.document == none ? [] : check($preview.document).diagnostics),
+    $accepted: boolean = $preview.document != none and count($preview.conflicts ?? []) == 0 and not some($diagnostics, $diagnostic -> $diagnostic.severity == error),
+  }
+  events.on.choose: [
+    let $choices = put($resolutions, [event.identity], event.side),
+    set $preview = merge-package($base, $ours, $theirs, $choices),
+    set $resolutions = $choices,
+    set $selectedFile = first(split(event.identity, "#")),
+    set $localError = none,
+  ]
+  events.custom: [close, choose: { identity: text, side: ours | theirs }, accept: { document: desen::Package, basis: desen::Package }]
+  accessibility.role: dialog
+  accessibility.label: "Review remote changes"
+  lifecycle.mount: [
+    set $preview = merge-package($base, $ours, $theirs, {}),
+    set $conflicts = $preview.conflicts,
+    set $selectedFile = first($changedFiles),
+  ]
+  structure.template: true
+  structure.parameters: {
+    $document: desen::Package,
+    $base: desen::Package,
+    $ours: desen::Package,
+    $theirs: desen::Package,
+    $blocked: boolean = false,
+    $error: text?,
+    $width: number,
+    $height: number,
+  }
+
+  thing title
+    content.text.value: "Review remote changes"
+    content.text.weight: var(ui-font-weight.semibold)
+    content.text.size: var(ui-font-size.section)
+
+  thing description
+    geometry.size.width: fill
+    content.text.value: "Choose each conflicting change, then apply the reviewed merge. Your current draft is kept until you apply."
+    content.text.size: var(ui-font-size.caption)
+
+  thing body
+    geometry.size: fill
+    layout.distribution.gap: var(ui-space.small)
+    scroll.scrollable: true
+
+    thing conflict
+      geometry.size.width: fill
+      layout.distribution.gap: var(ui-space.xs)
+      structure.each: $conflicts as $conflict key $conflict.identity
+
+      thing label
+        content.text.value: "{$conflict.identity} ({$conflict.reason})"
+        content.text.size: var(ui-font-size.caption)
+
+      thing ours
+        active: get($resolutions, [$conflict.identity]) == ours
+        label: "Keep mine: {$conflict.identity}"
+        events.on.press: emit choose { identity: $conflict.identity, side: ours }
+        structure.instance: tool-button
+
+      thing theirs
+        active: get($resolutions, [$conflict.identity]) == theirs
+        label: "Use remote: {$conflict.identity}"
+        events.on.press: emit choose { identity: $conflict.identity, side: theirs }
+        structure.instance: tool-button
+
+    thing file
+      active: $selectedFile == $file
+      label: $file
+      events.on.press: set $selectedFile = $file
+      structure.instance: tool-button
+      structure.each: $changedFiles as $file
+
+    thing source
+      existence.mounted: $selectedFile != none
+      geometry.size.width: fill
+      layout.distribution.gap: var(ui-space.xxs)
+      structure.each: [{ label: "Base", files: $baseFiles }, { label: "Mine", files: $oursFiles }, { label: "Remote", files: $theirsFiles }] as $version key $version.label
+
+      thing label
+        content.text.value: "{$version.label}: {$selectedFile}"
+        content.text.weight: var(ui-font-weight.semibold)
+        content.text.size: var(ui-font-size.caption)
+
+      thing text
+        geometry.size.width: fill
+        content.text.value: match get($version.files, [$sourceFile]) { text: get($version.files, [$sourceFile]), file: "Binary asset", _: "Not present in this version" }
+        content.text.size: var(ui-font-size.caption)
+        structure.each: compact([$selectedFile]) as $sourceFile
+
+    thing diagnostic
+      geometry.size.width: fill
+      content.text.value: "{$diagnostic.code}: {$diagnostic.message}"
+      content.text.size: var(ui-font-size.caption)
+      content.text.fill: $diagnostic.severity == error ? var(ui-color.danger) : var(ui-color.text-muted)
+      structure.each: $diagnostics as $diagnostic, $index key $index
+
+  thing error
+    existence.mounted: $localError != none or $error != none or $document != $ours
+    geometry.size.width: fill
+    content.text.value: $document != $ours ? "The draft changed. Review the remote changes again." : $localError ?? $error ?? ""
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.danger)
+
+  thing apply
+    enabled: $accepted and $document == $ours and not $blocked
+    label: "Apply merge"
+    events.on.press: if $document != $ours then set $localError = "The draft changed. Review the remote changes again." else if not $blocked then [
+      let $done = merge-package($base, $ours, $theirs, $resolutions),
+      if $done.document != none and count($done.conflicts) == 0 and not some(concat($done.diagnostics, check($done.document).diagnostics), $diagnostic -> $diagnostic.severity == error) then emit accept { document: $done.document, basis: $ours } else set $localError = "Resolve all conflicts and errors before applying the merge.",
+    ]
+    structure.instance: tool-button
+
+  thing cancel
+    label: "Cancel merge"
+    events.on.press: emit close
+    structure.instance: tool-button

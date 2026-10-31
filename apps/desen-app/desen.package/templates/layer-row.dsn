@@ -104,3 +104,5 @@ thing layer-row
     content.text.value: $template ?? ""
     content.text.size: var(ui-font-size.caption)
     content.text.fill: var(ui-color.text-hidden)
+    content.text.wrapping: off
+    content.text.overflow: ellipsis

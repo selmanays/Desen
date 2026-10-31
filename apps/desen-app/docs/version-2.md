@@ -20,8 +20,8 @@ Başlıktaki “sürüm 2” ikinci tasarım aşamasıdır; ürünün `2.0.0` da
 | Publish, hedef seçimi, normal pull/register ve uyumlu güncelleme | Uygulandı; [yayınlama](publishing.md), [genel platform sınırı](../.desen/sdk/docs/decisions/native-shell-publication.md) |
 | Ortak editör ve Try demo | Uygulandı; [UI kapsamı](version-1.md) |
 | Boolean/sonlu değer seçimi ve tür ipuçları | Uygulandı; [üretilen property kataloğu](property-controls.md) |
-| Type/contract bildirimleri | Metin taslağı ve atomik genel komut grubu var; kodsuz tam kurucu değil |
-| Tam bileşik ifade/action/declaration kurucu | Kalan hedef; uygulandı sayılmaz |
+| Type/contract bildirimleri | Genel native typed declaration kurucusu ve aynı atomik komut yolu yeni arayüzde; [212 kontrol ve gerçek teslim](tests.md#31-ekim--sdk-052-ve-yeni-arayüz) |
+| Bileşik ifade/action/declaration kurucusu | Genel typed soru/referans/operand/adım yolu App’te sunulur; son yargı native checker ve normal komut sahibindedir. Her olası ifade için sınırsızlık veya yardımsız insan kabulü iddiası yoktur |
 | Yardımsız insan tasarımcı denemesi | [İnsan kontrol listesi](human-run.md); işaretlenmemiş kutular açık |
 
 Teknik destek sınırı [engine-scope](../.desen/sdk/docs/engine-scope.md)'tadır. [Önceki aşama kayıtları](archive/version-2-stages.md) bugünkü backlog değildir. App hız bütçesi veya kaldırılmış tam self-rebuild hattı yeniden eklenmez; App'in aynı araçlarla kendi içinde yapılabilirliği ürün hedefi olarak korunur.

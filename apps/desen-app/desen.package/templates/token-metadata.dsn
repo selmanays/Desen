@@ -1,0 +1,139 @@
+thing token-metadata
+  geometry.size.width: fill
+  layout.distribution.gap: var(ui-space.medium)
+  state.local: {
+    $description: text = match $metadata.description.value { text: $metadata.description.value, _: "" },
+    $reason: text = match $metadata.deprecated.value { text: $metadata.deprecated.value, _: "" },
+    $extensionKey: text = "",
+    $extensionValue: text = "",
+    $error: text?,
+  }
+  state.derived: { $extensions: map<any> = $metadata.extensions ?? {} }
+  logic.when($metadata, changes): [
+    set $description = match $metadata.description.value { text: $metadata.description.value, _: "" },
+    set $reason = match $metadata.deprecated.value { text: $metadata.deprecated.value, _: "" },
+  ]
+  events.custom: [commit: { commands: list<desen::Command> }]
+  accessibility.role: group
+  accessibility.label: "{$label} metadata"
+  structure.template: true
+  structure.parameters: { $target: text, $label: text, $metadata: any, $showDescription: boolean = true }
+
+  thing description
+    label: "{$label} description"
+    value: $description
+    existence.mounted: $showDescription
+    events.on.edit: set $description = event.value
+    structure.instance: token-field
+
+  thing save-description
+    label: "{$label}: Save description"
+    existence.mounted: $showDescription
+    events.on.press: emit commit {
+      commands: [{ op: set, target: "{$target}/description", value: $description }],
+    }
+    structure.instance: tool-button
+
+  thing clear-description
+    enabled: $metadata.description != none
+    label: "{$label}: Clear description"
+    events.on.press: emit commit {
+      commands: [{ op: remove, target: "{$target}/description" }],
+    }
+    structure.instance: tool-button
+
+  thing reason
+    label: "{$label} deprecation reason"
+    value: $reason
+    events.on.edit: set $reason = event.value
+    structure.instance: token-field
+
+  thing deprecation
+    geometry.size.width: fill
+    layout.flow: horizontal
+    layout.distribution.gap: var(ui-space.medium)
+
+    thing mark
+      label: "{$label}: Mark deprecated"
+      events.on.press: emit commit {
+        commands: [{ op: set, target: "{$target}/deprecated", value: count($reason) == 0 ? true : $reason }],
+      }
+      structure.instance: tool-button
+
+    thing active
+      label: "{$label}: Mark active"
+      events.on.press: emit commit {
+        commands: [{ op: set, target: "{$target}/deprecated", value: false }],
+      }
+      structure.instance: tool-button
+
+    thing clear
+      enabled: $metadata.deprecated != none
+      label: "{$label}: Clear deprecation"
+      events.on.press: emit commit {
+        commands: [{ op: remove, target: "{$target}/deprecated" }],
+      }
+      structure.instance: tool-button
+
+  thing current-deprecation
+    existence.mounted: $metadata.deprecated != none
+    geometry.size.width: fill
+    content.text.value: join(["Deprecated: ", format-value("value", $metadata.deprecated.value, true)], "")
+    content.text.size: var(ui-font-size.caption)
+
+  thing extension-key
+    label: "{$label} extension key"
+    value: $extensionKey
+    events.on.edit: set $extensionKey = event.value
+    structure.instance: token-field
+
+  thing extension-value
+    label: "{$label} extension value"
+    value: $extensionValue
+    events.on.edit: set $extensionValue = event.value
+    structure.instance: token-field
+
+  thing save-extension
+    enabled: count(trim($extensionKey)) > 0 and count(trim($extensionValue)) > 0
+    label: "{$label}: Save extension"
+    events.on.press: [
+      let $parsed = parse-expr($extensionValue),
+      let $bad = filter($parsed.diagnostics, $issue -> $issue.severity == error),
+      if count($bad) > 0 then set $error = first($bad).message else [
+        set $error = none,
+        emit commit {
+          commands: [{ op: set, target: "{$target}/extension:{escape-identity(trim($extensionKey))}", value: $parsed.value }],
+        },
+      ],
+    ]
+    structure.instance: tool-button
+
+  thing extensions
+    geometry.size.width: fill
+    layout.distribution.gap: var(ui-space.small)
+
+    thing extension
+      geometry.size.width: fill
+      layout.flow: horizontal
+      layout.distribution.gap: var(ui-space.medium)
+      structure.each: entries($extensions) as $extension key $extension.key
+
+      thing value
+        geometry.size.width: fill
+        content.text.value: join([$extension.key, ": ", format-value("value", $extension.value.value, true)], "")
+        content.text.size: var(ui-font-size.caption)
+
+      thing remove
+        label: "{$label}: Remove {$extension.key}"
+        events.on.press: emit commit {
+          commands: [{ op: remove, target: "{$target}/extension:{escape-identity($extension.key)}" }],
+        }
+        structure.instance: tool-button
+
+  thing error
+    existence.mounted: $error != none
+    geometry.size.width: fill
+    content.text.value: $error ?? ""
+    content.text.fill: var(ui-color.danger)
+    accessibility.role: alert
+    accessibility.label: $error ?? ""

@@ -13,6 +13,9 @@ thing property-row
   // given a refusal when it mounts holds it, as a panel drawn with a refused row shows it.
   state.local: {
     $choices: list<text> = $suggestions,
+    $entriesOpen: boolean = false,
+    $declarationEntries: list<any> = [],
+    $colorOpen: boolean = false,
     $error: text?,
     $heldFor: text? = $refusal == none ? none : $subject,
     $open: boolean = false,
@@ -25,6 +28,9 @@ thing property-row
     set $error = none,
     set $heldFor = none,
     set $text = $shown,
+    set $colorOpen = false,
+    set $entriesOpen = false,
+    set $declarationEntries = [],
     set $open = false,
   ]
   logic.when($open and $optionsFor != $subject, changes): if event.value then set $open = false
@@ -32,11 +38,14 @@ thing property-row
   logic.when($refusal, changes): if $refusal != none then set $heldFor = $subject
   // the text follows the stored value: another subject's, or the one a command just wrote
   logic.when($shown, changes): [
+    set $entriesOpen = false,
+    set $declarationEntries = [],
     set $heldFor = none,
     set $text = $shown,
+    set $colorOpen = false,
     set $open = false,
   ]
-  events.custom: [pend: { key: text }, run: { command: desen::Command }, value: { value: any, empty: boolean }]
+  events.custom: [pend: { key: text }, run: { command: desen::Command }, value: { value: any, empty: boolean }, build: { target: text, part: text? }]
   structure.template: true
   // $refusal is why the host refused the row's last command; the text it was refused for stays in the input, and the
   // reason shows while it does. A row mounted with a refusal shows it under its shown text. For a name row, $key is the row's label. For a key row, $key is the path, $form the
@@ -241,6 +250,95 @@ thing property-row
       appearance.border.color: var(ui-color.border)
       appearance.border.radius: var(ui-radius.xxs)
 
+  thing pick-color
+    enabled: $document != none and $subject != none
+    label: "Pick {$key} color"
+    existence.mounted: $hint in ["color", "Paint"] and $kind == line and not $readonly
+    events.on.press: if $document != none and $subject != none then [
+      let $controls = value-controls($document, "{$subject}@{escape-identity($key)}"),
+      set $heldFor = $subject,
+      if "color" in $controls.inputs then [
+        set $colorOpen = not $colorOpen,
+        set $error = none,
+      ] else set $error = "Choose a token for this property.",
+    ]
+    structure.instance: tool-button
+
+  thing color-picker
+    color: $shown == "" ? none : match check-value($key, $shown).value { color: check-value($key, $shown).value, _: none }
+    label: $key
+    existence.mounted: $colorOpen
+    events.on.close: set $colorOpen = false
+    events.on.pick: if $document != none and $subject != none then [
+      set $colorOpen = false,
+      set $heldFor = $subject,
+      set $text = format-value($key, event.color, true),
+      emit run { command: { op: set, target: "{$subject}@{escape-identity($key)}", value: event.color } },
+    ]
+    structure.instance: color-picker
+
+  thing build
+    enabled: $document != none and $subject != none
+    label: "Build {$key} value"
+    existence.mounted: $kind == line and not $readonly
+    events.on.press: if $subject != none then emit build { target: "{$subject}@{escape-identity($key)}", part: none }
+    structure.instance: tool-button
+
+  thing show-entries
+    active: $entriesOpen
+    enabled: $document != none and $subject != none and $shown != ""
+    label: "Declaration entries for {$key}"
+    existence.mounted: $kind == line and not $readonly and $key in [
+      "structure.parameters",
+      "state.local",
+      "state.derived",
+      "state.persistence",
+      "state.history",
+      "data.binding",
+      "events.custom",
+    ]
+    events.on.press: if $entriesOpen then set $entriesOpen = false else [
+      set $heldFor = $subject,
+      let $parsed = parse-value($key, $shown),
+      let $errors = filter($parsed.diagnostics, $diagnostic -> $diagnostic.severity == error),
+      if count($errors) > 0 then set $error = first($errors).message else [
+        set $declarationEntries = get($parsed.value, ["entries"]) ?? [],
+        set $entriesOpen = true,
+      ],
+    ]
+    structure.instance: tool-button
+
+  thing declaration-entries
+    existence.mounted: $entriesOpen
+    geometry.size.width: fill
+    layout.distribution.gap: var(ui-space.xs)
+
+    thing entry
+      geometry.size.width: fill
+      layout.distribution.gap: var(ui-space.xxs)
+      structure.each: $declarationEntries as $entry key $entry.name
+
+      thing value
+        label: "Build {$entry.name} entry"
+        events.on.press: if $subject != none then emit build {
+          target: join([
+            $subject,
+            "@",
+            escape-identity($key),
+            ":",
+            $key == "events.custom" ? "" : "$",
+            escape-identity($entry.name),
+          ], ""),
+          part: none,
+        }
+        structure.instance: tool-button
+
+      thing type
+        label: "Build {$entry.name} type"
+        existence.mounted: $key in ["structure.parameters", "state.local", "state.derived"]
+        events.on.press: if $subject != none then emit build { target: "{$subject}@{escape-identity($key)}:${escape-identity($entry.name)}", part: "type" }
+        structure.instance: tool-button
+
   thing options
     existence.mounted: $open
     geometry.size.max.height: var(ui-size.archive-list)
@@ -319,3 +417,5 @@ thing property-row
     content.text.value: $error ?? $refusal ?? ""
     content.text.size: var(ui-font-size.caption)
     content.text.fill: var(ui-color.danger)
+    accessibility.role: alert
+    accessibility.label: $error ?? $refusal ?? ""

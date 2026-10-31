@@ -1,0 +1,228 @@
+thing value-builder-panel
+  geometry.size.width: fill
+  layout.distribution.gap: var(ui-space.medium)
+  state.local: {
+    $native: any?,
+    $capabilities: any?,
+    $toolsOpen: boolean = false,
+    $basis: desen::Package? = $document,
+    $path: list<text> = [],
+    $inputChoice: text?,
+    $inputText: text = "",
+    $reviewed: any?,
+    $error: text?,
+  }
+  state.derived: {
+    $choices: list<{ id: text, label: text, input: text? }> = $native.question.choices ?? [],
+    $operations: list<text> = $capabilities.operations ?? [],
+    $browser: { current: { label: text, type: text, writable: text? }?, entries: list<{ id: text, label: text, type: text, writable: text? }>, usable: boolean, back: boolean, operations: list<{ id: text, label: text, kind: text, expected: text, compared-with: text?, field: text?, tree: boolean }> }? = $native.navigation.kind == browse ? $native.navigation.browser : none,
+    $referenceEntries: list<{ id: text, label: text, type: text, writable: text? }> = $browser.entries ?? [],
+    $referenceOperations: list<{ id: text, label: text, kind: text, expected: text, compared-with: text?, field: text?, tree: boolean }> = $browser.operations ?? [],
+  }
+  logic.when($native.question-id, changes): [
+    set $inputChoice = none,
+    set $inputText = "",
+  ]
+  logic.when({ target: $target, part: $part }, changes): if $document != none and $target != none then [
+    if $basis != none and $native.state != none then set $native = value-builder($basis, $native.state, { op: close }),
+    let $available = value-builder($document, none, { op: capabilities }),
+    set $capabilities = $available.capabilities,
+    set $basis = $document,
+    set $native = value-builder($document, none, { op: start, target: $target, part: $part }),
+    set $path = [],
+    set $reviewed = none,
+    set $error = $native.refusal,
+  ]
+  events.on.step: if $document != none and $native.state != none then [
+    let $done = value-builder($document, $native.state, event.request),
+    set $native = $done,
+    set $error = $done.refusal,
+    if $done.refusal == none then [
+      set $path = event.path,
+      set $reviewed = none,
+    ],
+  ]
+  events.custom: [step: { request: any, path: list<text> }, commit: { command: desen::Command }, close]
+  accessibility.role: group
+  accessibility.label: "Value builder"
+  lifecycle.mount: if $document != none and $target != none then [
+    let $available = value-builder($document, none, { op: capabilities }),
+    set $capabilities = $available.capabilities,
+    set $basis = $document,
+    set $native = value-builder($document, none, { op: start, target: $target, part: $part }),
+    set $error = $native.refusal,
+  ]
+  lifecycle.destroy: if $basis != none and $native.state != none then set $native = value-builder($basis, $native.state, { op: close })
+  structure.template: true
+  structure.parameters: { $document: desen::Package?, $target: text?, $part: text? }
+
+  thing show-actions
+    active: $toolsOpen
+    label: "Show value actions"
+    events.on.press: set $toolsOpen = not $toolsOpen
+    structure.instance: tool-button
+
+  thing actions
+    existence.mounted: $toolsOpen
+    geometry.size.width: fill
+    layout.distribution.gap: var(ui-space.small)
+    accessibility.role: group
+    accessibility.label: "Available value actions"
+
+    thing action
+      geometry.size.width: fill
+      content.text.value: get({
+        capabilities: "Read available actions",
+        start: "Start value",
+        answer: "Answer the current question",
+        references: "Browse references",
+        use-reference: "Use a reference",
+        reference-operation: "Add a reference step",
+        reference-back: "Go back in references",
+        reference-cancel: "Close references",
+        finish: "Review a complete value",
+        close: "Close a value draft",
+      }, [$operation]) ?? $operation
+      content.text.size: var(ui-font-size.caption)
+      structure.each: $operations as $operation
+
+  thing title
+    content.text.value: "Build value"
+    content.text.weight: var(ui-font-weight.semibold)
+    content.text.size: var(ui-font-size.section)
+
+  thing expected
+    existence.mounted: $native.question.expected != none
+    geometry.size.width: fill
+    content.text.value: "Expected: {$native.question.expected}"
+    content.text.size: var(ui-font-size.caption)
+
+  thing choices
+    existence.mounted: $native.question != none
+    geometry.size.width: fill
+    layout.distribution.gap: var(ui-space.small)
+    accessibility.role: group
+    accessibility.label: "Value choices"
+
+    thing choice
+      active: $choice.id == $inputChoice
+      enabled: "answer" in $operations
+      label: $choice.label
+      events.on.press: if $choice.input != none then [
+        set $inputChoice = $choice.id,
+        set $inputText = "",
+      ] else emit step { request: { op: answer, question-id: $native.question-id, choice: $choice.id }, path: [] }
+      structure.instance: tool-button
+      structure.each: $choices as $choice key $choice.id
+
+  thing literal
+    existence.mounted: $inputChoice != none
+    geometry.size.width: fill
+    layout.distribution.gap: var(ui-space.small)
+
+    thing input
+      label: "Value"
+      value: $inputText
+      events.on.edit: set $inputText = event.value
+      structure.instance: token-field
+
+    thing submit
+      enabled: "answer" in $operations
+      label: "Use value"
+      events.on.press: if $inputChoice != none then emit step { request: { op: answer, question-id: $native.question-id, choice: $inputChoice, text: $inputText }, path: [] }
+      structure.instance: tool-button
+
+  thing references
+    enabled: $native.state != none and "references" in $operations
+    label: "Browse references"
+    events.on.press: emit step {
+      request: { op: references, path: [] },
+      path: [],
+    }
+    structure.instance: tool-button
+
+  thing browser
+    existence.mounted: $browser != none
+    geometry.size.width: fill
+    layout.distribution.gap: var(ui-space.small)
+    accessibility.role: group
+    accessibility.label: "Value references"
+
+    thing current
+      existence.mounted: $browser.current != none
+      geometry.size.width: fill
+      content.text.value: "{$browser.current.label}: {$browser.current.type}"
+      content.text.size: var(ui-font-size.caption)
+
+    thing entry
+      enabled: "references" in $operations
+      label: $entry.label
+      events.on.press: emit step {
+        request: { op: references, path: concat($path, [$entry.id]) },
+        path: concat($path, [$entry.id]),
+      }
+      structure.instance: tool-button
+      structure.each: $referenceEntries as $entry key $entry.id
+
+    thing operation
+      enabled: "reference-operation" in $operations
+      label: $operation.label
+      events.on.press: emit step { request: { op: reference-operation, question-id: $native.question-id, path: $path, operation: $operation.id }, path: [] }
+      structure.instance: tool-button
+      structure.each: $referenceOperations as $operation key $operation.id
+
+    thing use
+      enabled: $browser.usable == true and "use-reference" in $operations
+      label: "Use reference"
+      events.on.press: emit step { request: { op: use-reference, question-id: $native.question-id, path: $path }, path: [] }
+      structure.instance: tool-button
+
+    thing back
+      enabled: count($path) > 0 ? "references" in $operations : $browser.back == true and "reference-back" in $operations
+      label: "Back in references"
+      events.on.press: if count($path) > 0 then emit step { request: { op: references, path: slice($path, 0, -1) }, path: slice($path, 0, -1) } else emit step {
+        request: { op: reference-back, question-id: $native.question-id, path: [] },
+        path: [],
+      }
+      structure.instance: tool-button
+
+    thing cancel
+      enabled: "reference-cancel" in $operations
+      label: "Close references"
+      events.on.press: emit step { request: { op: reference-cancel, question-id: $native.question-id }, path: [] }
+      structure.instance: tool-button
+
+  thing review
+    enabled: $native.state != none and $native.question == none and "finish" in $operations
+    label: "Review value"
+    events.on.press: if $document != none and $native.state != none then [
+      let $done = value-builder($document, $native.state, { op: finish, question-id: $native.question-id }),
+      set $native = $done,
+      set $reviewed = $done.refusal == none ? $done.command : none,
+      set $error = $done.refusal,
+    ]
+    structure.instance: tool-button
+
+  thing apply
+    enabled: $reviewed != none and "finish" in $operations
+    label: "Apply value"
+    events.on.press: if $document != none and $native.state != none and $reviewed != none then [
+      let $done = value-builder($document, $native.state, { op: finish, question-id: $native.question-id }),
+      set $native = $done,
+      set $error = $done.refusal,
+      if $done.refusal == none and $done.command != none then emit commit { command: $done.command },
+    ]
+    structure.instance: tool-button
+
+  thing cancel
+    label: "Cancel value"
+    events.on.press: emit close
+    structure.instance: tool-button
+
+  thing error
+    existence.mounted: $error != none
+    geometry.size.width: fill
+    content.text.value: $error ?? ""
+    content.text.fill: var(ui-color.danger)
+    accessibility.role: alert
+    accessibility.label: $error ?? ""

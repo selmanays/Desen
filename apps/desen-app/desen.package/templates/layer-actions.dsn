@@ -1,0 +1,129 @@
+thing layer-actions
+  geometry.size.width: fill
+  layout.distribution.gap: var(ui-space.small)
+  state.local: { $open: boolean = false, $destination: text?, $error: text? }
+  state.derived: {
+    $picked = find($targets, $layerCandidate -> $layerCandidate.id == $selected),
+    $siblings = $picked == none ? [] : filter($targets, $layerCandidate -> $layerCandidate.file == $picked.file and join(slice(split($layerCandidate.id, "/"), 0, -1), "/") == join(slice(split($picked.id, "/"), 0, -1), "/")),
+    $siblingIndex = first(filter(range(0, count($siblings)), $i -> $siblings[$i].id == $selected)),
+    $earlier = $siblingIndex == none or $siblingIndex == 0 ? none : $siblings[$siblingIndex - 1].id,
+    $later = $siblingIndex == none or $siblingIndex + 1 >= count($siblings) ? none : $siblings[$siblingIndex + 1].id,
+  }
+  logic.when($selected, changes): [
+    set $open = false,
+    set $destination = none,
+    set $error = none,
+  ]
+  events.on.run: [
+    let $done = run-command($document, event.command, $selected, $page),
+    if $done.refusal != none then set $error = first($done.diagnostics).message ?? $done.refusal else [
+      set $error = none,
+      set $open = false,
+      emit change { document: $done.document, selection: $done.selection, page: $done.page },
+    ],
+  ]
+  events.custom: [run: { command: desen::Command }, change: { document: desen::Package, selection: text?, page: text? }]
+  accessibility.role: group
+  accessibility.label: "Layer order and parent"
+  structure.template: true
+  structure.parameters: {
+    $document: desen::Package,
+    $selected: text?,
+    $page: text?,
+    $targets: list<any>,
+    $workspaces: list<any>,
+  }
+
+  thing order
+    geometry.size.width: fill
+    layout.flow: horizontal
+    layout.distribution.gap: var(ui-space.small)
+
+    thing earlier
+      enabled: $earlier != none
+      label: "Move layer earlier"
+      events.on.press: if $selected != none and $earlier != none then emit run {
+        command: { op: move, target: $selected, placement: { at: before, target: $earlier } },
+      }
+      structure.instance: tool-button
+
+    thing later
+      enabled: $later != none
+      label: "Move layer later"
+      events.on.press: if $selected != none and $later != none then emit run {
+        command: { op: move, target: $selected, placement: { at: after, target: $later } },
+      }
+      structure.instance: tool-button
+
+  thing choose
+    active: $open
+    enabled: $selected != none
+    label: "Move layer"
+    events.on.press: set $open = not $open
+    structure.instance: tool-button
+
+  thing destinations
+    existence.mounted: $open
+    geometry.size.width: fill
+    layout.distribution.gap: var(ui-space.small)
+
+    thing target
+      active: $destination == $target.id
+      label: "{$target.node.name} ({find($workspaces, $workspace -> $workspace.file == $target.file).name})"
+      events.on.press: set $destination = $target.id
+      structure.instance: tool-button
+      structure.each: $targets as $target key $target.id
+
+    thing placement
+      geometry.size.width: fill
+      layout.distribution.gap: var(ui-space.small)
+
+      thing before
+        enabled: $destination != none
+        label: "Move before destination"
+        events.on.press: if $selected != none and $destination != none then emit run {
+          command: { op: move, target: $selected, placement: { at: before, target: $destination } },
+        }
+        structure.instance: tool-button
+
+      thing after
+        enabled: $destination != none
+        label: "Move after destination"
+        events.on.press: if $selected != none and $destination != none then emit run {
+          command: { op: move, target: $selected, placement: { at: after, target: $destination } },
+        }
+        structure.instance: tool-button
+
+      thing inside
+        enabled: $destination != none
+        label: "Move inside destination"
+        events.on.press: if $selected != none and $destination != none then emit run {
+          command: { op: move, target: $selected, placement: { at: inside, target: $destination } },
+        }
+        structure.instance: tool-button
+
+    thing workspace
+      label: "Move to {$workspace.name} workspace"
+      events.on.press: if $selected != none then emit run {
+        command: { op: move, target: $selected, placement: { at: area, target: $workspace.file } },
+      }
+      structure.instance: tool-button
+      structure.each: $workspaces as $workspace key $workspace.file
+
+    thing cancel
+      label: "Cancel move"
+      events.on.press: [
+        set $open = false,
+        set $destination = none,
+        set $error = none,
+      ]
+      structure.instance: tool-button
+
+  thing error
+    existence.mounted: $error != none
+    geometry.size.width: fill
+    content.text.value: $error ?? ""
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.danger)
+    accessibility.role: alert
+    accessibility.label: $error ?? ""

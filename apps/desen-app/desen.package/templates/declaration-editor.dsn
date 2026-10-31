@@ -4,6 +4,7 @@ thing declaration-editor
   geometry.size.width: fill
   state.local: {
     $open: boolean = false,
+    $builderTarget: text?,
     $kind: contract-type | type | data-member | action-member = contract-type,
     $name: text = "",
     $resultText: text = "",
@@ -30,6 +31,7 @@ thing declaration-editor
     set $subject = none,
     set $error = none,
   ]
+  logic.when({ document: $view, subject: $subject, member: $member }, changes): set $builderTarget = none
   events.custom: [change: { document: desen::Package }]
   accessibility.role: group
   accessibility.label: "Declarations editor"
@@ -178,6 +180,30 @@ thing declaration-editor
           input.value: $valueText
           input.type: line
           accessibility.label: "Declaration value"
+
+      thing build-type
+        enabled: $typeValue and trim($member) != ""
+        label: "Build declaration type"
+        events.on.press: set $builderTarget = "{$subject}/{$member}"
+        structure.instance: tool-button
+
+      thing builder
+        document: $view
+        target: $builderTarget
+        existence.mounted: $builderTarget != none
+        events.on.close: set $builderTarget = none
+        events.on.commit: [
+          let $next = concat($commands, [event.command]),
+          let $done = run-commands($document, $next, none, none),
+          set $error = $done.refusal == none or $done.draft != none ? none : first($done.diagnostics).message ?? $done.refusal,
+          if $done.refusal == none or $done.draft != none then [
+            set $commands = $next,
+            set $draft = $done.draft ?? $done.document,
+            set $diagnostics = $done.diagnostics,
+            set $builderTarget = none,
+          ],
+        ]
+        structure.instance: value-builder-panel
 
       thing apply
         enabled: trim($member) != ""

@@ -268,3 +268,401 @@ fn token_modal_initial_metadata_preserves_the_first_collection_without_reselecti
     assert_eq!(source(&mut p, "variables/color.dsn"), before);
     assert!(p.reported.is_empty(), "{:?}", p.reported);
 }
+
+fn collection(p: &mut Direct) -> desen_core::syntax::document::Collection {
+    desen_core::eval::package_map::written_value(&document(p)).unwrap().package.variables["color"].clone()
+}
+
+#[test]
+fn token_metadata_collection_description_deprecation_and_extensions_use_real_commands() {
+    let mut p = launch(Some("variables color: color\n  primary: #123456\n"));
+    let before = document(&mut p);
+    fill(&mut p, "Description", "Shared palette");
+    assert_eq!(document(&mut p), before, "typing metadata is only a draft");
+    press(&mut p, "Save description");
+    fill(&mut p, "color deprecation reason", "Use brand instead");
+    press(&mut p, "color: Mark deprecated");
+    fill(&mut p, "color extension key", "org.example/design");
+    fill(&mut p, "color extension value", "{ owner: \"Design\", revision: 2 }");
+    press(&mut p, "color: Save extension");
+    let got = collection(&mut p);
+    assert_eq!(got.meta.description.unwrap().value, Value::text("Shared palette"));
+    assert_eq!(got.meta.deprecated.unwrap().value, Value::text("Use brand instead"));
+    assert_eq!(got.meta.extensions.len(), 1);
+    assert_eq!(got.meta.extensions[0].0, "org.example/design");
+    assert_eq!(got.entries[0].name, "primary");
+    press(&mut p, "color: Mark active");
+    assert_eq!(collection(&mut p).meta.deprecated.unwrap().value, Value::Boolean(false));
+    press(&mut p, "color: Clear deprecation");
+    press(&mut p, "color: Remove org.example/design");
+    let got = collection(&mut p);
+    assert!(got.meta.deprecated.is_none() && got.meta.extensions.is_empty());
+    assert_eq!(got.meta.description.unwrap().value, Value::text("Shared palette"));
+    press(&mut p, "color: Clear description");
+    assert!(collection(&mut p).meta.description.is_none());
+}
+
+#[test]
+fn token_group_metadata_create_duplicate_refusal_and_remove_preserve_the_entries() {
+    let mut p =
+        launch(Some("variables color: color\n  brand.primary: #123456\n  alias: var(color.brand.primary)\n"));
+    let entries = collection(&mut p).entries;
+    fill(&mut p, "Group path", "brand");
+    press(&mut p, "Create group");
+    fill(&mut p, "Group brand description", "Brand colors");
+    press(&mut p, "Group brand: Save description");
+    fill(&mut p, "Group brand extension key", "org.example");
+    fill(&mut p, "Group brand extension value", "[1, true, \"kept\"]");
+    press(&mut p, "Group brand: Save extension");
+    let before_duplicate = document(&mut p);
+    press(&mut p, "Create group");
+    assert_eq!(document(&mut p), before_duplicate, "Create must not replace existing group metadata");
+    assert!(p.tree().nodes.values().any(|node| node.role == "alert" && node.name.contains("already exists")));
+    let got = collection(&mut p);
+    assert_eq!(got.groups.len(), 1);
+    assert_eq!(got.groups[0].meta.description.as_ref().unwrap().value, Value::text("Brand colors"));
+    assert_eq!(got.groups[0].meta.extensions.len(), 1);
+    assert_eq!(got.entries, entries, "a group is metadata, not an entry container");
+    press(&mut p, "Delete group brand");
+    let got = collection(&mut p);
+    assert!(got.groups.is_empty());
+    assert_eq!(got.entries, entries, "removing group metadata cannot remove tokens or aliases");
+}
+
+#[test]
+fn token_entry_metadata_keeps_modes_aliases_and_notes_and_rejects_nonconstant_extensions() {
+    let mut p = launch(Some(
+        "variables color: color\n  mode scheme: light | dark\n\n  primary\n    // Keep the light note.\n    light: #FFFFFF\n    dark: #000000\n  alias: var(color.primary)\n",
+    ));
+    let original = collection(&mut p);
+    fill(&mut p, "primary description", "Surface");
+    press(&mut p, "primary: Save description");
+    press(&mut p, "primary: Mark deprecated");
+    let got = collection(&mut p);
+    assert_eq!(got.entries[0].meta.description.as_ref().unwrap().value, Value::text("Surface"));
+    assert_eq!(got.entries[0].meta.deprecated.as_ref().unwrap().value, Value::Boolean(true));
+    assert_eq!(got.entries[0].modes, original.entries[0].modes);
+    assert_eq!(got.entries[1], original.entries[1]);
+    assert_eq!(got.axis, original.axis);
+    let before = document(&mut p);
+    fill(&mut p, "primary extension key", "org.example");
+    fill(&mut p, "primary extension value", "var(color.alias)");
+    press(&mut p, "primary: Save extension");
+    assert_eq!(document(&mut p), before, "the native metadata command rejects an expression extension");
+    assert!(p.tree().nodes.values().any(|node| node.role == "alert"));
+    assert!(source(&mut p, "variables/color.dsn").contains("// Keep the light note."));
+    assert!(!p.reported.iter().any(|code| code == "R7203"));
+}
+
+#[test]
+fn token_entry_order_is_authored_and_undo_restores_metadata_and_values_together() {
+    let mut p = launch(Some(
+        "variables color: color\n  first: #111111\n  second: var(color.first)\n  third: #333333\n",
+    ));
+    let before = document(&mut p);
+    let original = collection(&mut p);
+    press(&mut p, "Move second earlier");
+    let moved = collection(&mut p);
+    assert_eq!(
+        moved.entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+        ["second", "first", "third"]
+    );
+    assert_eq!(moved.entries[0], original.entries[1]);
+    assert_eq!(moved.entries[1], original.entries[0]);
+    let after = document(&mut p);
+    press(&mut p, "Close");
+    press(&mut p, "Select");
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(document(&mut p), before);
+    p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(document(&mut p), after);
+    press(&mut p, "Tokens");
+    press(&mut p, "Move second later");
+    assert_eq!(document(&mut p), before);
+}
+
+fn dtcg_open(p: &mut Direct) {
+    let button = p.named_control("button", "DTCG files");
+    p.press(button);
+    assert!(p.tree().nodes.values().any(|node| node.role == "group" && node.name == "DTCG token files"));
+}
+
+fn dtcg_click(p: &mut Direct, label: &str) -> desen_frame::TickOutput {
+    let id = p.named_control("button", label);
+    let scroller = p.engine.find(&format!("{EDITOR_ROOT}/.tokens/.transfer")).unwrap();
+    for _ in 0..30 {
+        let b = p.engine.bounds(id).unwrap();
+        let area = p.engine.bounds(scroller).unwrap();
+        if b.y >= area.y + 2.0 && b.y + b.height <= area.y + area.height - 2.0 {
+            break;
+        }
+        p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+        p.scroll(
+            (area.x + area.width / 2.0) as f32,
+            (area.y + area.height / 2.0) as f32,
+            (b.y + b.height / 2.0 - area.y - area.height / 2.0) as f32,
+        );
+    }
+    let b = p.engine.bounds(id).unwrap();
+    let area = p.engine.bounds(scroller).unwrap();
+    assert!(b.y >= area.y && b.y + b.height <= area.y + area.height, "the transfer action is visible");
+    p.begin_click_sequence();
+    let (x, y) = p.center(id);
+    p.click(x, y)
+}
+
+fn dtcg_pick(p: &mut Direct) -> u64 {
+    let out = dtcg_click(p, "Choose token files");
+    out.requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::FileOpen { id, multiple, accept } => {
+                assert!(*multiple);
+                assert_eq!(accept, &[".json"]);
+                Some(*id)
+            }
+            _ => None,
+        })
+        .expect("the ordinary shell file picker request")
+}
+
+fn dtcg_reply(p: &mut Direct, request: u64, files: &[(&str, &[u8])]) {
+    use desen_frame::{DataPart, DataReply, File, ReplyValue};
+    static NEXT_FILE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1000);
+    p.project_reply(DataReply {
+        request,
+        part: DataPart::End {
+            value: ReplyValue::List(
+                files
+                    .iter()
+                    .map(|(name, bytes)| {
+                        ReplyValue::File(File {
+                            reference: NEXT_FILE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                            name: (*name).into(),
+                            mime_type: "application/json".into(),
+                            size: bytes.len() as u64,
+                            bytes: Some(bytes.to_vec()),
+                        })
+                    })
+                    .collect(),
+            ),
+        },
+    });
+}
+
+#[test]
+fn dtcg_file_picker_review_apply_export_and_undo_use_real_native_boundaries() {
+    use desen_core::base::json::{self, Json};
+    let mut p = launch(None);
+    let before = document(&mut p);
+    dtcg_open(&mut p);
+    let request = dtcg_pick(&mut p);
+    dtcg_reply(
+        &mut p,
+        request,
+        &[(
+            "scale.tokens.json",
+            br#"{"space":{"$type":"number","small":{"$value":4},"large":{"$value":"{space.small}"}}}"#,
+        )],
+    );
+    dtcg_click(&mut p, "Import from scale.tokens.json");
+    dtcg_click(&mut p, "Review token import");
+    assert_eq!(document(&mut p), before, "review never applies the imported commands");
+    dtcg_click(&mut p, "Apply token import");
+    let after = document(&mut p);
+    assert_ne!(after, before);
+    let written = source(&mut p, "variables/space.dsn");
+    assert!(written.contains("small: 4") && written.contains("large: var(space.small)"), "{written}");
+    dtcg_click(&mut p, "Prepare token export");
+    let out = dtcg_click(&mut p, "Save token file");
+    let bytes = out
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::FileSave { name, content: Some(content), url: None, .. } => {
+                assert_eq!(name, "tokens.tokens.json");
+                Some(content)
+            }
+            _ => None,
+        })
+        .expect("the shell saves actual native DTCG UTF-8 bytes");
+    let json = json::parse_bytes(bytes).unwrap();
+    assert_eq!(json.get("space").unwrap().get("small").unwrap().get("$value"), Some(&Json::Number(4.0)));
+    assert_eq!(document(&mut p), after, "export is read-only");
+    dtcg_click(&mut p, "Back to tokens");
+    press(&mut p, "Close");
+    press(&mut p, "Select");
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(document(&mut p), before, "one Undo removes the whole accepted import");
+}
+
+#[test]
+fn dtcg_cancel_and_invalid_file_leave_the_document_unchanged() {
+    use desen_frame::{DataPart, DataReply};
+    let mut p = launch(None);
+    let before = document(&mut p);
+    dtcg_open(&mut p);
+    let request = dtcg_pick(&mut p);
+    p.project_reply(DataReply { request, part: DataPart::Cancelled });
+    assert_eq!(document(&mut p), before);
+    let request = dtcg_pick(&mut p);
+    dtcg_reply(&mut p, request, &[("broken.tokens.json", b"{\"x\":1,\"x\":2}")]);
+    dtcg_click(&mut p, "Import from broken.tokens.json");
+    dtcg_click(&mut p, "Review token import");
+    assert_eq!(document(&mut p), before);
+    assert!(p.tree().nodes.values().any(|node| node.role == "alert" && node.name.contains("D4601")));
+    let apply = p.named_control("button", "Apply token import");
+    let identity = p.engine.identity(apply).unwrap();
+    assert_eq!(state(p.tree().node(&identity), "disabled"), Some("true"));
+}
+
+#[test]
+fn dtcg_duplicate_file_names_refuse_before_any_native_import() {
+    let mut p = launch(None);
+    let before = document(&mut p);
+    dtcg_open(&mut p);
+    let request = dtcg_pick(&mut p);
+    dtcg_reply(&mut p, request, &[("same.json", b"{}"), ("same.json", b"{}")]);
+    assert!(p.tree().nodes.values().any(|node| node.role == "alert" && node.name.contains("same name")));
+    assert_eq!(document(&mut p), before);
+    let review = p.named_control("button", "Review token import");
+    let identity = p.engine.identity(review).unwrap();
+    assert_eq!(state(p.tree().node(&identity), "disabled"), Some("true"));
+}
+
+#[test]
+fn dtcg_resolver_export_folder_import_retains_native_modes_and_alias_source() {
+    let mut original = launch(Some(
+        "variables color: color\n  mode scheme: light | dark\n\n  primary\n    light: #FFFFFF\n    dark: #000000\n  alias: var(color.primary)\n",
+    ));
+    dtcg_open(&mut original);
+    dtcg_click(&mut original, "Prepare token export");
+    let out = dtcg_click(&mut original, "Save resolver file");
+    let bytes = out
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::FileSave { name, content: Some(content), url: None, .. } => {
+                assert_eq!(name, "tokens.resolver.json");
+                Some(content.clone())
+            }
+            _ => None,
+        })
+        .expect("native resolver save bytes");
+    let folder = Archive::from_entries(vec![Entry { path: "themes/palette.resolver.json".into(), bytes }])
+        .unwrap()
+        .to_bytes();
+    let mut imported = launch(None);
+    let before = document(&mut imported);
+    dtcg_open(&mut imported);
+    let out = dtcg_click(&mut imported, "Choose token folder");
+    let request = out
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            desen_frame::Request::DirectoryOpen { id } => Some(*id),
+            _ => None,
+        })
+        .expect("actual directory grant");
+    imported.project_reply(support::project::directory_reply(request, &folder));
+    dtcg_click(&mut imported, "Import from themes/palette.resolver.json");
+    dtcg_click(&mut imported, "Resolver file");
+    dtcg_click(&mut imported, "Review token import");
+    assert_eq!(document(&mut imported), before);
+    dtcg_click(&mut imported, "Apply token import");
+    let text = source(&mut imported, "variables/color.dsn");
+    assert!(
+        text.contains("mode scheme: light | dark")
+            && text.contains("light: #FFFFFF")
+            && text.contains("dark: #000000")
+            && text.contains("alias: var(color.primary)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn dtcg_late_picker_response_cannot_replace_the_latest_file_grant_or_import() {
+    let mut p = launch(None);
+    let before = document(&mut p);
+    dtcg_open(&mut p);
+    let first = dtcg_pick(&mut p);
+    let latest = dtcg_pick(&mut p);
+    assert_ne!(first, latest);
+    dtcg_reply(
+        &mut p,
+        first,
+        &[("old.tokens.json", br#"{"space":{"$type":"number","small":{"$value":1}}}"#)],
+    );
+    assert!(!p.tree().nodes.values().any(|node| node.name == "Import from old.tokens.json"));
+    assert_eq!(document(&mut p), before);
+    dtcg_reply(
+        &mut p,
+        latest,
+        &[("latest.tokens.json", br#"{"space":{"$type":"number","small":{"$value":9}}}"#)],
+    );
+    dtcg_click(&mut p, "Import from latest.tokens.json");
+    dtcg_click(&mut p, "Review token import");
+    assert_eq!(document(&mut p), before);
+    dtcg_click(&mut p, "Apply token import");
+    assert!(source(&mut p, "variables/space.dsn").contains("small: 9"));
+}
+
+#[test]
+fn dtcg_new_file_request_invalidates_the_previously_reviewed_import() {
+    let mut p = launch(None);
+    let before = document(&mut p);
+    dtcg_open(&mut p);
+    let request = dtcg_pick(&mut p);
+    dtcg_reply(
+        &mut p,
+        request,
+        &[("one.tokens.json", br#"{"space":{"$type":"number","small":{"$value":1}}}"#)],
+    );
+    dtcg_click(&mut p, "Import from one.tokens.json");
+    dtcg_click(&mut p, "Review token import");
+    let apply = p.named_control("button", "Apply token import");
+    let identity = p.engine.identity(apply).unwrap();
+    assert_eq!(state(p.tree().node(&identity), "disabled"), Some("false"));
+    let next = dtcg_pick(&mut p);
+    let apply = p.named_control("button", "Apply token import");
+    let identity = p.engine.identity(apply).unwrap();
+    assert_eq!(state(p.tree().node(&identity), "disabled"), Some("true"));
+    p.project_reply(desen_frame::DataReply { request: next, part: desen_frame::DataPart::Cancelled });
+    assert_eq!(document(&mut p), before);
+}
+
+#[test]
+fn token_shared_axis_rename_uses_one_native_operation_and_preserves_all_mode_cells() {
+    let mut p = launch(Some(
+        "variables color: color\n  mode scheme: light | dark\n\n  primary\n    // Preserve the first mode.\n    light: #FFFFFF\n    dark: #000000\n  alias: var(color.primary)\n",
+    ));
+    let before = document(&mut p);
+    fill(&mut p, "Axis name", "theme");
+    press(&mut p, "Rename shared axis");
+    let text = source(&mut p, "variables/color.dsn");
+    assert!(
+        text.contains("mode theme: light | dark")
+            && text.contains("// Preserve the first mode.")
+            && text.contains("alias: var(color.primary)"),
+        "{text}"
+    );
+    let renamed = document(&mut p);
+    assert_ne!(renamed, before);
+    fill(&mut p, "Replacement mode name", "night");
+    press(&mut p, "Rename mode dark");
+    let text = source(&mut p, "variables/color.dsn");
+    assert!(
+        text.contains("mode theme: light | night")
+            && text.contains("night: #000000")
+            && text.contains("light: #FFFFFF"),
+        "{text}"
+    );
+    fill(&mut p, "Replacement mode name", "light");
+    let before_collision = document(&mut p);
+    press(&mut p, "Rename mode night");
+    assert_eq!(document(&mut p), before_collision);
+    assert!(p.tree().nodes.values().any(|node| node.role == "alert"));
+}

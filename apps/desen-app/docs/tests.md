@@ -8,6 +8,14 @@ scope: desen-app
 
 Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız hedefi veya genel motorun performans ölçüsü değildir. Komut, kaynak kimliği, profil ve gerçek sonuç birlikte kaydedilir. Genel kapı ve platform/insan kanıt ayrımı [Desen test rehberinde](../.desen/sdk/docs/tests.md) tanımlıdır.
 
+## 31 Ekim — SDK 0.5.2 ve yeni arayüz
+
+72 dosyalı son adayda mevcut 212 `app_web` testi 212 geçti/0 hata/0 ignore, exit0 verdi; 1.192 App/SDK girdisi, aday ve gerçek harness önce/sonra eşittir. Özgün layout assertion’ı ve üç-pass sınırı değişmedi. Onaylı Layers tek satır/ellipsis ile genel koordinat/guard ifadelerinden kurulan caption alanı, ilk açılıştaki geçici konum zincirini giderir; Core’da App adı/role istisnası, sahte ölçü veya bütçe artışı yoktur. [Tam 212 makbuzu](../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk052/caption-space-full-AppWeb212-actual2/receipt.json).
+
+Gerçek PNG/JPEG kaynak baytlarının App handler/store → Save → yeniden açma → Publish → CLI kütüphanesi pull kontrolü de 1/0/0 geçti; ayrı CLI child iddiası değildir. [Görüntü makbuzu](../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk052/source-image052-release-actual1/receipt.json). Canlı hesabın normal register/pull/check çağrıları ayrıca gerçek `0d8bd7dc…` CLI çocuklarıyla geçti; 72 kaynak ve 29 binding eşliği [yayınlamada](publishing.md#31-ekim--72-dosyalı-yerel-teslim) bağlıdır.
+
+Bu 212 sonucu manifest’in yayımdan önceki0.5.3 adayına aittir; normal Publish yalnız sürüm metadata’sını0.5.4’e taşıdı. Son yayımlanmış kaynakta tam App kapısı ayrıca koşulacak; eski tam kapı veya bu dar sonuç onun yerine geçirilmez. İnsan/gerçek fiziksel platform ve ertelenmiş Claude kabulü ayrı kalır.
+
 ## 26 Ekim son yerel kapı
 
 Son 0.5.3 tam App kapısı 2026-10-26 20:15:11–21:11:59Z (26.10 23:15:11–27.10 00:11:59 İstanbul) exit 0 / `check: ok` verdi: 443 Rust sonucu geçti, 0 hata, 12 mevcut ignore; 183 `app_web` testi dahildir. 222 App girdisi ve 66 yayın dosyası koşu öncesi/sonrası eşittir; gerçek harness/child pinleri hash/boyut/555 moduyla okundu ([ham makbuz](../artifacts/ai-design-migration/self-tokens-english/app-gate-3/receipt.json), [bağımsız denetim](../artifacts/ai-design-migration/self-tokens-english/app-gate-3/independent-audit.json)). Gerçek 8000 tarayıcısında ilk metadata dolumu, 9 koleksiyon, İngilizce Accounts/Chat ve Esc→Select→Tokens doğrulandı; tam kaynak fresh GET/r2322 byte eşit kaldı ([canlı kontrol](../artifacts/ai-design-migration/self-tokens-english/live/receipt.json)). İnsan kabulü ve ertelenmiş Claude canlı sınaması ayrıdır.

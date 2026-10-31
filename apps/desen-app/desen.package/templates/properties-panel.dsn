@@ -12,8 +12,30 @@ thing properties-panel
   appearance.border.color: var(ui-color.border-light)
   scroll.scrollable: true
   scroll.virtualization: true
+  state.local: { $builderTarget: text?, $builderRow: text?, $builderPart: text? }
   state.derived: { $groups = group-by($rows, $row -> $row.group ?? join(slice(split($row.key, "."), 0, 1), "")) }
-  events.custom: [edit: { command: desen::Command, row: text }, pending: { key: text }, rename: { command: desen::Command }, example-edit: { command: desen::Command, row: text, index: number }]
+  logic.when($document, changes): [
+    set $builderTarget = none,
+    set $builderRow = none,
+    set $builderPart = none,
+  ]
+  logic.when($subject, changes): [
+    set $builderTarget = none,
+    set $builderRow = none,
+    set $builderPart = none,
+  ]
+  events.on.build: [
+    set $builderTarget = event.target,
+    set $builderRow = event.row,
+    set $builderPart = event.part,
+  ]
+  events.custom: [
+    edit: { command: desen::Command, row: text },
+    pending: { key: text },
+    rename: { command: desen::Command },
+    example-edit: { command: desen::Command, row: text, index: number },
+    build: { target: text, row: text, part: text? },
+  ]
   structure.template: true
   // $name is the edited thing's name and $renamed what the Name row renames: the thing, or its page by its file. $rows
   // are the rows, each by its id: its key text, or a key row's path and key form. $subject is the edited thing, $texts
@@ -74,6 +96,19 @@ thing properties-panel
     content.text.fill: var(ui-color.text-muted)
     accessibility.role: heading
 
+  thing builder
+    document: $document
+    part: $builderPart
+    target: $builderTarget
+    existence.mounted: $builderTarget != none and $document != none
+    events.on.close: [
+      set $builderTarget = none,
+      set $builderRow = none,
+      set $builderPart = none,
+    ]
+    events.on.commit: if $builderRow != none then emit edit { command: event.command, row: $builderRow }
+    structure.instance: value-builder-panel
+
   thing example
     exampleIndex: $exampleIndex
     examples: $exampleValue
@@ -130,6 +165,7 @@ thing properties-panel
     subject: $subject
     taken: $taken
     texts: $texts
+    events.on.build-row: emit build { target: event.target, row: event.row, part: event.part }
     events.on.edit-row: emit edit { command: event.command, row: event.row }
     events.on.pending-row: emit pending { key: event.key }
     structure.instance: property-group
