@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-31 — Yeni çalışma diskinde geçici klasörü önce oluştur
+
+SD taşımasından sonra TMPDIR yolunu ayarlayıp klasörünü oluşturmadan agent derlemesini başlattım. Rust geçici dizin oluşturamadığı için testler başlamadan durdu; bu ürün davranışı RED’i değildir. Önce gerçek çalışma/geçici klasörleri oluşturulup üç diskin rezervi doğrulanır, sonra Cargo başlar. Eski ret makbuzu korunur; aynı kaynak ve testler ayrı ardıl koşuda 23/0 geçti. [Ret sınıflaması](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/shared-agent-current1/classification.json), [aynı kaynaklı ardıl koşu](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/shared-agent-current2/receipt.json).
+
 ## 2026-10-31 — Aynı SDK, ayrı workspace’te aynı build cache’i demek değildir
 
 App sunucusunun normal release derlemesinden sonra SDK CLI derlemesinin Core cache’ini paylaşacağını varsayıp yalnız 250 MB çıktı rezervi ayırdım. CLI, kendi SDK manifestiyle Core’u yeniden derledi; volume boşluğu 10,39 GB’den 9,02 GB’ye indi. Bu farkı yalnız build dosyalarının fiziksel boyutu diye sunmam. Yeni Cargo başlamadan önce gerçek rezerv ölçülür; workspace/feature/profil kimliği farklıysa tam olası çıktı hesaba katılır. Süren derleyici kesilmez, kapanınca yalnız kesin eski cache dosyaları noFD/hash kontrolleriyle emekliye ayrılır; source, SDK, pin ve kullanıcı verisi korunur. [Gerçek CLI koşusu](../artifacts/claude-agent-token-handoff/codex-takeover/sdk052/normal052-cli-release-compile1/receipt.json) ve [405 dosyalık kapanmış cache temizliği](../artifacts/claude-agent-token-handoff/codex-takeover/sdk052/closed-cache-retirement-20261031/retirement.json).

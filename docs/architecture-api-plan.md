@@ -6,24 +6,30 @@ scope: core
 
 # Desen mimarisi ve API geliştirme planı
 
-Kurucunun iki [vizyon değerlendirmesinden](archive/vision-assessment-2026-10-15.md) çıkan ve 19 Ekim’de onayladığı dört aşama korunur. 22 Ekim kaynak düzeni bu hedefi değiştirmez: insan ve farklı modeller aynı çalıştırılabilir ürünü geliştirecek, insanın aradaki değişiklikleri korunacaktır. Tarihli değerlendirmeler bugünkü kabul değildir. Bu belge gelecek işi; [API sözleşmesi](authoring-api.md) uygulanan yüzeyi, [taşıma kaydı](authoring-ai-migration.md) yeni dalın durumunu tanımlar.
+Kurucunun iki [vizyon değerlendirmesinden](archive/vision-assessment-2026-10-15.md) çıkan ve 19 Ekim’de onayladığı dört aşama korunur. 22 Ekim kaynak düzeni bu hedefi değiştirmez: insan ve farklı modeller aynı çalıştırılabilir ürünü geliştirecek, insanın aradaki değişiklikleri korunacaktır. Tarihli değerlendirmeler bugünkü kabul değildir. Bu belge hedefleri ve tarihli ilerlemeyi; [API sözleşmesi](authoring-api.md) uygulanan yüzeyi, [taşıma kaydı](authoring-ai-migration.md) yeni dalın durumunu tanımlar.
 
 ## Dört onaylı aşama
 
 | Aşama | Taşınan dilim | Açık kabul/hedef |
 | --- | --- | --- |
 | 1. Keşfedilebilir API | Genel Session, JSON stdin/stdout CLI ve MCP; yetenek, inspect, check, format, seçenek, preview/apply | Gerçek Cursor benzeri istemcide kabul. Schema’da bulunmak, engine desteği veya global geçerli seçenek olmakla karıştırılmaz. Node zorunlu olmaz. |
-| 2. Ortak tam değer kurucu | Checker kullanan kısmi typed draft: skaler/scope, koşul, list, state/action ve unary contract | Match, lambda/function, bind yol adımları/declaration ve diğer eksikler; App Properties’nin aynı genel kurucuyu kullanması. İnsan ve ajan ayrı kural uygulamaz. |
-| 3. İnsan değişikliğini koruma | Revision reddi, tam aday preview/apply, atomik transaction ve tek Undo altyapısı | Identity temelli üç yönlü merge ve görünür çakışmalar. Güncel olmayan öneriyi reddetmek otomatik merge değildir. |
+| 2. Ortak tam değer kurucu | Checker kullanan kısmi typed draft: skaler/scope, koşul, list, state/action ve unary contract | Match, lambda/function, bind, declaration/type ve genel dil adaptörü uygulanmıştır; App Properties aynı genel kurucuyu kullanır. Bütün gramer birleşimlerinde sınırsız tamamlanabilirlik veya son kabul iddiası değildir. |
+| 3. İnsan değişikliğini koruma | Revision reddi, tam aday preview/apply, atomik transaction ve tek Undo altyapısı | Identity temelli üç yönlü merge ve görünür kararlar uygulanmıştır. App aynı-owner ve tek Undo akışı son test/kabul kayıtlarından izlenir; yalnız eski öneri reddi merge sayılmaz. |
 | 4. Gerçek pilot | Aynı API ve binding kullanan akışın altyapısı | İki canlı model + gerçek veri: form → karşılaştırma → onay; arada insan düzenlemesi; üçüncü/dördüncü değişiklik ve desteklenen iki ortam. Betik veya test transport’u model üretim kanıtı değildir. |
 
-Kurucu App içinde kendi ChatGPT/Claude hesabı ve gerçek model seçimini ayrıca onayladı. Hesap girişi, sağlayıcı taşıması, lease, kota, HTTP, sıradan Desen arayüzü ve insan kabulü [App kasasına](../apps/desen-app/docs/ai-design.md) aittir. Ajan döngüsü (rehber, araç tanımı, MCP yaşam döngüsü, doğrulanmış değişiklik kümesi, çalışma bağlamı ve yazma kapsamı) IDE ile ortak genel framework işidir ([ortak agent hattı](decisions/shared-agent-pipeline.md)); App bu hattın istemcisi olacak. Genel Desen planı App backlog’unu çoğaltmaz. Sağlayıcı erişimi veya abonelik izni kodla verilmiş sayılmaz.
+Kurucu App içinde kendi ChatGPT/Claude hesabı ve gerçek model seçimini ayrıca onayladı. Hesap girişi, sağlayıcı taşıması, lease, kota, HTTP, sıradan Desen arayüzü ve insan kabulü [App kasasına](../apps/desen-app/docs/ai-design.md) aittir. Ajan döngüsü (rehber, araç tanımı, MCP yaşam döngüsü, doğrulanmış değişiklik kümesi, çalışma bağlamı ve yazma kapsamı) IDE ile ortak genel framework işidir ([ortak agent hattı](decisions/shared-agent-pipeline.md)); App bu ortak hattın istemcisidir; modelden önce private Session kapsamı bağlanır. Genel Desen planı App backlog’unu çoğaltmaz. Sağlayıcı erişimi veya abonelik izni kodla verilmiş sayılmaz.
 
 ## Korunan mimari
 
 Tek belge modeli ve genel editor komutları kullanılır. API ikinci parser/checker/tasarım ağacı kurmaz. Değer taslağı kabul edilmiş belgeden ayrıdır; literal/ad/metin dışında kaynak yazarak kurucuyu atlamak tam typed üretim sayılmaz. Global seçenek garantisi aynı checker ile doğrulanır; sıradan komutun yerel geçerlilik kuralı korunur.
 
 Öneri canlı belge sahibinin sürümüyle karşılaştırılır; ayrı CLI’ın eski kayıt klasörünü değiştirmesi insan düzenlemesini korumaz. Note, asset, override ve ilgisiz kaynaklar korunur. Save/history hesap veya genel store sahibinin gerçek akışıdır. Framework App’i/hesabı tanımaz; App bağımsız workspace ve immutable SDK kullanır. Kaynak/test/veri sınırları [güncel sahiplik kararındadır](decisions/source-and-knowledge-architecture.md).
+
+## 31 Ekim — Güncel teslim ve kapanış
+
+Özgün A1–A8 üreticileri [güncel kapsam matrisinde](engine-scope.md#özgün-a1a8-çalışma-kaynağı-ve-teslim-sınırı) kaynak ve test sınırlarıyla ayrılır. SDK 0.5.2 App adayında 212 arayüz kontrolü geçti; normal Save/r2323 → Publish 0.5.4 → pull teslimi ve canonical Save/r2324 [App kasasında](../apps/desen-app/docs/publishing.md#31-ekim--72-dosyalı-yerel-teslim) kayıtlıdır. Bunlar son tam framework/native/App kapıları, export/reapply ve kanıt yedeği kapanışı değildir. Disk acil durumu yüzünden kesilen tam kapı PASS sayılmaz; SD taşımasından sonra son kaynak için ayrı ardıl koşu yapılır.
+
+Aşağıdaki 27–29 Ekim ilerleme paragrafları kendi tarihli kohortlarını anlatır; “açık” cümleleri bugünkü backlog olarak yeniden uygulanmaz. Sınırsız gramer/ortam garantisi ve fiziksel platform insan kabulü uydurulmaz; Claude canlı kontrolünün insan ertelemesi korunur. Güncel disk tabanı 10 GB’dır; doğrulanmış yerel SDK kurulum yetkisi 31 Ekim’de devredilmiştir. Eski 15 GB ve arşiv-başına onay kayıtları tarihseldir. Yeni Claude işi veya otomasyon açılmaz.
 
 ## 27 Ekim 2026 — Yetkilendirilmiş uygulama sırası
 
@@ -75,7 +81,7 @@ Kurucu genel mimari ve App sunumundaki bütün eksiklerin vizyondan sapmadan sı
 
 **A1 ilerlemesi; bütünü tamamlanmadı.** Yedi declaration gramerinin [23 regresyonuna](authoring-api-tests.md#28-ekim--a1-declaration-ve-referans-kapsamı) ek olarak, genel dil adaptörü, composite root, keyed readout, literal ve persistence key dilimi [32 son testte gerçek BASE/GREEN](authoring-api-tests.md#28-ekim--a1-dil-adaptörü-ve-native-sınırlar) verdi. Cold hazırlama/yeni kaynak üretimindeki erken budget denetimi dört ek semantik karşı kanıtla düzeltildi; 39 kontrol ve aynı programla core-lib 1810/0/4 mevcut ignored geçti. Genel gramer/tanık ve dinamik bind yalıtımı, SDK/App teslimi gereklidir.
 
-**A1 kalanları.** Runtime/live readout kabulü, diğer iç ifade biçimleri, genel T/record/domain tanıklarının bütünü, callback kurucusunun optional/tree bileşimleri ve diğer literal-static kök konumları dahil bütünü ve match, diğer declaration/type biçimleri, genel dil adaptörünün bütünü ve tam bind alias yalıtımı gereklidir. A2–A9 da açıktır. Dar testler gruplanır; tam kapılar ilgili son kaynağa uygulanır. Test/derleme/insan kabulü ayrı tutulur. Kurulu SDK değişmez; farklı arşiv için ayrı somut onay kuralı sürer. App tasarımı genel API → guarded Save → Publish → normal pull ile teslim edilir, App-owned metinler İngilizcedir. Claude canlı kontrolünün insan ertelemesi korunur.
+**28 Ekim tarihli kalanlar.** Bu paragrafın önceki açık listesi sonraki A1–A8 entegrasyonlarıyla güncellendi; güncel üretici ve kalan teslim/kabul ayrımı üstteki 31 Ekim bölümündedir. Dar kohortlar tek başına bütün gramerin, son kapıların veya insan kabulünün kanıtı değildir. App tasarımı genel API → guarded Save → Publish → normal pull ile teslim edilir; App-owned metinler İngilizcedir.
 
 ## 28 Ekim 2026 — Paralel Codex oturumları
 
