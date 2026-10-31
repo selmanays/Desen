@@ -450,8 +450,6 @@ struct Direct {
     /// The codes of every runtime diagnostic the ticks reported, in order.
     reported: Vec<String>,
     /// Opt-in failure diagnostics from the existing public layout API.
-    layout_trace: std::collections::BTreeMap<String, String>,
-    layout_trace_pending: bool,
     cloud: Option<support::cloud::Cloud>,
 }
 
@@ -563,8 +561,6 @@ impl Direct {
             stored: std::collections::BTreeMap::new(),
             tree: Some(Tree::default()),
             reported: Vec::new(),
-            layout_trace: std::collections::BTreeMap::new(),
-            layout_trace_pending: false,
             cloud,
         };
         direct.tick();
@@ -599,57 +595,6 @@ impl Direct {
             out.diagnostics.iter().filter(|d| d.severity == desen_frame::Severity::Error).collect();
         assert!(errors.is_empty(), "runtime errors: {errors:#?}");
         self.reported.extend(out.diagnostics.iter().map(|d| d.code.clone()));
-        if std::env::var_os("DESEN_APP_LAYOUT_TRACE").is_some() {
-            let pipeline = self.engine.pipeline();
-            let current = pipeline
-                .things()
-                .filter_map(|thing| {
-                    let identity = self.engine.identity(thing)?;
-                    let node = pipeline.node_of(thing)?;
-                    let layout = pipeline.layout().node(node)?;
-                    let style = pipeline.tree().style(node)?;
-                    Some((
-                        identity.to_string(),
-                        format!(
-                            "frame={:?} content={:?} culled={} measured={:?} local={:?} width={:?} height={:?} min={:?}/{:?} max={:?}/{:?}",
-                            layout.frame,
-                            layout.content_box,
-                            layout.culled,
-                            layout.measured,
-                            pipeline
-                                .geometry()
-                                .bounds(thing, desen_core::engine::scene::Space::Local),
-                            style.width,
-                            style.height,
-                            style.min_width,
-                            style.min_height,
-                            style.max_width,
-                            style.max_height,
-                        ),
-                    ))
-                })
-                .collect::<std::collections::BTreeMap<_, _>>();
-            let overflow = out.diagnostics.iter().any(|diagnostic| diagnostic.code == "R7205");
-            if overflow || self.layout_trace_pending {
-                let changed = current
-                    .iter()
-                    .filter(|(identity, value)| self.layout_trace.get(*identity) != Some(*value))
-                    .collect::<Vec<_>>();
-                let reason = if overflow { "overflow" } else { "follow-up" };
-                eprintln!(
-                    "layout trace {reason} at {}: {} changed public layout records",
-                    self.t,
-                    changed.len()
-                );
-                // Bound diagnostic output only; every assertion and native
-                // layout/follow-up budget remains unchanged.
-                for (identity, value) in changed.into_iter().take(96) {
-                    eprintln!("{identity}\n  before={:?}\n  after={value}", self.layout_trace.get(identity));
-                }
-            }
-            self.layout_trace_pending = overflow;
-            self.layout_trace = current;
-        }
         if let Some(frame) = &out.frame {
             self.pixels.resize((frame.size.width * frame.size.height * 4) as usize, 0);
             self.renderer.render(frame, &mut self.pixels).unwrap();

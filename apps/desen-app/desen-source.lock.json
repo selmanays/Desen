@@ -1,28 +1,28 @@
 {
   "format": 1,
-  "version": "0.5.2",
-  "source_sha256": "f1f0183344526340ba069d7f4a618d744c651f2d34b2fb4806b26ee16b8b96c8",
-  "installed_sha256": "cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3",
-  "dependency_bundle": ".desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3",
+  "version": "0.5.3",
+  "source_sha256": "81fdc397a7adb31a482f9303cc723800536042eae7cf02f1de096c16a9ffd45c",
+  "installed_sha256": "00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a",
+  "dependency_bundle": ".desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a",
   "archive": {
-    "file": "desen-source-sdk-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3.tar.gz",
-    "sha256": "fca82e430a187339d8f02ff74729dcd1d6f7c5cf4ed4d35cb502b9f9517b3bfa",
-    "bytes": 9775261
+    "file": "desen-source-sdk-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a.tar.gz",
+    "sha256": "664d16c97caf788874c7ed2ebcd99261597bcdf7b9407e2ce776f15eee5d9f53",
+    "bytes": 9777740
   },
   "files": [
     {
       "path": "AGENTS.md",
-      "sha256": "9d6819105539ebb427b3910f8829db451220e42314a9653415f1ba1eaa73ff43",
-      "bytes": 19671
+      "sha256": "fede4adc99c5537b30e83afbcd9b213bac48bddf554049f62c31b45cc5d028af",
+      "bytes": 19924
     },
     {
       "path": "Cargo.lock",
-      "sha256": "4c8b2da0bcf6b87090d832c6517f1dfea82264c355ef2f09e91b222808130829",
+      "sha256": "8a0fa6f58367d69d3da2ea94819f92ec810a20cebf07bdb75efb9a041a72e815",
       "bytes": 2245
     },
     {
       "path": "Cargo.toml",
-      "sha256": "dcf0c49c444c437e57b7f7b6c0920da2ff2fe74e11215f34242ce95742ac40e0",
+      "sha256": "3f8c387b7e335af9c54b448528e0a1f21195a9becbf369a76dbc907d8a8e8fb0",
       "bytes": 2116
     },
     {
@@ -4237,8 +4237,8 @@
     },
     {
       "path": "desen-sdk.json",
-      "sha256": "d1977953242f19801ed325ed73953558df000ae5f80d7f328ded223a8ac85a87",
-      "bytes": 279319
+      "sha256": "6c9146dd5e007860d562696f1f651cad6ba2a3488ff69c46f77dac47511c09b8",
+      "bytes": 280558
     },
     {
       "path": "docs/.obsidian/app.json",
@@ -4282,8 +4282,8 @@
     },
     {
       "path": "docs/architecture-api-plan.md",
-      "sha256": "3fc2f1dc515bae801825e7323d96586bde11aa89e26cb683a861f1dba7a1b563",
-      "bytes": 23205
+      "sha256": "ca4e8008b615f3842e1b82033581b79a148b7b03ce2e2999ffa4618af0182df7",
+      "bytes": 24214
     },
     {
       "path": "docs/archive/README.md",
@@ -4327,8 +4327,8 @@
     },
     {
       "path": "docs/authoring-api.md",
-      "sha256": "366a7b531b6208523a3298c314d4a62965c1fa53f4154247213ffbf22f00c913",
-      "bytes": 82418
+      "sha256": "3ed19bde965a4ef2ea3de9700c2abb7d32dbae9b312c1956ca5a6df48c71ee7d",
+      "bytes": 84021
     },
     {
       "path": "docs/build-log.md",
@@ -4402,18 +4402,18 @@
     },
     {
       "path": "docs/documentation.md",
-      "sha256": "dde0756e3f6f4312df1942d0ace95d48ddf5f21172fd877482ec70e52b212f06",
-      "bytes": 16915
+      "sha256": "3617ffb513f4e9efeb8e6c4bbcb276dee1d9cd16086230855ffc219b84709b7b",
+      "bytes": 17428
     },
     {
       "path": "docs/engine-scope.md",
-      "sha256": "f78da4d69253cfdc9d971dc67c6e27b9afaa168ac8eb7cc4b493c997c7cdcd55",
-      "bytes": 108631
+      "sha256": "e520001476612d8c1ef2e65ed3525223cc05a39a47033a24db69476034f6e938",
+      "bytes": 109207
     },
     {
       "path": "docs/engineering.md",
-      "sha256": "efdcbd1dea942ec4904841c03465cffed9894765474776a69d22f553d7d835f8",
-      "bytes": 15303
+      "sha256": "41b20bea382af29998d16b14c33508402aadcf1fba5b7bbf3261ec9f3061aae1",
+      "bytes": 15841
     },
     {
       "path": "docs/flows.md",
@@ -4422,8 +4422,8 @@
     },
     {
       "path": "docs/founder-questions.md",
-      "sha256": "1d6edf9a1eefc5df4e919702d07dd141cc0f39543ef630b9d1a9f39573bab34f",
-      "bytes": 154767
+      "sha256": "e906d2e2c8c9ca4691e592bbb5690b5894a39713be3cfe5e1456a04de8c85ddb",
+      "bytes": 155347
     },
     {
       "path": "docs/knowledge.base",
@@ -4522,8 +4522,8 @@
     },
     {
       "path": "docs/lessons.md",
-      "sha256": "5312c3c2111217a6ce6cdb8a39488bd6f007aba0d51fcb59240c68fb189f3a8f",
-      "bytes": 127280
+      "sha256": "eb0a93ef41d9a802bf83d141fffc21d58631e574d96fe0bc0e7e8669f39b64bc",
+      "bytes": 128873
     },
     {
       "path": "docs/performance.md",

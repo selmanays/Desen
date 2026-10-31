@@ -70,6 +70,9 @@ fn lowers_the_playground() {
             "documentRevision",
             "initialDocument",
             "interactionEnabled",
+            "mergeBlocked",
+            "mergeError",
+            "mergeReview",
             "resetHistory",
             "resetWorkspace",
         ]
@@ -172,6 +175,12 @@ fn lowers_the_playground() {
             "newProjectOpen",
             "projectError",
             "savedDocument",
+            "mergeReading",
+            "mergeProject",
+            "mergeBase",
+            "mergeOurs",
+            "mergeReview",
+            "mergeError",
             "saveAfter",
             "writingDocument",
             "writing",
@@ -265,6 +274,11 @@ fn lowers_the_playground() {
             },
             &HandlerKind::When { test: desen_core::syntax::parse_expr("$document").unwrap(), changes: true },
             &HandlerKind::When {
+                test: desen_core::syntax::parse_expr("$mergeOurs != none and $document != $mergeOurs")
+                    .unwrap(),
+                changes: true,
+            },
+            &HandlerKind::When {
                 test: desen_core::syntax::parse_expr("$saveAfter != none and now(16ms) >= $saveAfter")
                     .unwrap(),
                 changes: false,
@@ -280,6 +294,8 @@ fn lowers_the_playground() {
             &HandlerKind::On { name: Rc::from("ai-usage-close"), event: event(root, "ai-usage-close") },
             &HandlerKind::On { name: Rc::from("ai-usage-open"), event: event(root, "ai-usage-open") },
             &HandlerKind::On { name: Rc::from("ai-usage-refresh"), event: event(root, "ai-usage-refresh") },
+            &HandlerKind::On { name: Rc::from("merge-close"), event: event(root, "merge-close") },
+            &HandlerKind::On { name: Rc::from("merge-open"), event: event(root, "merge-open") },
             &HandlerKind::On { name: Rc::from("project-files"), event: event(root, "project-files") },
             &HandlerKind::On { name: Rc::from("session-ended"), event: event(root, "session-ended") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiApplying") },
@@ -302,6 +318,7 @@ fn lowers_the_playground() {
             &HandlerKind::Handle { path: "network.response", name: Rc::from("creating") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("exporting") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("listing") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("mergeReading") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("publishing") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("reading") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("targeting") },
@@ -318,6 +335,7 @@ fn lowers_the_playground() {
         locals,
         [
             "document",
+            "programPreview",
             "aiSequence",
             "aiPollAfter",
             "aiBaseRevision",
@@ -454,7 +472,7 @@ fn lowers_the_playground() {
             .value,
         desen_core::syntax::parse_value(
             "logic.when($document, changes)",
-            "emit change { document: $document }"
+            "[emit change { document: $document }, if $programPreview != none then set $programPreview = none]"
         )
         .unwrap()
     );

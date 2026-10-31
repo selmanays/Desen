@@ -81,7 +81,10 @@ fn text(t: &str) -> Content {
 #[test]
 fn the_answer_key_is_canonical_checked_and_minimally_covered() {
     let files = saved_key();
-    let bytes: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
+    let bytes: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|(p, c)| (p.clone(), c.bytes().expect("the package file has embedded bytes").to_vec()))
+        .collect();
     let (package, diagnostics) = desen_core::check::check_files(&bytes);
     assert!(diagnostics.is_empty(), "P2: `desen check` finds nothing: {diagnostics:#?}");
     let mut package = package.unwrap();
@@ -89,7 +92,11 @@ fn the_answer_key_is_canonical_checked_and_minimally_covered() {
     for ((saved_path, saved), (draft_path, drafted)) in files.iter().zip(&draft) {
         assert_eq!(saved_path, draft_path);
         if saved_path != "package.dsn" {
-            assert_eq!(saved.bytes(), drafted.bytes(), "every design file stays byte exact");
+            assert_eq!(
+                saved.bytes().expect("the saved file has embedded bytes"),
+                drafted.bytes().expect("the drafted file has embedded bytes"),
+                "every design file stays byte exact"
+            );
         }
     }
     let mut draft_manifest = desen_core::syntax::read_folder(draft, &[]).package.manifest;
@@ -329,8 +336,10 @@ fn other_packages_are_rebuilt_too() {
         ]),
     ];
     for files in others {
-        let bytes: Vec<(String, Vec<u8>)> =
-            files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
+        let bytes: Vec<(String, Vec<u8>)> = files
+            .iter()
+            .map(|(p, c)| (p.clone(), c.bytes().expect("the package file has embedded bytes").to_vec()))
+            .collect();
         let (_, diagnostics) = desen_core::check::check_files(&bytes);
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let steps = script::generate(&AnswerKey::new(files.clone())).unwrap();

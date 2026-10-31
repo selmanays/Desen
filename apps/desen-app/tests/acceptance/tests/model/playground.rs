@@ -329,10 +329,13 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
     let names = [
         "ai-panel",
         "ai-usage",
+        "color-picker",
         "declaration-editor",
+        "document-merge",
         "editor-workspace",
         "example-editor",
         "example-name",
+        "layer-actions",
         "layer-row",
         "node-view",
         "page-item",
@@ -346,9 +349,12 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
         "selection-mark",
         "token-field",
         "token-manager",
+        "token-metadata",
+        "token-transfer",
         "token-value-cell",
         "tool-button",
         "toolbar",
+        "value-builder-panel",
     ];
     assert_eq!(labels, names.map(text));
     assert!(templates.iter().all(|&r| h.leaf(r, "accessibility.state.current") == Value::Boolean(false)));
@@ -650,6 +656,11 @@ fn layers_show_the_open_page_tree_root_first() {
         "text",
         "choose",
         "swatch",
+        "pick-color",
+        "color-picker",
+        "build",
+        "show-entries",
+        "declaration-entries",
         "options",
         "hint",
         "error",
@@ -676,17 +687,34 @@ fn layers_show_the_open_page_tree_root_first() {
         "template",
         "layers-panel",
         "title",
+        "preview-diagnostic",
+        "run-preview",
+        "label",
         "add-root",
         "label",
         "add-example",
         "layer",
+        "layer-actions",
+        "order",
+        "earlier",
+        "label",
+        "later",
+        "label",
+        "choose",
+        "label",
+        "destinations",
+        "error",
         "stage",
+        "program-preview",
+        "program",
+        "stop-preview",
         "workspace",
         "board",
         "hover",
         "instance-child-mark",
         "selection",
         "overlay",
+        "caption-space",
         "name",
         "toolbar",
         "add",
@@ -724,6 +752,8 @@ fn layers_show_the_open_page_tree_root_first() {
         "job-hint",
         "chat",
         "properties-panel",
+        "merge-backdrop",
+        "merge-review",
         "tokens",
         "in-use",
     ];
@@ -911,8 +941,16 @@ fn opening_a_template_clears_the_selection_and_draws_its_examples() {
         ("tool-button", "[inactive]", Some("label"), "content.text.value", text("Button")),
     ] {
         let row = h.find(&format!("{}[\"{template}\"]/.body/name", templates_prefix(&h)));
+        let root = editor(&h);
+        let document_before = h.state(root, "document");
+        let storage_before = h.rt.storage_snapshot();
         let result = press(&mut h, row);
-        assert!(result.effects.is_empty(), "opening writes nothing");
+        assert!(
+            result.effects.iter().all(|effect| matches!(effect, Effect::Exit(_))),
+            "{template}: opening only retires the previous scene, without external or writing effects"
+        );
+        assert_eq!(h.state(root, "document"), document_before, "opening preserves the entire document");
+        assert_eq!(h.rt.storage_snapshot(), storage_before, "opening preserves durable storage");
         assert_eq!(selection(&mut h), Value::None, "{template}");
         assert!(h.rt.find(&ui_path(&h, "properties-panel")).is_none());
         let row = h.find(&format!("{}[\"{template}\"]/.body/name", templates_prefix(&h)));

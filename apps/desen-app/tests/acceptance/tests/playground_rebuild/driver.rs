@@ -1721,7 +1721,14 @@ impl Driver {
         if !self.drawn().any(|node| of_page(node) && self.canvas_spot(node, &review).is_some()) {
             let first = self
                 .drawn()
-                .find(|node| of_page(node) && matches!(node.role.as_str(), "static-text" | "heading"))
+                .find(|node| {
+                    let bounds = node.bounds;
+                    of_page(node)
+                        && matches!(node.role.as_str(), "static-text" | "heading")
+                        && [bounds.x, bounds.y, bounds.width, bounds.height].into_iter().all(f32::is_finite)
+                        && bounds.width > 0.0
+                        && bounds.height > 0.0
+                })
                 .map(|node| node.id.clone());
             if let Some(first) = first {
                 self.reveal_canvas(&first, &review)?;
@@ -1810,7 +1817,8 @@ impl Driver {
             let (x, y) = center(node);
             self.pan_canvas(Point { x: x - W as f32 / 2.0, y: y - H as f32 / 2.0 });
         }
-        Err(format!("the canvas did not pan `{identity}` to a clickable point"))
+        let geometry = self.nodes.get(identity).map(|node| (node.bounds, self.spots(node)));
+        Err(format!("the canvas did not pan `{identity}` to a clickable point: geometry={geometry:?}"))
     }
 
     /// Interior points in the window, clear of the editor's controls.

@@ -28,7 +28,9 @@ fn files(written: &desen_core::eval::package_map::Written) -> Files {
         .files
         .into_iter()
         .map(|(path, text)| (path, text.into_bytes()))
-        .chain(written.files.iter().map(|(path, content)| (path.clone(), content.bytes().to_vec())))
+        .chain(written.files.iter().map(|(path, content)| {
+            (path.clone(), content.bytes().expect("the package file has embedded bytes").to_vec())
+        }))
         .collect()
 }
 

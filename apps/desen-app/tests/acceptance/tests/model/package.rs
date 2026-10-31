@@ -56,7 +56,7 @@ fn format_package(document: &Value) -> Value {
 fn bytes(value: &Value) -> &[u8] {
     match value {
         Value::Text(text) => text.as_bytes(),
-        Value::File(file) => file.bytes(),
+        Value::File(file) => file.bytes().expect("package file has embedded bytes"),
         other => panic!("not a text or a file: {other:?}"),
     }
 }

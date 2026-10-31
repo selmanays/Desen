@@ -6,16 +6,16 @@ rust-version = "1.90"
 publish = false
 
 [dev-dependencies]
-desen-cli = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-cli" }
-desen-frame = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-frame" }
-desen-core = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-core" }
-desen-render-cpu = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-render-cpu" }
-desen-shell = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-shell" }
-desen-shell-web = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-shell-web" }
-desen-store = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-store" }
-desen-shell-macos = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/crates/desen-shell-macos", features = ["app-tests"] }
+desen-cli = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/crates/desen-cli" }
+desen-frame = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/crates/desen-frame" }
+desen-core = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/crates/desen-core" }
+desen-render-cpu = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/crates/desen-render-cpu" }
+desen-shell = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/crates/desen-shell" }
+desen-shell-web = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/crates/desen-shell-web" }
+desen-store = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/crates/desen-store" }
+desen-shell-macos = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/crates/desen-shell-macos", features = ["app-tests"] }
 desen-app-server = { path = "../.." }
-desen-registry = { path = "../../.desen/dependencies/source-cd03417877f0e47429dba5e8a3575536924ec33ed29afed4c9970dbfe65e18c3/services/registry" }
+desen-registry = { path = "../../.desen/dependencies/source-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a/services/registry" }
 
 [lints.rust]
 unused_must_use = "deny"

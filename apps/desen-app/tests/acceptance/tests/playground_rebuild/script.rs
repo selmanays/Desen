@@ -996,12 +996,17 @@ pub fn canonical_files(document: &Value) -> Result<std::collections::BTreeMap<St
     let written = ui::written(document);
     let printed = desen_core::syntax::lines::print_package(&written.package)
         .ok_or_else(|| vec!["the document has no canonical form".into()])?;
-    Ok(printed
+    let files = written
         .files
         .into_iter()
-        .map(|(path, text)| (path, text.into_bytes()))
-        .chain(written.files.into_iter().map(|(path, content)| (path, content.bytes().to_vec())))
-        .collect())
+        .map(|(path, content)| {
+            let bytes = content
+                .bytes()
+                .ok_or_else(|| vec![format!("the package file {path} has no available bytes")])?;
+            Ok((path, bytes.to_vec()))
+        })
+        .collect::<Result<Vec<_>, Vec<String>>>()?;
+    Ok(printed.files.into_iter().map(|(path, text)| (path, text.into_bytes())).chain(files).collect())
 }
 
 /// Puts the three mistakes before the first line of a leaf that each of them
@@ -1010,7 +1015,7 @@ pub fn canonical_files(document: &Value) -> Result<std::collections::BTreeMap<St
 fn mistakes(steps: &mut Vec<Step>, files: &[(String, Content)]) {
     let used = |name: &str| {
         files.iter().any(|(_, c)| {
-            let text = String::from_utf8_lossy(c.bytes());
+            let text = String::from_utf8_lossy(c.bytes().expect("the package file has embedded bytes"));
             text.match_indices(name).any(|(at, _)| {
                 !text[at + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-')
             })
