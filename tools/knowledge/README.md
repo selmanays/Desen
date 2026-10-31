@@ -23,7 +23,7 @@ An application's `.desen/sdk` and exact dependency-bundle links are resolved thr
 
 For a base-commit regression run, set `DESEN_KNOWLEDGE_ROOT` to a clean source snapshot. The tests check that snapshot's actual documentation, rather than mocking their expected metadata or links. The checker's `--root` accepts the same source directory.
 
-`obsidian.py` targets the actual registered vault by path and verifies its identity before forwarding to the installed official CLI. It changes neither the shell profile nor global PATH. Scopes are `core`, `app`, `docs`, `run`, `tasks`, and `release-card`.
+`obsidian.py` targets the actual registered vault by path and verifies its identity before forwarding to the installed official CLI. The returned absolute path must identify the same physical directory, so a verified relocation alias remains valid without admitting a different vault or changing global registrations. It changes neither the shell profile nor global PATH. Scopes are `core`, `app`, `docs`, `run`, `tasks`, and `release-card`.
 
 Follow the mandatory per-message workflow in [the documentation standard](../../docs/documentation.md#agent-erişimi). At the start of each incoming message/agent turn, before implementation, check the relevant vault's status. With `open-ready`, use an actual scoped read/search for the task's knowledge; status alone is not document use. With `closed`, read the relevant Markdown directly. Before replying, keep the affected owned knowledge synchronized with verified changes and distinguish completed evidence from pending checks. Do not treat `--path`, a stored `open: true` registration, or a previous message's status as current Obsidian usage.
 

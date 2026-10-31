@@ -65,6 +65,16 @@ def process_state():
     return "not-running", command[0], None
 
 
+def confirms_vault(reported, vault):
+    path = Path(reported.strip())
+    if not reported.strip() or not path.is_absolute():
+        return False
+    try:
+        return path.is_dir() and path.samefile(vault)
+    except (OSError, RuntimeError):
+        return False
+
+
 def status(scope, vault):
     process, method, error = process_state()
     result = {"scope": scope, "vault": str(vault), "process": process,
@@ -87,7 +97,7 @@ def status(scope, vault):
         target = f"vault={registration(vault, registrations)}"
         check = subprocess.run([executable, target, "vault", "info=path"], cwd=vault,
                                capture_output=True, text=True, timeout=5)
-        if check.returncode or check.stdout.strip() != str(vault):
+        if check.returncode or not confirms_vault(check.stdout, vault):
             raise ValueError("Obsidian did not confirm the requested vault path")
     except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.TimeoutExpired) as failure:
         result["error"] = f"cannot use Obsidian for the requested vault: {failure}"
@@ -181,7 +191,7 @@ def main():
         parser.error(str(error))
     check = subprocess.run([executable, target, "vault", "info=path"], cwd=vault,
                            capture_output=True, text=True)
-    if check.returncode or check.stdout.strip() != str(vault):
+    if check.returncode or not confirms_vault(check.stdout, vault):
         parser.error("Obsidian did not confirm the requested vault path: " + check.stdout.strip())
     if args.command == "navigation":
         if args.arguments:

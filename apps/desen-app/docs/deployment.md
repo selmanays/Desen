@@ -59,6 +59,14 @@ Uzak veya soğuk depolama sağlayıcısı bugün uygulanmış değildir. Mevcut 
 
 Yeni kayıt geldikten sonra rollback eski veri yedeğini etkinleştirmez. Son storage korunur; yalnız kod/yapılandırma geri alınır. `target/` toptan silinmez; eski klasörün taşındığı ve hiçbir servis/derleyicinin kullanmadığı doğrulanmadan temizlik yapılmaz. `.private/recovery/` korunur.
 
+## 31 Ekim SD çalışma alanı
+
+Kurucunun isteğiyle aktif kaynak `/Volumes/Untitled/Projects/Desen/workspace`, canlı veri ve ortak Git deposu aynı alanın `primary/` klasöründedir. Kartın ExFAT bölümü silinmeden APFS disk görüntüsü kullanıldı; özel izinler, kaynak, history ve sembolik bağlantılar korunur. Eski yollar küçük uyumluluk bağlantılarıdır; PRIMARY kaynak kodunun ikinci yazıcısı değildir.
+
+31 Ekim 19:35 İstanbul’da aynı 8000 servisi yeni kanonik yollarla açıldı. Altı gerçek programın yolu/hash’i, arayüz paketi, 29 binding ve 14 web varlığı önceki byte’larla eşleşti; [makbuz](../artifacts/ai-design-migration/sd-relocation-20261031/runtime.json). Kurulu SDK tekrar kurulmadan yeni App kökünde doğrulandı. Yeni Save/Publish veya elle history yazımı yapılmadı. Bellek oturumları yeniden giriş ister; hesap/proje verisi bununla silinmez. Büyük yedeklerin ve diğer çalışma kopyalarının aktarımı ile SSD asıllarının emekliliği bu servis geçişinden ayrı sürmektedir.
+
+Kart yeniden bağlandığında `Projects/Mount Desen.command` çalışma alanını açar. Gizli `.DesenWorkspace.sparsebundle` asıl APFS alanıdır; geçici arşiv değildir. CLI kasa kaydının görünür adı yerine bu App’in gerçek `docs/` klasörüne ait tek kimliği seçilir; dönen mutlak yol aynı fiziksel klasörle karşılaştırılır. [Yerel AGENTS](../AGENTS.md) akışı monorepo aracına veya SDK snapshot’ına bağımlı değildir. Bu taşıma önceki tam testleri yeniden çalışmış sayılmaz; son kapılar ayrıca kapanacaktır.
+
 ## 25 Ekim geliştirme geçişi
 
 Normal App backend 0.5.0, CLI/registry/web SDK 0.4.0 aynı 8000 profilinde etkinleştirildi. Üç release build opt3/LTO/codegen1/panic-abort ile geçti; 207 App girdisi build önce/sonra aynı kaldı ([normal runtime](../artifacts/ai-design-migration/shared-agent-s9/normal-runtime-1/manifest.json)). Backend pini `a604239d…ac22`, CLI `b8e00d63…90b1`’dir. Bu test-unwind çalıştırıcısı değildir.

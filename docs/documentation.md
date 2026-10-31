@@ -78,6 +78,8 @@ python3 -B tools/knowledge/obsidian.py run read file=README
 
 Sarmalayıcı `core`, `app`, `docs`, `run`, `tasks`, `release-card` adlarını ilgili gerçek kasa yoluna ve Obsidian'ın kurulu CLI'ına bağlar; yanlış kasada sessizce çalışmaz. `~/.zshrc` veya global PATH değişikliği gerekmez. MCP temel Markdown erişimi için şart değildir; ek bir sunucu veya eklenti kurmak mevcut indirme/kurulum yetkisinden ayrı değerlendirilir.
 
+31 Ekim SD taşımasında eski yol küçük bir uyumluluk bağlantısı olarak kaldı. Kasa kayıt kimliği, görünen adıyla değil gerçek klasör yoluyla seçilir; CLI’ın döndürdüğü mutlak yol aynı fiziksel klasörü gösteriyorsa kimlik doğrulanır. Başka kasa, göreli veya boş yanıt kabul edilmez. Taşıma sonrasında yalnız çalışma dizinine güvenmek yanlış etkin kasayı seçebilir; bağımsız uygulama akışı da kendi gerçek klasörüne ait tek kayıt kimliğini CLI’a verir.
+
 `status` gerçek süreç durumunu ve CLI kimlik yanıtını ayırır: `open-ready` gerçek erişimdir; `closed` uygulama kapalıyken dosya yedeğine izin verir; `open-unavailable` ve `unknown` hata durumudur. Kayıttaki `open:true`, yalnız process adı veya `--path` sonucu CLI kullanımını doğrulamaz.
 
 23 Ekim'de CLI `create`/`append` içeriğinin büyük notlarda değiştiği görüldü: ~80–140 KB'lık notlarda çok baytlı karakterler bozuldu (U+FFFD), 16 KB'lık parçalarda da tekrarladı; ayrıca içerikteki literal `\n`/`\t` dizileri çözülüp satır sonu ve sekmeye dönüştü. Bu yüzden not, içerik base64 olarak resmî CLI `eval` ile gönderilip `app.vault.process` ile (SHA-256 ön koşuluyla) yazılır; ardından CLI geri okuma ve disk eşitliği ile U+FFFD yokluğu denetlenir.

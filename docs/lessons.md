@@ -12,6 +12,12 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-31 — Aynı SDK, ayrı workspace’te aynı build cache’i demek değildir
+
+App sunucusunun normal release derlemesinden sonra SDK CLI derlemesinin Core cache’ini paylaşacağını varsayıp yalnız 250 MB çıktı rezervi ayırdım. CLI, kendi SDK manifestiyle Core’u yeniden derledi; volume boşluğu 10,39 GB’den 9,02 GB’ye indi. Bu farkı yalnız build dosyalarının fiziksel boyutu diye sunmam. Yeni Cargo başlamadan önce gerçek rezerv ölçülür; workspace/feature/profil kimliği farklıysa tam olası çıktı hesaba katılır. Süren derleyici kesilmez, kapanınca yalnız kesin eski cache dosyaları noFD/hash kontrolleriyle emekliye ayrılır; source, SDK, pin ve kullanıcı verisi korunur. [Gerçek CLI koşusu](../artifacts/claude-agent-token-handoff/codex-takeover/sdk052/normal052-cli-release-compile1/receipt.json) ve [405 dosyalık kapanmış cache temizliği](../artifacts/claude-agent-token-handoff/codex-takeover/sdk052/closed-cache-retirement-20261031/retirement.json).
+
+CLI’nin yalnız development dependency olduğu App workspace’inde `-p desen-cli` seçmek de paketi bulmaz. Yetkili App kapısındaki gibi kurulu SDK manifesti açıkça seçilir; önceki package-selection ret makbuzu ürün regresyonu sayılmaz.
+
 ## 2026-10-31 — Çalışma koşulunu ve native desteği önce doğrula
 
 Schema kabulü native yerleştirme desteği değildir; desteklenen alt küme ve gerçek property okuyucusu adaydan önce incelenir. Standalone Layout fixture’ında `Scroll::default().virtualization` false kaldığı için ilk probe pahalı derleme sonrası GREEN çıktı; bunu RED saymadım. Düzeltilen açık koşulla gerçek üyelik/geometri assertion’ı tabanda reddedildi. Koşunun immutable envanteri bağımsız App notlarını da içeriyorsa onları koşu sırasında değiştirmemek gerekir; ilk kontrol yalnız iki App notu yüzünden source-equal guard’ını geçemedi. [Ham ilk koşunun sınıflaması](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a5-library-and-embedded/virtual-anchor-membership-base1/classification.json).

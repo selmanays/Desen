@@ -150,6 +150,28 @@ class ObsidianStatusTests(unittest.TestCase):
         self.assertIsNone(result["access"])
         self.assertEqual(self.forwards, [])
 
+    def test_registered_alias_confirms_the_same_physical_vault(self):
+        alias = self.directory / "previous-location"
+        alias.symlink_to(self.vault, target_is_directory=True)
+        self.config.write_text(json.dumps({"vaults": {"local-id": {"path": str(alias), "open": True}}}))
+        self.identity_output = str(alias) + "\n"
+        with patch.dict(OBSIDIAN.VAULTS, {"core": self.vault}, clear=True):
+            code, result, _ = self.status()
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "open-ready")
+        self.assertEqual(result["vault"], str(self.vault))
+        self.assertEqual(self.runs[-1][1:], ["vault=local-id", "vault", "info=path"])
+
+    def test_registered_alias_preserves_scoped_read_forwarding(self):
+        alias = self.directory / "previous-location"
+        alias.symlink_to(self.vault, target_is_directory=True)
+        self.config.write_text(json.dumps({"vaults": {"local-id": {"path": str(alias), "open": True}}}))
+        self.identity_output = str(alias) + "\n"
+        with patch.dict(OBSIDIAN.VAULTS, {"core": self.vault}, clear=True):
+            code, _, errors = self.invoke("core", "read", "path=README.md")
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(self.forwards, [["/fixture/obsidian-cli", "vault=local-id", "read", "path=README.md"]])
+
     def test_failed_process_detection_is_unknown_and_never_calls_the_cli(self):
         def process_failure(arguments, **kwargs):
             if arguments[0] in {"ps", "tasklist"}:

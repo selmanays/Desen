@@ -5,7 +5,7 @@
 Before each response or edit, complete this turn with fresh successful calls in order: status/vault identity → vault README or source map → topic search → authoritative note content. Search-result filenames are not a document read. Even when the previous message already loaded the note, execute a new focused read in this turn. If the README/source map itself is the authority, read its relevant section again after search; the initial navigation read does not satisfy that final step. Never report a note reviewed without that successful read.
 
 - On every new session and every user message, before work, verify this repository's own `docs/` vault identity through the actual CLI or MCP. Read [the local knowledge map](docs/README.md), search the relevant topic and read its authoritative note/rule. For an unchanged topic, reread only its relevant short note/section; never dump all history or logs.
-- The native CLI selects the vault by its working directory. From this repository root, with Obsidian confirmed running, use the installed CLI or existing macOS bundle:
+- Select this repository's registered vault by its real directory, then verify the CLI's actual identity. Working directory alone can select another vault after relocation. With Obsidian confirmed running, use the installed CLI or existing macOS bundle:
 
 ```sh
 (
@@ -13,10 +13,28 @@ Before each response or edit, complete this turn with fresh successful calls in 
   cd docs || exit 1
   OBS_CLI="${OBSIDIAN_CLI:-$(command -v obsidian || true)}"
   [ -n "$OBS_CLI" ] || OBS_CLI=/Applications/Obsidian.app/Contents/MacOS/obsidian-cli
-  [ "$("$OBS_CLI" vault info=path)" = "$(pwd -P)" ] || exit 1
-  "$OBS_CLI" read path=README.md
-  "$OBS_CLI" search query="<topic>" format=json
-  "$OBS_CLI" read path="<authoritative-note>.md"
+  OBS_VAULT_ID="$(python3 - <<'PY'
+import json, os, sys
+from pathlib import Path
+if sys.platform == "darwin":
+    config = Path.home() / "Library/Application Support/obsidian/obsidian.json"
+elif sys.platform == "win32":
+    config = Path(os.environ["APPDATA"]) / "obsidian/obsidian.json"
+else:
+    config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "obsidian/obsidian.json"
+root = Path.cwd().resolve()
+entries = json.loads(config.read_text())["vaults"]
+matches = [key for key, entry in entries.items() if entry.get("path") and Path(entry["path"]).resolve() == root]
+if len(matches) != 1:
+    raise SystemExit("Exactly one vault registration must identify this directory")
+print(matches[0])
+PY
+)"
+  OBS_VAULT_PATH="$("$OBS_CLI" "vault=$OBS_VAULT_ID" vault info=path)"
+  python3 -c 'import sys; from pathlib import Path; p=Path(sys.argv[1]); assert p.is_absolute() and p.is_dir() and p.samefile(Path.cwd())' "$OBS_VAULT_PATH"
+  "$OBS_CLI" "vault=$OBS_VAULT_ID" read path=README.md
+  "$OBS_CLI" "vault=$OBS_VAULT_ID" search query="<topic>" format=json
+  "$OBS_CLI" "vault=$OBS_VAULT_ID" read path="<authoritative-note>.md"
 )
 ```
 
