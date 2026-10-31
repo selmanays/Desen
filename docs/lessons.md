@@ -957,3 +957,8 @@ Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti norm
 ## 30 Ekim — Native olay sözleşmesini ABI testinden çıkarmama
 
 AppKit’e gerçek basış yerine o anki dragged olayını vermiştim. Callback ABI testlerinin geçmesi, API’nin olay/offset/lifecycle sözleşmesini veya gerçek alıcıya aktarımı kanıtlamadı. Native bridge’de önce resmi olay sözleşmesini oku; aynı gerçek basışın sahipliğini, terminalini ve alıcı sonucunu ayrıca doğrula. [Apple sözleşmesi](https://developer.apple.com/documentation/appkit/nsview/begindraggingsession%28with%3Aevent%3Asource%3A%29).
+
+
+## 31 Ekim — Tanı fixture’ını pahalı derlemeden önce doğrulama
+
+Küçük ayırıcı Desen örneğini native CLI ile kontrol etmeden Core derlemesini başlattım; yanlış tekrar anahtarı ve referans yolu yüzünden gereksiz bir derleme oldu. Önce aynı üreticinin `check` çağrısıyla fixture’ın tam baytlarını doğrula, sonra davranış koşusunu başlat. Parse/startup assertion’ı veya makbuzun `accepted` bayrağı semantik RED değildir. Sonraki heterojen cold-list izinde görülen R7205, S7 ve 07 §7.5’in izin verdiği sınırlı devirdi; bunu evrensel ilk-frame yakınsama garantisi veya kanıtlanmış Core hatası sayma. Mevcut App assertion’ları ayrıca korunur.
