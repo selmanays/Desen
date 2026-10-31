@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-10-31 — Çalışma koşulunu ve native desteği önce doğrula
+
+Schema kabulü native yerleştirme desteği değildir; desteklenen alt küme ve gerçek property okuyucusu adaydan önce incelenir. Standalone Layout fixture’ında `Scroll::default().virtualization` false kaldığı için ilk probe pahalı derleme sonrası GREEN çıktı; bunu RED saymadım. Düzeltilen açık koşulla gerçek üyelik/geometri assertion’ı tabanda reddedildi. Koşunun immutable envanteri bağımsız App notlarını da içeriyorsa onları koşu sırasında değiştirmemek gerekir; ilk kontrol yalnız iki App notu yüzünden source-equal guard’ını geçemedi. [Ham ilk koşunun sınıflaması](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a5-library-and-embedded/virtual-anchor-membership-base1/classification.json).
+
 ## 2026-10-30 — Wire sürüm hatasının üreticisini okumadan sınıflama
 
 Bir Drop testindeki `Version(4)` hatasını gerçek veri yolunu okumadan eski Wasm dosyasına bağladım. Test sabit wire4 baytlarını güncel native decoder’a veriyordu; Wasm okumuyordu. Açıklamayı düzelttim, kapı sırasını değiştirmedim. Önce gerçek çağrı/ham girdi ve program kimliği incelenir; yalnız kanıtlanan üretici düzeltilir. Güncel JS encoder aynı Drop gövdesini üretti; yalnız sürüm başlığı yenilenir, bütün davranış assertion’ları korunur. [Gerçek sınır ve üretici](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/coordinator-reviews/drop-wire-version-fixture-migration-20261030/actual-js-producer.json).

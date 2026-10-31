@@ -610,6 +610,44 @@ fn the_shift_is_the_anchors_displacement_in_world_px_at_any_zoom() {
 }
 
 #[test]
+fn anchoring_with_the_same_virtual_membership_does_not_request_a_redundant_pass() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let (scroller, rows) = list(&mut scene, Scroll { virtualization: true, ..at(1025.0) }, 100);
+    // Establish real measurements, including the row edited outside the
+    // window. This case contains no unresolved group-size estimates.
+    for &row in &rows {
+        scene.style(row).each_group = Some(7);
+        scene.lay_out(row);
+    }
+    scene.run();
+    scene.run();
+    let before = scene.viewport(rows[20]);
+    let membership =
+        |scene: &Scene| rows.iter().map(|&row| scene.layout.node(row).unwrap().culled).collect::<Vec<_>>();
+    let was = membership(&scene);
+    scene.style(rows[0]).height = px(70.0);
+    let report = scene.run();
+    assert_close(state(&scene, scroller).offset.y, 1045.0);
+    assert_close(scene.viewport(rows[20]).y, before.y);
+    assert_eq!(membership(&scene), was);
+    let geometry = |scene: &Scene| {
+        std::iter::once(scroller)
+            .chain(rows.iter().copied())
+            .map(|id| {
+                let node = scene.layout.node(id).unwrap();
+                (node.frame, node.content_box, node.transform, node.scroll, node.culled, node.measured)
+            })
+            .collect::<Vec<_>>()
+    };
+    let settled = geometry(&scene);
+    let effective = state(&scene, scroller).offset;
+    scene.style(scroller).scroll.as_mut().unwrap().offset = Some(effective);
+    assert!(!scene.run().unsettled);
+    assert_eq!(geometry(&scene), settled, "another pass must produce the same complete geometry");
+    assert!(!report.unsettled, "unchanged culling membership needs no redundant layout pass");
+}
+
+#[test]
 fn a_zoom_correction_and_anchoring_compose() {
     let mut scene = Scene::new(800.0, 600.0);
     let config = Scroll { zoom_max: 2.0, ..at(120.0) };

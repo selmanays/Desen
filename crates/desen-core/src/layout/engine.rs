@@ -348,6 +348,65 @@ struct GroupAvg {
 pub(super) struct VirtCtx {
     window: Rect,
     origin: Point,
+    culling: usize,
+}
+
+/// A conservative translation interval that preserves observed cull decisions.
+#[derive(Debug)]
+struct CullRange {
+    lower: Point,
+    upper: Point,
+    valid: bool,
+}
+
+impl CullRange {
+    fn new() -> Self {
+        Self {
+            lower: Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            upper: Point::new(f64::INFINITY, f64::INFINITY),
+            valid: true,
+        }
+    }
+
+    fn observe(&mut self, item: Rect, window: Rect) {
+        let left = item.x - (window.x + window.width);
+        let right = item.x + item.width - window.x;
+        let top = item.y - (window.y + window.height);
+        let bottom = item.y + item.height - window.y;
+        if ![left, right, top, bottom].into_iter().all(f64::is_finite) {
+            self.valid = false;
+            return;
+        }
+        if item.intersects(&window) {
+            self.lower.x = self.lower.x.max(left);
+            self.lower.y = self.lower.y.max(top);
+            self.upper.x = self.upper.x.min(right);
+            self.upper.y = self.upper.y.min(bottom);
+        } else {
+            // Keep every separating axis. This may retain a pass that a
+            // full union test could avoid, but never admits an unmeasured item.
+            if right <= 0.0 {
+                self.lower.x = self.lower.x.max(right);
+            }
+            if left >= 0.0 {
+                self.upper.x = self.upper.x.min(left);
+            }
+            if bottom <= 0.0 {
+                self.lower.y = self.lower.y.max(bottom);
+            }
+            if top >= 0.0 {
+                self.upper.y = self.upper.y.min(top);
+            }
+        }
+    }
+
+    fn permits(&self, delta: Point) -> bool {
+        self.valid
+            && delta.x > self.lower.x
+            && delta.x < self.upper.x
+            && delta.y > self.lower.y
+            && delta.y < self.upper.y
+    }
 }
 
 /// The native row a real wrap/grid placement assigned to one child.
@@ -381,6 +440,7 @@ pub(super) struct Scratch {
     pub work: Vec<Item>,
     pub placed: Vec<Placed>,
     groups: Vec<GroupAvg>,
+    cull_ranges: Vec<CullRange>,
     /// Parent measurements have been folded once in canonical child order.
     group_parents: crate::base::hash::WordSet<Option<NodeId>>,
     sticky: Vec<NodeId>,
@@ -946,6 +1006,7 @@ impl<'a> Solver<'a> {
         self.s.flow_list.clear();
         self.s.out_list.clear();
         self.s.groups.clear();
+        self.s.cull_ranges.clear();
         self.s.group_parents.clear();
         self.s.sticky.clear();
         self.s.work.clear();
@@ -1324,7 +1385,9 @@ impl<'a> Solver<'a> {
             self.arrange(child, frame.size(), None);
         }
         match (style.scroll, requested) {
-            (Some(scroll), Some(requested)) => self.anchor_scroller(id, size, &scroll, requested),
+            (Some(scroll), Some(requested)) => {
+                self.anchor_scroller(id, size, &scroll, requested, child_vctx.map(|ctx| ctx.culling))
+            }
             _ => {
                 if let Some(node) = self.node_mut(id) {
                     node.anchor = None;
@@ -1348,6 +1411,7 @@ impl<'a> Solver<'a> {
                     Rect::new(was.x, was.y, rect.width, rect.height).intersects(&ctx.window)
                 });
             if !world.intersects(&ctx.window) && !keep {
+                self.s.cull_ranges[ctx.culling].observe(world, ctx.window);
                 if let Some(node) = self.node_mut(child) {
                     node.seen = true;
                     node.culled = true;
@@ -1377,6 +1441,19 @@ impl<'a> Solver<'a> {
                 rect.height = actual.height;
             }
         }
+        if let Some(ctx) = vctx.filter(|_| virtual_item)
+            && !self.info(child).kept
+        {
+            let world = Rect::new(rect.x + ctx.origin.x, rect.y + ctx.origin.y, rect.width, rect.height);
+            let range = &mut self.s.cull_ranges[ctx.culling];
+            if world.intersects(&ctx.window) {
+                range.observe(world, ctx.window);
+            } else {
+                // Only the previous anchor kept this item outside the old
+                // window; conservatively retain the corrective pass.
+                range.valid = false;
+            }
+        }
         if let Some(node) = self.node_mut(child) {
             node.frame = rect;
         }
@@ -1386,6 +1463,7 @@ impl<'a> Solver<'a> {
                 VirtCtx {
                     window: ctx.window,
                     origin: Point::new(ctx.origin.x + rect.x, ctx.origin.y + rect.y),
+                    culling: ctx.culling,
                 }
             });
         self.arrange(child, rect.size(), child_ctx);
@@ -1450,6 +1528,8 @@ impl<'a> Solver<'a> {
             node.scroll = Some(ScrollState { content_size, extent, offset, zoom });
         }
         let vctx = scroll.virtualization.then(|| {
+            let culling = self.s.cull_ranges.len();
+            self.s.cull_ranges.push(CullRange::new());
             // VIRTUALIZATION_MARGIN: one viewport length (in world px) on
             // each side of every scrolled axis.
             let mx = if scrolled[0] { view.width } else { 0.0 };
@@ -1462,6 +1542,7 @@ impl<'a> Solver<'a> {
                     view.height + 2.0 * my,
                 ),
                 origin: Point::ZERO,
+                culling,
             }
         });
         (fb, vctx, requested)
@@ -1475,7 +1556,14 @@ impl<'a> Solver<'a> {
     /// is in the content (06 §7.8), then records the new anchor under the
     /// effective offset (item 1). It runs before sticky shifts, which follow
     /// the offset.
-    fn anchor_scroller(&mut self, id: NodeId, size: Size, scroll: &Scroll, requested: Point) {
+    fn anchor_scroller(
+        &mut self,
+        id: NodeId,
+        size: Size,
+        scroll: &Scroll,
+        requested: Point,
+        culling: Option<usize>,
+    ) {
         let Some(node) = self.nodes.get(id as usize) else { return };
         let Some(state) = node.scroll else { return };
         let previous = node.anchor;
@@ -1506,8 +1594,13 @@ impl<'a> Solver<'a> {
         }
         let moved = (offset.x - state.offset.x).abs() > MEASURE_EPSILON
             || (offset.y - state.offset.y).abs() > MEASURE_EPSILON;
-        if moved && scroll.virtualization {
-            // The window was built with the offset before the shift.
+        if moved
+            && scroll.virtualization
+            && culling.and_then(|slot| self.s.cull_ranges.get(slot)).is_none_or(|range| {
+                !range.permits(Point::new(offset.x - state.offset.x, offset.y - state.offset.y))
+            })
+        {
+            // The shifted window may have a different culling membership.
             self.unsettled = true;
         }
         let view = Rect::new(offset.x, offset.y, size.width / state.zoom, size.height / state.zoom);
@@ -2116,6 +2209,7 @@ impl Scratch {
             work,
             placed,
             groups,
+            cull_ranges,
             group_parents,
             sticky,
             order,
@@ -2137,6 +2231,7 @@ impl Scratch {
             + work.capacity() * std::mem::size_of::<Item>()
             + placed.capacity() * std::mem::size_of::<Placed>()
             + groups.capacity() * std::mem::size_of::<GroupAvg>()
+            + cull_ranges.capacity() * std::mem::size_of::<CullRange>()
             + count.table(group_parents.capacity(), std::mem::size_of::<Option<NodeId>>())
             + sticky.capacity() * std::mem::size_of::<NodeId>()
             + order.capacity() * std::mem::size_of::<(f64, u32, NodeId)>()
