@@ -8,6 +8,10 @@ scope: desen-app
 
 App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.5.3’tür. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
 
+## 1 Kasım — Son pin ve normal program kapanışı
+
+Aynı0.5.3 pininde App'in son tam kapısı ve212 arayüz testi geçti; [güncel sonuç](../tests.md#1-kasım--sdk-053-son-app-kapısı) kendi kaynağına bağlıdır. Yeni backend/CLI/registry aynı8000'de etkinleşti; consumer72/binding29 ve hesap Save/r2324 korunur. Eski0.5.2 programı yeni kaynak için PASS sayılmadı; önceki bütün ham ret makbuzları ve kurulu SDK'lar değişmez.
+
 ## 31 Ekim — Güncel referans düzeltmesi: SDK 0.5.3
 
 Kurucunun devrettiği yerel SDK kurulum yetkisiyle doğrulanmış 0.5.3 arşivi kuruldu. Kaynak commit’i `9df87113`; arşiv `desen-source-sdk-00504dad525f17a0da000320db6251ca769c4c93e0a2463ee164f212e243b17a.tar.gz`, SHA-256 `664d16c97caf788874c7ed2ebcd99261597bcdf7b9407e2ce776f15eee5d9f53`, 9.777.740 bayttır. Bütün 967 dosyanın içerik/boyut/modu ve kaynak/transform bağlantısı doğrulandı; App’in kendi bootstrap verify kontrolü geçti. Eski kurulu SDK değişmedi; 72 tüketici dosyası ve 29 binding korunur. [Kurulum](../../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/pin-app-20261031/receipt.json), [arşiv bağı](../../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/archive-053-verified.json).

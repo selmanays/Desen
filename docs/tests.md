@@ -9,6 +9,12 @@ scope: core
 Desen testleri dilin ve genel motorun kurallara uymasını; App testleri bu altyapıyla yapılmış uygulamanın doğru çalışmasını sınar. Aynı sonucun otomatik test, canlı platform denemesi ve insan kabulü üç ayrı kanıttır. Test sayısı bu belgede sabit tutulmaz; gerçek koşunun makbuzu hangi kaynak ve testlerin çalıştığını gösterir.
 
 
+## 1 Kasım — Son kaynakta otomatik doğrulama
+
+0.5.3 kaynak kesitinin [tam framework kapısı](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/final-framework0531/receipt.json) `check: ok`/exit0 verdi: 114 Rust sonuç satırında debug/release toplamı 5.729 geçti, 0 hata ve 10 mevcut ignored; benzersiz test sayısı değildir. 1.079 sahipli girdi önce/sonra eşittir; [bağımsız kaynak/log denetimi](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/framework-independent-source-log-audit1.json) korunur.
+
+[Aynı kaynakta native kontroller](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/post-gate-native0531/receipt.json): mimari ölçümü, gerçek Metal, AVFoundation, altı image repeat ve iki gerçek macOS pencere çocuğu geçti. Native ile son Wasm'ın altı vaka × üç tekrarı eşittir; normal8000'den indirilen önceki Wasm da ayrıca karşılaştırıldı. Bunlar fiziksel touch/swipe/dış sürükleme veya insan kabulü değildir. App'in kendi son tam kapısı, SDK kurulumu ve normal8000 teslimi [App kasasında](../apps/desen-app/docs/tests.md) ayrı kaydedilir. Önceki kesilmiş/başarısız kapılar değişmedi.
+
 ## 30 Ekim — Culled öğenin yeniden ölçülen boyutunun korunması
 
 S7(2) uyarınca değiştirilen veya taşınan bir sanal öğe pencere dışında da gerçek ölçülür; bu ölçü sonraki layout’ta tutulmalıdır. Culled erken dönüş bu kaydı atlıyordu. İki genel kontrol gerçek ölçü80 iken `measured=None` assertion’ıyla [tabanda başarısız oldu](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a5-library-and-embedded/culled-remeasurement-base-red1/narrow/run.json); üretim yolunun yalnız gerçek ölçülmüş öğede kaydı korumasından sonra [aynı test baytlarıyla ikisi de geçti](../artifacts/claude-agent-token-handoff/codex-takeover/architecture-completion/parallel-20261028/integration/a5-library-and-embedded/culled-remeasurement-green1/narrow/run.json). Test dosyası SHA-256 `2200eae3e4fc17b5a1b5e4f3da468986883956706dbf1b01ead2c4b3691fdd0f`; RED/GREEN programları `b44e6590…` ve `6b5dfc77…` olarak korunur. Her koşuda1440 sahipli kaynak önce/sonra eşittir.

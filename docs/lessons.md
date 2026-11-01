@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-11-01 — Web runtime giriş dosyasını servis geçişinden önce doğrula
+
+Normal program hazırlığında14 public JS/Wasm dosyasını doğrulayıp zorunlu `index.html` girişini atladım. Derleme ve test kapıları geçtiği halde gerçek CLI kurulumu `installed web runtime is incomplete` ile reddetti. Koruma eski program profiline döndü; veri/history eski yedekten geri yazılmadı. Aynı framework-hash bağlı giriş dosyası eklendi, gerçek CLI mevcut dolu8000'de dinleyiciye kadar ulaşıp AddressInUse ile reddedildi; sonra ayrı kontrollü geçiş tamamlandı. Program derlemesi, tam çalışabilir runtime paketi kabulü değildir; giriş dosyası ve HTML yapılandırması canlı servis durdurulmadan sınanır. [Özgün başarısız geçiş](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-activation1/failure.json), [ayrı tamamlayıcı ve gerçek CLI](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-web-entry-completion1/receipt.json), [başarılı ardıl geçiş](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-activation2/receipt.json).
+
 ## 2026-10-31 — Yeni çalışma diskinde geçici klasörü önce oluştur
 
 SD taşımasından sonra TMPDIR yolunu ayarlayıp klasörünü oluşturmadan agent derlemesini başlattım. Rust geçici dizin oluşturamadığı için testler başlamadan durdu; bu ürün davranışı RED’i değildir. Önce gerçek çalışma/geçici klasörleri oluşturulup üç diskin rezervi doğrulanır, sonra Cargo başlar. Eski ret makbuzu korunur; aynı kaynak ve testler ayrı ardıl koşuda 23/0 geçti. [Ret sınıflaması](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/shared-agent-current1/classification.json), [aynı kaynaklı ardıl koşu](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/shared-agent-current2/receipt.json).

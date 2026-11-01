@@ -8,6 +8,12 @@ scope: desen-app
 
 Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız hedefi veya genel motorun performans ölçüsü değildir. Komut, kaynak kimliği, profil ve gerçek sonuç birlikte kaydedilir. Genel kapı ve platform/insan kanıt ayrımı [Desen test rehberinde](../.desen/sdk/docs/tests.md) tanımlıdır.
 
+## 1 Kasım — SDK 0.5.3 son App kapısı
+
+Normal Publish0.5.4 → pull ile alınan 72 dosyada [tam App kapısı](../artifacts/ai-design-migration/final053-app-gate-sd-20261031-5/receipt.json) `check: ok`/exit0 verdi: Rust sonuç satırlarında 473 geçti, 0 hata ve 12 mevcut ignored; 212 `app_web` testi dahildir. 1.198 App/SDK girdisi ve bütün tüketici kaynakları önce/sonra eşittir. Gerçek harness/listeler ve [CLI/backend çocuk bağları](../artifacts/ai-design-migration/final053-app-gate-sd-20261031-5/actual-child-bindings.json) korunur; kurulu967 SDK dosyası değişmez.
+
+Önceki dört başarısız kapı ile sıfır-alan tanısı korunur; eski byte API yardımcıları ve mevcut authored tasarıma ait model envanterleri güncellendi, assertion ve sınırlar gevşetilmedi. Son normal backend/CLI/registry ve tarayıcı asset'leri aynı8000'de [gerçekten etkinleştirildi](../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-activation2/receipt.json). Bu otomatik kontrol, fiziksel platform insan kabulü veya kurucunun ertelediği Claude canlı kontrolü değildir.
+
 ## 31 Ekim — SDK 0.5.2 ve yeni arayüz
 
 72 dosyalı son adayda mevcut 212 `app_web` testi 212 geçti/0 hata/0 ignore, exit0 verdi; 1.192 App/SDK girdisi, aday ve gerçek harness önce/sonra eşittir. Özgün layout assertion’ı ve üç-pass sınırı değişmedi. Onaylı Layers tek satır/ellipsis ile genel koordinat/guard ifadelerinden kurulan caption alanı, ilk açılıştaki geçici konum zincirini giderir; Core’da App adı/role istisnası, sahte ölçü veya bütçe artışı yoktur. [Tam 212 makbuzu](../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk052/caption-space-full-AppWeb212-actual2/receipt.json).

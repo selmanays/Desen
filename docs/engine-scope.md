@@ -7,7 +7,7 @@ work: open
 
 # Engine’in uyguladığı kapsam
 
-Son içerik denetimi: 2026-10-30
+Son içerik denetimi: 2026-11-01
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
@@ -17,7 +17,7 @@ App’in kaynak alanı `apps/desen-app/` altında ayrıdır; düzenlenebilir tas
 
 ## Özgün A1–A8: çalışma kaynağı ve teslim sınırı
 
-Aşağıdaki durum native çalışma kaynağını anlatır. Tarihli testler yalnız bağlı kaynak/ABI kesitlerini doğrular. Son framework kapısı, native/Wasm ölçümleri ve gerçek Metal/medya/macOS pencere kontrolleri [30 Ekim son kesitinde](tests.md#30-ekim--son-framework-ölçüm-ve-native-kapıları) geçti; yeni SDK ve App teslimi ayrıca gereklidir. Gelecek performans stratejileri yeni zorunlu kapsam sayılmaz.
+Aşağıdaki matris çalışma kaynağının yetenek ve sınırlarını anlatır. 0.5.3 son kaynak için tam framework, gerçek native/Wasm, Metal/AVFoundation ve macOS pencere kontrolleri [son otomatik kayıtta](tests.md#1-kasım--son-kaynakta-otomatik-doğrulama) geçti. Aynı doğrulanmış SDK App'e kuruldu; App'in son tam kapısı ve normal8000 teslimi [kendi kasasında](../apps/desen-app/docs/tests.md) izlenir. Tarihli alt dilimlerin ilk RED/derin davranış ayrımları silinmez; fiziksel insan kabulü, sınırsız gramer ve desteklenmeyen codec/platform iddiası eklenmez. Gelecek performans stratejileri yeni zorunlu kapsam sayılmaz.
 
 | Dilim | Güncel native kapsam / açık teslim |
 |---|---|

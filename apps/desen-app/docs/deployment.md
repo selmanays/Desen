@@ -10,6 +10,10 @@ Bu rehber App'in yerel servislerini, kalıcı verinin sınırını ve güvenli g
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../.desen/sdk/docs/records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 1 Kasım — SD üzerindeki son yerel programlar
+
+Kaynak çalışma alanı `/Volumes/Untitled/Projects/Desen/workspace`, canlı veri sahipleri aynı Desen alanındaki `primary` altındadır. SDK/CLI/registry0.5.3 ve App backend0.6.0 normal profilleri mevcut8000 zincirinde etkinleştirildi; Docs/Run/content üreticileri değiştirilmedi.14 web asset'i,72 tüketici dosyası ve29 binding gerçek HTTP yanıtlarıyla eşleştirildi. [Etkinleştirme ve veri kesiti](../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-activation2/receipt.json). Program değişimi yeni Save/Publish veya history düzenlemesi değildir. Sunucu belleğindeki hesap oturumlarının yaşam döngüsü aşağıdakiyle aynıdır.
+
 ## Yerel çalışma
 
 App kökünden `sh scripts/web.sh` arayüzü ve kendi geliştirme hesap/registry API'lerini 8000 adresinde sunar. Başlatıcı yalnız kilitli kendi SDK kurulumunu ve kendi `target/` alanını kullanır; üst checkout veya komşu uygulama aramaz. Agent ve kurucu aynı etkin sunucuyu kullanır; yeni UI portu açılmaz. Native macOS/iOS başlatıcıları hesap işlemleri için bu servisleri kullanır.

@@ -36,7 +36,7 @@ Editör ancak proje oluşturulunca/açılınca görünür. Pages, Layers, canvas
 - Her şey Desen diliyle yazılır. Toolbar, paneller ve input'lar dahil tüm arayüz thing'lerden oluşur.
 - Çalışma alanı focus alır ve `Design workspace` etiketi taşır. `mod+z` geri alır, `mod+shift+z` ileri alır; Delete ve Backspace seçili thing'i siler. Bunlar App'in sıradan handler satırlarıdır. Metin input'u düzenlenirken Delete/Backspace metni düzenler; input'un kendi undo'su ve platformun caret, seçim, clipboard ve Tab davranışları sürer.
 - Boolean ve sabit seçenekler `property-row`'un açılır seçicisinden yazılır. Alanın altındaki ipucu sayı/birim veya renk biçimini gösterir; izin verilen sabit üyeler menüden gelir. Yeni proje, kayıt geçmişi ve yayınlama pencereleri App'in kendi template'leridir.
-- Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. Desen App’te değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
+- Tasarımcının Desen dilini görmemesi ilkesi korunur. Properties genel typed değer kurucusunu ve RGBA kanallı renk seçiciyi sunar. Kurucu native tür sorularını, referansları ve işlem adımlarını kullanır; Apply öncesindeki taslak belgeyi değiştirmez. Her olası gramer birleşiminin kodsuz kurulabildiği veya insan kabulünün tamamlandığı iddia edilmez.
 - Sürüm 1 tabanında backend ve contract üyesi yoktu. Güncel App'in contract/binding bağlantısı hesap backend'ine gider; backend kayıt, geçmiş ve yayın yetkisini doğrular. Genel dosya deposu backend'in kalıcı kayıt modelidir.
 - Düzenlenen belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; çalışma belgesi bellekte düzenlenir. Güncel Save project akışı hesaptaki projeye yazar. Yeniden açılışta giriş veya projeler sayfası gösterilir; kayıtlı proje ayrıca seçilir. Shell'in son başarılı arşiv önbelleği çalışan programın yükleme yedeğidir, tasarımcının kayıt geçmişi değildir.
 - Çalışan editor yüklediği programı çalıştırır. Açık projeyi düzenlemek onun verisini değiştirir, kendisini değiştirmez ([decisions.md](../.desen/sdk/docs/decisions.md) #9); kendi package'ı açıkken de böyledir.
@@ -46,7 +46,7 @@ Editör ancak proje oluşturulunca/açılınca görünür. Pages, Layers, canvas
 - **New project**, paket kimliğini soran bir pencere açar. **Create project** veya kimlik alanında Enter, `package.dsn` ve yalnızca `page page-1` taşıyan `pages/page-1.dsn` ile boş bir taslak başlatır. Screen, entry ve otomatik root yoktur.
 - Projeler listesindeki seçim hesap projesini ve sunucudaki geçmişini açar. **Open project** bir klasörün kaynaklarını hesaba içe aktarır; klasör geçmişi hesabın mevcut geçmişi yerine geçirilmez. Yayımlanmış App tüketici paketini içe almak da yeni bir proje oluşturur; storage’daki asıl App projesini taşımaz. Engine uygulama adını veya özel kaynak yolunu tanımaz.
 - Başarılı açma/yeni proje belgeyi değiştirir, seçimi ve önceki oturumun history'sini temizler. İptal veya hata mevcut belgeyi korur; hata panelde gösterilir. Açılan manifest'in entry screen'inin page'i, entry yoksa ada göre ilk page açılır ([language/08](../.desen/sdk/docs/language/08-document-editor.md) §8.2 ve §8.11).
-- Canvas'ta tasarımın olayları çalışmaz ([language/08](../.desen/sdk/docs/language/08-document-editor.md) §9.1). Hesaplı editör ve demo aynı `editor-workspace` template'ini kullanır. Template'in `empty` örneği boş belgeyi, `in-use` örneği küçük bir `home` ekranı ve `card` template'ini, seçili `home` Thing’ini ve Properties panelini gösterir. Örnekler kendi 1440×900 tasarım ölçülerini kullanır. Hesaplı Page'in örnek hesabı ve belge state'i de sıradan `structure.example` değerleridir. Bunlar gösterimdir; proje açma veya backend çağrısı yapmaz. Örnek belge App'in kendi kaynak paketi olmadığı için çizim kendini tekrar etmez. Çalışan preview ayrı bir sonraki yetenektir (§10).
+- Canvas'ta tasarımın olayları çalışmaz ([language/08](../.desen/sdk/docs/language/08-document-editor.md) §9.1). Hesaplı editör ve demo aynı `editor-workspace` template'ini kullanır. Template'in `empty` örneği boş belgeyi, `in-use` örneği küçük bir `home` ekranı ve `card` template'ini, seçili `home` Thing’ini ve Properties panelini gösterir. Örnekler kendi 1440×900 tasarım ölçülerini kullanır. Hesaplı Page'in örnek hesabı ve belge state'i de sıradan `structure.example` değerleridir. Bunlar gösterimdir; proje açma veya backend çağrısı yapmaz. Örnek belge App'in kendi kaynak paketi olmadığı için çizim kendini tekrar etmez. Run selected root, seçilen çizimin gerçek settled ölçüleriyle ayrı çalışan preview açar. Preview etkileşimleri kabul edilmiş belgeyi değiştirmez; kaynak değişince preview kapanır.
 
 **Düzenleme** ([language/08](../.desen/sdk/docs/language/08-document-editor.md) §8.1 madde 1, §8.3–§8.4)
 - Editor belgeyi, proje açmak ve yeni proje başlatmak dışında ([language/08](../.desen/sdk/docs/language/08-document-editor.md) §8.11), sadece komutlarla değiştirir: `run-command(document, command, selection, page)` tek komutu, `run-commands(document, commands, selection, page)` atomik komut grubunu uygular ve sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([language/05](../.desen/sdk/docs/language/05-expressions-types-functions.md) §15.9). Belgeyi elle yazmak yoktur; geçerlilik, yer, canonical sıra ve normal form komutlarındır.
@@ -157,7 +157,7 @@ App tasarımında kontrolün gövdesi ile metni ayrı Thing’lerdir. Gövde dol
 ## Ürün ölçütü ve kanıt durumu
 
 Ürün ilkesi iki beklentiyi korur; aşağıdaki açıklama testlerin bugün neyi kanıtladığından ayrı okunur:
-1. **Aynı araçlarla kurulabilir.** Boş bir yeni projeden başlayan bir ajan, sadece app'in arayüzünü kullanarak app'i kurar. Sonuç, yorumlar hariç, app'in kendi package'ıyla byte byte aynıdır; kurulan editor aynı kurulumu yeniden yapar. Bir insan aynı adımları kontrol listesiyle izler. Yeniden kurma betiği değerleri Desen metni olarak yazar. Boolean ve sonlu değerler ayrıca dropdown’dan seçilebilir; bileşik ifadeleri seçerek kurmak sonraki sürümün işidir.
+1. **Aynı genel altyapıyla kurulabilir.** Tasarımcı App kontrollerini, agent genel authoring API/CLI hattını kullanarak App'i veya daha gelişmiş bir ürünü kurabilmelidir. İkisi aynı native tür, seçenek, checker ve atomik komut modelini kullanır. Agent App arayüzünü sürmez; kayıtlı tasarım revision korumalı Save → Publish → pull ile teslim edilir.
 2. **Okunur.** Editor'ün arayüzü editor'de açıldığında Figma canvas'ında çizilmiş bir tasarım kadar kolay okunur: durumları olan her template çalışma alanı onları adlarıyla yan yana gösterir, seçim çerçevesi dahil tekrar eden her parça bir template'tir ve Layers her instance'ın template'ini gösterir, hiçbir örneğin çizmediğini soluk gösterir.
 
 Durum:
@@ -179,10 +179,10 @@ Durum:
 İlk sürümün başlangıcında kayıt ve backend yoktu. Bunlar aynı ürüne eklendi ve artık [hesaplar](accounts.md) kapsamındadır. Aşağıdakiler halen ayrı hedeflerdir:
 - `run-command`'ın `undo` ve `redo` komutları; App'in geri alma işlemi genel state history kullanır.
 - Marquee, çoklu seçim.
-- Bileşik ifade kurucu, toggle, görsel renk seçici ve diğer uygulama kısayolları. Boolean ve sonlu değer dropdown’ları bu sürümde vardır; renk kodu input’u önizleme gösterir.
+- Bütün gramer birleşimleri için kodsuz tamamlama ve kalan uygulama kısayolları. Genel typed kurucu, Boolean/sonlu değer menüleri ve RGBA renk seçici mevcut tabandadır; sınırsız gramer kabulü değildir.
 - Canvas'ta açılışta sığdırma.
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar okunur ama görsel etkisi yoktur ([engine-scope.md](../.desen/sdk/docs/engine-scope.md)).
-- Tasarımı canlı çalıştırma (preview). Canvas ifadeleri değerlendirir ama hiçbir davranış çalıştırmaz.
+- Fiziksel platform ve yardımsız insan kabulü. Mevcut Run selected root preview yolu yukarıda tanımlıdır; canvas düzenleme çizimi davranış çalıştırmaz.
 
 ## Ortam
 
