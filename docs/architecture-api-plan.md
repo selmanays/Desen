@@ -10,7 +10,7 @@ Kurucunun iki [vizyon değerlendirmesinden](archive/vision-assessment-2026-10-15
 
 ## 2 Kasım — Sekiz işin kayıtlı durumu ve ilk seçim
 
-Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını korur; A3 ve A2 satırları 2 Kasım'ın gerçek kapanışlarıyla güncellendi. Diğer beş yüzde 1 Kasım'da sunulan yaklaşık mühendislik tahminleridir; yeni test sonucu veya ölçülmüş tamamlanma yüzdesi değildir.
+Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını korur; A1–A4 satırları 2 Kasım’ın gerçek kapanışlarıyla güncellendi. Diğer dört yüzde 1 Kasım’da sunulan yaklaşık mühendislik tahminleridir; yeni test sonucu veya ölçülmüş tamamlanma yüzdesi değildir.
 
 | Önceki öncelik | İş | Yaklaşık tamamlanma | Kalan ana kapanış |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını
 | 3 | A8 — Etkileşim ve erişilebilirlik | %85–90 | Gerçek platformlar arası sürükleme, touch ve erişilebilirlik kapanışları. |
 | 4 | A1 — Ortak değer kurucu | Tamamlandı (2 Kasım) | Native API, seçili kaynak SDK0.6.0 ve App kabulü kapalı; [kayıt](authoring-api-tests.md#2-kasım--a1-kapanışı). Diğer işlerin bekleyen üreticileri bu teslimde yoktur. |
 | 5 | A3 — Birleştirme ve güvenli kayıt | Tamamlandı (2 Kasım) | Özgün geliştirme ve otomatik kabul kapalı; [güncel kanıt](authoring-api-tests.md#2-kasım--a3-kapanışının-app-bağlantısı). Ortak son teslim ve insan kabulü ayrıdır. |
-| 6 | A4 — Veri kaynakları yaşam döngüsü | %85–90 | Stream/reload/cancel/retry/credential davranışlarının kalan kanıtları. |
+| 6 | A4 — Veri kaynakları yaşam döngüsü | Tamamlandı (2 Kasım) | Mevcut SDK0.6.0 üzerinde92 Rust kontrolü ve18 Web senaryosu, aynı8000 ve App kullanımı doğrulandı; [kayıt](tests.md#2-kasım--a4-veri-kaynakları-kapanışı). Tarihsel BASE sınırları korunur. |
 | 7 | A5 — Kütüphaneler ve bağımlılıklar | %90–95 | Güncel SDK/App dependency/embedded kimlik ve reload bağlantısının doğrulanması. |
 | 8 | A2 — App kurucu ve token arayüzü | Tamamlandı (2 Kasım) | Yayımlanmış ortak API üzerinde özgün App entegrasyonu ve34 güncel kontrol kapalı; [App kaydı](../apps/desen-app/docs/tests.md#2-kasım--a2-app-kurucu-ve-token-kapanışı). A1 yeni SDK ve ortak son teslim ayrıdır. |
 
@@ -31,7 +31,9 @@ A3 kurucunun açık talimatıyla tek başına yürütüldü ve kapandı: mevcut 
 
 **A1 de kurucunun ayrı onayıyla kapandı.** Görünür hazır tree kökü olmadan literal record/list ve callback oluşturma ortak native kurucudan, mevcut App paneline SDK0.6.0 ile teslim edildi. Gerçek eski-SDK arayüz RED’i, aynı test baytlarıyla GREEN, Core debug/release, tam framework ve App kapıları, aynı8000 varlık eşliği ve kaynak/arşiv bağları [güncel kayıttadır](authoring-api-tests.md#2-kasım--a1-kapanışı). Toplam A1/A2/A3 kapalıdır; diğer beş iş ve onların ortak son teslimi ayrı kalır.
 
-**Sonraki aday A4 — Veri kaynakları yaşam döngüsü; kurucu onayı bekler.** Önce mevcut kanıt sınırları uzlaştırılır, sonra stream/multipart/reload/cancel/stale/retry ve credential/cookie sahipliği son kaynak/SDK/App üzerinde kapatılır. Eski17 semantik sınırın6’sı zaten gerçek native üretici karşılaştırmasıyla doğrulanmıştır; kalan11, iki admission ve çalışan eski üreticisi korunmamış dokuz derin senaryodur. Bunlar11 uygulanmamış özellik diye sunulmaz ve sahte BASE üretilmez. Mevcut kaynakta yeni hata çıkmazsa odaklı tahmin2–4 saattir; gerekli geniş derleme veya gerçek native sorun süreyi uzatabilir. Yeni A4 geliştirmesi başlatılmadı; onay beklenir.
+**A4 de kurucunun ayrı onayıyla kapandı.** Data/source identity, kapılı argument, reload/retry, pagination, optimistic overlay, sample, stream/multipart ve credential/cookie yaşam döngüsü mevcut0.6.0 üreticileri üzerinde doğrulandı. Yeni ürün kodu veya SDK gerekmedi; gerçek güncel kontroller ve tarihsel BASE sınırları [test kaydındadır](tests.md#2-kasım--a4-veri-kaynakları-kapanışı). A1/A2/A3/A4 kapalı, diğer dört iş açıktır.
+
+**Sonraki aday A5 — Kütüphaneler ve bağımlılıklar; kurucu onayı bekler.** Güncel dependency/embedded kaynak kimliği, override/reload ve SDK/App bağının kalan kapanışları ayrı ele alınır. Yeni A5 işi başlatılmadı; bu öneri tamamlanma veya süre garantisi değildir.
 
 ## Dört onaylı aşama
 

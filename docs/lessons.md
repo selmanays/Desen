@@ -12,6 +12,11 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-11-02 — Test önkoşulu ve iç senaryo sayısını ayır
+
+A4’ün mevcut8000 kontrolünde zorunlu `DESEN_HTTP_TEST_URL` ortamını vermedim; test request göndermeden reddedildi. Sonra özel Web helper’ının18 iç senaryosunu Node’un tek test dosyası sayısıyla karıştırıp başarılı koşuyu operator assertion’ında durdurdum. Önce testin gerçek giriş önkoşulu ve raporlayıcı protokolü okunur; product/assertion/süre değiştirilmez. [İlk ham ret ve düzeltme](../artifacts/claude-agent-token-handoff/codex-takeover/a4-closure-20261102/existing8000-setup-classification.json) ile [Web sayım değerlendirmesi](../artifacts/claude-agent-token-handoff/codex-takeover/a4-closure-20261102/web-http-evaluation.json) ayrıdır; tamamlanmış89 kontrol ve başarılı Web tekrar koşulmadı.
+
+
 ## 2026-11-01 — Web runtime giriş dosyasını servis geçişinden önce doğrula
 
 Normal program hazırlığında14 public JS/Wasm dosyasını doğrulayıp zorunlu `index.html` girişini atladım. Derleme ve test kapıları geçtiği halde gerçek CLI kurulumu `installed web runtime is incomplete` ile reddetti. Koruma eski program profiline döndü; veri/history eski yedekten geri yazılmadı. Aynı framework-hash bağlı giriş dosyası eklendi, gerçek CLI mevcut dolu8000'de dinleyiciye kadar ulaşıp AddressInUse ile reddedildi; sonra ayrı kontrollü geçiş tamamlandı. Program derlemesi, tam çalışabilir runtime paketi kabulü değildir; giriş dosyası ve HTML yapılandırması canlı servis durdurulmadan sınanır. [Özgün başarısız geçiş](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-activation1/failure.json), [ayrı tamamlayıcı ve gerçek CLI](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-web-entry-completion1/receipt.json), [başarılı ardıl geçiş](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-activation2/receipt.json).
