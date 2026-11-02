@@ -8,6 +8,16 @@ scope: desen-app
 
 Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız hedefi veya genel motorun performans ölçüsü değildir. Komut, kaynak kimliği, profil ve gerçek sonuç birlikte kaydedilir. Genel kapı ve platform/insan kanıt ayrımı [Desen test rehberinde](../.desen/sdk/docs/tests.md) tanımlıdır.
 
+## 2 Kasım — A2 App kurucu ve token kapanışı
+
+Kurucunun ayrı onayıyla yalnız özgün A2 entegrasyonu kapatıldı. Mevcut ortak değer kurucu/capability keşfi, DTCG dosya seçme-review-Apply-export ve iptal/geç-yanıt koruması, collection/group/entry metadata ve sıra, axis/mode rename, katman taşıma/sıralama, RGBA/strict-token kontrolleri ve çalışan preview aynı yayımlanmış72 dosyalı tasarımda doğrulandı. Yeni yerel parser/kurucu veya engine istisnası eklenmedi.
+
+[Güncel34 kontrol](../artifacts/ai-design-migration/a2-closure-20261102/receipt.json) 2 Kasım09:14:45–09:20:22Z (12:14–12:20 İstanbul) 34 geçti/0 hata/0 ignore verdi: 6 kurucu,4 renk,4 katman,3 preview ve17 token/DTCG/İngilizce/gerçek stil Save-yeniden açma. Her tam-adlı koşuda211 komşu test filtrelidir; tam212 veya bütün App kapısı yeniden koştu denmez. Derleme exit0/fresh=true mevcut sabit harness'ı doğruladı;1198 App/SDK girdisi önce=sonra,967 kurulu SDK girdisi değişmez. Aynı SHA`0d3a1e35…`/26.497.840B/0555 [A3 programı](../artifacts/ai-design-migration/a3-closure-20261102/receipt.json) kullanıldı; yeni program kopyası oluşturulmadı.
+
+[Kapsam ve eski kanıt sınırları](../artifacts/ai-design-migration/a2-closure-20261102/scope-audit.json),28 özgün A2 testi ile6 mevcut ek kontrolü ayırır. Özgün tabanda26 test gövdesi aynı; reparent ve embedded-preview fixture düzeltmeleri nedeniyle bütün28 için strict same-bytes iddiası yoktur. İlk eksik görünür kontrolün RED'i her derin dalın RED'i değildir; yeni test/assertion veya bütçe değişmedi. [Aynı8000 HTTP kontrolü](../artifacts/ai-design-migration/a2-closure-20261102/HTTP-8000.json),14 runtime dosyası ile yayımlanmış paket/binding'i byte eşit buldu. [Güncel native token görüntüsü](../artifacts/ai-design-migration/a2-closure-20261102/native-token-modal.png) incelendi. Bunlar yeni fiziksel tarayıcı/insan kabulü değildir.
+
+A2'nin yayımlanmış ortak API'yi kullanan App entegrasyonu kapalıdır. A1'deki yeni literal-tree callback üreticisi henüz kurulu SDK'da değildir; o genel dil/API teslimi ve kalan altı iş, güncel kirli Core'un son SDK/framework/App kapıları ayrı açık kalır. Sonraki iş kurucu onayı bekler.
+
 ## 2 Kasım — A3 birleştirme ve kayıt kapanışı
 
 Kurucu yalnız A3'ün tamamlanmasını istedi; sonraki iş ayrıca onay bekler. Mevcut `account_conflict_choice_adopts_one_live_document_undo_and_real_remote_revision` testi son 212'lik App koşusunda gerçekten çalışmıştır; sessiz çıktı tek tek adları yazmaz, gerçek harness listesi adı ve filtresiz başarılı sonucu bağlar. Aynı testin özgün taban reddi “Review remote changes” kontrolünün yokluğudur; sonraki merge/Undo dallarının her birine ayrı RED denmez.

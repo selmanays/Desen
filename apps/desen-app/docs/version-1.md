@@ -14,6 +14,10 @@ Düzenlenebilir App projesi backend storage'ındaki hesap projesidir. Uygulama r
 
 Editör ancak proje oluşturulunca/açılınca görünür. Pages, Layers, canvas, toolbar ve Properties sıradan Thing'lerdir; düzenleme genel `run-command` veya atomik `run-commands` ile, oturum undo'su genel state history ile yapılır. Tasarımcı aynı araçlarla bu editörü veya daha gelişmişini kurabilmelidir. [Sürüm 2](version-2.md) kalan kodsuz davranış hedefini tanımlar.
 
+## 2 Kasım — A2 otomatik kabulü
+
+Ortak typed kurucu ve capability keşfi, DTCG dosyaları, token metadata/sırası ve axis/mode rename, katman işlemleri, RGBA renk seçici ve çalışan preview mevcut yayımlanmış tasarımda [34 güncel kontrolle](tests.md#2-kasım--a2-app-kurucu-ve-token-kapanışı) doğrulandı. Özgün A2 App entegrasyonu kapalıdır; A1'in kurulu SDK'ya girmemiş yeni genel dil desteği, diğer işler ve insan kabulü ayrı kalır. Bu kapanışta ürün tasarımı/SDK/binding değiştirilmedi.
+
 ## Ekran
 
 ```

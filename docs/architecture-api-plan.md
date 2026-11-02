@@ -10,7 +10,7 @@ Kurucunun iki [vizyon değerlendirmesinden](archive/vision-assessment-2026-10-15
 
 ## 2 Kasım — Sekiz işin kayıtlı durumu ve ilk seçim
 
-Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını korur; A3 satırı 2 Kasım'ın gerçek kapanışıyla güncellendi. Diğer yedi yüzde 1 Kasım'da sunulan yaklaşık mühendislik tahminleridir; yeni test sonucu veya ölçülmüş tamamlanma yüzdesi değildir.
+Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını korur; A3 ve A2 satırları 2 Kasım'ın gerçek kapanışlarıyla güncellendi. Diğer altı yüzde 1 Kasım'da sunulan yaklaşık mühendislik tahminleridir; yeni test sonucu veya ölçülmüş tamamlanma yüzdesi değildir.
 
 | Önceki öncelik | İş | Yaklaşık tamamlanma | Kalan ana kapanış |
 | --- | --- | --- | --- |
@@ -21,13 +21,15 @@ Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını
 | 5 | A3 — Birleştirme ve güvenli kayıt | Tamamlandı (2 Kasım) | Özgün geliştirme ve otomatik kabul kapalı; [güncel kanıt](authoring-api-tests.md#2-kasım--a3-kapanışının-app-bağlantısı). Ortak son teslim ve insan kabulü ayrıdır. |
 | 6 | A4 — Veri kaynakları yaşam döngüsü | %85–90 | Stream/reload/cancel/retry/credential davranışlarının kalan kanıtları. |
 | 7 | A5 — Kütüphaneler ve bağımlılıklar | %90–95 | Güncel SDK/App dependency/embedded kimlik ve reload bağlantısının doğrulanması. |
-| 8 | A2 — App kurucu ve token arayüzü | %85–90 | Son SDK üzerinde panel/token akışları ve canlı teslim kontrolü. |
+| 8 | A2 — App kurucu ve token arayüzü | Tamamlandı (2 Kasım) | Yayımlanmış ortak API üzerinde özgün App entegrasyonu ve34 güncel kontrol kapalı; [App kaydı](../apps/desen-app/docs/tests.md#2-kasım--a2-app-kurucu-ve-token-kapanışı). A1 yeni SDK ve ortak son teslim ayrıdır. |
 
 **İlk seçilen ve kapatılan iş A3'tür.** [Native merge ve kayıt kanıtı](authoring-api-tests.md#28-ekim--a3-native-merge-ve-kayıt) 107 dar kontrol içerir. App'te de gerçek scratch backend, görünür çakışma kararı, aynı canlı editör, tek merge Undo/Redo ve gerçek revision ile Save akışı için [mevcut test](../apps/desen-app/tests/acceptance/tests/app_web/account.rs) vardır. Bunlar yeniden yazılmadı; güncel kaynak/koşu bağlantısı kuruldu ve yeniden açma kontrolü eklendi. Eski nottaki “App açık” cümlesi bütün App kodunun eksik olduğu anlamında okunmaz.
 
 A3 kurucunun açık talimatıyla tek başına yürütüldü ve kapandı: mevcut App testi güçlendirildi, gerçek kayıt yeni editörde yeniden açıldı; üç dar kontrol, fmt ve strict Clippy geçti. Yeni ürün kodu/SDK veya diğer yedi iş uygulanmadı. Güncel kirli Core'un ortak son SDK/framework/App teslimi ve insan kabulü bu A3 kapanışıyla tamamlanmış sayılmaz.
 
-**Sonraki en hızlı aday A2 — App kurucu ve token arayüzüdür; onay bekler.** Özgün A2 akışları mevcut72 dosyalı teslimde ve önceki212 başarılı arayüz kontrolünde bulunur; güncel ürün byte'ları o koşuya eşittir. Önce kaynak/kanıt ve8000 sunumu uzlaştırılacak, sonra kalan panel/Apply/Undo ve dosya akışları doğrulanacaktır. A1'de kurulu SDK'ya girmemiş yeni kurucu değişiklikleri, A5'te yeni kaynak/font/semantics bağlantıları vardır; daha geniş SDK bağımlılığı taşırlar. Bu yalnız aday seçimidir; A2 geliştirmesine veya testlerine başlanmadı. Kurucu onaylayana kadar sonraki işe geçilmez.
+**A2 de kurucunun ayrı onayıyla kapandı.** Mevcut28 özgün A2 kontrolü ve6 ek token/İngilizce/stil kontrolü34/34 geçti;1198 girdi eş, aynı8000'de14 runtime dosyası ile paket/binding byte eşliği doğrulandı. Eski axis-rename desteklenmiyor notu düzeltildi; yeni ürün/SDK veya diğer işlerin üreticileri uygulanmadı.
+
+**Sonraki en hızlı aday A1 — Ortak değer kurucudur; onay bekler.** Somut yeni dilim, görünür tree referansı olmadan literal record/list kökünden callback kurma üreticisidir. Önceki dar Core koşusu geçmiştir; güncel kaynak testi ve kurulu SDK/App aktarımı henüz kapanmadı. A4'ün17 semantik kanıtı, A5'in kaynak/font/assistive entegrasyonu ve A8'in gerçek platform kabulü daha geniş belirsizlik taşır. A1 için bir saat garantisi verilmez. Yalnız aday belirlendi; geliştirme/derleme/kuruluma başlanmadı ve kurucu onayı beklenir.
 
 ## Dört onaylı aşama
 

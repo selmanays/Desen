@@ -98,7 +98,7 @@ Backend eski istemcilerin ayrı öneri/Apply protokolünü korur. Yeni App tasar
 
 Toolbar’daki Tokens ordinary, modal ve focus-scope kullanan bir tasarımdır. Koleksiyon/entry oluşturma, ad değiştirme, type/açıklama, scope/strict, mode ekleme ve mode değerleri genel authoring komutlarına gider. Boş koleksiyon varsayımsal palette veya entry üretmez; yaratılan gerçek girişler aynı atomik batch’te kaldırılır. Alias ve açıklamalar kaynakta korunur; duplicate entry ve geçersiz değer belgeyi değiştirmez. Input taslağının Undo’su ve modal arka planı belge history’siyle karışmaz.
 
-Mode axis’in bütün okuyucularını güvenli yeniden adlandırma bugünkü genel API’nin yeteneği değildir; kayıplı Rename kontrolü sunulmaz. Koleksiyon ve entry rename desteklenir. `none` ile entry kaldırılabileceğinden o değer hücreden sessizce silmeye dönüştürülmez. Genel DTCG codec kapsamı [SDK token notundadır](../.desen/sdk/docs/tokens.md).
+Rename shared axis ve Rename mode, genel `rename` komutunu native axis/mode hedefinde kullanır; okuyucu ve mode hücresi değişikliklerinin sahibi ortak native işlemdir. Alias, not ve bütün mode değerleri korunur; çakışan ad belgeyi değiştirmez. Bu akış [2 Kasım A2 kontrolünde](tests.md#2-kasım--a2-app-kurucu-ve-token-kapanışı) geçti. Koleksiyon ve entry rename de desteklenir. `none` ile entry kaldırılabileceğinden o değer hücreden sessizce silmeye dönüştürülmez. Genel DTCG codec kapsamı [SDK token notundadır](../.desen/sdk/docs/tokens.md).
 
 ## Bağlamın sınırı
 
