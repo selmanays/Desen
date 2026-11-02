@@ -10,9 +10,19 @@ Bu rehber App'in yerel servislerini, kalıcı verinin sınırını ve güvenli g
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../.desen/sdk/docs/records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2 Kasım — Mevcut yerel profilin yeniden başlatılması
+
+A3 kontrolünde8000 ve aynı profilin bütün iç portları kapalıydı. Yeni derleme veya SDK olmadan, önceki etkinleştirmenin SHA'sına eş mevcut `portfolio-sd-normal053-2.json` profili ve üç doğrulanmış normal program yeniden başlatıldı. `/demo`200, oturumsuz `/app/v1/projects`401 ve `/install.sh`200 döndü; [başlatma kaydı](../artifacts/ai-design-migration/a3-closure-20261102/normal-restart.json) yeni süreç sahipliğini taşır. Kullanıcı tasarımı/history elle yazılmadı. Bu HTTP erişim kontrolü yeni fiziksel tarayıcı veya A3 hesabında canlı kullanıcı mutasyonu değildir; backend bellek oturumu normal giriş ister.
+
 ## 1 Kasım — SD üzerindeki son yerel programlar
 
 Kaynak çalışma alanı `/Volumes/Untitled/Projects/Desen/workspace`, canlı veri sahipleri aynı Desen alanındaki `primary` altındadır. SDK/CLI/registry0.5.3 ve App backend0.6.0 normal profilleri mevcut8000 zincirinde etkinleştirildi; Docs/Run/content üreticileri değiştirilmedi.14 web asset'i,72 tüketici dosyası ve29 binding gerçek HTTP yanıtlarıyla eşleştirildi. [Etkinleştirme ve veri kesiti](../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/normal053-activation2/receipt.json). Program değişimi yeni Save/Publish veya history düzenlemesi değildir. Sunucu belleğindeki hesap oturumlarının yaşam döngüsü aşağıdakiyle aynıdır.
+
+### 1 Kasım — Kart yeniden bağlandıktan sonra süreç yenileme
+
+Kartın ayrılmasıyla eski App frontend/backend ve registry süreçlerinin çalışma dizini ile log tanıtıcıları geçersiz kaldı; gerçek HTTP istekleri zaman aşımına uğradı. Yalnız bu üç süreç aynı doğrulanmış 0.5.3/0.6.0 programlarla, aynı port/veri köklerinde yeniden açıldı; port8000 proxy ve Docs/Run/content süreçleri korunur. Taze `/demo`200, oturumsuz `/app/v1/projects`401 ve `/install.sh`HEAD200 doğrulandı ([makbuz](../../../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/completion-audit-20261101/live-sd-registry-rebind1/http-verification.json)). Backend yenilenmesi bellek oturumunu kapattı; kalıcı hesap/proje/history operatör tarafından düzenlenmedi.
+
+Dış portföyün `target/development/portfolio-sd-normal053-replacements.json` kaydı üç yeni PID ile başlangıç zamanını taşır. Sonraki kontrollü servis geçişi bu kaydı da kimlik kontrolüyle ele almalıdır; eski proxy'nin child listesi yeni süreçlerin sahibi değildir. Bu bir yeni SDK veya tasarım yayını değildir.
 
 ## Yerel çalışma
 

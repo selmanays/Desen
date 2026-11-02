@@ -524,7 +524,7 @@ fn account_conflict_choice_adopts_one_live_document_undo_and_real_remote_revisio
     let request = json::parse_bytes(bytes).unwrap();
     assert_eq!(
         request.get("revision"),
-        Some(&Json::String(remote_revision)),
+        Some(&Json::String(remote_revision.clone())),
         "the first merge Save is guarded by the real remote revision"
     );
     assert_eq!(p.engine.state(ROOT, "saveError"), Some(Value::None));
@@ -532,5 +532,44 @@ fn account_conflict_choice_adopts_one_live_document_undo_and_real_remote_revisio
         p.engine.state(ROOT, "savedDocument"),
         p.engine.state(ROOT, "document"),
         "real Store Save acknowledges the current draft"
+    );
+
+    let saved_revision = cloud_field(&mut p, "revision");
+    assert_ne!(saved_revision, remote_revision, "the accepted merge has its own durable revision");
+    let saved_document = p.engine.state(ROOT, "savedDocument").unwrap();
+    let reply = p.cloud.as_mut().unwrap().api("GET", &format!("/app/v1/projects/{id}"), Json::Null);
+    assert_eq!(reply.status, 200);
+    let snapshot = json::parse_bytes(&reply.body).unwrap();
+    assert_eq!(snapshot.get("revision"), Some(&Json::String(saved_revision.clone())));
+    let saved_files = desen_app_server::decode_files(snapshot.get("files").unwrap()).unwrap();
+
+    // Recreate the editor from the real account route, not the old in-memory
+    // document. The scratch backend and its authenticated account stay the same.
+    let source = archive();
+    let bindings = support::cloud::bindings(&source).unwrap();
+    let cloud = p.cloud.take();
+    drop(p);
+    let mut reopened = Direct::launch_blank_at(
+        source,
+        Vec::new(),
+        environment(),
+        Some(bindings),
+        cloud,
+        Some(format!("/projects/{id}")),
+    );
+    reopened.settle();
+    assert_eq!(cloud_field(&mut reopened, "revision"), saved_revision);
+    assert!(
+        reopened.engine.state(ROOT, "document").unwrap().same(&saved_document),
+        "a fresh editor opens the entire durable merged document"
+    );
+    assert_eq!(reopened.engine.state(ROOT, "dirty"), Some(Value::Boolean(false)));
+    let reply = reopened.cloud.as_mut().unwrap().api("GET", &format!("/app/v1/projects/{id}"), Json::Null);
+    assert_eq!(reply.status, 200);
+    let snapshot = json::parse_bytes(&reply.body).unwrap();
+    assert_eq!(
+        desen_app_server::decode_files(snapshot.get("files").unwrap()).unwrap(),
+        saved_files,
+        "reopening the merged revision preserves every saved source byte"
     );
 }

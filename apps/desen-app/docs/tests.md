@@ -8,6 +8,16 @@ scope: desen-app
 
 Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız hedefi veya genel motorun performans ölçüsü değildir. Komut, kaynak kimliği, profil ve gerçek sonuç birlikte kaydedilir. Genel kapı ve platform/insan kanıt ayrımı [Desen test rehberinde](../.desen/sdk/docs/tests.md) tanımlıdır.
 
+## 2 Kasım — A3 birleştirme ve kayıt kapanışı
+
+Kurucu yalnız A3'ün tamamlanmasını istedi; sonraki iş ayrıca onay bekler. Mevcut `account_conflict_choice_adopts_one_live_document_undo_and_real_remote_revision` testi son 212'lik App koşusunda gerçekten çalışmıştır; sessiz çıktı tek tek adları yazmaz, gerçek harness listesi adı ve filtresiz başarılı sonucu bağlar. Aynı testin özgün taban reddi “Review remote changes” kontrolünün yokluğudur; sonraki merge/Undo dallarının her birine ayrı RED denmez.
+
+Aynı testin sonuna gerçek Save sonrasında fresh GET, eski editörü bırakıp yeni editör oturumunda aynı hesap projesini açma ve tüm birleşmiş belge/kayıt byte'larını koruma kontrolü eklendi. Yerel metin ve bağımsız uzak renk aynı belgede kalır; Save gerçek remote revision'ı kullanır. Bu ek kuyruk önceki assertion'ları değiştirmez; yeni bir bağımsız BASE regresyonu olarak sunulmaz.
+
+[Güncel dar koşu](../artifacts/ai-design-migration/a3-closure-20261102/receipt.json) 2 Kasım 08:50:10–08:54:00Z (11:50–11:54 İstanbul) derleme exit0, üç tam-adlı testte 3 geçti/0 hata/0 ignore verdi: A3 merge/Undo/Save/yeniden açma; Save/history/export; doğrudan kayıtlı proje rotası. Her tekil koşuda diğer211 test filtrelidir; 212'nin tamamı yeniden koştu denmez. 1.198 App/SDK girdisi önce/sonra eşittir,967 kurulu SDK dosyası değişmez; gerçek yeni harness SHA`0d3a1e35…`/26.497.840B/0555 ile korunur. [Bağımsız kaynak/program/log denetimi](../artifacts/ai-design-migration/a3-closure-20261102/independent-review.json) ve [fmt/strict Clippy](../artifacts/ai-design-migration/a3-closure-20261102/lint.json) geçti.
+
+A3'ün özgün geliştirme ve otomatik kabulü bu kaynakta kapalıdır. Ürün kaynağı, kurulu SDK,72 yayımlanmış dosya ve binding'ler önceki tam App kapısıyla aynıdır; yalnız mevcut test güçlendirildi ve belgeler uzlaştırıldı. [Önceki tam kapıya bağ](../artifacts/ai-design-migration/a3-closure-20261102/prior-proof-binding.json) eski koşuyu yeniden yazmaz. Bu in-process gerçek App HTTP/Store ve native editör/render fixture'ıdır; fiziksel tarayıcı veya insan kabulü değildir. Diğer yedi iş ve güncel kirli Core'un ortak son SDK/framework/App teslimi ayrıca açık kalır; bu kapanışta yeni SDK yapılmaz.
+
 ## 1 Kasım — SDK 0.5.3 son App kapısı
 
 Normal Publish0.5.4 → pull ile alınan 72 dosyada [tam App kapısı](../artifacts/ai-design-migration/final053-app-gate-sd-20261031-5/receipt.json) `check: ok`/exit0 verdi: Rust sonuç satırlarında 473 geçti, 0 hata ve 12 mevcut ignored; 212 `app_web` testi dahildir. 1.198 App/SDK girdisi ve bütün tüketici kaynakları önce/sonra eşittir. Gerçek harness/listeler ve [CLI/backend çocuk bağları](../artifacts/ai-design-migration/final053-app-gate-sd-20261031-5/actual-child-bindings.json) korunur; kurulu967 SDK dosyası değişmez.

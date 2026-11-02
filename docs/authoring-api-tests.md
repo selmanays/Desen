@@ -8,6 +8,12 @@ scope: core
 
 Bu rehber genel core/editor ve CLI testlerinin kapsamını ve yeni mimariye aktarımın doğrulama durumunu gösterir. App arayüzü, hesap/provider bağlantıları ve insan kabulü kendi uygulama kasasına aittir; framework testleri App kaynağını yüklemez.
 
+## 2 Kasım — A3 kapanışının App bağlantısı
+
+A3'ün native merge/Save üreticisi aşağıdaki tarihli107 kontrolle korunur. App'in aynı-owner, görünür çakışma, tek Undo/Redo ve gerçek revision ile kayıt testi önceki212'lik tam App koşusunda gerçekten yer almıştır; sessiz çıktı test adlarını tek tek yazmadığı için yalnız log aramasıyla “koşmadı” sonucu çıkarılmaz. Sonraki güçlendirmede gerçek Save → fresh GET → eski editörü bırakma → yeni hesap rotasından açma → tam belge ve dosya byte eşliği doğrulandı. [App'in güncel A3 kaydı](../apps/desen-app/docs/tests.md#2-kasım--a3-birleştirme-ve-kayıt-kapanışı) 3/3 dar kontrol,1198 eş girdi, gerçek yeni harness ve bağımsız denetimi taşır.
+
+Özgün A3 geliştirmesi ve otomatik kabulü kapalıdır; diğer yedi iş veya güncel kirli Core için son SDK/framework/App teslimi tamamlanmış sayılmaz. Yeni fiziksel tarayıcı/insan kabulü veya her derin dala ayrı BASE RED iddiası eklenmez. Aşağıdaki28 Ekim'in “App açık” cümlesi o native dilimin tarihli sınırıdır; bugünkü eksik iş diye yeniden uygulanmaz.
+
 ## 28 Ekim — A3 native merge ve kayıt
 
 Identity temelli üç yönlü merge aynı native belge, fragment ve canonical printer sahibini kullanır; ayrık değişiklikler birleşir, gerçek çakışmalar açık `ours`/`theirs` kararı ister. Type key/alias/body ve inline placement span'ları, gerçek axis/mode sırası, yorumlar, asset/vendor byte'ları ve duplicate raw identity korumaları aynı yoldadır. Saf `merge-package` ortak ValueWork/ByteWork altında çalışır; manifest refresh, identity taraması ve çıktı tahsisi ücretleri atlanmaz. Save gerçek source/vendor gereksinimini hesaplar, fmt ve history sözleşmesini değiştirmez. Host önizlemesi aynı Session/checkpoint ve gerçek disk snapshot'ıyla bağlanır; hazırlanmış Session sonucu ancak dayanıklı writer kabulünden sonra alınır. Kalan scope grant'leri ve authored source seçimi korunur; insan kaynağı agent-owned olmaz.
