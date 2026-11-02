@@ -789,6 +789,15 @@ impl Scene for Running {
         self.ref_of(thing).is_some_and(|thing| self.runtime.layout_updated(thing))
     }
 
+    fn layout_update_targets(&mut self, visit: &mut dyn FnMut(ThingId)) -> bool {
+        for target in self.runtime.layout_update_targets() {
+            if let Some(&id) = self.names.ids.get(&target) {
+                visit(id);
+            }
+        }
+        true
+    }
+
     fn set_on_screen(&mut self, thing: ThingId, shown: bool) -> bool {
         self.ref_of(thing).is_some_and(|r| self.runtime.set_on_screen(r, shown))
     }
@@ -1360,10 +1369,44 @@ impl Program for Running {
     }
 
     #[cfg(test)]
+    fn oracle_materialize_declarations(&mut self) {
+        self.runtime.oracle_materialize_caches();
+    }
+
+    #[cfg(test)]
     fn oracle_evict_caches(&mut self) {
-        self.runtime.oracle_evict_caches();
+        self.runtime.oracle_evict_all_caches();
         self.listing_mark = None;
         self.names.last_ref.set(None);
+    }
+
+    #[cfg(test)]
+    fn oracle_observation_with_aliases<'a>(
+        &'a self,
+        aliases: &crate::runtime::oracle::OracleAliases<'a>,
+    ) -> Option<crate::runtime::OracleObservation> {
+        Some(self.runtime.oracle_observation_with_aliases(aliases))
+    }
+
+    #[cfg(test)]
+    fn oracle_observation_with_input<'a>(
+        &'a self,
+        aliases: &crate::runtime::oracle::OracleAliases<'a>,
+        values: &[&'a Value],
+        focus: &[&'a crate::runtime::FocusRequest],
+    ) -> (
+        Option<crate::runtime::OracleObservation>,
+        Vec<crate::runtime::OracleValue>,
+        Vec<crate::runtime::OracleValue>,
+    ) {
+        let (runtime, values, focus) = self.runtime.oracle_observation_with_input(aliases, values, focus);
+        (Some(runtime), values, focus)
+    }
+    #[cfg(test)]
+    fn oracle_identity(&self, thing: ThingId) -> Option<String> {
+        // Directly borrow the actual listing map: ref_of updates a lookup
+        // memo/counter and is intentionally not used by this observer.
+        self.runtime.identity(*self.names.refs.get(&thing)?).map(|s| s.to_string())
     }
 
     #[cfg(test)]

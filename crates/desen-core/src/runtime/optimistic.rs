@@ -557,3 +557,48 @@ fn apply(base: &[Value], entries: &[Entry], field: &str) -> EvalResult<Value> {
     }
     Ok(Value::list(result))
 }
+
+#[cfg(test)]
+impl Store {
+    pub(super) fn oracle_snapshot<'a>(&'a self, o: &super::oracle::Observer<'a>) -> super::OracleValue {
+        use super::oracle::*;
+        fn operation<'a>(op: &'a Operation, o: &super::oracle::Observer<'a>) -> OracleValue {
+            match op {
+                Operation::Whole(v) => record([("kind", text("whole")), ("value", o.value(v))]),
+                Operation::Remove(v) => record([("kind", text("remove")), ("key", o.value(v))]),
+                Operation::Replace { key, value } => {
+                    record([("kind", text("replace")), ("key", o.value(key)), ("value", o.value(value))])
+                }
+                Operation::Insert { key, value, after } => record([
+                    ("kind", text("insert")),
+                    ("key", o.value(key)),
+                    ("value", o.value(value)),
+                    ("after", optional(after.as_ref(), |v| o.value(v))),
+                ]),
+            }
+        }
+        record([
+            ("serial", uint(self.serial)),
+            (
+                "tuples",
+                sorted(self.tuples.iter().map(|(key, overlay)| {
+                    record([
+                        ("key", o.value(&key.0)),
+                        (
+                            "entries",
+                            sequence(overlay.0.iter().map(|entry| {
+                                record([
+                                    ("version", uint(entry.version)),
+                                    ("created", uint(entry.created)),
+                                    ("operation", operation(&entry.operation, o)),
+                                    ("handles", sequence(entry.handles.iter().map(|&id| uint(id)))),
+                                    ("changed_task", uint(entry.changed_task)),
+                                ])
+                            })),
+                        ),
+                    ])
+                })),
+            ),
+        ])
+    }
+}

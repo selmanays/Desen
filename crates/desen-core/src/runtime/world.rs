@@ -119,6 +119,40 @@ impl<'w> OrderKeys<'w> {
         key.reverse();
         key
     }
+    /// The actual pre_order path, never a fabricated rank for an orphan.
+    fn checked_key(&mut self, r: ThingRef) -> Option<Vec<u32>> {
+        let mut key = Vec::new();
+        let mut at = r;
+        loop {
+            let t = self.world.thing(at)?;
+            let copy = self.world.copy(t.copy)?;
+            (copy.thing == Some(at)).then_some(())?;
+            let Some(parent) = t.parent else {
+                let root = if self.world.destinations.is_empty() {
+                    (self.world.root == Some(at)).then_some(0)?
+                } else {
+                    self.world.destinations.iter().position(|d| d.root == at)?
+                };
+                key.push(u32::try_from(root).ok()?);
+                break;
+            };
+            let slot = self
+                .slots
+                .entry(parent)
+                .or_insert_with(Positions::new)
+                .position(&self.world.thing(parent)?.children, copy.slot)?;
+            let copy_at = self
+                .copies
+                .entry(copy.slot)
+                .or_insert_with(Positions::new)
+                .position(&self.world.slot(copy.slot)?.copies, t.copy)?;
+            key.push(copy_at);
+            key.push(slot);
+            at = parent;
+        }
+        key.reverse();
+        Some(key)
+    }
 }
 
 /// Where a line is evaluated (03 §1.4): a mounted thing and one of its
@@ -132,13 +166,14 @@ pub(crate) enum Site {
     Definition(DefId),
 }
 
-/// The cells and nodes of one layer's declarations, parallel to the
-/// layer's `params`, `locals` and `derived`.
+/// Source cells stay parallel to their declarations. Pure derived nodes
+/// are sparse caches indexed by the native layer's fixed declaration index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DeclNodes {
-    pub params: Vec<NodeId>,
+    pub params: BTreeMap<usize, NodeId>,
     pub locals: Vec<NodeId>,
-    pub derived: Vec<NodeId>,
+    /// Materialized pure declaration nodes, keyed by immutable lexical index.
+    pub derived: BTreeMap<usize, NodeId>,
     /// `data.binding` sources, on the canvas only.
     pub sources: Vec<NodeId>,
     pub history: Option<Rc<super::history::Stack>>,
@@ -249,6 +284,13 @@ impl LeafNodes {
         self.presence = None;
     }
 
+    /// The test oracle retires cache addresses, not the real first-read
+    /// source cell or its read/no-read history.
+    #[cfg(test)]
+    pub(super) fn take_cache_nodes(&mut self) -> impl Iterator<Item = NodeId> {
+        std::mem::take(&mut self.nodes).into_iter().flatten()
+    }
+
     /// The bytes of its table.
     fn bytes(&self) -> usize {
         let LeafNodes { nodes, presence: _ } = self;
@@ -259,10 +301,11 @@ impl LeafNodes {
 impl DeclNodes {
     /// The bytes of its tables. Its history stack, shared, is weighed with
     /// the world's things (`World::weigh_parts`).
-    fn bytes(&self) -> usize {
+    fn bytes(&self, count: Count) -> usize {
         let DeclNodes { params, locals, derived, sources, history: _ } = self;
-        (params.capacity() + locals.capacity() + derived.capacity() + sources.capacity())
-            * std::mem::size_of::<NodeId>()
+        (locals.capacity() + sources.capacity()) * std::mem::size_of::<NodeId>()
+            + count.map(params.len(), std::mem::size_of::<usize>(), std::mem::size_of::<NodeId>())
+            + count.map(derived.len(), std::mem::size_of::<usize>(), std::mem::size_of::<NodeId>())
     }
 }
 
@@ -302,8 +345,8 @@ impl ThingRec {
         let id = size_of::<NodeId>();
         children.capacity() * size_of::<SlotId>()
             + lexical.capacity() * size_of::<SlotId>()
-            + own.bytes()
-            + template_decls.bytes()
+            + own.bytes(count)
+            + template_decls.bytes(count)
             + leaves.bytes()
             + count.map(effective.len(), size_of::<Leaf>(), id)
             + count.map(lines.len(), size_of::<(LayerKind, usize)>(), id)
@@ -347,10 +390,15 @@ pub(crate) struct Copy {
     pub slot: SlotId,
     /// The `each` key; `none` for a thing without `structure.each`.
     pub key: Value,
+    /// The real current each item, independent of its optional reactive address.
+    pub item_source: Option<Value>,
     pub item: Option<NodeId>,
+    /// Actual current source index/key, whether its Graph cache exists or not.
+    pub index_source: Option<Value>,
+    /// Materialized only by a real index-alias consumer.
     pub index: Option<NodeId>,
-    /// Parameter values, parallel to the template's parameters.
-    pub params: Vec<NodeId>,
+    /// Materialized parameter addresses, keyed by immutable declaration index.
+    pub params: BTreeMap<usize, NodeId>,
     /// The dependency-tracked set of overlapping bind arguments.
     pub bind_aliases: Option<NodeId>,
     /// The eager `existence.mounted` node; unwritten in both layers is true.
@@ -640,6 +688,10 @@ pub(crate) struct SlotState {
 #[derive(Debug)]
 pub(crate) struct CopyState {
     pub key: Value,
+    pub item_source: Option<Value>,
+    pub item: Option<NodeId>,
+    pub index_source: Option<Value>,
+    pub index: Option<NodeId>,
     pub thing: Option<ThingRef>,
     pub applied: bool,
     pub dirty: bool,
@@ -801,6 +853,31 @@ pub(crate) struct DirtyParents {
     pub full: bool,
 }
 
+/// Reconstructible lifecycle owners tied to the structure Graph version.
+/// Restoring a savepoint uses set_cell and receives a fresh version.
+#[derive(Debug, Default)]
+pub(crate) struct LifecycleCache {
+    version: Option<u64>,
+    keys: BTreeMap<ThingRef, Option<Vec<u32>>>,
+    targets: [Option<BTreeSet<ThingRef>>; 2],
+}
+impl LifecycleCache {
+    fn heap_bytes(&self) -> usize {
+        self.keys.values().flatten().map(|v| v.capacity() * std::mem::size_of::<u32>()).sum::<usize>()
+            + Count::Most.map(
+                self.keys.len(),
+                std::mem::size_of::<ThingRef>(),
+                std::mem::size_of::<Option<Vec<u32>>>(),
+            )
+            + self
+                .targets
+                .iter()
+                .flatten()
+                .map(|set| Count::Most.set(set.len(), std::mem::size_of::<ThingRef>()))
+                .sum::<usize>()
+    }
+}
+
 pub(crate) struct World {
     pub read_owner: Rc<()>,
     pub reports: Vec<std::rc::Weak<std::cell::RefCell<super::Places>>>,
@@ -829,6 +906,10 @@ pub(crate) struct World {
     /// no longer mounted: `layout_handled` finds the mounted ones. Kept
     /// only where completion uses them (`add_thing`).
     pub layout_handlers: Vec<ThingRef>,
+    /// Actual mount candidates; temporary burial must not retire these refs.
+    pub update_handlers: Vec<ThingRef>,
+    pub lifecycle_listeners: Vec<ThingRef>,
+    pub lifecycle_cache: LifecycleCache,
     pub package_owners: Vec<ThingRef>,
     pub root_modes: Option<NodeId>,
     pub source_entry: Option<ThingRef>,
@@ -1205,6 +1286,9 @@ impl World {
             layout_update_events,
             layout_updated_frame,
             layout_handlers,
+            update_handlers,
+            lifecycle_listeners,
+            lifecycle_cache,
             package_owners,
             root_modes: _,
             source_entry: _,
@@ -1311,7 +1395,9 @@ impl World {
                 let Copy {
                     slot: _,
                     key,
+                    item_source,
                     item: _,
+                    index_source,
                     index: _,
                     params,
                     bind_aliases: _,
@@ -1320,7 +1406,10 @@ impl World {
                     thing: _,
                     dirty: _,
                 } = copy;
-                key.heap_bytes(seen) + params.capacity() * size_of::<NodeId>()
+                key.heap_bytes(seen)
+                    + item_source.as_ref().map_or(0, |value| value.heap_bytes(seen))
+                    + index_source.as_ref().map_or(0, |value| value.heap_bytes(seen))
+                    + Count::Most.map(params.len(), size_of::<usize>(), size_of::<NodeId>())
             })
             .sum::<usize>();
         part("copies", copies.capacity() * size_of::<Option<Copy>>() + copies_held);
@@ -1376,6 +1465,9 @@ impl World {
         part("canvas", canvas.as_ref().map_or(0, |canvas| size_of::<Canvas>() + canvas.heap_bytes(seen)));
         part("environment", environment_values.as_ref().map_or(0, environment_bytes));
         part("layout handlers", layout_handlers.capacity() * size_of::<ThingRef>());
+        part("update handlers", update_handlers.capacity() * size_of::<ThingRef>());
+        part("lifecycle listeners", lifecycle_listeners.capacity() * size_of::<ThingRef>());
+        part("lifecycle cache", lifecycle_cache.heap_bytes());
         part("package owners", package_owners.capacity() * size_of::<ThingRef>());
         // Root modes live in their native graph cell and are weighed there.
         part("entry arguments", entry_arguments.as_ref().map_or(0, |arguments| arguments.heap_bytes(seen)));
@@ -1507,6 +1599,9 @@ impl World {
             "canvas" => let_go(&mut self.canvas, None),
             "environment" => let_go(&mut self.environment_values, None),
             "layout handlers" => let_go(&mut self.layout_handlers, Vec::new()),
+            "update handlers" => let_go(&mut self.update_handlers, Vec::new()),
+            "lifecycle listeners" => let_go(&mut self.lifecycle_listeners, Vec::new()),
+            "lifecycle cache" => let_go(&mut self.lifecycle_cache, LifecycleCache::default()),
             "package owners" => let_go(&mut self.package_owners, Vec::new()),
             "entry arguments" => let_go(&mut self.entry_arguments, None),
             "reload state" => let_go(&mut self.reload, None),
@@ -1599,6 +1694,10 @@ impl World {
         {
             txn.copies.entry(id).or_insert_with(|| CopyState {
                 key: copy.key.clone(),
+                item_source: copy.item_source.clone(),
+                item: copy.item,
+                index_source: copy.index_source.clone(),
+                index: copy.index,
                 thing: copy.thing,
                 applied: copy.applied,
                 dirty: copy.dirty,
@@ -1656,24 +1755,38 @@ impl World {
 
     /// Adds a thing; the open transaction records it as created.
     pub fn add_thing(&mut self, rec: ThingRec) -> ThingRef {
+        self.invalidate_lifecycle_cache();
         let package_owner = self.canvas.is_none()
             && self
                 .program
                 .def(rec.def)
                 .is_some_and(|def| def.leaves.slot(crate::leaf!("structure.package.source")).is_some());
-        // Only a world whose completion uses them keeps candidates: a
-        // canvas has no completion, and `events.listen` keys walk the tree.
-        let handles_layout = self.canvas.is_none()
-            && !self.program.listens
-            && [rec.template, Some(rec.def)]
-            .into_iter()
-            .flatten()
-            .filter_map(|d| self.program.def(d))
-            .any(|d| {
-                d.layer.handlers.iter().any(|line| {
-                    matches!(&line.kind, crate::compile::HandlerKind::Event { path, .. } if *path == "lifecycle.layout")
-                })
-            });
+        // Mount indexes contain only real handler/listener owners. Resolution
+        // stays current: a listener's target can change with mounted structure.
+        let handles = |path| {
+            self.canvas.is_none()
+                && [rec.template, Some(rec.def)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|d| self.program.def(d))
+                    .any(|d| {
+                        d.layer.handlers.iter().any(|line| {
+                        matches!(&line.kind, crate::compile::HandlerKind::Event { path: p, .. } if *p == path)
+                    })
+                    })
+        };
+        let handles_layout = handles("lifecycle.layout");
+        let handles_update = handles("lifecycle.update");
+        let lifecycle_listener = self.canvas.is_none()
+            && [rec.template, Some(rec.def)].into_iter().flatten().filter_map(|d| self.program.def(d)).any(
+                |d| {
+                    d.layer.handlers.iter().any(|line| {
+                        matches!(&line.kind, crate::compile::HandlerKind::Listen {
+                            target: crate::compile::CaptureTarget::Event { path, .. }, ..
+                        } if matches!(*path, "lifecycle.update" | "lifecycle.layout"))
+                    })
+                },
+            );
         let r = if let Some(index) = self.free_things.pop()
             && let Some(entry) = self.things.get_mut(index as usize)
         {
@@ -1689,6 +1802,12 @@ impl World {
         }
         if handles_layout {
             self.layout_handlers.push(r);
+        }
+        if handles_update {
+            self.update_handlers.push(r);
+        }
+        if lifecycle_listener {
+            self.lifecycle_listeners.push(r);
         }
         if package_owner {
             self.package_owners.push(r);
@@ -1714,14 +1833,111 @@ impl World {
         keyed.into_iter().map(|(_, r)| r).collect()
     }
 
-    pub fn layout_handled(&mut self) -> Vec<ThingRef> {
-        let things = &self.things;
-        self.layout_handlers
-            .retain(|r| things.get(r.index as usize).is_some_and(|e| e.generation == r.generation));
-        let mut keyed: Vec<(Vec<u32>, ThingRef)> =
-            self.layout_handlers.iter().filter_map(|&r| Some((self.tree_key(r)?, r))).collect();
-        keyed.sort();
+    pub fn invalidate_lifecycle_cache(&mut self) {
+        self.lifecycle_cache = LifecycleCache::default();
+    }
+    fn prepare_lifecycle_cache(&mut self, g: &G) {
+        let version = g.version(self.structure);
+        if self.lifecycle_cache.version != version {
+            self.invalidate_lifecycle_cache();
+            self.lifecycle_cache.version = version;
+            // Do not prune temporarily buried records: rollback revives SAME refs.
+            let things = &self.things;
+            let current =
+                |r: &ThingRef| things.get(r.index as usize).is_some_and(|e| e.generation == r.generation);
+            self.layout_handlers.retain(current);
+            self.update_handlers.retain(current);
+            self.lifecycle_listeners.retain(current);
+        }
+    }
+    fn cache_lifecycle_keys(&mut self, owners: &[ThingRef]) {
+        let missing: BTreeSet<_> =
+            owners.iter().copied().filter(|r| !self.lifecycle_cache.keys.contains_key(r)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let prepared: Vec<_> = {
+            // Share the existing sibling-prefix index across real owners.
+            let mut keys = OrderKeys::new(self);
+            missing.into_iter().map(|r| (r, keys.checked_key(r))).collect()
+        };
+        self.lifecycle_cache.keys.extend(prepared);
+    }
+    fn prepare_lifecycle_targets(&mut self, g: &G, path: &'static str) -> Option<usize> {
+        self.prepare_lifecycle_cache(g);
+        let slot = match path {
+            "lifecycle.update" => 0,
+            "lifecycle.layout" => 1,
+            _ => return None,
+        };
+        if self.lifecycle_cache.targets[slot].is_some() {
+            return Some(slot);
+        }
+        let own = if slot == 0 { &self.update_handlers } else { &self.layout_handlers };
+        let mut targets: BTreeSet<_> = own.iter().copied().filter(|&r| self.is_mounted(r)).collect();
+        let listeners = self.lifecycle_listeners.clone();
+        self.cache_lifecycle_keys(&listeners);
+        for listener in listeners {
+            if !self.lifecycle_cache.keys.get(&listener).is_some_and(Option::is_some) {
+                continue;
+            }
+            let Some(t) = self.thing(listener).filter(|t| !t.listeners_detached) else { continue };
+            for (layer, def) in [(LayerKind::Template, t.template), (LayerKind::Own, Some(t.def))] {
+                let Some(d) = def.and_then(|d| self.program.def(d)) else { continue };
+                for line in &d.layer.handlers {
+                    let crate::compile::HandlerKind::Listen {
+                        thing: name,
+                        target: crate::compile::CaptureTarget::Event { path: event, .. },
+                    } = &line.kind
+                    else {
+                        continue;
+                    };
+                    if *event != path {
+                        continue;
+                    }
+                    if let Some(target) = super::names::listened(self, Site::Thing(listener, layer), name)
+                        .filter(|&r| self.is_mounted(r))
+                    {
+                        targets.insert(target);
+                    }
+                }
+            }
+        }
+        let owners: Vec<_> = targets.iter().copied().collect();
+        self.cache_lifecycle_keys(&owners);
+        targets.retain(|r| self.lifecycle_cache.keys.get(r).is_some_and(Option::is_some));
+        self.lifecycle_cache.targets[slot] = Some(targets);
+        Some(slot)
+    }
+    pub fn lifecycle_targets(&mut self, g: &G, path: &'static str) -> Vec<ThingRef> {
+        let Some(slot) = self.prepare_lifecycle_targets(g, path) else { return Vec::new() };
+        self.lifecycle_cache.targets[slot].iter().flatten().copied().collect()
+    }
+    pub fn lifecycle_update_member(&mut self, g: &G, thing: ThingRef) -> bool {
+        self.prepare_lifecycle_targets(g, "lifecycle.update");
+        self.lifecycle_cache.targets[0].as_ref().is_some_and(|set| set.contains(&thing))
+    }
+    pub fn order_lifecycle(&mut self, g: &G, owners: Vec<ThingRef>) -> Vec<ThingRef> {
+        self.prepare_lifecycle_cache(g);
+        self.cache_lifecycle_keys(&owners);
+        let mut keyed: Vec<_> = owners
+            .into_iter()
+            .filter_map(|r| Some((self.lifecycle_cache.keys.get(&r)?.as_ref()?.clone(), r)))
+            .collect();
+        if keyed.len() > 1 {
+            keyed.sort();
+        }
         keyed.into_iter().map(|(_, r)| r).collect()
+    }
+    pub fn lifecycle_listener_owners(&mut self, g: &G) -> Vec<ThingRef> {
+        self.prepare_lifecycle_cache(g);
+        let owners: Vec<_> = self
+            .lifecycle_listeners
+            .iter()
+            .copied()
+            .filter(|&r| self.thing(r).is_some_and(|t| !t.listeners_detached))
+            .collect();
+        self.order_lifecycle(g, owners)
     }
 
     /// A mounted thing's place in `pre_order`, as a key that sorts in that

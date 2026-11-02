@@ -143,6 +143,10 @@ impl<K: Hash + Eq + Copy + Default, V: Copy + Default> Memo<K, V> {
 
 #[cfg(test)]
 impl<K, V> Memo<K, V> {
+    pub(super) fn active_owner_count(&self) -> usize {
+        self.active.len()
+    }
+
     pub(super) fn materialized_slots(&self) -> usize {
         self.nodes.iter().filter(|slot| slot.is_some()).count()
     }

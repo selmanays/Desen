@@ -7,11 +7,15 @@
 use super::{Runtime, world};
 use super::{SourceIdentity, SourcePayload, SourceSnapshot, SourceSnapshotError};
 use crate::eval::node_map::{FieldMap, FieldValue};
-use crate::value::{FileRef, SourceRef, Value};
+use crate::value::{SourceRef, Value};
 use std::cell::RefCell;
+mod owners;
+pub(crate) use owners::{boolean, layer, optional, real, record, sequence, sorted, text, uint};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OracleValue {
+    Unsigned(u64),
+    Bytes(Vec<u8>),
     None,
     Boolean(bool),
     Number(u64),
@@ -38,14 +42,13 @@ pub enum OracleValue {
     List(Vec<OracleValue>),
     Record(Vec<(String, OracleValue)>),
     Thing {
-        identity: Option<String>,
-        index: u32,
-        generation: u32,
+        reference: Box<OracleValue>,
     },
     Time(u64),
     Handle {
         id: u64,
         result_type: String,
+        reference: Box<OracleValue>,
     },
     Source(OracleSourceRef),
     File {
@@ -101,15 +104,37 @@ pub struct OracleSource {
     pub payload: OracleSourcePayload,
 }
 
-struct Observer<'a> {
+#[derive(Default)]
+pub struct OracleAliases<'a> {
+    windows: RefCell<Vec<&'a crate::engine::window_focus::Context>>,
+    files: std::rc::Rc<RefCell<Vec<owners::FileIdentity<'a>>>>,
+}
+
+pub(super) struct Observer<'a> {
     runtime: &'a Runtime,
     invalid_sources: RefCell<Vec<&'a SourceRef>>,
-    files: RefCell<Vec<&'a FileRef>>,
+    files: std::rc::Rc<RefCell<Vec<owners::FileIdentity<'a>>>>,
+    retired_things: RefCell<Vec<crate::value::ThingRef>>,
+    retired_defs: RefCell<Vec<crate::compile::DefId>>,
+    retired_slots: RefCell<Vec<world::SlotId>>,
+    retired_copies: RefCell<Vec<world::CopyId>>,
+    opaque_cells: RefCell<Vec<crate::reactive::NodeId>>,
+    foreign_handles: RefCell<Vec<&'a crate::value::HandleRef>>,
 }
 
 impl<'a> Observer<'a> {
     fn new(runtime: &'a Runtime) -> Self {
-        Self { runtime, invalid_sources: RefCell::new(Vec::new()), files: RefCell::new(Vec::new()) }
+        Self {
+            runtime,
+            invalid_sources: RefCell::new(Vec::new()),
+            files: Default::default(),
+            retired_things: Default::default(),
+            retired_defs: Default::default(),
+            retired_slots: Default::default(),
+            retired_copies: Default::default(),
+            opaque_cells: Default::default(),
+            foreign_handles: Default::default(),
+        }
     }
 
     fn invalid_alias(&self, source: &'a SourceRef) -> usize {
@@ -186,6 +211,54 @@ pub struct OracleClock {
     pub value: OracleValue,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum OracleTimerSite {
+    Thing(OracleValue, world::LayerKind),
+    Copy(OracleValue, world::LayerKind),
+    Definition(OracleValue),
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct OracleTimerKey {
+    pub owner: OracleValue,
+    pub layer: world::LayerKind,
+    pub member: String,
+    pub path: Vec<u32>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum OracleTimerCall {
+    Point([u64; 2]),
+    Delta([u64; 2], [u64; 2]),
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct OracleDeferredTimer {
+    pub owner: OracleValue,
+    pub site: OracleTimerSite,
+    pub key: Option<OracleTimerKey>,
+    pub handle: Option<OracleValue>,
+    pub op: &'static str,
+    pub revision: u64,
+    pub order: u64,
+    pub trailing: bool,
+    pub captured_cells: u64,
+    pub due: u64,
+    pub interval: Option<u64>,
+    pub body: OracleValue,
+    pub local_frames: Vec<usize>,
+    pub local_bindings: Vec<(String, OracleValue)>,
+    pub event: Option<(OracleValue, Vec<(String, OracleTimerCall)>)>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct OracleActionTimers {
+    pub next: u64,
+    pub revision: u64,
+    pub live_cells: u64,
+    pub entries: Vec<(u64, OracleDeferredTimer)>,
+    pub handles: Vec<(u64, u64)>,
+    pub keyed: Vec<(OracleTimerKey, u64)>,
+    pub owners: Vec<(OracleValue, Vec<u64>)>,
+    pub journal: Vec<(u64, Option<OracleDeferredTimer>)>,
+}
+
 /// A read-only semantic subtotal, not a complete runtime savepoint.
 /// File identities are equality aliases, and expressions borrow the same
 /// canonical native field representation used by get/put and persistence.
@@ -194,6 +267,13 @@ pub struct OracleObservation {
     pub things: Vec<OracleThing>,
     pub sources: Vec<OracleSource>,
     pub clocks: Vec<OracleClock>,
+    pub action_timers: OracleActionTimers,
+    pub requests: OracleValue,
+    pub history: OracleValue,
+    pub navigation: OracleValue,
+    pub selection: OracleValue,
+    pub held_sources: OracleValue,
+    pub world_future: OracleValue,
     pub rng_state: u64,
     pub mount_seq: u64,
     pub task_seq: u64,
@@ -208,12 +288,106 @@ pub struct OracleObservation {
 impl Runtime {
     #[cfg(test)]
     pub(crate) fn oracle_evict_caches(&mut self) {
+        assert!(
+            self.w.task.is_none() && self.w.txn.is_none() && self.w.marks.is_empty(),
+            "oracle cache eviction is a message-boundary operation"
+        );
+        // The immutable current source value remains; only the optional
+        // reactive address is dropped. Its readers become stale normally.
+        for copy in self.w.copies.iter_mut().flatten() {
+            if let Some(node) = copy.item.take() {
+                self.g.remove(node);
+            }
+            if let Some(node) = copy.index.take() {
+                self.g.remove(node);
+            }
+        }
         self.g.oracle_evict_derived();
+    }
+
+    /// Full runtime cache owners reached by the Engine's oracle mode.
+    /// The declaration-only helper keeps its narrower unit-test contract.
+    #[cfg(test)]
+    pub(crate) fn oracle_materialize_caches(&mut self) {
+        self.oracle_materialize_declarations();
+        let things = self.w.pre_order();
+        let effective: Vec<_> = crate::schema::Leaf::all()
+            .filter(|leaf| leaf.entry().map(|entry| entry.runtime) == Some(crate::schema::Runtime::Effective))
+            .collect();
+        {
+            let mut host = super::NoHost;
+            let mut cx = Runtime::cx(&mut self.w, &mut host);
+            for thing in things {
+                let leaves =
+                    cx.w.thing(thing)
+                        .and_then(|t| cx.w.program.def(t.def))
+                        .expect("the actual mounted definition")
+                        .leaves
+                        .leaves()
+                        .to_vec();
+                for leaf in leaves {
+                    super::props::leaf_node(&mut cx, &mut self.g, thing, leaf)
+                        .expect("the actual native Leaf cache owner");
+                }
+                for &leaf in &effective {
+                    super::props::effective_node(&mut cx, &mut self.g, thing, leaf)
+                        .expect("the actual native Effective cache owner");
+                }
+            }
+        }
+        self.w.drawings.oracle_each_runtime(Runtime::oracle_materialize_caches, false);
+    }
+
+    /// Retires optional Leaf/Effective addresses and all real nested
+    /// Drawing runtimes at the same message boundary. Source cells and
+    /// semantic baselines remain owned by their existing native owners.
+    #[cfg(test)]
+    pub(crate) fn oracle_evict_all_caches(&mut self) {
+        self.oracle_evict_caches();
+        for entry in &mut self.w.things {
+            let Some(thing) = &mut entry.rec else { continue };
+            for node in
+                thing.leaves.take_cache_nodes().chain(std::mem::take(&mut thing.effective).into_values())
+            {
+                self.w.nodes.remove(&node);
+                self.g.remove(node);
+            }
+        }
+        self.w.drawings.oracle_each_runtime(Runtime::oracle_evict_all_caches, true);
     }
 
     #[cfg(test)]
     pub(crate) fn oracle_observation(&self) -> OracleObservation {
         let observer = Observer::new(self);
+        self.oracle_observation_from(&observer)
+    }
+
+    pub(crate) fn oracle_observation_with_aliases<'a>(
+        &'a self,
+        aliases: &OracleAliases<'a>,
+    ) -> OracleObservation {
+        let mut observer = Observer::new(self);
+        // Only the borrowed equality registry is shared. No FileRef/weak ref
+        // upgrade, clone/drop, handle release, graph pull or callback occurs.
+        observer.files = aliases.files.clone();
+        self.oracle_observation_from(&observer)
+    }
+
+    pub(crate) fn oracle_observation_with_input<'a>(
+        &'a self,
+        aliases: &OracleAliases<'a>,
+        values: &[&'a Value],
+        focus: &[&'a super::FocusRequest],
+    ) -> (OracleObservation, Vec<OracleValue>, Vec<OracleValue>) {
+        let mut observer = Observer::new(self);
+        observer.files = aliases.files.clone();
+        let runtime = self.oracle_observation_from(&observer);
+        let values = values.iter().map(|v| observer.value(v)).collect();
+        let focus = focus.iter().map(|r| observer.focus_request(r)).collect();
+        (runtime, values, focus)
+    }
+
+    fn oracle_observation_from<'a>(&'a self, observer: &Observer<'a>) -> OracleObservation {
         let value = |value| observer.value(value);
         let cell = |node| value(self.g.stored_cell(node).expect("a live semantic source cell"));
         let mut things = Vec::new();
@@ -239,7 +413,7 @@ impl Runtime {
                 for (index, &node) in nodes.locals.iter().enumerate() {
                     locals.push((layer, index, cell(node)));
                 }
-                for (index, &node) in nodes.params.iter().enumerate() {
+                for (&index, &node) in &nodes.params {
                     if self.w.live.cells.contains_key(&node) {
                         owned_parameters.push((layer, index, cell(node)));
                     }
@@ -272,8 +446,8 @@ impl Runtime {
                 locals,
                 owned_parameters,
                 key: value(&copy.key),
-                item: copy.item.map(cell),
-                index: copy.index.map(cell),
+                item: copy.item_source.as_ref().map(value),
+                index: copy.index_source.as_ref().map(value),
                 watchers,
             });
         }
@@ -292,6 +466,13 @@ impl Runtime {
                     value: cell(timer.cell),
                 })
                 .collect(),
+            action_timers: self.w.timers.oracle_snapshot(observer),
+            requests: self.w.requests.oracle_snapshot(observer),
+            history: super::history::oracle_snapshot(&self.w, observer),
+            navigation: super::navigation::oracle_snapshot(&self.w, observer),
+            selection: self.w.selections.oracle_snapshot(observer),
+            held_sources: observer.held_sources(),
+            world_future: observer.world_future(),
             rng_state: self.w.rng.state(),
             mount_seq: self.w.mount_seq,
             task_seq: self.w.task_seq,
@@ -306,6 +487,9 @@ impl Runtime {
 }
 
 impl<'a> Observer<'a> {
+    pub(super) fn thing(&self, reference: crate::value::ThingRef) -> OracleValue {
+        OracleValue::Thing { reference: Box::new(self.thing_semantic(reference)) }
+    }
     fn field(&self, field: FieldValue<'a>) -> OracleValue {
         match field {
             FieldValue::Native(value) => self.value(value),
@@ -334,7 +518,7 @@ impl<'a> Observer<'a> {
             }
         }
     }
-    fn value(&self, value: &'a Value) -> OracleValue {
+    pub(super) fn value(&self, value: &'a Value) -> OracleValue {
         match value {
             Value::None => OracleValue::None,
             Value::Boolean(value) => OracleValue::Boolean(*value),
@@ -347,32 +531,18 @@ impl<'a> Observer<'a> {
             Value::Text(value) => OracleValue::Text(value.to_string()),
             Value::Symbol(value) => OracleValue::Symbol(value.to_string()),
             Value::Path(value) => OracleValue::Path(value.to_string()),
-            Value::List(values) => OracleValue::List(values.iter().map(|v| self.value(v)).collect()),
+            Value::List(values) => self.list(values),
             Value::Record(values) => OracleValue::Record(
                 values.iter().map(|(key, value)| (key.to_string(), self.value(value))).collect(),
             ),
-            Value::Thing(reference) => OracleValue::Thing {
-                identity: self.runtime.w.thing(*reference).map(|thing| thing.identity.to_string()),
-                index: reference.index,
-                generation: reference.generation,
-            },
+            Value::Thing(reference) => self.thing(*reference),
             Value::Time(value) => OracleValue::Time(value.to_bits()),
-            Value::Handle(handle) => {
-                OracleValue::Handle { id: handle.id(), result_type: handle.result_type().to_string() }
-            }
+            Value::Handle(handle) => self.handle(handle),
             Value::Expr(node) => {
                 OracleValue::Expr(Box::new(self.field(FieldValue::Map(FieldMap::Node(node)))))
             }
             Value::File(file) => {
-                let mut files = self.files.borrow_mut();
-                let alias = match files.iter().position(|seen| FileRef::ptr_eq(seen, file)) {
-                    Some(alias) => alias,
-                    None => {
-                        let alias = files.len();
-                        files.push(file);
-                        alias
-                    }
-                };
+                let alias = self.file_alias(owners::FileIdentity::Strong(file));
                 OracleValue::File {
                     alias,
                     name: file.name().to_owned(),
@@ -611,3 +781,94 @@ mod source_observer_tests {
 
 #[cfg(test)]
 mod file_expr_tests;
+
+#[cfg(test)]
+impl Runtime {
+    pub(crate) fn oracle_materialize_declarations(&mut self) {
+        assert!(
+            self.w.task.is_none() && self.w.txn.is_none() && self.w.marks.is_empty(),
+            "oracle materialization is a message-boundary operation"
+        );
+        let mut declarations = Vec::new();
+        let items: Vec<_> = self
+            .w
+            .copies
+            .iter()
+            .enumerate()
+            .filter_map(|(index, copy)| {
+                copy.as_ref().filter(|copy| copy.item_source.is_some()).map(|_| world::CopyId(index as u32))
+            })
+            .collect();
+        let indexes: Vec<_> = self
+            .w
+            .copies
+            .iter()
+            .enumerate()
+            .filter_map(|(index, copy)| {
+                copy.as_ref().filter(|copy| copy.index_source.is_some()).map(|_| world::CopyId(index as u32))
+            })
+            .collect();
+        let mut parameters = Vec::new();
+        for reference in self.w.pre_order() {
+            let thing = self.w.thing(reference).expect("actual mounted oracle thing");
+            let copy = self.w.copy(thing.copy).expect("the mounted thing's copy");
+            let slot = self.w.slot(copy.slot).expect("the actual copy's slot");
+            parameters.extend(
+                (0..super::mount::declared_params(&self.w.program, slot.def, slot.parent.is_none()).len())
+                    .map(|index| (thing.copy, index)),
+            );
+            for (layer, definition) in
+                [(world::LayerKind::Own, Some(thing.def)), (world::LayerKind::Template, thing.template)]
+            {
+                if let Some(definition) = definition.and_then(|id| self.w.program.def(id)) {
+                    declarations
+                        .extend((0..definition.layer.derived.len()).map(|index| (reference, layer, index)));
+                }
+            }
+        }
+        let mut host = super::NoHost;
+        let mut cx = Runtime::cx(&mut self.w, &mut host);
+        for copy in items {
+            cx.item_node(&mut self.g, copy).expect("the same actual item source value");
+        }
+        for copy in indexes {
+            cx.index_node(&mut self.g, copy).expect("the same actual index source value");
+        }
+        for (copy, index) in parameters {
+            cx.parameter_node(&mut self.g, copy, index).expect("same fixed lexical parameter address");
+        }
+        for (thing, layer, index) in declarations {
+            cx.derived_declaration(&mut self.g, thing, layer, index)
+                .expect("same fixed lexical cache declaration");
+        }
+    }
+}
+
+impl<'a> Observer<'a> {
+    fn focus_request(&self, r: &'a super::FocusRequest) -> OracleValue {
+        use super::world::FocusOperand;
+        let target = match &r.target {
+            FocusOperand::Clear => text("clear"),
+            FocusOperand::Missing => text("missing"),
+            FocusOperand::Thing(t) => self.thing_semantic(*t),
+            FocusOperand::Named(n) => n.oracle_snapshot(self),
+            FocusOperand::Identity { id, ancestors } => record([
+                ("identity", text(id)),
+                ("ancestors", sequence(ancestors.iter().map(|t| self.thing_semantic(*t)))),
+            ]),
+        };
+        record([("target", target), ("origin", text(&r.origin.identity)), ("file", text(&r.origin.file))])
+    }
+}
+
+impl<'a> OracleAliases<'a> {
+    pub(crate) fn window_class(&self, context: &'a crate::engine::window_focus::Context) -> u64 {
+        let mut windows = self.windows.borrow_mut();
+        let index = windows.iter().position(|other| context.oracle_same_window(other)).unwrap_or_else(|| {
+            let n = windows.len();
+            windows.push(context);
+            n
+        });
+        index as u64
+    }
+}

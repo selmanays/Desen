@@ -170,6 +170,10 @@ struct HandleData {
 }
 
 impl HandleRef {
+    #[cfg(test)]
+    pub(crate) fn oracle_belongs_to(&self, released: &Rc<RefCell<BTreeSet<u64>>>) -> bool {
+        Rc::ptr_eq(&self.0.released, released)
+    }
     pub(crate) fn new(id: u64, result: Type, released: Rc<RefCell<BTreeSet<u64>>>) -> Self {
         Self(Rc::new(HandleData { id, result, released, types: OnceCell::new() }))
     }
@@ -209,6 +213,18 @@ impl PartialEq for HandleRef {
 pub(crate) struct WeakFileRef(Weak<FileData>);
 
 impl WeakFileRef {
+    #[cfg(test)]
+    pub(crate) fn oracle_same(&self, other: &Self) -> bool {
+        std::rc::Weak::ptr_eq(&self.0, &other.0)
+    }
+    #[cfg(test)]
+    pub(crate) fn oracle_points_to(&self, other: &FileRef) -> bool {
+        self.0.as_ptr() == Rc::as_ptr(&other.0)
+    }
+    #[cfg(test)]
+    pub(crate) fn oracle_live(&self) -> bool {
+        self.0.strong_count() != 0
+    }
     pub fn upgrade(&self) -> Option<FileRef> {
         self.0.upgrade().map(FileRef)
     }

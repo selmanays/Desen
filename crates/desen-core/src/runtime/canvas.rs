@@ -279,6 +279,8 @@ pub(crate) fn expand(
             compiled,
             runtime: rt,
             opened,
+            #[cfg(test)]
+            projection_invalidated: false,
             mounted,
             node: node.clone(),
             reads: reads.clone(),
@@ -359,6 +361,10 @@ pub(crate) struct Drawing {
     compiled: Rc<Compiled>,
     runtime: Runtime,
     opened: Opened,
+    /// The diagnostic eviction also invalidates this native projection;
+    /// only the next real follow consumes it, without remounting.
+    #[cfg(test)]
+    projection_invalidated: bool,
     mounted: BTreeSet<NodeId>,
     node: Value,
     reads: Vec<&'static str>,
@@ -445,6 +451,8 @@ impl Drawing {
             compiled: _,
             runtime,
             opened,
+            #[cfg(test)]
+                projection_invalidated: _,
             mounted,
             node,
             reads,
@@ -612,6 +620,17 @@ pub(crate) struct Drawings {
 }
 
 impl Drawings {
+    /// Walks only actual retained runtime owners. Refreshing their native
+    /// bound must not drain release work or fit/drop a drawing.
+    #[cfg(test)]
+    pub(super) fn oracle_each_runtime(&mut self, visit: fn(&mut Runtime), invalidate_projection: bool) {
+        for drawing in &mut self.kept {
+            visit(&mut drawing.runtime);
+            drawing.projection_invalidated |= invalidate_projection;
+            drawing.own = Bound::whole(drawing.own_bytes());
+        }
+    }
+
     /// Keeps, the most recently used first, each drawing that still fits
     /// `room` bytes with those kept before it, and lets go of the others.
     /// A drawing costs its own part, and its program and document unless a
@@ -948,7 +967,11 @@ fn follow(
     update: &desen_frame::message::EnvironmentUpdate,
     known: Option<Bound>,
 ) -> Result<Drawing, Unfollowed> {
-    if Rc::ptr_eq(&drawing.compiled, compiled) {
+    #[cfg(test)]
+    let invalidated = drawing.projection_invalidated;
+    #[cfg(not(test))]
+    let invalidated = false;
+    if Rc::ptr_eq(&drawing.compiled, compiled) && !invalidated {
         return Ok(drawing);
     }
     let errors = |c: &Compiled| c.diagnostics.iter().any(|d| d.severity == crate::diag::Severity::Error);
@@ -994,8 +1017,15 @@ fn follow(
     let mut host = NoHost;
     let mut cx = Cx { w: &mut rt.w, host: &mut host };
     let checked_same = drawing.compiled.diagnostics == compiled.diagnostics;
-    let rebuilt =
-        refresh(&mut cx, &mut rt.g, &mut drawing.opened, &compiled.diagnostics, checked_same, &mut seen);
+    let rebuilt = refresh(
+        &mut cx,
+        &mut rt.g,
+        &mut drawing.opened,
+        &compiled.diagnostics,
+        checked_same,
+        invalidated,
+        &mut seen,
+    );
     released.append(&mut std::mem::take(&mut rt.w.replaced));
     if !rt.w.reported.is_empty() || rt.w.rng != rng {
         return Err(Unfollowed::Effects);
@@ -1038,6 +1068,10 @@ fn follow(
     }
     drawing.document = document.clone();
     drawing.compiled = compiled.clone();
+    #[cfg(test)]
+    {
+        drawing.projection_invalidated = false;
+    }
     if drawing.own.doubled() {
         drawing.weigh_own();
     }
@@ -1862,6 +1896,7 @@ fn refresh(
     opened: &mut Opened,
     checked: &[Diagnostic],
     checked_same: bool,
+    invalidated: bool,
     seen: &mut WordSet<usize>,
 ) -> Rebuilt {
     let stale: Vec<Option<ThingRef>> = opened
@@ -1870,10 +1905,11 @@ fn refresh(
         .map(|entry| {
             let r = entry.thing.filter(|r| cx.w.is_mounted(*r))?;
             let t = cx.w.thing(r)?;
-            t.lines.values().chain(t.spreads.values()).any(|&node| g.is_stale(node)).then_some(r)
+            (invalidated || t.lines.values().chain(t.spreads.values()).any(|&node| g.is_stale(node)))
+                .then_some(r)
         })
         .collect();
-    let mut changed = vec![!checked_same; opened.entries.len()];
+    let mut changed = vec![!checked_same || invalidated; opened.entries.len()];
     let mut rebuilt = Rebuilt::default();
     let mut read_again = vec![false; opened.entries.len()];
     for (i, r) in stale.into_iter().enumerate() {
@@ -2179,4 +2215,16 @@ fn sample_value(
     locals.bind(Rc::from("arguments"), arguments.clone());
     let mut scope = Scope { cx, g, site, event: None, tokens: Default::default() };
     evaluate::value(value, &mut locals, &mut scope)
+}
+
+impl Drawings {
+    /// Only the real future handle ownership is semantic. Drawing cache
+    /// entries, addresses, capacities and replacement order are not.
+    #[cfg(test)]
+    pub(crate) fn oracle_handles(&self) -> super::oracle::OracleValue {
+        use super::oracle::{sequence, uint};
+        let ids: std::collections::BTreeSet<_> =
+            self.kept.iter().flat_map(|d| d.handles.iter().copied()).collect();
+        sequence(ids.into_iter().map(uint))
+    }
 }

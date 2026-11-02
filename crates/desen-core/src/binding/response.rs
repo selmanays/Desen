@@ -155,3 +155,15 @@ impl ResponseBody {
         self.too_large
     }
 }
+
+#[cfg(test)]
+impl ResponseBody {
+    pub(crate) fn oracle_snapshot(&self) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::*;
+        record([
+            ("status", optional(self.status, |v| uint(u64::from(v)))),
+            ("bytes", OracleValue::Bytes(self.bytes.clone())),
+            ("too_large", boolean(self.too_large)),
+        ])
+    }
+}

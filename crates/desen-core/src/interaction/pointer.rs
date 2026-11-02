@@ -1217,6 +1217,147 @@ impl<I: Copy + PartialEq> HoverTracker<I> {
 }
 
 #[cfg(test)]
+impl<I: Copy + PartialEq> PointerMachine<I> {
+    pub(crate) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::engine::oracle::{boolean, modifiers, optional, point, real, record, sequence, tag, uint};
+        fn claim<I: Copy>(
+            c: Claim<I>,
+            f: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+        ) -> crate::runtime::OracleValue {
+            record([("kind", tag(c.kind)), ("thing", f(c.thing))])
+        }
+        record([
+            ("density-bits", uint(u64::from(self.density.to_bits()))),
+            ("multi-click", optional(self.multi_click, real)),
+            (
+                "sequence",
+                optional(self.sequence.as_ref(), |s| {
+                    record([
+                        ("pointer", uint(s.pointer)),
+                        ("pointer-type", tag(s.pointer_type)),
+                        ("button", tag(s.button)),
+                        ("press-point", point(s.press_point)),
+                        ("press-at", real(s.press_at)),
+                        ("press-target", optional(s.press_target, &mut *thing)),
+                        ("capture", optional(s.capture, &mut *thing)),
+                        ("last-move-point", point(s.last_move_point)),
+                        ("last-hit", optional(s.last_hit, &mut *thing)),
+                        ("pressure-bits", uint(u64::from(s.pressure.to_bits()))),
+                        ("last-claim-point", point(s.last_claim_point)),
+                        ("count", uint(u64::from(s.count))),
+                        ("modifiers", modifiers(s.modifiers)),
+                        ("zone", optional(s.zone, tag)),
+                        ("scrollbar", boolean(s.scrollbar)),
+                        ("prevented", boolean(s.prevented)),
+                        ("immediate", boolean(s.immediate)),
+                        ("moved", boolean(s.moved)),
+                        ("long-pressed", boolean(s.long_pressed)),
+                        ("lifted", optional(s.lifted, |c| claim(c, thing))),
+                        ("claim", optional(s.claim, |c| claim(c, thing))),
+                        ("reserved-drag", optional(s.reserved_drag, &mut *thing)),
+                        ("claim-ended", boolean(s.claim_ended)),
+                        ("extra-buttons", uint(u64::from(s.extra_buttons))),
+                    ])
+                }),
+            ),
+            (
+                "last-press",
+                optional(self.last_press.as_ref(), |p| {
+                    record([
+                        ("time", real(p.t)),
+                        ("position", point(p.position)),
+                        ("count", uint(u64::from(p.count))),
+                        ("type", tag(p.pointer_type)),
+                    ])
+                }),
+            ),
+            ("last-hover-point", optional(self.last_hover_point, point)),
+            ("position", optional(self.position, point)),
+            (
+                "pending-press",
+                optional(self.pending_press.as_ref(), |p| {
+                    record([
+                        ("button", tag(p.button)),
+                        ("starts-sequence", boolean(p.starts_sequence)),
+                        ("position", point(p.position)),
+                        ("modifiers", modifiers(p.modifiers)),
+                    ])
+                }),
+            ),
+            ("touches", sequence(self.touches.iter().copied().map(uint))),
+        ])
+    }
+}
+#[cfg(test)]
+impl<I: Copy + PartialEq> HoverTracker<I> {
+    pub(crate) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        // `next` is cleared before every read; only chain is an emitted-hover
+        // semantic baseline. Scratch contents/capacity are not future state.
+        crate::runtime::oracle::sequence(self.chain.iter().copied().map(thing))
+    }
+}
+#[cfg(test)]
+pub(crate) fn oracle_event<I: Copy>(
+    e: &PointerEvent<I>,
+    thing: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+) -> crate::runtime::OracleValue {
+    use crate::engine::oracle::{boolean, modifiers, optional, point, record, tag, uint};
+    record([
+        ("kind", tag(e.kind)),
+        ("target", thing(e.target)),
+        ("over", optional(e.over, thing)),
+        ("position", point(e.position)),
+        ("delta", point(e.delta)),
+        ("button", optional(e.button, tag)),
+        ("pointer-type", tag(e.pointer_type)),
+        ("pressure-bits", uint(u64::from(e.pressure.to_bits()))),
+        ("modifiers", modifiers(e.modifiers)),
+        ("count", uint(u64::from(e.count))),
+        ("cancelled", boolean(e.cancelled)),
+        ("moved", boolean(e.moved)),
+    ])
+}
+#[cfg(test)]
+pub(crate) fn oracle_follow_up<I: Copy>(
+    e: &FollowUp<I>,
+    thing: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+) -> crate::runtime::OracleValue {
+    use crate::engine::oracle::{boolean, modifiers, point, record, tag, text};
+    match e {
+        FollowUp::Click { event, builtins, double_click } => record([
+            ("kind", text("click")),
+            ("event", oracle_event(event, thing)),
+            ("builtins", boolean(*builtins)),
+            ("double-click", boolean(*double_click)),
+        ]),
+        FollowUp::Tap { event, builtins } => record([
+            ("kind", text("tap")),
+            ("event", oracle_event(event, thing)),
+            ("builtins", boolean(*builtins)),
+        ]),
+        FollowUp::LongPress { event, builtins } => record([
+            ("kind", text("long-press")),
+            ("event", oracle_event(event, thing)),
+            ("builtins", boolean(*builtins)),
+        ]),
+        FollowUp::Context { position, button, pointer_type, modifiers: m } => record([
+            ("kind", text("context")),
+            ("position", point(*position)),
+            ("button", tag(button)),
+            ("pointer-type", tag(pointer_type)),
+            ("modifiers", modifiers(*m)),
+        ]),
+        FollowUp::NavigationBack => text("navigation-back"),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -659,9 +659,7 @@ fn finish(
 /// go, so they recompute as they would through the leaf's own node. Any
 /// first read makes that cell.
 pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> EvalResult<Value> {
-    let t = cx.w.thing(thing).ok_or_else(missing)?;
-    let slot = cx.w.program.def(t.def).and_then(|d| Some((d.leaves.slot(leaf)?, d.leaves.len())));
-    let (node, presence) = (slot.and_then(|(slot, _)| t.leaves.get(slot)), t.leaves.presence());
+    let presence = cx.w.thing(thing).ok_or_else(missing)?.leaves.presence();
     let presence = match presence {
         Some(id) => id,
         None => {
@@ -672,21 +670,35 @@ pub(crate) fn leaf(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> E
             id
         }
     };
-    let Some((slot, slots)) = slot else {
+    let Some(node) = leaf_node(cx, g, thing, leaf)? else {
         cx.read(g, presence)?;
         return Ok(leaf_info(cx, leaf).default.clone());
     };
-    let node = match node {
-        Some(id) => id,
-        None => {
-            let id = cx.derived(g, NodeKind::Leaf { thing, leaf });
-            if let Some(t) = cx.w.thing_mut(thing) {
-                t.leaves.insert(slot, slots, id);
-            }
-            id
-        }
-    };
     cx.read(g, node)
+}
+
+/// The native cache address, without reading its value or creating the
+/// first-read presence fact. The normal resolver and test oracle share it.
+pub(super) fn leaf_node(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: Leaf,
+) -> EvalResult<Option<NodeId>> {
+    let t = cx.w.thing(thing).ok_or_else(missing)?;
+    let Some((slot, slots)) =
+        cx.w.program.def(t.def).and_then(|d| Some((d.leaves.slot(leaf)?, d.leaves.len())))
+    else {
+        return Ok(None);
+    };
+    if let Some(node) = t.leaves.get(slot) {
+        return Ok(Some(node));
+    }
+    let id = cx.derived(g, NodeKind::Leaf { thing, leaf });
+    if let Some(t) = cx.w.thing_mut(thing) {
+        t.leaves.insert(slot, slots, id);
+    }
+    Ok(Some(id))
 }
 
 /// Starts following, from its mount, what each bind leaf of a thing a
@@ -815,21 +827,31 @@ pub(crate) fn end_moves(cx: &mut Cx<'_>, g: &mut G) {
 
 /// The effective value of a leaf (schema/00 §10.2).
 pub(crate) fn effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> EvalResult<Value> {
-    let runtime = leaf.entry().map(|e| e.runtime);
-    if runtime != Some(schema::Runtime::Effective) {
-        return self::leaf(cx, g, thing, leaf);
+    match effective_node(cx, g, thing, leaf)? {
+        Some(node) => cx.read(g, node),
+        None => self::leaf(cx, g, thing, leaf),
     }
-    let node = match cx.w.thing(thing).ok_or_else(missing)?.effective.get(&leaf) {
-        Some(id) => *id,
-        None => {
-            let id = cx.derived(g, NodeKind::Effective { thing, leaf });
-            if let Some(t) = cx.w.thing_mut(thing) {
-                t.effective.insert(leaf, id);
-            }
-            id
-        }
-    };
-    cx.read(g, node)
+}
+
+/// Only leaves with native effective-value semantics own these addresses.
+/// Constructing one performs neither inheritance nor a source read.
+pub(super) fn effective_node(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: Leaf,
+) -> EvalResult<Option<NodeId>> {
+    if leaf.entry().map(|entry| entry.runtime) != Some(schema::Runtime::Effective) {
+        return Ok(None);
+    }
+    if let Some(node) = cx.w.thing(thing).ok_or_else(missing)?.effective.get(&leaf) {
+        return Ok(Some(*node));
+    }
+    let id = cx.derived(g, NodeKind::Effective { thing, leaf });
+    if let Some(t) = cx.w.thing_mut(thing) {
+        t.effective.insert(leaf, id);
+    }
+    Ok(Some(id))
 }
 
 fn truthy(value: &Value) -> bool {

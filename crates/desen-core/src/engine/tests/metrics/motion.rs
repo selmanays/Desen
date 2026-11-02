@@ -73,6 +73,7 @@ fn step(
         let reply = engine.send(message.clone());
         let elapsed = ms(began);
         let work = take_work();
+        mode.after_message(engine);
         if index == 0 {
             native = work;
             if matches!(&message.body, MessageBody::Tick) {
@@ -83,7 +84,7 @@ fn step(
             assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
         }
         replies.push(reply);
-        observations.push(engine.program.oracle_observation().expect("actual source/state oracle"));
+        observations.push(engine.oracle_observation());
     }
     for index in 1..3 {
         assert_eq!(

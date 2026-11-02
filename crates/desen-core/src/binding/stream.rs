@@ -257,3 +257,56 @@ impl StreamBody {
         }
     }
 }
+
+#[cfg(test)]
+impl StreamBody {
+    pub(crate) fn oracle_snapshot(&self) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::*;
+        let line = match &self.line {
+            Line::Name { word, len } => record([
+                ("kind", text("name")),
+                ("word", OracleValue::Bytes(word.to_vec())),
+                ("length", uint(*len as u64)),
+            ]),
+            Line::Data { skip_space } => {
+                record([("kind", text("data")), ("skip_space", boolean(*skip_space))])
+            }
+            Line::Event { word, len, skip_space, possible } => record([
+                ("kind", text("event")),
+                ("word", OracleValue::Bytes(word.to_vec())),
+                ("length", uint(*len as u64)),
+                ("skip_space", boolean(*skip_space)),
+                ("possible", boolean(*possible)),
+            ]),
+            Line::Ignore => text("ignore"),
+        };
+        record([
+            (
+                "format",
+                text(match self.format {
+                    HttpStream::Sse => "sse",
+                    HttpStream::Ndjson => "ndjson",
+                    HttpStream::WebSocket => "websocket",
+                }),
+            ),
+            (
+                "pending",
+                sequence(self.pending.iter().map(|i| {
+                    record([("bytes", OracleValue::Bytes(i.bytes.clone())), ("at", uint(i.at as u64))])
+                })),
+            ),
+            ("line", line),
+            ("ndjson", OracleValue::Bytes(self.ndjson.clone())),
+            ("ndjson_bytes", uint(self.ndjson_bytes as u64)),
+            ("ndjson_started", boolean(self.ndjson_started)),
+            ("data", OracleValue::Bytes(self.data.clone())),
+            ("has_data", boolean(self.has_data)),
+            ("error_event", boolean(self.error_event)),
+            ("after_cr", boolean(self.after_cr)),
+            ("bom", uint(u64::from(self.bom))),
+            ("ended", boolean(self.ended)),
+            ("done", boolean(self.done)),
+            ("failed", boolean(self.failed)),
+        ])
+    }
+}

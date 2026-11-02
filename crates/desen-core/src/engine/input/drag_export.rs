@@ -475,3 +475,78 @@ impl NativeBegin {
         })
     }
 }
+
+#[cfg(test)]
+impl NativeDrag {
+    pub(super) fn oracle_snapshot(&self) -> crate::runtime::OracleValue {
+        use crate::engine::oracle::{point, tag};
+        use crate::runtime::oracle::{boolean, optional, record, uint};
+        record([
+            ("id", uint(self.id)),
+            ("pointer", uint(self.pointer)),
+            ("input", uint(self.input)),
+            ("effect", tag(self.effect)),
+            ("offer", optional(self.offer.as_ref(), oracle_offer)),
+            ("started", boolean(self.started)),
+            ("preparing", boolean(self.preparing)),
+            ("mode", optional(self.mode, tag)),
+            ("custody", boolean(self.custody)),
+            ("position", point(self.position)),
+            ("source-epoch", uint(self.source_epoch)),
+            ("image-required", boolean(self.image_required)),
+            ("press", point(self.press)),
+            ("slop-bits", uint(u64::from(self.slop.to_bits()))),
+        ])
+    }
+}
+#[cfg(test)]
+fn oracle_offer(offer: &desen_frame::DragOffer) -> crate::runtime::OracleValue {
+    use crate::engine::oracle::{point, tag};
+    use crate::runtime::{
+        OracleValue,
+        oracle::{optional, real, record, sequence, text, uint},
+    };
+    fn file(f: &desen_frame::File) -> OracleValue {
+        record([
+            ("reference", uint(f.reference)),
+            ("name", text(&f.name)),
+            ("mime-type", text(&f.mime_type)),
+            ("size", uint(f.size)),
+            ("bytes", optional(f.bytes.as_ref(), |v| OracleValue::Bytes(v.clone()))),
+        ])
+    }
+    record([
+        ("id", uint(offer.id)),
+        ("input", uint(offer.input)),
+        ("pointer", uint(offer.pointer)),
+        ("effect", tag(offer.effect)),
+        ("text", optional(offer.text.as_deref(), text)),
+        (
+            "files",
+            sequence(offer.files.iter().map(|f| {
+                record([
+                    ("name", text(&f.name)),
+                    ("mime-type", text(&f.mime_type)),
+                    ("size", uint(f.size)),
+                    (
+                        "source",
+                        match &f.source {
+                            desen_frame::PartContent::Bytes(v) => OracleValue::Bytes(v.clone()),
+                            desen_frame::PartContent::File(f) => file(f),
+                        },
+                    ),
+                ])
+            })),
+        ),
+        (
+            "image",
+            optional(offer.image.as_ref(), |i| {
+                record([
+                    ("layer", uint(i.layer)),
+                    ("bounds", sequence(i.bounds.iter().copied().map(real))),
+                    ("position", point(i.position)),
+                ])
+            }),
+        ),
+    ])
+}

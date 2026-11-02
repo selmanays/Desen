@@ -69,3 +69,26 @@ impl Snapshot {
             + slots.iter().map(|(slot, _)| Count::Most.text(slot, seen)).sum::<usize>()
     }
 }
+
+#[cfg(test)]
+impl Revisions {
+    pub(super) fn oracle_snapshot(&self) -> super::OracleValue {
+        use super::oracle::*;
+        sequence(
+            self.slots.iter().map(|(slot, revision)| {
+                record([("slot", text(slot)), ("revision", optional(*revision, uint))])
+            }),
+        )
+    }
+}
+#[cfg(test)]
+impl Snapshot {
+    pub(super) fn oracle_snapshot(&self) -> super::OracleValue {
+        use super::oracle::*;
+        optional(self.0.as_ref(), |slots| {
+            sequence(slots.iter().map(|(slot, revision)| {
+                record([("slot", text(slot)), ("revision", optional(*revision, uint))])
+            }))
+        })
+    }
+}

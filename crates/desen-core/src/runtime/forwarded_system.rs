@@ -81,3 +81,29 @@ pub(crate) fn system_id(request: &mut Request) -> Option<&mut u64> {
 pub(crate) fn denied(message: &str) -> DataPart {
     DataPart::Error { kind: desen_frame::DataErrorKind::Denied, message: message.into() }
 }
+
+#[cfg(test)]
+impl Forwarded {
+    pub(super) fn oracle_snapshot(&self, o: &super::oracle::Observer<'_>) -> super::OracleValue {
+        use super::oracle::*;
+        let owner = |owner: SourceOwner| {
+            record([("thing", uint(owner.thing)), ("generation", uint(owner.generation))])
+        };
+        // SourceOwner.thing is the host's public semantic id, not a graph id.
+        let _ = o;
+        record([
+            (
+                "parents",
+                sequence(self.by_parent.iter().map(|(&id, r)| {
+                    record([("id", uint(id)), ("owner", owner(r.owner)), ("request", uint(r.request))])
+                })),
+            ),
+            (
+                "children",
+                sequence(self.by_child.iter().map(|((own, request), parent)| {
+                    record([("owner", owner(*own)), ("request", uint(*request)), ("parent", uint(*parent))])
+                })),
+            ),
+        ])
+    }
+}

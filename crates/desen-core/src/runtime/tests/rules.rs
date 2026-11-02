@@ -1726,7 +1726,7 @@ fn spread_maps_and_composites_assign_leaves() {
     .collect();
     // The map arrives at runtime: written straight into its cell.
     let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
-    let scope = scope::Scope {
+    let mut scope = scope::Scope {
         cx: &mut cx,
         g: &mut h.rt.g,
         site: world::Site::Thing(s, LayerKind::Own),

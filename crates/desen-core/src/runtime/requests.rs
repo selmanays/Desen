@@ -1923,3 +1923,111 @@ mod terminal_reply {
         }
     }
 }
+
+#[cfg(test)]
+impl Requests {
+    pub(super) fn oracle_local_handle(&self, h: &HandleRef) -> Option<bool> {
+        h.oracle_belongs_to(&self.released)
+            .then(|| self.handles.get(&h.id()).is_some_and(|r| r.reference == *h))
+    }
+    pub(super) fn oracle_cell_handle(&self, cell: NodeId) -> Option<u64> {
+        self.handles.iter().find_map(|(&id, h)| (h.cell == cell).then_some(id))
+    }
+    pub(super) fn oracle_snapshot<'a>(&'a self, o: &super::oracle::Observer<'a>) -> super::OracleValue {
+        use super::oracle::*;
+        fn clipboard<'a>(c: &'a ClipboardEntry, o: &super::oracle::Observer<'a>) -> OracleValue {
+            record([
+                ("owner", text(&c.owner)),
+                ("package", text(&c.package)),
+                ("text", text(&c.text)),
+                ("value", optional(c.value.as_ref(), |v| o.value(v))),
+            ])
+        }
+        fn failure(f: &Failure) -> OracleValue {
+            record([
+                ("kind", text(&f.kind)),
+                ("message", text(&f.message)),
+                ("code", optional(f.code, |n| uint(u64::from(n)))),
+                ("diagnostic", optional(f.diagnostic.as_ref(), |d| text(&format!("{d:?}")))),
+            ])
+        }
+        record([
+            ("next", uint(self.next_id)),
+            (
+                "handles",
+                sequence(self.handles.iter().map(|(&id, h)| {
+                    record([
+                        ("id", uint(id)),
+                        ("type", text(&h.reference.result_type().to_string())),
+                        ("result", o.cell(h.cell)),
+                        ("sent", boolean(h.sent)),
+                        ("references", uint(h.references)),
+                        ("cells", uint(h.cells)),
+                        ("updates_progress", boolean(h.updates_progress)),
+                        ("member", optional(h.member.as_deref(), text)),
+                        (
+                            "http",
+                            optional(h.http.as_ref(), |http| {
+                                record([
+                                    ("authorization", http.authorization.oracle_snapshot()),
+                                    ("member", text(&http.member)),
+                                    ("body", http.body.oracle_snapshot()),
+                                    ("stream", optional(http.stream.as_ref(), |s| s.oracle_snapshot())),
+                                ])
+                            }),
+                        ),
+                    ])
+                })),
+            ),
+            (
+                "files",
+                sequence(
+                    self.files
+                        .iter()
+                        .map(|(&id, file)| record([("id", uint(id)), ("reference", o.weak_file(file))])),
+                ),
+            ),
+            ("active", sequence(self.active.iter().map(|&id| uint(id)))),
+            ("cancelled", sequence(self.cancelled.iter().map(|&id| uint(id)))),
+            ("dirty_results", sequence(self.dirty_results.iter().map(|&id| uint(id)))),
+            ("released", sequence(self.released.borrow().iter().map(|&id| uint(id)))),
+            ("released_files", sequence(self.released_files.borrow().iter().map(|&id| uint(id)))),
+            (
+                "follow_ups",
+                sequence(self.follow_ups.iter().map(|d| {
+                    record([
+                        ("handle", o.handle(&d.handle)),
+                        ("fields", optional(d.fields.as_ref(), |v| o.value(v))),
+                        (
+                            "kind",
+                            text(match d.kind {
+                                TaskKind::Launch => "launch",
+                                TaskKind::Input { activation: true } => "input-active",
+                                TaskKind::Input { activation: false } => "input-inactive",
+                                TaskKind::FollowUp { activation: true } => "follow-up-active",
+                                TaskKind::FollowUp { activation: false } => "follow-up-inactive",
+                                TaskKind::Environment => "environment",
+                                TaskKind::Data => "data",
+                                TaskKind::Layout => "layout",
+                                TaskKind::Clock => "clock",
+                            }),
+                        ),
+                        ("time", real(d.time)),
+                        ("chunk", optional(d.chunk.as_ref(), |v| o.value(v))),
+                        ("failure", optional(d.failure.as_ref(), failure)),
+                        ("stream_pump", boolean(d.stream_pump)),
+                    ])
+                })),
+            ),
+            ("adapter", optional(self.adapter.as_ref(), |a| a.oracle_snapshot())),
+            ("system_allowed", optional(self.system_allowed, boolean)),
+            ("clipboard", optional(self.clipboard.as_ref(), |c| clipboard(c, o))),
+            ("pending_copies", sequence(self.pending_copies.iter().map(|c| clipboard(c, o)))),
+            ("invoked", sequence(self.invoked.iter().map(|&id| uint(id)))),
+            ("authorization", self.authorization.oracle_snapshot()),
+            ("forwarded", self.forwarded.oracle_snapshot(o)),
+            ("sources", self.sources.oracle_snapshot(o)),
+            ("samples", optional(self.samples.as_ref(), |s| s.oracle_snapshot(o))),
+        ])
+    }
+}

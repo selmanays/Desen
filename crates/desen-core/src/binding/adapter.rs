@@ -777,3 +777,34 @@ fn build_url(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+impl Adapter {
+    pub(crate) fn oracle_snapshot(&self) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::*;
+        // Endpoint/Binding contain only immutable strings, numeric positions,
+        // pointers and type/schema data; no native runtime references.
+        record([
+            ("input", self.file.oracle_input()),
+            ("bindings", text(&format!("{:?}", self.bindings))),
+            (
+                "contract",
+                sequence(self.contract.members().iter().map(|m| {
+                    record([
+                        ("identity", text(&m.identity())),
+                        (
+                            "params",
+                            sequence(m.params.iter().map(|p| {
+                                record([("name", text(&p.name)), ("type", text(&p.ty.to_string()))])
+                            })),
+                        ),
+                        ("result", text(&m.result.to_string())),
+                        ("errors", sequence(m.errors.iter().map(|e| text(e)))),
+                        ("paginated", boolean(m.paginated)),
+                        ("progress", boolean(m.progress)),
+                    ])
+                })),
+            ),
+        ])
+    }
+}

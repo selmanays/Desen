@@ -358,3 +358,42 @@ pub(super) fn forget(cx: &mut Cx<'_>, g: &mut G, mount: u64) {
         }
     }
 }
+
+impl Frames {
+    #[cfg(test)]
+    pub(in crate::runtime) fn oracle_snapshot<'a>(
+        &'a self,
+        o: &super::super::oracle::Observer<'a>,
+    ) -> super::super::oracle::OracleValue {
+        use super::super::oracle::{boolean, real, record, sequence, uint};
+        record([
+            ("overridden", sequence(self.overridden.iter().map(|&v| uint(v)))),
+            (
+                "entries",
+                sequence(
+                    self.entries
+                        .iter()
+                        .filter(|(mount, e)| e.release || self.overridden.contains(mount))
+                        .map(|(&mount, e)| {
+                            record([
+                                ("mount", uint(mount)),
+                                ("values", sequence(e.values.iter().map(|&n| o.stored(n)))),
+                                ("context", o.stored(e.context)),
+                                ("override", o.stored(e.override_cell)),
+                                ("release", boolean(e.release)),
+                                (
+                                    "environment",
+                                    record([
+                                        ("width", real(e.environment.width)),
+                                        ("height", real(e.environment.height)),
+                                        ("density", real(e.environment.density)),
+                                        ("rtl", boolean(e.environment.rtl)),
+                                    ]),
+                                ),
+                            ])
+                        }),
+                ),
+            ),
+        ])
+    }
+}

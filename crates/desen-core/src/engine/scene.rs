@@ -270,6 +270,12 @@ pub trait Scene: AsScene {
         false
     }
 
+    /// Visits the exact native target owners of border-box update handlers.
+    /// False means unknown: the caller keeps the complete reference route.
+    fn layout_update_targets(&mut self, _visit: &mut dyn FnMut(ThingId)) -> bool {
+        false
+    }
+
     /// The last pass changed a thing's on-screen state (07 §7.2–3).
     /// Returns whether its lifecycle event needs a layout task.
     fn set_on_screen(&mut self, _thing: ThingId, _shown: bool) -> bool {

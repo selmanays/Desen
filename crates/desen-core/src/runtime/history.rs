@@ -854,3 +854,136 @@ pub(crate) fn group_cell(w: &mut World, g: &mut G, cell: NodeId, key: Value) -> 
     change(w, g, owner, |s| s.joining = Some((group, key)));
     true
 }
+
+#[cfg(test)]
+pub(super) fn oracle_signal(stack: &Stack) -> NodeId {
+    stack.signal
+}
+#[cfg(test)]
+pub(super) fn oracle_snapshot<'a>(w: &'a World, o: &super::oracle::Observer<'a>) -> super::OracleValue {
+    use super::oracle::*;
+    fn owner(owner: Owner, o: &super::oracle::Observer<'_>) -> OracleValue {
+        record([("thing", o.thing_semantic(owner.0)), ("layer", text(layer(owner.1)))])
+    }
+    fn step<'a>(s: &'a Step, o: &super::oracle::Observer<'a>) -> OracleValue {
+        record([
+            ("id", uint(s.id)),
+            ("group", uint(s.group)),
+            (
+                "values",
+                sorted(s.values.iter().map(|(&cell, (before, after))| {
+                    record([
+                        ("cell", o.cell_address(cell)),
+                        ("before", o.value(before)),
+                        ("after", o.value(after)),
+                    ])
+                })),
+            ),
+        ])
+    }
+    fn stack<'a>(s: &'a Stack, o: &super::oracle::Observer<'a>) -> OracleValue {
+        record([
+            ("cells", sequence(s.cells.iter().map(|&n| o.cell_address(n)))),
+            ("signal", o.cell(s.signal)),
+            ("mounting", boolean(s.mounting)),
+            ("pending_layout", boolean(s.pending_layout)),
+            ("undo", sequence(s.undo.iter().map(|s| step(s, o)))),
+            ("redo", sequence(s.redo.iter().map(|s| step(s, o)))),
+            (
+                "open",
+                optional(s.open.as_ref(), |(group, s)| {
+                    record([("group", uint(*group)), ("step", step(s, o))])
+                }),
+            ),
+            (
+                "joining",
+                optional(s.joining.as_ref(), |(id, key)| record([("id", uint(*id)), ("key", o.value(key))])),
+            ),
+            (
+                "group",
+                optional(s.group.as_ref(), |(key, id)| record([("key", o.value(key)), ("id", uint(*id))])),
+            ),
+            (
+                "causes",
+                sorted(
+                    s.causes
+                        .iter()
+                        .map(|(&cell, &id)| record([("cell", o.cell_address(cell)), ("step", uint(id))])),
+                ),
+            ),
+            ("replayed", sorted(s.replayed.iter().map(|&cell| o.cell_address(cell)))),
+        ])
+    }
+    let h = &w.history;
+    let c = &h.context;
+    let context = record([
+        ("serial", uint(c.serial)),
+        ("group", uint(c.group)),
+        ("task_group", uint(c.task_group)),
+        (
+            "mode",
+            text(match c.mode {
+                Mode::Task => "task",
+                Mode::Pointer => "pointer",
+                Mode::Typing => "typing",
+                Mode::Move => "move",
+            }),
+        ),
+        ("pointer", optional(c.pointer, |(id, group)| record([("id", uint(id)), ("group", uint(group))]))),
+        (
+            "gesture",
+            optional(c.gesture.as_ref(), |(group, kinds)| {
+                record([
+                    ("group", uint(*group)),
+                    ("kinds", sequence(kinds.iter().map(|k| text(&format!("{k:?}"))))),
+                ])
+            }),
+        ),
+        (
+            "typing",
+            optional(c.typing, |(thing, group, time)| {
+                record([("thing", o.thing_semantic(thing)), ("group", uint(group)), ("time", real(time))])
+            }),
+        ),
+        ("typing_target", optional(c.typing_target, |r| o.thing_semantic(r))),
+        ("typing_accepted", boolean(c.typing_accepted)),
+        ("task_changed", boolean(c.task_changed)),
+        (
+            "moving",
+            optional(c.moving.as_ref(), |(thing, key, group)| {
+                record([("thing", o.thing_semantic(*thing)), ("key", text(key)), ("group", uint(*group))])
+            }),
+        ),
+        ("ending", boolean(c.ending)),
+        ("initial_layout", boolean(c.initial_layout)),
+    ]);
+    let stacks = w.pre_order().into_iter().flat_map(|r| {
+        let t = w.thing(r).expect("actual history owner");
+        [(LayerKind::Own, t.own.history.as_ref()), (LayerKind::Template, t.template_decls.history.as_ref())]
+            .into_iter()
+            .filter_map(move |(l, s)| {
+                s.map(|s| record([("owner", owner(Owner(r, l), o)), ("stack", stack(s, o))]))
+            })
+    });
+    record([
+        (
+            "cells",
+            sorted(
+                h.cells
+                    .iter()
+                    .map(|(&cell, &own)| record([("cell", o.cell_address(cell)), ("owner", owner(own, o))])),
+            ),
+        ),
+        ("owners", sorted(h.owners.iter().map(|&own| owner(own, o)))),
+        ("stacks", sequence(stacks)),
+        (
+            "journal",
+            sequence(
+                h.journal.iter().map(|(own, s)| record([("owner", owner(*own, o)), ("stack", stack(s, o))])),
+            ),
+        ),
+        ("context", context),
+        ("via_input", boolean(h.via_input)),
+        ("syncing", boolean(h.syncing)),
+    ])
+}

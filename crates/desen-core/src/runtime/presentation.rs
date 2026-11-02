@@ -445,3 +445,34 @@ pub(crate) fn schedule(w: &World) -> (bool, Option<f64>) {
         [clock_due, transition_due].into_iter().flatten().min_by(f64::total_cmp),
     )
 }
+
+impl Presentations {
+    #[cfg(test)]
+    pub(in crate::runtime) fn oracle_snapshot<'a>(
+        &'a self,
+        o: &super::oracle::Observer<'a>,
+    ) -> super::oracle::OracleValue {
+        use super::oracle::{boolean, optional, record, sequence, text, uint};
+        record([
+            (
+                "frozen",
+                sequence(self.nodes.iter().flat_map(|(&mount, nodes)| {
+                    nodes.iter().filter(|(_, e)| e.gate_active || e.snapshot.is_some()).map(
+                        move |(leaf, e)| {
+                            record([
+                                ("mount", uint(mount)),
+                                ("leaf", text(leaf.path())),
+                                ("gate_active", boolean(e.gate_active)),
+                                ("snapshot", optional(e.snapshot.as_ref(), |s| s.oracle_snapshot(o))),
+                            ])
+                        },
+                    )
+                })),
+            ),
+            ("clocks", self.clocks.oracle_snapshot(o)),
+            ("transitions", self.transitions.oracle_snapshot(o)),
+            ("frames", self.frames.oracle_snapshot(o)),
+            ("animation_reports", o.reported_things(self.animations.oracle_reports())),
+        ])
+    }
+}

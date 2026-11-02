@@ -7,7 +7,7 @@
 //! thing exists (07 §8.2). Mounting a copy creates a new thing with a new
 //! identity; unmounting drops it and its state.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::dispatch;
@@ -70,6 +70,7 @@ pub(crate) fn key_text(key: &Value) -> String {
 }
 
 pub(crate) fn bump_structure(cx: &mut Cx<'_>, g: &mut G, ids: bool) {
+    cx.w.invalidate_lifecycle_cache();
     for cell in [Some(cx.w.structure), ids.then_some(cx.w.id_structure)].into_iter().flatten() {
         let next = match cx.read(g, cell) {
             Ok(Value::Number(n)) => n + 1.0,
@@ -304,17 +305,19 @@ fn add_copy(
     let def = cx.w.slot(slot).map(|s| s.def);
     let d = def.and_then(|d| program.def(d));
     let has_index = d.and_then(|d| d.repeat.as_ref()).is_some_and(|r| r.index.is_some());
-    let item = item.map(|v| g.cell(v));
-    let index = if has_index { index.map(|v| g.cell(v)) } else { None };
+    let item_source = item;
+    let index_source = if has_index { index } else { None };
     // The node's kind names the copy, so it is registered once the copy
     // has its id.
     let mounted = mounted_node(g, &program, def);
     let copy = cx.w.add_copy(Copy {
         slot,
         key,
-        item,
-        index,
-        params: Vec::new(),
+        item_source,
+        item: None,
+        index_source,
+        index: None,
+        params: BTreeMap::new(),
         bind_aliases: None,
         mounted,
         applied: false,
@@ -330,7 +333,7 @@ fn add_copy(
     // On the canvas the root's parameters are cells its scope starts
     // (08 §9.1 item 1).
     let canvas_root = is_root && cx.w.canvas.is_some() && d.is_some_and(|d| d.instance.is_none());
-    let mut params = Vec::with_capacity(declared.len());
+    let mut params = BTreeMap::new();
     for (index, param) in declared.iter().enumerate() {
         let node = if canvas_root {
             g.cell(Value::None)
@@ -349,15 +352,16 @@ fn add_copy(
                     });
             g.cell(start)
         } else {
-            cx.derived(g, NodeKind::Param { copy, index })
+            // The immutable declaration is already its address. An unread
+            // argument needs no Graph cache until an actual consumer resolves it.
+            continue;
         };
-        params.push(node);
+        params.insert(index, node);
     }
-    let bind_aliases = (declared.iter().filter(|param| param.bind).count() > 1)
-        .then(|| cx.derived(g, NodeKind::BindAliases { copy }));
+    // Alias checking is a derived cache, not mount state. Allocate its
+    // graph node at the first actual bind-argument write resolution.
     if let Some(c) = cx.w.copy_mut(copy) {
         c.params = params.clone();
-        c.bind_aliases = bind_aliases;
     }
     if canvas_root && let Some(def) = def {
         let key = cx.w.copy(copy).map_or(Value::None, |c| c.key.clone());
@@ -366,8 +370,8 @@ fn add_copy(
         if let (Some(root), Some(name)) = (root, name) {
             super::canvas::example_scope(cx, g, Site::Copy(copy, LayerKind::Own), &name, &root);
         }
-        for (param, cell) in declared.iter().zip(params) {
-            let value = root_argument(cx, g, copy, param);
+        for (index, cell) in params {
+            let value = root_argument(cx, g, copy, &declared[index]);
             g.write(cell, value);
         }
     }
@@ -646,12 +650,8 @@ fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
         let params = match layer {
             LayerKind::Template => c.params.clone(),
             LayerKind::Own if template.is_none() && parent.is_none() => c.params.clone(),
-            LayerKind::Own => Vec::new(),
+            LayerKind::Own => BTreeMap::new(),
         };
-        let derived_count = program.def(*layer_def).map_or(0, |d| d.layer.derived.len());
-        let derived: Vec<_> = (0..derived_count)
-            .map(|index| cx.derived(g, NodeKind::Derived { thing: r, layer: *layer, index }))
-            .collect();
         let source_count = program.def(*layer_def).map_or(0, |d| d.layer.sources.len());
         let sources: Vec<_> = (0..source_count)
             .map(|index| {
@@ -670,7 +670,6 @@ fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
                 LayerKind::Own => &mut t.own,
             };
             nodes.params = params;
-            nodes.derived = derived;
             nodes.sources = sources;
         }
         if !init_locals(cx, g, r, *layer, *layer_def) {
@@ -913,6 +912,7 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     if let Some(t) = cx.w.thing_mut(r) {
         t.listeners_detached = true;
     }
+    cx.w.invalidate_lifecycle_cache();
     let pending_disappear = cx.w.visibility_events.iter().any(|(thing, shown)| *thing == r && !*shown);
     if pending_disappear || cx.w.thing(r).is_some_and(|t| t.on_screen) {
         cx.w.visibility_events.retain(|(thing, _)| *thing != r);
@@ -1002,7 +1002,7 @@ fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
             super::sources::detach(cx, *id);
         }
     }
-    for id in t.own.derived.iter().chain(&t.template_decls.derived).chain(caches).chain(holds) {
+    for id in t.own.derived.values().chain(t.template_decls.derived.values()).chain(caches).chain(holds) {
         cx.remove_node(g, *id);
     }
     t.leaves.clear();
@@ -1021,7 +1021,7 @@ fn strip_slot(cx: &mut Cx<'_>, g: &mut G, slot: &Slot) {
 /// Removes a taken copy's parameters but its own `bind` cells, and its
 /// `existence.mounted` input.
 fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
-    for node in &copy.params {
+    for node in copy.params.values() {
         if cx.w.nodes.remove(node).is_some() {
             g.remove(*node);
         }
@@ -1079,7 +1079,7 @@ pub(crate) fn finish_slot(cx: &mut Cx<'_>, id: SlotId, slot: Slot) {
 /// Frees a taken and stripped copy: its cells (its own `bind` cells, item
 /// and index) and its place. Removing a removed node does nothing.
 pub(crate) fn finish_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId, copy: Copy) {
-    for node in copy.params.iter().chain(&copy.item).chain(&copy.index) {
+    for node in copy.params.values().chain(&copy.item).chain(&copy.index) {
         g.remove(*node);
     }
     cx.w.release_copy(id);
@@ -1121,7 +1121,9 @@ pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: Thi
     rec.listeners_detached = false;
     let params = cx.w.copy(rec.copy).map(|c| c.params.clone()).unwrap_or_default();
     for (layer, nodes) in [(LayerKind::Own, &mut rec.own), (LayerKind::Template, &mut rec.template_decls)] {
-        for (index, node) in nodes.derived.iter_mut().enumerate() {
+        // Rebuild only declarations that this real mounting had read.
+        // Unread lexical addresses still have no graph cache to restore.
+        for (&index, node) in &mut nodes.derived {
             *node = cx.derived(g, NodeKind::Derived { thing: r, layer, index });
         }
         if !nodes.params.is_empty() {
@@ -1148,11 +1150,11 @@ pub(crate) fn revive_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId, mut slot: Slot
 /// Puts back a copy a rolled back transaction took out, with new
 /// parameter and `existence.mounted` nodes; its slot is back already.
 pub(crate) fn revive_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId, mut copy: Copy) {
-    let program = cx.w.program.clone();
-    if let Some(slot) = cx.w.slot(copy.slot).cloned() {
-        let declared = declared_params(&program, slot.def, slot.parent.is_none());
-        for ((index, node), param) in copy.params.iter_mut().enumerate().zip(declared) {
-            if !own_bind_cell(&program, slot.def, param) {
+    if cx.w.slot(copy.slot).is_some() {
+        for (&index, node) in &mut copy.params {
+            // Private bind and canvas parameter cells survive stripping. Only
+            // real parameter caches that existed before rollback are rebuilt.
+            if g.stored_cell(*node).is_none() {
                 *node = cx.derived(g, NodeKind::Param { copy: id, index });
             }
         }
@@ -1161,7 +1163,7 @@ pub(crate) fn revive_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId, mut copy: Copy
         copy.bind_aliases = Some(cx.derived(g, NodeKind::BindAliases { copy: id }));
     }
     let def = cx.w.slot(copy.slot).map(|slot| slot.def);
-    let mounted = mounted_node(g, &program, def);
+    let mounted = mounted_node(g, &cx.w.program, def);
     copy.mounted = mounted;
     if let Some(mounted) = mounted {
         cx.w.nodes.insert(mounted, NodeKind::Mounted { copy: id });
@@ -1209,14 +1211,12 @@ pub(crate) fn input_changed(cx: &mut Cx<'_>, g: &mut G, kind: NodeKind) -> bool 
                 }
                 #[cfg(test)]
                 SOURCE_COPY_READS.with(|count| count.set(count.get() + 1));
-                let Some((same_key, item_cell, index_cell)) =
-                    cx.w.copy(*copy).map(|c| (c.key == *key, c.item, c.index))
+                let Some((same_key, current_item, current_index)) =
+                    cx.w.copy(*copy).map(|c| (c.key == *key, c.item_source.clone(), c.index_source.clone()))
                 else {
                     changed = true;
                     break;
                 };
-                let current_item = item_cell.and_then(|id| cx.read(g, id).ok());
-                let current_index = index_cell.and_then(|id| cx.read(g, id).ok());
                 let same_item = match (&current_item, item) {
                     (Some(current), Some(item)) => current.same(item),
                     (None, None) => true,
@@ -1257,9 +1257,8 @@ fn source_difference(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Option<bool> {
         let [key, item, index] = &parts[..] else { return None };
         #[cfg(test)]
         SOURCE_COPY_READS.with(|count| count.set(count.get() + 1));
-        let (same_key, item_cell, index_cell) = cx.w.copy(copy).map(|c| (c.key == *key, c.item, c.index))?;
-        let current_item = item_cell.and_then(|id| cx.read(g, id).ok());
-        let current_index = index_cell.and_then(|id| cx.read(g, id).ok());
+        let (same_key, current_item, current_index) =
+            cx.w.copy(copy).map(|c| (c.key == *key, c.item_source.clone(), c.index_source.clone()))?;
         if !same_key
             || current_item.as_ref().is_none_or(|current| !current.same(item))
             || current_index.as_ref().is_some_and(|current| current != index)
@@ -1363,6 +1362,16 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
             };
             let Some(c) = cx.w.copy_mut(copy) else { continue };
             let old_key = std::mem::replace(&mut c.key, key.clone());
+            if c.item_source.is_some()
+                && let Some(item) = item
+            {
+                c.item_source = Some(item.clone());
+            }
+            if c.index_source.is_some()
+                && let Some(index) = index
+            {
+                c.index_source = Some(index.clone());
+            }
             let (thing, item_cell, index_cell, mounted) = (c.thing, c.item, c.index, c.mounted);
             if key != old_key
                 && let Some(thing) = thing

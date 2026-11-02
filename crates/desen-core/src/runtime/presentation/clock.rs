@@ -348,3 +348,46 @@ pub(super) fn snapshot(clocks: &Clocks, mount: u64) -> Option<crate::motion::tim
 pub(super) fn frame_time(clocks: &Clocks) -> Option<f64> {
     clocks.frame_time
 }
+
+impl Clocks {
+    #[cfg(test)]
+    pub(in crate::runtime) fn oracle_snapshot<'a>(
+        &'a self,
+        o: &super::super::oracle::Observer<'a>,
+    ) -> super::super::oracle::OracleValue {
+        use super::super::oracle::{boolean, optional, real, record, sequence, uint};
+        record([
+            (
+                "entries",
+                sequence(self.entries.iter().map(|(&mount, e)| {
+                    record([
+                        ("mount", uint(mount)),
+                        ("thing", o.thing_semantic(e.thing)),
+                        ("active", boolean(e.active)),
+                        ("start", optional(e.start, real)),
+                        ("due", optional(e.due, real)),
+                        ("position", o.stored(e.position)),
+                        (
+                            "phase",
+                            optional(e.phase, |p| {
+                                record([
+                                    ("origin", real(p.origin)),
+                                    ("duration", real(p.duration)),
+                                    ("repeat", real(p.repeat)),
+                                    ("iteration", real(p.iteration)),
+                                    ("u", real(p.u)),
+                                    ("reverse", boolean(p.reverse)),
+                                    ("finished", boolean(p.finished)),
+                                    ("alternate", boolean(p.alternate)),
+                                ])
+                            }),
+                        ),
+                    ])
+                })),
+            ),
+            ("active", sequence(self.active.iter().map(|&v| uint(v)))),
+            ("frame_time", optional(self.frame_time, real)),
+            ("pending_reports", o.reported_things(self.reports.as_ref())),
+        ])
+    }
+}

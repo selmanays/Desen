@@ -144,3 +144,18 @@ pub(crate) fn thing_by_id(
     };
     (ranked.first().map(|r| r.3), tie)
 }
+
+#[cfg(test)]
+impl FrozenName {
+    pub(super) fn oracle_snapshot<'a>(
+        &'a self,
+        o: &super::oracle::Observer<'a>,
+    ) -> super::oracle::OracleValue {
+        use super::oracle::{record, sequence};
+        record([
+            ("anchor", o.thing_semantic(self.anchor)),
+            ("definitions", sequence(self.down.iter().map(|d| o.definition(*d)))),
+            ("keys", sequence(self.keys.iter().map(|v| o.value(v)))),
+        ])
+    }
+}

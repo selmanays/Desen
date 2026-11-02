@@ -9,6 +9,7 @@ use super::measure::Measure;
 use super::memo::Memo;
 use super::style::{Direction, PanBounds, PositionMode, Scroll, Style, Transform, finite};
 use super::tree::{LayoutTree, NodeId};
+use super::window::{LinearWindow, WindowKey};
 
 #[cfg(test)]
 std::thread_local! {
@@ -33,6 +34,65 @@ std::thread_local! {
 #[cfg(test)]
 pub(super) fn take_group_sibling_visits() -> usize {
     GROUP_SIBLING_VISITS.with(|visits| visits.replace(0))
+}
+
+// Neutral owner-work probe; armed only by the focused regression. It is
+// identical on BASE/GREEN and allocates nothing in unrelated tests.
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct SolverOwnerObservation {
+    counts: [usize; 6],
+    topology_journal_checks: usize,
+    local_measurements: usize,
+    anchor_child_visits: usize,
+    projected_row_reads: usize,
+    node_mutations: Vec<NodeId>,
+}
+#[cfg(test)]
+std::thread_local! {
+    static SOLVER_OWNER_OBSERVATION: std::cell::RefCell<Option<SolverOwnerObservation>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+fn begin_solver_owner_observation() {
+    SOLVER_OWNER_OBSERVATION.with(|value| *value.borrow_mut() = Some(SolverOwnerObservation::default()));
+}
+#[cfg(test)]
+fn take_solver_owner_observation() -> SolverOwnerObservation {
+    SOLVER_OWNER_OBSERVATION.with(|value| value.borrow_mut().take().unwrap())
+}
+#[cfg(test)]
+fn record_solver_owner_work(owner: usize, units: usize, node: Option<NodeId>) {
+    SOLVER_OWNER_OBSERVATION.with(|value| {
+        if let Some(observation) = value.borrow_mut().as_mut() {
+            observation.counts[owner] += units;
+            if let Some(node) = node {
+                observation.node_mutations.push(node);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+fn record_topology_journal_check() {
+    SOLVER_OWNER_OBSERVATION.with(|value| {
+        if let Some(observation) = value.borrow_mut().as_mut() {
+            observation.topology_journal_checks += 1;
+        }
+    });
+}
+
+#[cfg(test)]
+fn record_local_solver_work(owner: usize) {
+    SOLVER_OWNER_OBSERVATION.with(|value| {
+        if let Some(observation) = value.borrow_mut().as_mut() {
+            match owner {
+                0 => observation.local_measurements += 1,
+                1 => observation.anchor_child_visits += 1,
+                2 => observation.projected_row_reads += 1,
+                _ => unreachable!(),
+            }
+        }
+    });
 }
 
 /// What layout needs from the environment (spec 07 §17 DEFAULT_ENVIRONMENT).
@@ -93,7 +153,7 @@ struct Anchor {
 }
 
 /// The settled layout of one node: the data behind its layout readouts.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeLayout {
     /// The node has been laid out at least once, or placed as a culled
     /// virtual item.
@@ -275,6 +335,8 @@ impl CacheKey {
 /// Per-node facts derived once per layout.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Info {
+    transient_stamp: u64,
+    source_order: u32,
     pub participates: bool,
     pub direction: Direction,
     pub flow_start: u32,
@@ -299,6 +361,38 @@ pub(super) struct Info {
     /// [`Layout::lay_out`]): a virtual item so marked is never culled, and
     /// only a scroller so marked is one a reveal may move.
     pub kept: bool,
+}
+
+impl Info {
+    fn reset_transient(&mut self, pass: u64) {
+        if self.transient_stamp == pass {
+            return;
+        }
+        self.transient_stamp = pass;
+        self.measure_whole = false;
+        self.live = false;
+        self.counted = false;
+        self.auto_min = [None; 2];
+        self.anchor_was = None;
+        self.kept = false;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TopologyKey {
+    generation: u32,
+    parent: Option<NodeId>,
+    order_revision: u64,
+    projected_order: bool,
+    visible: bool,
+    exiting: bool,
+    direction: Option<Direction>,
+    position: PositionMode,
+    order: u64,
+    scrolling: bool,
+    virtualizing: bool,
+    text_input: bool,
+    each_group: Option<u32>,
 }
 
 /// One in-flow child while its parent's flow runs.
@@ -422,6 +516,11 @@ struct FlowBand {
 #[derive(Debug, Default)]
 pub(super) struct Scratch {
     pub info: Vec<Info>,
+    topology_keys: Vec<Option<TopologyKey>>,
+    topology_identity: std::sync::Weak<()>,
+    topology_mark: u64,
+    topology_direction: Direction,
+    topology_virtualize: bool,
     /// Border-box sizes by node and axis inputs, for `size_node`. A node is
     /// measured under one more input for each ancestor that measures its
     /// content at a size of its own, so the deeper it is, the more inputs it
@@ -439,7 +538,17 @@ pub(super) struct Scratch {
     pub out_list: Vec<NodeId>,
     pub work: Vec<Item>,
     pub placed: Vec<Placed>,
+    /// Exact resolved prefixes reused only while source/context identities match.
+    linear_windows: crate::base::hash::WordMap<NodeId, LinearWindow>,
+    computed: Vec<NodeId>,
+    /// Accepted native local measurement; true only after indexed arrangement.
+    local_windows: crate::base::hash::WordMap<NodeId, bool>,
+    computed_marks: Vec<u64>,
+    computed_recording: bool,
     groups: Vec<GroupAvg>,
+    local_group_ids: Vec<NodeId>,
+    local_group_sizes: Vec<(NodeId, Size)>,
+    anchor_candidates: Vec<NodeId>,
     cull_ranges: Vec<CullRange>,
     /// Parent measurements have been folded once in canonical child order.
     group_parents: crate::base::hash::WordSet<Option<NodeId>>,
@@ -447,7 +556,7 @@ pub(super) struct Scratch {
     order: Vec<(f64, u32, NodeId)>,
     stack: Vec<NodeId>,
     /// The anchor search: a thing and its parent's origin in world space.
-    anchor_stack: Vec<(NodeId, Point)>,
+    anchor_stack: Vec<(NodeId, usize, Point)>,
     /// The reveal's path from its target up to a scroller, and the frames
     /// of the sticky things on it before their shift.
     reveal_path: Vec<NodeId>,
@@ -458,6 +567,38 @@ pub(super) struct Scratch {
     /// solver with one.
     #[cfg(test)]
     pub reference: Option<Reference>,
+}
+
+impl Scratch {
+    fn note_computed(&mut self, id: NodeId, pass: u64) {
+        if !self.computed_recording {
+            return;
+        }
+        let Some(mark) = self.computed_marks.get_mut(id as usize) else { return };
+        if *mark != pass {
+            *mark = pass;
+            self.computed.push(id);
+        }
+    }
+}
+
+// A direct culled row's main-axis frame is an exact retained prefix value.
+// Returning an owned Copy readout allows on-demand projection without
+// mutating a shared row or eagerly rewriting unrelated offscreen slots.
+fn projected_node(nodes: &[NodeLayout], scratch: &Scratch, id: NodeId) -> Option<NodeLayout> {
+    let mut node = *nodes.get(id as usize)?;
+    if node.culled
+        && let Some(scroller) = scratch.info.get(id as usize).and_then(|info| info.virt)
+        && let Some(cache) = scratch.linear_windows.get(&scroller)
+        && cache.ready()
+        && nodes.get(scroller as usize).is_some_and(|owner| owner.generation == cache.key.generation)
+        && let Some(index) = cache.index(id)
+    {
+        #[cfg(test)]
+        record_local_solver_work(2);
+        node.frame = cache.item(index).rect;
+    }
+    Some(node)
 }
 
 /// A straightforward way of solving that the tests compare the solver with:
@@ -576,7 +717,22 @@ impl Layout {
     /// Only the settled values used by geometry readouts, without layout
     /// work queues or measurement scratch.
     pub(crate) fn readout_snapshot(&self) -> Self {
-        Self { nodes: self.nodes.clone(), env: self.env, pass: self.pass, ..Self::default() }
+        let mut nodes = self.nodes.clone();
+        for (&scroller, cache) in &self.scratch.linear_windows {
+            if !cache.ready()
+                || nodes.get(scroller as usize).is_none_or(|owner| owner.generation != cache.key.generation)
+            {
+                continue;
+            }
+            cache.visit_items(|item| {
+                if self.scratch.info.get(item.id as usize).is_some_and(|info| info.virt == Some(scroller))
+                    && let Some(node) = nodes.get_mut(item.id as usize).filter(|node| node.culled)
+                {
+                    node.frame = item.rect;
+                }
+            });
+        }
+        Self { nodes, env: self.env, pass: self.pass, ..Self::default() }
     }
     pub fn new() -> Self {
         Layout::default()
@@ -607,6 +763,16 @@ impl Layout {
     ) -> LayoutReport {
         self.env = env.sanitized();
         self.pass = self.pass.wrapping_add(1);
+        self.scratch.computed.clear();
+        self.scratch.local_windows.clear();
+        let touched_capacity = self.nodes.len().max(tree.capacity());
+        if self.scratch.computed_marks.len() < touched_capacity {
+            self.scratch.computed_marks.resize(touched_capacity, 0);
+        }
+        if self.pass == 0 {
+            self.scratch.computed_marks.fill(u64::MAX);
+        }
+        self.scratch.computed_recording = true;
         self.sync_generations(tree);
         self.sync_revisions(tree);
         self.skip_anchoring.sort_unstable();
@@ -639,9 +805,20 @@ impl Layout {
         }
         solver.apply_sticky();
         report.unsettled = solver.unsettled;
+        #[cfg(test)]
+        record_solver_owner_work(
+            5,
+            self.scratch.sizes.active_owner_count()
+                + self.scratch.fit_widths.active_owner_count()
+                + self.scratch.baselines.active_owner_count(),
+            None,
+        );
         self.scratch.sizes.finish();
         self.scratch.fit_widths.finish();
         self.scratch.baselines.finish();
+        self.scratch
+            .linear_windows
+            .retain(|&id, cache| cache.ready() && tree.generation(id) == Some(cache.key.generation));
         self.skip_anchoring.clear();
         self.lay_out.clear();
         self.reveal = None;
@@ -649,6 +826,7 @@ impl Layout {
         if self.scratch.flow_bands.is_empty() {
             self.scratch.flow_bands = Default::default();
         }
+        self.scratch.computed_recording = false;
         report
     }
 
@@ -730,6 +908,14 @@ impl Layout {
         } else {
             Size::ZERO
         };
+        #[cfg(test)]
+        record_solver_owner_work(
+            5,
+            self.scratch.sizes.active_owner_count()
+                + self.scratch.fit_widths.active_owner_count()
+                + self.scratch.baselines.active_owner_count(),
+            None,
+        );
         self.scratch.sizes.finish();
         self.scratch.fit_widths.finish();
         self.scratch.baselines.finish();
@@ -738,8 +924,22 @@ impl Layout {
 
     /// The settled layout of `id`, or `None` when the id is not in the tree
     /// that was laid out last.
-    pub fn node(&self, id: NodeId) -> Option<&NodeLayout> {
-        self.nodes.get(id as usize)
+    pub fn node(&self, id: NodeId) -> Option<NodeLayout> {
+        projected_node(&self.nodes, &self.scratch, id)
+    }
+
+    /// Actual native rows touched by the latest compute, including
+    /// active-to-culled transitions. Repeated reads do not consume it.
+    /// No unchanged node scan is used to construct this frontier.
+    pub fn computed_nodes(&self) -> &[NodeId] {
+        &self.scratch.computed
+    }
+
+    /// A real local extent update followed by its indexed arrangement in
+    /// this compute. No estimate, full-flow rebuild or previous-pass cache
+    /// alone issues this internal certificate.
+    pub(crate) fn locally_measured_window(&self, id: NodeId) -> bool {
+        self.scratch.local_windows.get(&id) == Some(&true)
     }
 
     /// In-flow children in the current native preparation's layout order.
@@ -804,11 +1004,16 @@ impl Layout {
         let same =
             self.generation_sync.as_ref().is_some_and(|(owner, _)| Arc::ptr_eq(owner, tree.identity()));
         let full = !same;
+        if !same {
+            self.scratch.linear_windows.clear();
+        }
         #[cfg(test)]
         let full = full || self.full_sync;
         let mark = self.generation_sync.as_ref().map_or(0, |(_, mark)| *mark);
         let count = self.nodes.len();
         let nodes = &mut self.nodes;
+        let scratch = &mut self.scratch;
+        let pass = self.pass;
         let mut sync = |id: NodeId| {
             #[cfg(test)]
             SYNC_WORK.with(|work| {
@@ -820,6 +1025,7 @@ impl Layout {
             let generation = tree.generation(id).unwrap_or(0);
             if node.generation != generation {
                 *node = NodeLayout::fresh(generation);
+                scratch.note_computed(id, pass);
             }
         };
         if full {
@@ -836,6 +1042,7 @@ impl Layout {
         for id in self.remeasured.drain(..) {
             if let Some(node) = self.nodes.get_mut(id as usize) {
                 node.remeasure = false;
+                self.scratch.note_computed(id, self.pass);
             }
         }
         let same = self.revision_sync.as_ref().is_some_and(|(owner, _)| Arc::ptr_eq(owner, tree.identity()));
@@ -846,6 +1053,8 @@ impl Layout {
         let count = self.nodes.len();
         let nodes = &mut self.nodes;
         let remeasured = &mut self.remeasured;
+        let scratch = &mut self.scratch;
+        let pass = self.pass;
         let mut sync = |id: NodeId| {
             #[cfg(test)]
             SYNC_WORK.with(|work| {
@@ -861,6 +1070,7 @@ impl Layout {
                 remeasured.push(id);
             }
             node.revision = revision;
+            scratch.note_computed(id, pass);
         };
         if full {
             for id in 0..count as NodeId {
@@ -872,8 +1082,8 @@ impl Layout {
         self.revision_sync = Some((tree.identity().clone(), tree.change_mark()));
     }
 
-    pub(super) fn state(&self, tree: &LayoutTree, id: NodeId) -> Option<&NodeLayout> {
-        let node = self.nodes.get(id as usize)?;
+    pub(super) fn state(&self, tree: &LayoutTree, id: NodeId) -> Option<NodeLayout> {
+        let node = self.node(id)?;
         (tree.generation(id) == Some(node.generation)).then_some(node)
     }
 }
@@ -958,11 +1168,15 @@ impl<'a> Solver<'a> {
     }
 
     pub fn info(&self, id: NodeId) -> Info {
-        self.s.info.get(id as usize).copied().unwrap_or_default()
+        let mut info = self.s.info.get(id as usize).copied().unwrap_or_default();
+        info.reset_transient(self.pass);
+        info
     }
 
     pub fn info_mut(&mut self, id: NodeId) -> Option<&mut Info> {
-        self.s.info.get_mut(id as usize)
+        let info = self.s.info.get_mut(id as usize)?;
+        info.reset_transient(self.pass);
+        Some(info)
     }
 
     pub(super) fn record_flow_band(&mut self, parent: NodeId, child: NodeId, start: f64, end: f64) {
@@ -978,7 +1192,18 @@ impl<'a> Solver<'a> {
     }
 
     pub fn node_mut(&mut self, id: NodeId) -> Option<&mut NodeLayout> {
+        #[cfg(test)]
+        if self.nodes.get(id as usize).is_some() {
+            record_solver_owner_work(4, 1, Some(id));
+        }
+        if self.nodes.get(id as usize).is_some() {
+            self.s.note_computed(id, self.pass);
+        }
         self.nodes.get_mut(id as usize)
+    }
+
+    fn node(&self, id: NodeId) -> Option<NodeLayout> {
+        projected_node(self.nodes, self.s, id)
     }
 
     pub fn dir(&self, id: NodeId) -> Direction {
@@ -990,7 +1215,81 @@ impl<'a> Solver<'a> {
     }
 
     pub fn flow_child(&self, index: usize) -> NodeId {
+        #[cfg(test)]
+        record_solver_owner_work(2, 1, None);
         self.s.flow_list.get(index).copied().unwrap_or(0)
+    }
+
+    fn topology_key(&self, id: NodeId) -> Option<TopologyKey> {
+        let generation = self.tree.generation(id)?;
+        let style = self.style(id);
+        Some(TopologyKey {
+            generation,
+            parent: self.tree.parent(id),
+            order_revision: self.tree.order_revision(id),
+            projected_order: self.tree.projected_order(id),
+            visible: style.visible,
+            exiting: style.exiting,
+            direction: style.direction,
+            position: style.position,
+            order: finite(style.order).to_bits(),
+            scrolling: style.scroll.is_some(),
+            virtualizing: style.scroll.is_some_and(|scroll| scroll.virtualization),
+            text_input: style.text_input,
+            each_group: style.each_group,
+        })
+    }
+
+    fn reuse_preparation(&mut self) -> bool {
+        #[cfg(test)]
+        if self.s.reference.is_some() {
+            return false;
+        }
+        let identity = std::sync::Arc::downgrade(self.tree.identity());
+        if self.pass == 0
+            || !self.s.topology_identity.ptr_eq(&identity)
+            || self.s.topology_keys.len() != self.tree.capacity()
+            || self.s.topology_direction != self.env.direction
+            || self.s.topology_virtualize != self.virtualize
+        {
+            return false;
+        }
+        let mut same = true;
+        self.tree.changed_after(self.s.topology_mark, |id| {
+            #[cfg(test)]
+            record_topology_journal_check();
+            if self.s.topology_keys.get(id as usize).copied().flatten() != self.topology_key(id) {
+                same = false;
+            }
+        });
+        if same {
+            self.s.topology_mark = self.tree.change_mark();
+        }
+        same
+    }
+
+    fn reset_solve_buffers(&mut self, capacity: usize) {
+        self.s.sizes.reset(capacity);
+        self.s.fit_widths.reset(capacity);
+        self.s.baselines.reset(capacity);
+        self.s.groups.clear();
+        self.s.cull_ranges.clear();
+        self.s.group_parents.clear();
+        self.s.sticky.clear();
+        self.s.work.clear();
+        self.s.placed.clear();
+    }
+
+    fn mark_kept_paths(&mut self) {
+        for &id in self.lay_out {
+            let mut at = self.tree.contains(id).then_some(id);
+            while let Some(node) = at {
+                if let Some(info) = self.info_mut(node) {
+                    info.kept = true;
+                }
+                at = self.tree.parent(node);
+            }
+        }
     }
 
     /// Derives participation, effective direction, layout-ordered in-flow
@@ -998,19 +1297,20 @@ impl<'a> Solver<'a> {
     /// without recursion, then which nodes hold virtual items.
     fn prepare(&mut self) {
         let capacity = self.tree.capacity();
+        if self.reuse_preparation() {
+            self.reset_solve_buffers(capacity);
+            if self.virtualize {
+                self.mark_kept_paths();
+            }
+            return;
+        }
+        #[cfg(test)]
+        record_solver_owner_work(0, capacity, None);
         self.s.info.clear();
         self.s.info.resize(capacity, Info::default());
-        self.s.sizes.reset(capacity);
-        self.s.fit_widths.reset(capacity);
-        self.s.baselines.reset(capacity);
+        self.reset_solve_buffers(capacity);
         self.s.flow_list.clear();
         self.s.out_list.clear();
-        self.s.groups.clear();
-        self.s.cull_ranges.clear();
-        self.s.group_parents.clear();
-        self.s.sticky.clear();
-        self.s.work.clear();
-        self.s.placed.clear();
         let mut stack = std::mem::take(&mut self.s.stack);
         stack.clear();
         for &root in self.tree.roots().iter().rev() {
@@ -1026,6 +1326,8 @@ impl<'a> Solver<'a> {
         }
         let mut order = std::mem::take(&mut self.s.order);
         while let Some(id) = stack.pop() {
+            #[cfg(test)]
+            record_solver_owner_work(1, 1, None);
             let info = self.info(id);
             let style = self.style(id);
             let virtualizing = style.scroll.is_some_and(|s| s.virtualization);
@@ -1036,6 +1338,8 @@ impl<'a> Solver<'a> {
             order.clear();
             let out_start = self.s.out_list.len() as u32;
             for (index, &child) in self.tree.children(id).iter().enumerate() {
+                #[cfg(test)]
+                record_solver_owner_work(1, 1, None);
                 let cs = self.style(child);
                 if !(cs.visible || cs.exiting) {
                     continue;
@@ -1051,6 +1355,7 @@ impl<'a> Solver<'a> {
                 };
                 let direction = cs.direction.unwrap_or(info.direction);
                 if let Some(ci) = self.info_mut(child) {
+                    ci.source_order = index as u32;
                     ci.participates = true;
                     ci.direction = direction;
                     ci.virt = virt;
@@ -1084,15 +1389,7 @@ impl<'a> Solver<'a> {
         self.s.order = order;
         self.s.stack = stack;
         if self.virtualize {
-            for &id in self.lay_out {
-                let mut at = self.tree.contains(id).then_some(id);
-                while let Some(node) = at {
-                    if let Some(info) = self.info_mut(node) {
-                        info.kept = true;
-                    }
-                    at = self.tree.parent(node);
-                }
-            }
+            self.mark_kept_paths();
             // `flow_list` lists a node's in-flow children after the node, so
             // walking it backwards reaches every child before its parent.
             for index in (0..self.s.flow_list.len()).rev() {
@@ -1108,6 +1405,14 @@ impl<'a> Solver<'a> {
                 }
             }
         }
+        let mut keys = std::mem::take(&mut self.s.topology_keys);
+        keys.clear();
+        keys.extend((0..capacity as NodeId).map(|id| self.topology_key(id)));
+        self.s.topology_keys = keys;
+        self.s.topology_identity = std::sync::Arc::downgrade(self.tree.identity());
+        self.s.topology_mark = self.tree.change_mark();
+        self.s.topology_direction = self.env.direction;
+        self.s.topology_virtualize = self.virtualize;
     }
 
     // --- Virtualization (S7) ---------------------------------------------
@@ -1254,6 +1559,13 @@ impl<'a> Solver<'a> {
         if self.nodes.get(id as usize).is_some_and(|n| n.measured.is_some()) {
             return;
         }
+        if self.s.local_group_ids.binary_search(&id).is_ok() {
+            self.s.local_group_sizes.push((id, size));
+            if let Some(info) = self.info_mut(id) {
+                info.counted = true;
+            }
+            return;
+        }
         let Some((parent, group)) = self.group_key(id) else { return };
         let index = self.group_index(parent, group);
         if let Some(avg) = self.s.groups.get_mut(index) {
@@ -1366,14 +1678,24 @@ impl<'a> Solver<'a> {
             None => (FlowBox::plain(inner).at(cb.origin()), vctx, None),
         };
         let info = self.info(id);
-        if info.flow_len > 0 {
+        if info.flow_len > 0 && !self.arrange_indexed_window(id, &fb, child_vctx) {
+            self.s.local_windows.remove(&id);
             let base = self.s.placed.len();
             self.run_flow(id, &fb, true);
             let count = self.s.placed.len() - base;
+            let collect_active = child_vctx.is_some_and(|ctx| ctx.origin == Point::ZERO)
+                && self.linear_window_key(id).is_some();
+            let mut active = Vec::new();
             for i in 0..count {
                 let Some(placed) = self.s.placed.get(base + i).copied() else { break };
+                #[cfg(test)]
+                super::window::record_work(3);
                 self.arrange_in_flow(placed, child_vctx);
+                if collect_active && self.laid_out(placed.id) {
+                    active.push(i);
+                }
             }
+            self.record_indexed_window(id, &fb, base, count, child_vctx, active);
             self.s.placed.truncate(base);
         }
         for i in 0..info.out_len as usize {
@@ -1397,6 +1719,8 @@ impl<'a> Solver<'a> {
     }
 
     fn arrange_in_flow(&mut self, placed: Placed, vctx: Option<VirtCtx>) {
+        #[cfg(test)]
+        record_solver_owner_work(3, 1, None);
         let child = placed.id;
         let mut rect = placed.rect;
         let virtual_item = vctx.is_some() && self.is_virtual_item(child);
@@ -1487,8 +1811,15 @@ impl<'a> Solver<'a> {
         let inner = [Some(cb.width), Some(cb.height)];
         let measure_box = FlowBox::scroller(inner, scroll);
         let scrolled = measure_box.scrolled;
-        let extent =
-            if self.info(id).flow_len > 0 { self.run_flow(id, &measure_box, false) } else { Size::ZERO };
+        let extent = if self.info(id).flow_len > 0 {
+            match self.indexed_extent(id, &measure_box, cb.origin(), pads, size) {
+                Some(extent) => extent,
+                None => self.run_flow(id, &measure_box, false),
+            }
+        } else {
+            Size::ZERO
+        };
+        self.seed_indexed_window(id, measure_box, extent);
         let own_w = self.content_fit(id, Axis::X, measure_box.reference[1], measure_box.avail[0]);
         let own_h = self.content_fit(id, Axis::Y, measure_box.reference[0], measure_box.avail[0]);
         let content = |axis: Axis, own: f64, box_size: f64| {
@@ -1546,6 +1877,423 @@ impl<'a> Solver<'a> {
             }
         });
         (fb, vctx, requested)
+    }
+
+    // --- Exact linear size prefixes and visible-window lookup -----------
+
+    fn linear_window_key(&self, id: NodeId) -> Option<WindowKey> {
+        use super::style::{Flow, ScrollAxis};
+        #[cfg(test)]
+        if self.s.reference.is_some() {
+            return None;
+        }
+        let style = self.style(id);
+        let scroll = style.scroll.filter(|s| s.virtualization)?;
+        let axis = match (&style.flow, scroll.axis) {
+            (Flow::Vertical, ScrollAxis::Vertical) => Axis::Y,
+            (Flow::Horizontal, ScrollAxis::Horizontal) => Axis::X,
+            _ => return None,
+        };
+        if !self.virtualize || self.measures_whole(id) || self.whole_domain.is_some() {
+            return None;
+        }
+        Some(WindowKey {
+            generation: self.tree.generation(id)?,
+            children_revision: self.tree.children_revision(id),
+            order_revision: self.tree.order_revision(id),
+            direction: self.dir(id),
+            align: style.align_children,
+            distribution: style.distribution,
+            justification: style.justification,
+            gap: finite(style.gap).to_bits(),
+            axis,
+            projected_order: self.tree.projected_order(id),
+        })
+    }
+
+    fn indexed_extent(
+        &mut self,
+        id: NodeId,
+        fb: &FlowBox,
+        origin: Point,
+        pads: Pads,
+        size: Size,
+    ) -> Option<Size> {
+        let key = self.linear_window_key(id)?;
+        let mut cache = self.s.linear_windows.remove(&id)?;
+        if cache.ready() && cache.key == key && cache.same_measure_box(fb) {
+            let extent = cache.extent;
+            self.s.linear_windows.insert(id, cache);
+            return Some(extent);
+        }
+        let extent = self.local_window_extent(id, key, fb, origin, pads, size, &mut cache);
+        if extent.is_some() {
+            self.s.linear_windows.insert(id, cache);
+        }
+        // A failed partially updated index is dropped. The original full
+        // measured flow seeds/builds its actual canonical replacement.
+        extent
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn local_window_extent(
+        &mut self,
+        id: NodeId,
+        key: WindowKey,
+        measure_box: &FlowBox,
+        origin: Point,
+        pads: Pads,
+        outer: Size,
+        cache: &mut LinearWindow,
+    ) -> Option<Size> {
+        self.s.local_windows.remove(&id);
+        let axis = key.axis;
+        if !cache.can_update_locally(key, measure_box)
+            || self.style(id).content.items().next().is_some()
+            || cache.placement_box?.origin != origin
+        {
+            return None;
+        }
+        let (pad_start, pad_end) = match axis {
+            Axis::X => (pads.left, pads.right),
+            Axis::Y => (pads.top, pads.bottom),
+        };
+        let _ = super::window::units(pad_start)?;
+        let _ = super::window::units(pad_end)?;
+        let pad_units = super::window::units(pads.along(axis))?;
+        let mut changed = Vec::new();
+        self.tree.changed_after(cache.source_mark, |node| {
+            #[cfg(test)]
+            super::window::record_work(2);
+            if let Some(child) = self.direct_content_child(id, node)
+                && let Some(index) = cache.index(child)
+            {
+                changed.push(index);
+            }
+        });
+        changed.sort_unstable();
+        changed.dedup();
+        if changed.is_empty() {
+            return None;
+        }
+        self.s.local_group_ids.clear();
+        self.s.local_group_ids.extend(changed.iter().map(|&index| cache.items[index].id));
+        self.s.local_group_ids.sort_unstable();
+        self.s.local_group_sizes.clear();
+        let result = (|| {
+            let mut prepared = Vec::with_capacity(changed.len());
+            let mut total = 0i64;
+            for &index in &changed {
+                let old = cache.items[index];
+                let style = self.style(old.id);
+                if !self.is_virtual_item(old.id)
+                    || style.grow != 0.0
+                    || style.size(axis) == super::style::SizeValue::Fill
+                    || !self.exact_window_offset(old.id, axis, measure_box)
+                {
+                    return None;
+                }
+                let offset = match axis {
+                    Axis::X => style.x.resolve_or_px(measure_box.reference[0]),
+                    Axis::Y => style.y.resolve_or_px(measure_box.reference[1]),
+                };
+                if cache.offset(index)? != super::window::units(offset)? {
+                    return None;
+                }
+                #[cfg(test)]
+                record_local_solver_work(0);
+                let item = self.prepare_flow_item(
+                    id,
+                    old.id,
+                    axis,
+                    measure_box,
+                    measure_box.size[axis.other().index()],
+                );
+                if item.grower {
+                    return None;
+                }
+                let item = self.resolve_flow_item(item, axis, measure_box);
+                if item.cross.to_bits() != old.rect.size().get(axis.other()).to_bits() {
+                    return None;
+                }
+                let previous = super::window::units(old.rect.size().get(axis))?;
+                let next = super::window::units(item.main).filter(|n| *n > 0)?;
+                let delta = next - previous;
+                total = total.checked_add(delta)?;
+                prepared.push((index, item, delta));
+            }
+            let old_extent = super::window::units(cache.extent.get(axis))?;
+            let extent = old_extent.checked_add(total)?;
+            if extent <= 0 || extent.abs() > (1i64 << 52) {
+                return None;
+            }
+            let extent = extent as f64 / 64.0;
+            let mut placement = cache.placement_box?;
+            if placement.size[axis.index()].is_some() {
+                // No own intrinsic contribution, exact padding and actual
+                // minimum dominance make this the same full S3 FlowBox.
+                let padded = extent + pad_units as f64 / 64.0;
+                if padded < outer.get(axis) {
+                    return None;
+                }
+                placement.size[axis.index()] = Some(extent);
+            }
+            prepared.sort_unstable_by_key(|&(index, _, _)| cache.rank(index));
+            let mut earlier = 0i64;
+            let mut changes = Vec::with_capacity(prepared.len());
+            let cross = placement.size[axis.other().index()]?;
+            for (index, item, delta) in prepared {
+                let main = cache.local_position(index, earlier, &placement)?;
+                let actual = self.place_flow_item(id, axis, &placement, item, main, 0.0, cross, None);
+                changes.push((index, actual));
+                earlier = earlier.checked_add(delta)?;
+            }
+            cache.next_extent = Size::from_axes(axis, extent, cache.extent.get(axis.other()));
+            if !cache.update(key, placement, &changes) {
+                return None;
+            }
+            cache.source_mark = self.tree.change_mark();
+            for &(_, actual) in &changes {
+                if let Some(node) = self.node_mut(actual.id) {
+                    node.measured = Some(actual.rect.size());
+                }
+            }
+            self.s.local_windows.insert(id, false);
+            Some(cache.extent)
+        })();
+        self.s.local_group_ids.clear();
+        let mut pending = std::mem::take(&mut self.s.local_group_sizes);
+        if result.is_none() {
+            // Preserve the general solver's canonical first-real-measure
+            // enrollment if this independent local attempt cannot commit.
+            for &(node, measured) in &pending {
+                if let Some(info) = self.info_mut(node) {
+                    info.counted = false;
+                }
+                self.note_live_size(node, measured);
+            }
+        }
+        pending.clear();
+        self.s.local_group_sizes = pending;
+        result
+    }
+
+    fn seed_indexed_window(&mut self, id: NodeId, measure_box: FlowBox, extent: Size) {
+        let Some(key) = self.linear_window_key(id) else {
+            self.s.linear_windows.remove(&id);
+            return;
+        };
+        if self
+            .s
+            .linear_windows
+            .get(&id)
+            .is_some_and(|cache| cache.ready() && cache.key == key && cache.same_measure_box(&measure_box))
+        {
+            return;
+        }
+        if let Some(cache) = self.s.linear_windows.get_mut(&id)
+            && cache.ready()
+            && cache.compatible(key)
+            && cache.same_measure_box(&measure_box)
+        {
+            cache.next_extent = extent;
+            return;
+        }
+        self.s.linear_windows.insert(id, LinearWindow::seed(key, measure_box, extent));
+    }
+
+    fn exact_window_offset(&self, node: NodeId, axis: Axis, fb: &FlowBox) -> bool {
+        let style = self.style(node);
+        let offset = match axis {
+            Axis::X => style.x.resolve_or_px(fb.reference[0]),
+            Axis::Y => style.y.resolve_or_px(fb.reference[1]),
+        };
+        super::window::units(offset).is_some()
+    }
+
+    fn record_indexed_window(
+        &mut self,
+        id: NodeId,
+        fb: &FlowBox,
+        base: usize,
+        count: usize,
+        vctx: Option<VirtCtx>,
+        active: Vec<usize>,
+    ) {
+        let Some(ctx) = vctx.filter(|ctx| ctx.origin == Point::ZERO) else { return };
+        let Some(key) = self.linear_window_key(id) else { return };
+        let items = &self.s.placed[base..base + count];
+        let Some(mut cache) = self.s.linear_windows.remove(&id) else { return };
+        if cache.ready() && cache.compatible(key) && cache.items.len() == count {
+            let mut changed = Vec::new();
+            self.tree.changed_after(cache.source_mark, |node| {
+                #[cfg(test)]
+                super::window::record_work(2);
+                if let Some(child) = self.direct_content_child(id, node)
+                    && let Some(index) = cache.index(child)
+                {
+                    changed.push(index);
+                }
+            });
+            changed.sort_unstable();
+            changed.dedup();
+            let changes: Option<Vec<_>> = changed
+                .into_iter()
+                .map(|index| {
+                    let placed = *items.get(index)?;
+                    (self.is_virtual_item(placed.id)
+                        && !self.node_size_changed(&placed)
+                        && self.style(placed.id).grow == 0.0
+                        && self.style(placed.id).size(key.axis) != super::style::SizeValue::Fill
+                        && self.exact_window_offset(placed.id, key.axis, fb))
+                    .then_some((index, placed))
+                })
+                .collect();
+            // Topology has its own real revision. A record with no item
+            // source changes is not interpreted as a dimension update.
+            if let Some(changes) = changes
+                && !changes.is_empty()
+                && cache.update(key, *fb, &changes)
+            {
+                cache.active = active;
+                cache.source_mark = self.tree.change_mark();
+                self.s.linear_windows.insert(id, cache);
+                return;
+            }
+        }
+        if items.is_empty()
+            || items.iter().any(|item| {
+                !self.is_virtual_item(item.id)
+                    || self.node_size_changed(item)
+                    || (!self.info(item.id).live
+                        && !matches!((item.w_in, item.h_in), (AxisIn::Exact(_), AxisIn::Exact(_))))
+            })
+        {
+            return;
+        }
+        cache.key = key;
+        cache.extent = cache.next_extent;
+        let origin = match key.axis {
+            Axis::X => fb.origin.x,
+            Axis::Y => fb.origin.y,
+        };
+        cache.dynamic = key.align != super::style::Alignment::Baseline
+            && super::window::units(origin).is_some()
+            && items.iter().all(|item| {
+                self.style(item.id).grow == 0.0
+                    && self.style(item.id).size(key.axis) != super::style::SizeValue::Fill
+                    && self.exact_window_offset(item.id, key.axis, fb)
+            });
+        if cache.build(*fb, items) {
+            cache.source_mark = self.tree.change_mark();
+            cache.active = active;
+            // The index is constructed from the actual resolved canonical
+            // prefixes, including measurements made during this arrangement.
+            let _ = ctx;
+            self.s.linear_windows.insert(id, cache);
+        }
+    }
+
+    fn node_size_changed(&self, item: &Placed) -> bool {
+        self.nodes.get(item.id as usize).is_none_or(|node| {
+            [node.frame.x, node.frame.y, node.frame.width, node.frame.height].map(f64::to_bits)
+                != [item.rect.x, item.rect.y, item.rect.width, item.rect.height].map(f64::to_bits)
+        })
+    }
+
+    fn direct_content_child(&self, parent: NodeId, target: NodeId) -> Option<NodeId> {
+        let mut child = target;
+        loop {
+            let next = self.tree.parent(child)?;
+            if next == parent {
+                return Some(child);
+            }
+            child = next;
+        }
+    }
+
+    fn arrange_indexed_window(&mut self, id: NodeId, fb: &FlowBox, vctx: Option<VirtCtx>) -> bool {
+        if let Some(arranged) = self.s.local_windows.get_mut(&id) {
+            *arranged = false;
+        }
+        let Some(ctx) = vctx.filter(|ctx| ctx.origin == Point::ZERO) else { return false };
+        let Some(key) = self.linear_window_key(id) else { return false };
+        let Some(mut cache) = self.s.linear_windows.remove(&id) else { return false };
+        if !cache.ready() || cache.key != key || !cache.same_inputs(fb) {
+            if !cache.compatible(key) {
+                cache.placement_box = None;
+            }
+            self.s.linear_windows.insert(id, cache);
+            return false;
+        }
+        let mut kept = Vec::new();
+        for &target in self.lay_out {
+            if let Some(child) = self.direct_content_child(id, target)
+                && let Some(index) = cache.index(child)
+                && self.info(child).kept
+            {
+                kept.push(index);
+            }
+        }
+        kept.sort_unstable();
+        kept.dedup();
+        let mut rows = Vec::new();
+        let Some(constraints) = cache.select_window(ctx.window, &kept, &mut rows) else {
+            cache.placement_box = None;
+            self.s.linear_windows.insert(id, cache);
+            return false;
+        };
+        for &index in &kept {
+            if let Err(at) = rows.binary_search_by_key(&index, |row| row.0) {
+                rows.insert(at, (index, cache.item(index)));
+            }
+        }
+        // An old anchor is retained against its previous world box, exactly
+        // as in the general arrangement, without scanning unrelated siblings.
+        if let Some(anchor) = self.nodes.get(id as usize).and_then(|node| node.anchor)
+            && let Some(child) = self.direct_content_child(id, anchor.id)
+            && let Some(index) = cache.index(child)
+            && let Some(was) = self.info(child).anchor_was
+        {
+            let rect = cache.items[index].rect;
+            if Rect::new(was.x, was.y, rect.width, rect.height).intersects(&ctx.window)
+                && let Err(at) = rows.binary_search_by_key(&index, |row| row.0)
+            {
+                rows.insert(at, (index, cache.item(index)));
+            }
+        }
+        let selected: Vec<_> = rows.iter().map(|row| row.0).collect();
+        let range = &mut self.s.cull_ranges[ctx.culling];
+        range.lower.x = range.lower.x.max(constraints[0].0);
+        range.upper.x = range.upper.x.min(constraints[0].1);
+        range.lower.y = range.lower.y.max(constraints[1].0);
+        range.upper.y = range.upper.y.min(constraints[1].1);
+        for &index in &cache.active {
+            if selected.binary_search(&index).is_err() {
+                let child = cache.items[index].id;
+                if let Some(node) = self.node_mut(child) {
+                    node.seen = true;
+                    node.culled = true;
+                    // Its owned getter projects the exact current prefix;
+                    // do not rewrite an unrelated offscreen backing frame.
+                }
+            }
+        }
+        for (_, placed) in rows {
+            // These are real measured sizes, admitted with unchanged input
+            // and descendant revision identities. Never admit an estimate.
+            if let Some(info) = self.info_mut(placed.id) {
+                info.live = true;
+            }
+            self.arrange_in_flow(placed, vctx);
+        }
+        cache.active = selected;
+        cache.source_mark = self.tree.change_mark();
+        self.s.linear_windows.insert(id, cache);
+        if let Some(arranged) = self.s.local_windows.get_mut(&id) {
+            *arranged = true;
+        }
+        true
     }
 
     // --- Anchoring (S13) ---------------------------------------------------
@@ -1639,7 +2387,7 @@ impl<'a> Solver<'a> {
                 break false;
             }
             let frame = self.nodes.get(cur as usize).map_or(Rect::ZERO, |n| n.frame);
-            path.push((cur, frame.origin()));
+            path.push((cur, 0, frame.origin()));
             if parent == scroller {
                 break true;
             }
@@ -1647,7 +2395,7 @@ impl<'a> Solver<'a> {
         };
         if complete {
             let mut origin = Point::ZERO;
-            for &(id, at) in path.iter().rev() {
+            for &(id, _, at) in path.iter().rev() {
                 origin = Point::new(origin.x + at.x, origin.y + at.y);
                 if let Some(info) = self.info_mut(id) {
                     info.anchor_was = Some(origin);
@@ -1686,7 +2434,7 @@ impl<'a> Solver<'a> {
         let mut origin = Point::ZERO;
         let mut cur = id;
         loop {
-            let frame = self.nodes.get(cur as usize)?.frame;
+            let frame = self.node(cur)?.frame;
             origin = Point::new(origin.x + frame.x, origin.y + frame.y);
             let parent = self.tree.parent(cur)?;
             if !self.content_child(scroller, parent, cur) {
@@ -1705,13 +2453,34 @@ impl<'a> Solver<'a> {
     fn find_anchor(&mut self, scroller: NodeId, view: Rect) -> Option<Anchor> {
         let mut stack = std::mem::take(&mut self.s.anchor_stack);
         stack.clear();
-        self.push_content_children(&mut stack, scroller, scroller, Point::ZERO);
+        // Keep only the active ancestor path. Enqueuing every sibling first
+        // retains a list-sized buffer even when the first child is the anchor.
+        stack.push((scroller, 0, Point::ZERO));
+        let mut candidates = std::mem::take(&mut self.s.anchor_candidates);
+        candidates.clear();
+        let indexed = self.s.linear_windows.get(&scroller).filter(|cache| cache.ready());
+        if let Some(cache) = indexed {
+            candidates.extend(cache.active.iter().map(|&index| cache.items[index].id));
+            candidates.sort_unstable_by_key(|&id| self.info(id).source_order);
+        }
+        let indexed = indexed.is_some();
         let mut found = None;
-        while let Some((id, origin)) = stack.pop() {
-            if !self.laid_out(id) {
+        while let Some(&(parent, next, origin)) = stack.last() {
+            let children =
+                if parent == scroller && indexed { &candidates[..] } else { self.tree.children(parent) };
+            let Some(&id) = children.get(next) else {
+                stack.pop();
+                continue;
+            };
+            if let Some(entry) = stack.last_mut() {
+                entry.1 += 1;
+            }
+            #[cfg(test)]
+            record_local_solver_work(1);
+            if !self.content_child(scroller, parent, id) || !self.laid_out(id) {
                 continue;
             }
-            let Some(frame) = self.nodes.get(id as usize).map(|n| n.frame) else { continue };
+            let Some(frame) = self.node(id).map(|n| n.frame) else { continue };
             let world = Rect::new(origin.x + frame.x, origin.y + frame.y, frame.width, frame.height);
             if world.intersects(&view) && !self.child_intersects(scroller, id, world.origin(), view) {
                 found = self.tree.generation(id).map(|generation| Anchor {
@@ -1721,27 +2490,13 @@ impl<'a> Solver<'a> {
                 });
                 break;
             }
-            self.push_content_children(&mut stack, scroller, id, world.origin());
+            stack.push((id, 0, world.origin()));
         }
         stack.clear();
         self.s.anchor_stack = stack;
+        candidates.clear();
+        self.s.anchor_candidates = candidates;
         found
-    }
-
-    /// Pushes the content children of `parent`, whose box starts at `origin`
-    /// in world space, so that they pop in tree order.
-    fn push_content_children(
-        &self,
-        stack: &mut Vec<(NodeId, Point)>,
-        scroller: NodeId,
-        parent: NodeId,
-        origin: Point,
-    ) {
-        for &child in self.tree.children(parent).iter().rev() {
-            if self.content_child(scroller, parent, child) {
-                stack.push((child, origin));
-            }
-        }
     }
 
     /// Whether a laid-out content child of `id`, whose box starts at
@@ -1750,7 +2505,7 @@ impl<'a> Solver<'a> {
         self.tree.children(id).iter().any(|&child| {
             self.content_child(scroller, id, child)
                 && self.laid_out(child)
-                && self.nodes.get(child as usize).is_some_and(|n| {
+                && self.node(child).is_some_and(|n| {
                     Rect::new(origin.x + n.frame.x, origin.y + n.frame.y, n.frame.width, n.frame.height)
                         .intersects(&view)
                 })
@@ -1845,7 +2600,7 @@ impl<'a> Solver<'a> {
         }
         let mut m = Matrix::IDENTITY;
         for (index, &id) in path.iter().enumerate() {
-            let Some(node) = self.nodes.get(id as usize) else { continue };
+            let Some(node) = self.node(id) else { continue };
             m = Matrix::translate(node.frame.x, node.frame.y).then_apply(&node.transform).then_apply(&m);
             // The content of a scroller on the way sits in its world space.
             if let Some(&parent) = path.get(index + 1)
@@ -1858,7 +2613,7 @@ impl<'a> Solver<'a> {
             }
         }
         let local = path.first().and_then(|&id| {
-            let node = self.nodes.get(id as usize)?;
+            let node = self.node(id)?;
             if self.reveal == Some(id)
                 && let Some((start, end)) = self.reveal_range
             {
@@ -1912,7 +2667,7 @@ impl<'a> Solver<'a> {
             return None;
         };
         let scroll = self.nodes.get(scroller as usize).and_then(|n| n.scroll)?;
-        let scroller_node = self.nodes.get(scroller as usize)?;
+        let scroller_node = self.node(scroller)?;
         let visible = Rect::new(
             scroll.offset.x,
             scroll.offset.y,
@@ -1929,7 +2684,7 @@ impl<'a> Solver<'a> {
                 nonneg(scroll.content_size.height - pads.along(Axis::Y)),
             )
         } else {
-            let cb = self.nodes.get(parent as usize).map(|n| n.content_box)?;
+            let cb = self.node(parent).map(|n| n.content_box)?;
             Rect::new(parent_origin.x + cb.x, parent_origin.y + cb.y, cb.width, cb.height)
         };
         let style = self.style(id);
@@ -1979,7 +2734,7 @@ impl<'a> Solver<'a> {
             if self.style(cur).scroll.is_some() {
                 break;
             }
-            let Some(frame) = self.nodes.get(cur as usize).map(|n| n.frame) else {
+            let Some(frame) = self.node(cur).map(|n| n.frame) else {
                 return (None, None, None);
             };
             origin.x += frame.x;
@@ -1988,7 +2743,7 @@ impl<'a> Solver<'a> {
             child = cur;
             cur = next;
         }
-        let Some(frame) = self.nodes.get(id as usize).map(|n| n.frame) else { return (None, None, None) };
+        let Some(frame) = self.node(id).map(|n| n.frame) else { return (None, None, None) };
         let rect = Rect::new(origin.x + frame.x, origin.y + frame.y, frame.width, frame.height);
         (Some(rect), Some(origin), Some(cur))
     }
@@ -2202,13 +2957,26 @@ impl Scratch {
     fn retained_heap_bytes(&self, count: crate::base::bytes::Count) -> usize {
         let Scratch {
             info,
+            topology_keys,
+            topology_identity: _,
+            topology_mark: _,
+            topology_direction: _,
+            topology_virtualize: _,
             flow_list,
             flow_band_parents,
             flow_bands,
             out_list,
             work,
             placed,
+            linear_windows,
+            computed,
+            local_windows,
+            computed_marks,
+            computed_recording: _,
             groups,
+            local_group_ids,
+            local_group_sizes,
+            anchor_candidates,
             cull_ranges,
             group_parents,
             sticky,
@@ -2224,19 +2992,27 @@ impl Scratch {
             reference: _,
         } = self;
         info.capacity() * std::mem::size_of::<Info>()
+            + topology_keys.capacity() * std::mem::size_of::<Option<TopologyKey>>()
             + flow_list.capacity() * std::mem::size_of::<NodeId>()
             + flow_band_parents.capacity() * std::mem::size_of::<NodeId>()
             + count.table(flow_bands.capacity(), std::mem::size_of::<(NodeId, FlowBand)>())
             + out_list.capacity() * std::mem::size_of::<NodeId>()
             + work.capacity() * std::mem::size_of::<Item>()
             + placed.capacity() * std::mem::size_of::<Placed>()
+            + count.table(linear_windows.capacity(), std::mem::size_of::<(NodeId, LinearWindow)>())
+            + linear_windows.values().map(LinearWindow::retained_heap_bytes).sum::<usize>()
+            + computed.capacity() * std::mem::size_of::<NodeId>()
+            + count.table(local_windows.capacity(), std::mem::size_of::<(NodeId, bool)>())
+            + computed_marks.capacity() * std::mem::size_of::<u64>()
             + groups.capacity() * std::mem::size_of::<GroupAvg>()
+            + (local_group_ids.capacity() + anchor_candidates.capacity()) * std::mem::size_of::<NodeId>()
+            + local_group_sizes.capacity() * std::mem::size_of::<(NodeId, Size)>()
             + cull_ranges.capacity() * std::mem::size_of::<CullRange>()
             + count.table(group_parents.capacity(), std::mem::size_of::<Option<NodeId>>())
             + sticky.capacity() * std::mem::size_of::<NodeId>()
             + order.capacity() * std::mem::size_of::<(f64, u32, NodeId)>()
             + stack.capacity() * std::mem::size_of::<NodeId>()
-            + anchor_stack.capacity() * std::mem::size_of::<(NodeId, Point)>()
+            + anchor_stack.capacity() * std::mem::size_of::<(NodeId, usize, Point)>()
             + reveal_path.capacity() * std::mem::size_of::<NodeId>()
             + reveal_frames.capacity() * std::mem::size_of::<(NodeId, Rect)>()
             + revealed.capacity() * std::mem::size_of::<NodeId>()
@@ -2418,6 +3194,436 @@ mod group_index_tests {
                 full.compute(&tree, &Environment::default(), &mut NoText)
             );
             equal(&fast, &full, tree.capacity());
+        }
+    }
+}
+
+#[cfg(test)]
+mod anchor_path_storage_tests {
+    use super::*;
+    use crate::layout::{NoText, SizeValue};
+
+    fn list(rows: u32, nested: bool) -> LayoutTree {
+        let mut tree = LayoutTree::new();
+        tree.insert_root(
+            0,
+            Style {
+                width: SizeValue::px(300.0),
+                height: SizeValue::px(200.0),
+                scroll: Some(Scroll { virtualization: true, ..Scroll::default() }),
+                ..Style::DEFAULT
+            },
+        )
+        .unwrap();
+        for row in 0..rows {
+            let id = row + 1;
+            tree.insert_child(
+                0,
+                id,
+                Style {
+                    width: SizeValue::px(300.0),
+                    height: SizeValue::px(20.0),
+                    each_group: Some(1),
+                    ..Style::DEFAULT
+                },
+            )
+            .unwrap();
+            if nested {
+                tree.insert_child(
+                    id,
+                    rows + id,
+                    Style { width: SizeValue::px(300.0), height: SizeValue::px(20.0), ..Style::DEFAULT },
+                )
+                .unwrap();
+            }
+        }
+        tree
+    }
+
+    #[test]
+    fn scroll_anchor_retains_only_its_active_ancestor_path() {
+        for rows in [32, 128, 512] {
+            for nested in [false, true] {
+                let mut tree = list(rows, nested);
+                let mut layout = Layout::new();
+                let env = Environment { viewport: Size::new(300.0, 200.0), ..Environment::default() };
+                assert!(!layout.compute(&tree, &env, &mut NoText).unsettled);
+                let first = layout.node(0).unwrap().anchor.unwrap();
+                assert_eq!(first.id, if nested { rows + 1 } else { 1 });
+                assert_eq!(first.world, Point::ZERO);
+                // The genuine retained traversal owner, not a fabricated
+                // counter or product budget. BASE first enqueues all rows.
+                assert!(
+                    layout.scratch.anchor_stack.capacity() < rows as usize / 2,
+                    "anchor traversal retains sibling-sized storage for {rows} rows: {}",
+                    layout.scratch.anchor_stack.capacity()
+                );
+
+                let at = rows / 2;
+                let offset = f64::from(at) * 20.0;
+                tree.style_mut(0).unwrap().scroll.as_mut().unwrap().offset = Some(Point::new(0.0, offset));
+                layout.skip_anchoring(0);
+                assert!(!layout.compute(&tree, &env, &mut NoText).unsettled);
+                let anchor = layout.node(0).unwrap().anchor.unwrap();
+                assert_eq!(anchor.id, if nested { rows + at + 1 } else { at + 1 });
+                assert_eq!(anchor.world, Point::new(0.0, offset));
+                for row in 0..rows {
+                    assert_eq!(
+                        layout.node(row + 1).unwrap().frame,
+                        Rect::new(0.0, f64::from(row) * 20.0, 300.0, 20.0)
+                    );
+                }
+                assert!(layout.scratch.anchor_stack.capacity() < rows as usize / 2);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod indexed_window_tests {
+    use super::*;
+    use crate::layout::{Content, Flow, NoText, ScrollAxis, SizeValue};
+
+    #[derive(Default)]
+    struct Text {
+        calls: usize,
+        changed: Option<NodeId>,
+    }
+    impl Measure for Text {
+        fn max_content_width(&mut self, node: NodeId) -> f64 {
+            self.calls += 1;
+            if self.changed == Some(node) { 30.0 } else { 20.0 }
+        }
+        fn height_for_width(&mut self, node: NodeId, _width: f64) -> f64 {
+            self.calls += 1;
+            if self.changed == Some(node) { 30.0 } else { 20.0 }
+        }
+        fn min_content_width(&mut self, _node: NodeId) -> f64 {
+            0.0
+        }
+        fn min_content_height(&mut self, _node: NodeId, _width: f64) -> f64 {
+            0.0
+        }
+        fn first_baseline(&mut self, _node: NodeId, _width: f64) -> Option<f64> {
+            None
+        }
+    }
+
+    fn forest(rows: u32, axis: Axis) -> LayoutTree {
+        let mut tree = LayoutTree::new();
+        tree.insert_root(
+            0,
+            Style {
+                width: SizeValue::px(300.0),
+                height: SizeValue::px(200.0),
+                flow: match axis {
+                    Axis::X => Flow::Horizontal,
+                    Axis::Y => Flow::Vertical,
+                },
+                direction: (axis == Axis::X).then_some(Direction::Rtl),
+                scroll: Some(Scroll {
+                    axis: match axis {
+                        Axis::X => ScrollAxis::Horizontal,
+                        Axis::Y => ScrollAxis::Vertical,
+                    },
+                    offset: Some(Point::ZERO),
+                    virtualization: true,
+                    ..Scroll::default()
+                }),
+                ..Style::DEFAULT
+            },
+        )
+        .unwrap();
+        for id in 1..=rows {
+            tree.insert_child(
+                0,
+                id,
+                Style {
+                    width: match axis {
+                        Axis::X => SizeValue::Fit,
+                        Axis::Y => SizeValue::px(300.0),
+                    },
+                    height: match axis {
+                        Axis::X => SizeValue::px(200.0),
+                        Axis::Y => SizeValue::Fit,
+                    },
+                    content: Content::Text,
+                    each_group: Some(1),
+                    ..Style::DEFAULT
+                },
+            )
+            .unwrap();
+        }
+        tree
+    }
+
+    fn same(a: &Layout, b: &Layout, tree: &LayoutTree) {
+        for id in 0..tree.capacity() as NodeId {
+            assert_eq!(a.node(id), b.node(id), "indexed readout slot {id}");
+            if let (Some(a), Some(b)) = (a.node(id), b.node(id)) {
+                assert_eq!(
+                    [
+                        a.frame.x.to_bits(),
+                        a.frame.y.to_bits(),
+                        a.frame.width.to_bits(),
+                        a.frame.height.to_bits()
+                    ],
+                    [
+                        b.frame.x.to_bits(),
+                        b.frame.y.to_bits(),
+                        b.frame.width.to_bits(),
+                        b.frame.height.to_bits()
+                    ],
+                    "canonical frame bits at {id}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_visible_windows_reuse_real_sizes_and_preserve_source_invalidations() {
+        for rows in [32, 128, 512] {
+            for axis in [Axis::X, Axis::Y] {
+                let mut tree = forest(rows, axis);
+                let env = Environment { viewport: Size::new(300.0, 200.0), ..Environment::default() };
+                let mut fast = Layout::new();
+                let mut plain = Layout::reference(Reference::Plain);
+                let mut text = Text::default();
+                let mut reference = Text::default();
+                // Existing public force-layout API produces real measurements
+                // for every row. No estimate is admitted as an actual size.
+                for id in 1..=rows {
+                    fast.lay_out(id);
+                    plain.lay_out(id);
+                }
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                assert!(text.calls > 0);
+                for offset in [2.0, 4.0] {
+                    tree.style_mut(0).unwrap().scroll.as_mut().unwrap().offset = Some(match axis {
+                        Axis::X => Point::new(offset, 0.0),
+                        Axis::Y => Point::new(0.0, offset),
+                    });
+                    fast.skip_anchoring(0);
+                    plain.skip_anchoring(0);
+                    text.calls = 0;
+                    let report = fast.compute(&tree, &env, &mut text);
+                    // BASE performs real text measurements again at each
+                    // visible item; no missing/new API or fake work counter.
+                    assert_eq!(text.calls, 0, "repeated actual measurement for {rows} rows / {axis:?}");
+                    assert_eq!(report, plain.compute(&tree, &env, &mut reference));
+                    same(&fast, &plain, &tree);
+                }
+                // Exercise kept/reveal while the exact prefix index is still
+                // admissible, including the unchanged-source anchor shift.
+                fast.lay_out(rows / 2);
+                plain.lay_out(rows / 2);
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                fast.reveal(rows / 2);
+                plain.reveal(rows / 2);
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                text.changed = Some(4);
+                reference.changed = Some(4);
+                tree.invalidate_measurement(4);
+                text.calls = 0;
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                assert!(text.calls > 0, "changed source reused a stale actual measurement");
+                same(&fast, &plain, &tree);
+                tree.style_mut(0).unwrap().width = SizeValue::px(350.0);
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                // Own alignment/direction changes and relative offsets retain
+                // the exact general solver; overlap is never guessed away.
+                tree.style_mut(0).unwrap().direction = Some(Direction::Ltr);
+                tree.style_mut(4).unwrap().x = super::super::style::Length::px(1.25);
+                tree.style_mut(4).unwrap().y = super::super::style::Length::px(2.375);
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                let reverse: Vec<_> = tree.children(0).iter().rev().copied().collect();
+                tree.reorder_children(0, &reverse).unwrap();
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                // Keep/reveal/anchor input remains owned by the same API.
+                fast.lay_out(rows);
+                plain.lay_out(rows);
+                fast.reveal(rows);
+                plain.reveal(rows);
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                // Exact authored dimensions also support the ordinary cold
+                // index path without requiring a font measurement.
+                let mut fixed = LayoutTree::new();
+                fixed
+                    .insert_root(
+                        0,
+                        Style {
+                            width: SizeValue::px(300.0),
+                            height: SizeValue::px(200.0),
+                            scroll: Some(Scroll { virtualization: true, ..Scroll::default() }),
+                            ..Style::DEFAULT
+                        },
+                    )
+                    .unwrap();
+                for id in 1..=rows {
+                    fixed
+                        .insert_child(
+                            0,
+                            id,
+                            Style {
+                                width: SizeValue::px(300.0),
+                                height: SizeValue::px(20.0),
+                                each_group: Some(1),
+                                ..Style::DEFAULT
+                            },
+                        )
+                        .unwrap();
+                }
+                let mut fixed_layout = Layout::new();
+                fixed_layout.compute(&fixed, &env, &mut NoText);
+                fixed.style_mut(0).unwrap().scroll.as_mut().unwrap().offset = Some(Point::new(0.0, 40.0));
+                fixed_layout.skip_anchoring(0);
+                fixed_layout.compute(&fixed, &env, &mut NoText);
+                assert_eq!(fixed_layout.node(3).unwrap().frame, Rect::new(0.0, 40.0, 300.0, 20.0));
+            }
+        }
+    }
+
+    #[test]
+    fn changed_real_sizes_update_the_retained_window_index_without_rebuilding_unchanged_entries() {
+        for rows in [32, 128, 512] {
+            for axis in [Axis::X, Axis::Y] {
+                let mut tree = forest(rows, axis);
+                let env = Environment { viewport: Size::new(300.0, 200.0), ..Environment::default() };
+                let mut fast = Layout::new();
+                let mut plain = Layout::reference(Reference::Plain);
+                let mut text = Text::default();
+                let mut reference = Text::default();
+                for id in 1..=rows {
+                    fast.lay_out(id);
+                    plain.lay_out(id);
+                }
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                let changed = rows / 2;
+                for grow in [true, false, true] {
+                    text.changed = grow.then_some(changed);
+                    reference.changed = text.changed;
+                    tree.invalidate_measurement(changed);
+                    // The real kept item must be measured even outside the window.
+                    fast.lay_out(changed);
+                    plain.lay_out(changed);
+                    super::super::window::take_work();
+                    let report = fast.compute(&tree, &env, &mut text);
+                    let work = super::super::window::take_work();
+                    assert_eq!(report, plain.compute(&tree, &env, &mut reference));
+                    assert_eq!(
+                        work[0], 0,
+                        "one changed source rebuilt unchanged interval entries at {rows}/{axis:?}: {work:?}"
+                    );
+                    assert!(
+                        work[1] > 0 && work[1] <= 8 * (rows.ilog2() as usize + 2),
+                        "actual prefix tree work: {work:?}"
+                    );
+                    assert!(work[2] <= 3, "actual native revision journal emissions: {work:?}");
+                    // The index-only stage recorded this residual N loop.
+                    // The local-solver stage now removes that actual owner;
+                    // its stricter successor requires no full placement loop.
+                    assert_eq!(work[3], 0, "a local measurement retained full placement: {work:?}");
+                    same(&fast, &plain, &tree);
+                    tree.style_mut(0).unwrap().scroll.as_mut().unwrap().offset = Some(match axis {
+                        Axis::X => Point::new(2.0, 0.0),
+                        Axis::Y => Point::new(0.0, 2.0),
+                    });
+                    fast.skip_anchoring(0);
+                    plain.skip_anchoring(0);
+                    assert_eq!(
+                        fast.compute(&tree, &env, &mut text),
+                        plain.compute(&tree, &env, &mut reference)
+                    );
+                    same(&fast, &plain, &tree);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_changed_measurement_reuses_topology_and_only_visits_its_live_window() {
+        for rows in [32, 128, 512] {
+            for axis in [Axis::X, Axis::Y] {
+                let mut tree = forest(rows, axis);
+                let env = Environment { viewport: Size::new(300.0, 200.0), ..Environment::default() };
+                let (mut fast, mut plain) = (Layout::new(), Layout::reference(Reference::Plain));
+                let (mut text, mut reference) = (Text::default(), Text::default());
+                for id in 1..=rows {
+                    fast.lay_out(id);
+                    plain.lay_out(id);
+                }
+                assert_eq!(fast.compute(&tree, &env, &mut text), plain.compute(&tree, &env, &mut reference));
+                same(&fast, &plain, &tree);
+                // First retire the deliberately kept N-item initial frontier
+                // and its old per-solve memo payloads. Their genuine work is
+                // separate from one later local measurement source change.
+                for _ in 0..2 {
+                    assert_eq!(
+                        fast.compute(&tree, &env, &mut text),
+                        plain.compute(&tree, &env, &mut reference)
+                    );
+                    same(&fast, &plain, &tree);
+                }
+                let changed = rows / 2;
+                for grow in [true, false, true] {
+                    let mut frontier: std::collections::BTreeSet<_> =
+                        (0..=rows).filter(|&id| fast.node(id).is_some_and(|n| n.seen && !n.culled)).collect();
+                    frontier.extend([0, changed]);
+                    text.changed = grow.then_some(changed);
+                    reference.changed = text.changed;
+                    tree.invalidate_measurement(changed);
+                    fast.lay_out(changed);
+                    plain.lay_out(changed);
+                    let before_calls = text.calls;
+                    begin_solver_owner_observation();
+                    super::super::window::take_work();
+                    let report = fast.compute(&tree, &env, &mut text);
+                    let owners = take_solver_owner_observation();
+                    let window = super::super::window::take_work();
+                    assert_eq!(report, plain.compute(&tree, &env, &mut reference));
+                    same(&fast, &plain, &tree);
+                    assert!(text.calls > before_calls, "the invalidated actual item was not measured");
+                    frontier
+                        .extend((0..=rows).filter(|&id| fast.node(id).is_some_and(|n| n.seen && !n.culled)));
+                    assert_eq!(
+                        owners.counts[0], 0,
+                        "stable topology reinitialized native slots at {rows}/{axis:?}: {owners:?}"
+                    );
+                    assert_eq!(
+                        owners.counts[1], 0,
+                        "stable topology walked child relationships at {rows}/{axis:?}: {owners:?}"
+                    );
+                    assert_eq!(
+                        owners.counts[2], 0,
+                        "a local measured leaf reread full flow children at {rows}/{axis:?}: {owners:?}"
+                    );
+                    assert_eq!(window[0], 0, "unchanged interval entries were rebuilt: {window:?}");
+                    assert_eq!(window[3], 0, "full placement loop was retained: {window:?}");
+                    assert!(
+                        owners.node_mutations.iter().all(|id| frontier.contains(id)),
+                        "unrelated native readout rows were eagerly rewritten at {rows}/{axis:?}: {owners:?}"
+                    );
+                    assert!(
+                        owners.counts[3] <= frontier.len(),
+                        "arrangement exceeded real old/new live+kept frontier: {owners:?}"
+                    );
+                    // Three existing memo owners may visit only this solve's
+                    // actual old/new frontier; N retirement was not hidden
+                    // in a selective prefix-only work counter.
+                    assert!(
+                        owners.counts[5] <= 3 * frontier.len(),
+                        "memo payload retirement scanned unrelated owners: {owners:?}"
+                    );
+                }
+            }
         }
     }
 }

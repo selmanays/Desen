@@ -18,14 +18,20 @@ fn read(h: &mut Harness, site: Site, name: &str) -> EvalResult<Value> {
 
 fn owned_node(h: &mut Harness, site: Site, name: &str) -> Option<NodeId> {
     let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
-    Scope { cx: &mut cx, g: &mut h.rt.g, site, event: None, tokens: Default::default() }.find_decl(name).map(
-        |found| match found {
-            VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
-            VarRef::BindCell { node, .. }
-            | VarRef::BindArgument { node, .. }
-            | VarRef::Local { node, .. } => node,
-        },
-    )
+    let found = Scope { cx: &mut cx, g: &mut h.rt.g, site, event: None, tokens: Default::default() }
+        .find_decl(name)?;
+    match found {
+        VarRef::Derived(node) => Some(node),
+        VarRef::ItemAlias { copy } => cx.item_node(&mut h.rt.g, copy),
+        VarRef::IndexAlias { copy } => cx.index_node(&mut h.rt.g, copy),
+        VarRef::BindCell { node, .. } | VarRef::Local { node, .. } => Some(node),
+        VarRef::Param { copy, index } | VarRef::BindArgument { copy, index, .. } => {
+            cx.parameter_node(&mut h.rt.g, copy, index)
+        }
+        VarRef::DeferredDerived { thing, layer, index } => {
+            cx.derived_declaration(&mut h.rt.g, thing, layer, index)
+        }
+    }
 }
 
 #[test]

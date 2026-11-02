@@ -913,3 +913,100 @@ impl InputState {
         })
     }
 }
+
+#[cfg(test)]
+impl InputState {
+    pub(super) fn oracle_drag(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::engine::oracle::{point, point64, rect64, tag};
+        use crate::runtime::oracle::{boolean, optional, real, record, sequence, text, uint};
+        let projection =
+            |p: &crate::engine::pipeline::DragProjection,
+             thing: &mut dyn FnMut(ThingId) -> crate::runtime::OracleValue| {
+                record([
+                    ("item", thing(p.item)),
+                    (
+                        "kind",
+                        match p.kind {
+                            crate::engine::pipeline::DragKind::Preparation { visible } => {
+                                record([("preparation", boolean(visible))])
+                            }
+                            crate::engine::pipeline::DragKind::Payload { visible } => {
+                                record([("payload", boolean(visible))])
+                            }
+                            crate::engine::pipeline::DragKind::Reorder { source, target, to } => record([
+                                ("source", thing(source)),
+                                ("target", optional(target, &mut *thing)),
+                                ("to", uint(to as u64)),
+                            ]),
+                        },
+                    ),
+                    ("matrix", sequence(p.matrix.0.iter().copied().map(real))),
+                    ("frame", rect64(p.frame)),
+                    ("offset", point64(p.offset)),
+                ])
+            };
+        record([
+            (
+                "external",
+                record([
+                    ("target", optional(self.external_drop.target, &mut *thing)),
+                    ("files", boolean(self.external_drop.kinds.files)),
+                    ("text", boolean(self.external_drop.kinds.text)),
+                    ("payload", boolean(self.external_drop.kinds.payload)),
+                    ("active", boolean(self.external_drop.active)),
+                ]),
+            ),
+            (
+                "press",
+                optional(self.pressed_drag.as_ref(), |p| {
+                    record([
+                        ("source", thing(p.source)),
+                        ("pointer", uint(p.pointer)),
+                        ("input", uint(p.input)),
+                        ("window", uint(p.window)),
+                        ("effect", tag(p.effect)),
+                        ("selected-text", boolean(p.selected_text)),
+                        ("native", optional(p.native.as_ref(), |n| n.oracle_snapshot())),
+                        ("preview-visible", boolean(p.preview_visible)),
+                    ])
+                }),
+            ),
+            (
+                "active",
+                optional(self.internal_drag.as_ref(), |d| {
+                    record([
+                        ("projection", projection(&d.projection, thing)),
+                        ("selected-text", boolean(d.selected_text)),
+                        (
+                            "mode",
+                            match &d.mode {
+                                InternalMode::Payload { cursor } => record([("cursor", tag(cursor))]),
+                                InternalMode::Reorder { source, from, across, group } => record([
+                                    ("source", thing(*source)),
+                                    ("from", uint(*from as u64)),
+                                    ("across", boolean(*across)),
+                                    ("group", optional(group.as_deref(), text)),
+                                ]),
+                            },
+                        ),
+                        ("press", point(d.press)),
+                        ("export", optional(d.export.as_ref(), |n| n.oracle_snapshot())),
+                    ])
+                }),
+            ),
+        ])
+    }
+    pub(super) fn oracle_drag_values(&self) -> Vec<(&'static str, ThingId, &Value)> {
+        let mut values = Vec::new();
+        if let Some(p) = &self.pressed_drag {
+            values.push(("pressed-drag", p.source, &p.payload));
+        }
+        if let Some(d) = &self.internal_drag {
+            values.push(("active-drag", d.projection.item, &d.payload));
+        }
+        values
+    }
+}

@@ -1323,6 +1323,70 @@ fn unit_range(text: &str, at: usize, unit: Unit, line: bool, seg: &impl Segmente
 }
 
 #[cfg(test)]
+impl TextInput {
+    pub(crate) fn oracle_snapshot(&self) -> crate::runtime::OracleValue {
+        use crate::engine::oracle::tag;
+        use crate::runtime::oracle::{boolean, optional, real, record, sequence, text, uint};
+        fn state(s: &State) -> crate::runtime::OracleValue {
+            record([
+                ("value", text(&s.value)),
+                ("anchor", uint(s.anchor as u64)),
+                ("focus", uint(s.focus as u64)),
+            ])
+        }
+        fn steps(s: &[Step]) -> crate::runtime::OracleValue {
+            sequence(s.iter().map(|s| record([("before", state(&s.before)), ("after", state(&s.after))])))
+        }
+        let c = &self.config;
+        record([
+            (
+                "config",
+                record([
+                    ("kind", tag(c.kind)),
+                    ("editable", boolean(c.editable)),
+                    ("readonly", boolean(c.readonly)),
+                    ("secure", boolean(c.secure)),
+                    ("case", optional(c.case, tag)),
+                    ("max-length", optional(c.max_length, |v| uint(u64::from(v)))),
+                    ("own-undo", boolean(c.own_undo)),
+                    ("rtl", boolean(c.rtl)),
+                    ("os", tag(c.os)),
+                ]),
+            ),
+            ("value", text(&self.value)),
+            ("anchor", uint(self.anchor as u64)),
+            ("focus", uint(self.focus as u64)),
+            (
+                "composition",
+                optional(self.composition.as_ref(), |c| {
+                    record([
+                        ("start", uint(c.start as u64)),
+                        ("end", uint(c.end as u64)),
+                        ("text", text(&c.text)),
+                        ("cursor", uint(c.cursor as u64)),
+                    ])
+                }),
+            ),
+            ("goal-x", optional(self.goal_x, |v| uint(u64::from(v.to_bits())))),
+            ("undo", steps(&self.undo)),
+            ("redo", steps(&self.redo)),
+            ("merge-from", optional(self.merge_from, real)),
+            ("focused", boolean(self.focused)),
+            ("focused-before", boolean(self.focused_before)),
+            ("session-value", text(&self.session_value)),
+            ("reset-pending", boolean(self.reset_pending)),
+            ("blink-start", real(self.blink_start)),
+            (
+                "drag",
+                optional(self.drag, |(a, b, u)| {
+                    record([("anchor", uint(a as u64)), ("focus", uint(b as u64)), ("unit", tag(u))])
+                }),
+            ),
+        ])
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use desen_frame::Modifiers;
 

@@ -46,6 +46,8 @@ struct NodeData {
     /// removed thing never leaks to a new one with the same id.
     generation: u32,
     revision: u64,
+    children_revision: u64,
+    order_revision: u64,
     projected_order: bool,
 }
 
@@ -98,6 +100,8 @@ impl LayoutTree {
                     depth: _,
                     generation: _,
                     revision: _,
+                    children_revision: _,
+                    order_revision: _,
                     projected_order: _,
                 } = node;
                 children.capacity() * std::mem::size_of::<NodeId>() + style.retained_heap_bytes()
@@ -144,6 +148,9 @@ impl LayoutTree {
             data.children.push(id);
         }
         self.invalidate_measurement(parent);
+        if let Some(Some(node)) = self.slots.get_mut(parent as usize) {
+            node.order_revision = self.revision;
+        }
         Ok(())
     }
 
@@ -174,6 +181,8 @@ impl LayoutTree {
                 depth,
                 generation: self.next_generation,
                 revision: self.revision.wrapping_add(1),
+                children_revision: self.revision.wrapping_add(1),
+                order_revision: self.revision.wrapping_add(1),
                 projected_order: false,
             });
         }
@@ -194,6 +203,10 @@ impl LayoutTree {
         }
         if let Some(parent) = parent {
             self.invalidate_measurement(parent);
+            if let Some(Some(node)) = self.slots.get_mut(parent as usize) {
+                node.children_revision = self.revision;
+                node.order_revision = self.revision;
+            }
         } else {
             self.advance_revision();
         }
@@ -225,6 +238,10 @@ impl LayoutTree {
         }
         data.children = order.to_vec();
         self.invalidate_measurement(parent);
+        if let Some(Some(node)) = self.slots.get_mut(parent as usize) {
+            node.children_revision = self.revision;
+            node.order_revision = self.revision;
+        }
         Ok(())
     }
 
@@ -297,10 +314,15 @@ impl LayoutTree {
     pub fn invalidate_measurement(&mut self, id: NodeId) {
         self.advance_revision();
         let mut at = Some(id);
+        let mut descendant_changed = false;
         while let Some(node) = at {
             let Some(Some(data)) = self.slots.get_mut(node as usize) else { break };
             data.revision = self.revision;
+            if descendant_changed {
+                data.children_revision = self.revision;
+            }
             at = data.parent;
+            descendant_changed = true;
             self.changes.set(node, self.revision);
         }
     }
@@ -330,6 +352,14 @@ impl LayoutTree {
 
     pub(super) fn changed_after(&self, mark: u64, visit: impl FnMut(NodeId)) {
         self.changes.after(mark, visit);
+    }
+
+    pub(super) fn children_revision(&self, id: NodeId) -> u64 {
+        self.node(id).map_or(0, |node| node.children_revision)
+    }
+
+    pub(super) fn order_revision(&self, id: NodeId) -> u64 {
+        self.node(id).map_or(0, |node| node.order_revision)
     }
 
     pub(crate) fn revision(&self, id: NodeId) -> u64 {
@@ -468,8 +498,17 @@ impl LayoutTree {
         // moved root and the two actual containing paths, never all slots.
         if let Some(parent) = old_parent {
             self.invalidate_measurement(parent);
+            if let Some(Some(node)) = self.slots.get_mut(parent as usize) {
+                node.children_revision = self.revision;
+                node.order_revision = self.revision;
+            }
         }
         self.invalidate_measurement(id);
+        if let Some(parent) = parent
+            && let Some(Some(node)) = self.slots.get_mut(parent as usize)
+        {
+            node.order_revision = self.revision;
+        }
         Ok(())
     }
 }

@@ -191,3 +191,18 @@ impl InputState {
         true
     }
 }
+
+#[cfg(test)]
+impl HandleDrag {
+    pub(super) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{record, uint};
+        record([
+            ("pointer", uint(self.pointer)),
+            ("anchor", owner::oracle_position(self.anchor, thing)),
+            ("offset", crate::engine::oracle::point(self.offset)),
+        ])
+    }
+}

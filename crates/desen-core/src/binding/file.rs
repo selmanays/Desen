@@ -1325,3 +1325,23 @@ fn query_type(ty: &Type, env: &dyn TypeEnv) -> bool {
 fn header_type(ty: &Type, env: &dyn TypeEnv) -> bool {
     !structured(ty, env)
 }
+
+#[cfg(test)]
+impl Bindings {
+    pub(crate) fn oracle_input(&self) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::*;
+        fn json(n: &JsonNode) -> OracleValue {
+            match &n.kind {
+                JsonKind::Null => OracleValue::None,
+                JsonKind::Bool(b) => boolean(*b),
+                JsonKind::Number(n) => real(*n),
+                JsonKind::String(s) => text(s),
+                JsonKind::Array(v) => sequence(v.iter().map(json)),
+                JsonKind::Object(v) => {
+                    OracleValue::Record(v.iter().map(|m| (m.name.clone(), json(&m.value))).collect())
+                }
+            }
+        }
+        optional(self.root.as_ref(), json)
+    }
+}

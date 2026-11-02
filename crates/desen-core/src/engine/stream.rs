@@ -89,6 +89,16 @@ fn coalesces(previous: &Message, next: &Message) -> bool {
 }
 
 #[cfg(test)]
+impl Stream {
+    pub(super) fn oracle_observation(&self) -> super::oracle::StreamObservation {
+        super::oracle::StreamObservation {
+            pending: self.pending.clone(),
+            last_time: self.last_t.map(f64::to_bits),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use desen_frame::{Input, KeyInput, KeyPhase, Modifiers, Point, PointerInput, PointerType, Response};

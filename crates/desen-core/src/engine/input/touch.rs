@@ -231,3 +231,11 @@ impl InputState {
         self.follow_ups(cx);
     }
 }
+
+#[cfg(test)]
+impl TouchRotation {
+    pub(super) fn oracle_snapshot(&self) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{optional, real, record};
+        record([("last", real(self.last)), ("raw", real(self.raw)), ("start", optional(self.start, real))])
+    }
+}

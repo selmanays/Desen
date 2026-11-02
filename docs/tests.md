@@ -9,6 +9,14 @@ scope: core
 Desen testleri dilin ve genel motorun kurallara uymasını; App testleri bu altyapıyla yapılmış uygulamanın doğru çalışmasını sınar. Aynı sonucun otomatik test, canlı platform denemesi ve insan kabulü üç ayrı kanıttır. Test sayısı bu belgede sabit tutulmaz; gerçek koşunun makbuzu hangi kaynak ve testlerin çalıştığını gösterir.
 
 
+## 3 Kasım — A6 seçili kaynak doğrulaması
+
+A6 tek başına yürütülüyor. [Kritik koşu](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/critical7-scoped-current/receipt.json)61 geçti/0 hata, [geniş üç-mod oracle’ı](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/critical7-wide-oracle/receipt.json)1 geçti/0 hata ve strict Clippy exit0 verdi;1089 kaynak girdisi önce/sonra eş. Normal/eager/evict akışı üç tasarım ve32/128/512 ölçekte tam Reply, state ve gözlenen gelecek sahiplerini karşılaştırır. Son SDK0.7.0/framework/App kapıları ile aynı8000 teslimi bu dar koşuların yerine geçmez ve hâlâ bekler.
+
+Kamera/kırpma/yerel boyut BASE’leri gerçek durum ve çıktı eşliği sonrasında gereksiz iş assertion’ında düştü. Üçü ilk düz şeklin maliyet sınırında durdu; BASE’in iç içe şekle ulaştığı iddia edilmez. Son üç callback kontrolü gerçek own/listener gövdesinin tam bir kez çalışmasını ve bütün bounds’u doğruladıktan sonra iş sınırında düştü; iki uzak listener gerçek mevcut ORDER_SCANS sayacını da sınar. [Tam BASE kaynağı](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/scoped-BASE-source.json), log ve0555 program pinleri korunur. Ek dormant/remount yardımcıları guard’dan sonra mevcut davranışın güvenlik kontrolüdür, yeni RED değildir. Sonraki eş anlamlı Clippy değişiklikleri ve güvenlik yardımcıları nedeniyle bütün test dosyası için strict aynı-bayt çifti denmez.
+
+Önceki derleme hataları, eksik yardımcı, operatör önkoşulu ve Clippy retleri gerçek davranış RED’i değildir; ham makbuzlar değiştirilmedi. Çizim sırasına eklenmiş gereksiz rank turunun gerçek `[0,1,6]` maliyeti kaldırıldı; özgün `[0,1,3]` sınırı değişmeden geçti. Üç ölçekli doğrudan ve iç içe frontier eşliği, gerçek callback günlükleri ve küçük sıralama maliyeti [performans kaydındadır](performance.md#3-kasım--a6-seçili-kaynak-doğrulaması). A7/A8’in bekleyen üreticileri bu seçili kaynak kesitinde değildir.
+
 ## 2 Kasım — A5 kütüphane ve embedded kapanışı
 
 Kurucunun ayrı onayıyla yalnız özgün A5 kapatıldı. Tam dependency pin’i/vendor otoritesi, alias ve lexical type/asset sahibi, bağımsız/diamond package örnekleri, embedded source/entry/parameters/environment/modes/data/statuses, parent system/input/focus/frame/Core semantics ve hot reload mevcut SDK0.6.0 üreticilerindedir. A6–A8’in kirli oracle, medya/font ve dış platform semantics ekleri alınmadı; yeni ürün/test kodu veya SDK gerekmedi.

@@ -343,3 +343,93 @@ impl Context {
         window.changes.push(Change { old, new, cause });
     }
 }
+
+#[cfg(test)]
+pub(crate) fn oracle_target(t: &Target) -> crate::runtime::OracleValue {
+    use crate::runtime::oracle::{record, uint};
+    record([
+        ("scope", oracle_scope(&t.scope)),
+        ("target", crate::interaction::focus::oracle_target(t.target, &mut |id| uint(id))),
+    ])
+}
+#[cfg(test)]
+fn oracle_scope(scope: &[SourceOwner]) -> crate::runtime::OracleValue {
+    use crate::runtime::oracle::{record, sequence, uint};
+    sequence(
+        scope.iter().map(|o| record([("logical-mount", uint(o.thing)), ("generation", uint(o.generation))])),
+    )
+}
+#[cfg(test)]
+impl Context {
+    pub(crate) fn oracle_same_window(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.window, &other.window)
+    }
+    pub(crate) fn oracle_snapshot(&self) -> crate::runtime::OracleValue {
+        use crate::engine::oracle::{frame_rect, tag};
+        use crate::runtime::oracle::{boolean, optional, real, record, sequence, text, uint};
+        fn session(s: &Session) -> crate::runtime::OracleValue {
+            let v = &s.value;
+            record([
+                ("owner", oracle_target(&s.owner)),
+                ("phase", tag(v.phase)),
+                ("caret", frame_rect(v.caret)),
+                ("value", text(&v.value)),
+                (
+                    "selection",
+                    record([
+                        ("start", uint(u64::from(v.selection.start))),
+                        ("end", uint(u64::from(v.selection.end))),
+                    ]),
+                ),
+                (
+                    "preedit",
+                    optional(v.preedit, |r| {
+                        record([("start", uint(u64::from(r.start))), ("end", uint(u64::from(r.end)))])
+                    }),
+                ),
+                ("input-type", tag(v.input_type)),
+                ("keyboard-type", text(&v.keyboard_type)),
+                ("autocomplete", optional(v.autocomplete.as_deref(), text)),
+                ("secure", boolean(v.secure)),
+                ("readonly", boolean(v.readonly)),
+                ("editable", boolean(v.editable)),
+                ("reset", boolean(v.reset)),
+            ])
+        }
+        let w = self.window.borrow();
+        record([
+            ("scope", oracle_scope(&self.scope)),
+            ("enabled", boolean(self.enabled)),
+            ("focused", optional(w.focused.as_ref(), oracle_target)),
+            (
+                "changes",
+                sequence(w.changes.iter().map(|c| {
+                    record([
+                        ("old", optional(c.old.as_ref(), oracle_target)),
+                        ("new", optional(c.new.as_ref(), oracle_target)),
+                        ("time", real(c.cause.time)),
+                        ("kind", optional(c.cause.kind, tag)),
+                        ("modality", tag(c.cause.modality)),
+                    ])
+                })),
+            ),
+            ("keys", w.keys.oracle_snapshot(&mut oracle_target)),
+            ("session", optional(w.session.as_ref(), session)),
+            ("shown-session", optional(w.shown_session.as_ref(), session)),
+            (
+                "tab",
+                optional(w.tab.as_ref(), |t| {
+                    record([
+                        ("direction", tag(t.direction)),
+                        ("target", optional(t.target.as_ref(), oracle_target)),
+                        ("applied", boolean(t.applied)),
+                    ])
+                }),
+            ),
+            ("text-selection-scope", optional(w.text_selection_scope.as_ref(), |s| oracle_scope(s))),
+            ("text-selection-lease", uint(w.text_selection_lease)),
+        ])
+        // semantic_ledger is an accounting callback, not authored/future
+        // behavior. It is neither called nor serialized by this observer.
+    }
+}

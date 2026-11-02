@@ -169,3 +169,29 @@ impl Selection {
         (!out.is_empty()).then_some(out)
     }
 }
+
+#[cfg(test)]
+impl Selection {
+    pub(super) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{boolean, record, sequence, uint};
+        record([
+            ("scope", thing(self.scope)),
+            ("lease", uint(self.lease)),
+            ("anchor", oracle_position(self.anchor, thing)),
+            ("focus", oracle_position(self.focus, thing)),
+            ("touch", boolean(self.touch)),
+            ("members", sequence(self.members.iter().copied().map(thing))),
+        ])
+    }
+}
+#[cfg(test)]
+pub(super) fn oracle_position(
+    p: Position,
+    thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+) -> crate::runtime::OracleValue {
+    use crate::runtime::oracle::{record, uint};
+    record([("thing", thing(p.thing)), ("grapheme", uint(p.grapheme as u64))])
+}

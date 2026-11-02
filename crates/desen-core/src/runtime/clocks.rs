@@ -475,6 +475,86 @@ impl Runtime {
 }
 
 #[cfg(test)]
+impl Timers {
+    pub(super) fn oracle_snapshot<'a>(
+        &'a self,
+        o: &super::oracle::Observer<'a>,
+    ) -> super::oracle::OracleActionTimers {
+        use super::oracle::*;
+        fn key(k: &TimerKey, o: &super::oracle::Observer<'_>) -> OracleTimerKey {
+            OracleTimerKey {
+                owner: o.thing(k.owner),
+                layer: k.layer,
+                member: k.member.to_string(),
+                path: k.path.clone(),
+            }
+        }
+        fn timer<'a>(t: &'a Deferred, o: &super::oracle::Observer<'a>) -> OracleDeferredTimer {
+            let (frames, bindings) = t.locals.oracle_bindings();
+            let site = match t.site {
+                Site::Thing(thing, layer) => OracleTimerSite::Thing(o.thing(thing), layer),
+                Site::Copy(copy, layer) => OracleTimerSite::Copy(o.copy(copy), layer),
+                Site::Definition(definition) => OracleTimerSite::Definition(o.definition(definition)),
+            };
+            OracleDeferredTimer {
+                owner: o.thing(t.owner),
+                site,
+                key: t.key.as_ref().map(|k| key(k, o)),
+                handle: t.handle.as_ref().map(|h| o.handle(h)),
+                op: t.op.text(),
+                revision: t.revision,
+                order: t.order,
+                trailing: t.trailing,
+                captured_cells: t.captured_cells,
+                due: t.due.to_bits(),
+                interval: t.interval.map(f64::to_bits),
+                body: o.value(&t.body),
+                local_frames: frames.to_vec(),
+                local_bindings: bindings
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), o.value(value)))
+                    .collect(),
+                event: t.event.as_ref().map(|event| {
+                    (
+                        o.value(&event.fields),
+                        event
+                            .calls
+                            .iter()
+                            .map(|(name, call)| {
+                                let call = match call {
+                                    super::world::PayloadCall::Point { x, y } => {
+                                        OracleTimerCall::Point([x.to_bits(), y.to_bits()])
+                                    }
+                                    super::world::PayloadCall::Delta { from, to } => OracleTimerCall::Delta(
+                                        [from.0.to_bits(), from.1.to_bits()],
+                                        [to.0.to_bits(), to.1.to_bits()],
+                                    ),
+                                };
+                                (name.to_string(), call)
+                            })
+                            .collect(),
+                    )
+                }),
+            }
+        }
+        OracleActionTimers {
+            next: self.next,
+            revision: self.revision,
+            live_cells: self.live_cells,
+            entries: self.entries.iter().map(|(&id, t)| (id, timer(t, o))).collect(),
+            handles: self.handles.iter().map(|(&a, &b)| (a, b)).collect(),
+            keyed: self.keyed.iter().map(|(k, &id)| (key(k, o), id)).collect(),
+            owners: self
+                .owners
+                .iter()
+                .map(|(&owner, ids)| (o.thing(owner), ids.iter().copied().collect()))
+                .collect(),
+            journal: self.journal.iter().map(|(id, t)| (*id, t.as_ref().map(|t| timer(t, o)))).collect(),
+        }
+    }
+}
+
+#[cfg(test)]
 mod timer_key_rollback_tests {
     use super::*;
     use crate::runtime::tests::{Harness, package};
@@ -521,3 +601,6 @@ thing app
         assert_eq!(native.rt.w.timers.entries.len(), 2);
     }
 }
+
+// The oracle borrows every native value. No clone/drop of SourceRef,
+// HandleRef or FileRef; no queue drain, callback, prune or graph pull.

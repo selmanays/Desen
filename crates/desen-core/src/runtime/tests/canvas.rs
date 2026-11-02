@@ -205,6 +205,9 @@ thing home
     let document = package_value(&folder);
     let written = crate::eval::package_map::written_value(&document).unwrap();
     assert_eq!(crate::check::check_package(&written.package), Vec::new());
+    let dependencies = crate::runtime::library_sources::dependency_packages(&folder);
+    let program = crate::compile::Program::for_canvas(&written.package, &dependencies);
+    let mut logical_parameter_addresses = 0;
     let draw = || {
         crate::runtime::canvas::expand(&document, "pages/home.dsn#home", &scope().value(), None, None)
             .unwrap()
@@ -247,6 +250,23 @@ thing home
             expected_ids.push(row_id.clone());
             assert_eq!(field(row, "source"), text("pages/home.dsn#home/row"));
             assert_eq!(field(row, "template"), text("ui::badge"));
+            // Inventory the actual returned occurrence's compiled declaration,
+            // including unmounted copies; these are lexical addresses, not
+            // already-materialized Graph cache IDs.
+            let source = match field(row, "source") {
+                Value::Text(source) => source,
+                other => panic!("not a source identity: {other:?}"),
+            };
+            let definition = program
+                .defs
+                .iter()
+                .find(|definition| program.source_identity(definition.id) == source.as_ref())
+                .expect("the returned occurrence's actual source definition");
+            let template = definition
+                .instance_of
+                .and_then(|id| program.def(id))
+                .expect("the returned occurrence's actual template declaration");
+            logical_parameter_addresses += template.layer.params.len();
             assert_eq!(field(row, "mounted"), Value::Boolean(j != 5));
             assert!(diagnostics(row).is_empty());
             let descendants = children(row);
@@ -274,8 +294,13 @@ thing home
     let actual_diagnostics: Vec<_> = roots.iter().flat_map(every_diagnostic).collect();
     assert_eq!(actual_diagnostics, expected_diagnostics, "diagnostic owners and order");
     assert_eq!(actual_ids.len(), 64 + 63 * (8 + 7 * 2));
-    assert_eq!(owned_clones, [64 * 65 + 63 * (8 * 9 + 7 * 4), 63 * 8, 63 * (1 + 7 * 2)]);
-    assert_eq!(borrowed_clones, [0; 3], "no copied sibling IDs, parameter IDs or child slot IDs");
+    assert_eq!(logical_parameter_addresses, 63 * 8, "actual authored parameter addresses");
+    assert_eq!(
+        owned_clones,
+        [64 * 65 + 63 * (8 * 9 + 7 * 4), 0, 63 * (1 + 7 * 2)],
+        "cold sparse parameter maps copy no materialized cache IDs"
+    );
+    assert_eq!(borrowed_clones, [0; 3], "no copied sibling IDs, parameter cache IDs or child slot IDs");
 }
 
 /// The same document, root and scope give the same node; the second call
@@ -4001,4 +4026,113 @@ fn a_cached_graph_failure_is_included_in_a_drawing_weight() {
             }
         }
     }
+}
+#[test]
+fn eager_oracle_reaches_the_actual_kept_drawing_runtime_without_evaluating_values() {
+    let mut h = Harness::launch(&package("s", &[("screens/s.dsn", "thing s\n")]));
+    let document = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  state.derived: { $cold = 40 + 2 }\n  content.text.value: \"one\"\n",
+    )]);
+    let identity = target(&document, "home");
+    open(&document, "home", &scope().value(), &mut h.rt.w.drawings);
+    assert!(h.rt.w.drawings.held() > 0, "the actual native Drawing runtime must be retained");
+    let nested = h.rt.w.drawings.newest_runtime();
+    let root = nested.find(&identity).unwrap();
+    assert!(!nested.w.thing(root).unwrap().own.derived.contains_key(&0));
+    let semantic = nested.oracle_observation();
+    props::take_computations();
+    let mut running = crate::engine::running::Running::from_runtime(h.rt);
+    crate::engine::program::Program::oracle_materialize_declarations(&mut running);
+    let rt = running.runtime_mut();
+    let nested = rt.w.drawings.newest_runtime();
+    let node = *nested
+        .w
+        .thing(root)
+        .unwrap()
+        .own
+        .derived
+        .get(&0)
+        .expect("eager mode must visit each actual kept Drawing.runtime");
+    assert!(nested.g.contains(node));
+    assert!(props::take_computations().is_empty(), "a nested oracle walk cannot evaluate values");
+    assert_eq!(nested.oracle_observation(), semantic);
+    assert!(
+        rt.w.drawings.held() >= rt.w.drawings.whole(),
+        "address growth remains in the actual Drawing memory bound"
+    );
+    let (kept, _, kept_reads) = crate::runtime::canvas::expand(
+        &document,
+        &identity,
+        &scope().value(),
+        None,
+        Some(&mut rt.w.drawings),
+    )
+    .unwrap();
+    let (fresh, _, fresh_reads) =
+        crate::runtime::canvas::expand(&document, &identity, &scope().value(), None, None).unwrap();
+    assert!(kept.same(&fresh));
+    assert_eq!(kept_reads, fresh_reads);
+    assert!(rt.take_diagnostics().is_empty());
+}
+
+#[test]
+fn evict_oracle_retires_nested_drawing_leaf_addresses_and_preserves_real_edits() {
+    let mut h = Harness::launch(&package("s", &[("screens/s.dsn", "thing s\n")]));
+    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"one\"\n")]);
+    let identity = target(&document, "home");
+    open(&document, "home", &scope().value(), &mut h.rt.w.drawings);
+    assert!(h.rt.w.drawings.held() > 0, "the actual native Drawing runtime must be retained");
+    let leaf = Leaf::of("content.text.value").unwrap();
+    let nested = h.rt.w.drawings.newest_runtime();
+    let root = nested.find(&identity).unwrap();
+    assert_eq!(nested.leaf(&mut *h.host, root, leaf), text("one"));
+    let (node, presence) = {
+        let t = nested.w.thing(root).unwrap();
+        let slot = nested.w.program.def(t.def).unwrap().leaves.slot(leaf).unwrap();
+        (t.leaves.get(slot).unwrap(), t.leaves.presence().unwrap())
+    };
+    let semantic = nested.oracle_observation();
+    let mut running = crate::engine::running::Running::from_runtime(h.rt);
+    crate::engine::program::Program::oracle_evict_caches(&mut running);
+    let rt = running.runtime_mut();
+    let nested = rt.w.drawings.newest_runtime();
+    assert!(
+        !nested.g.contains(node),
+        "eviction must reach the native Leaf cache inside a kept Drawing.runtime"
+    );
+    assert!(nested.g.contains(presence), "the actual first-read source cell remains alive");
+    assert_eq!(nested.oracle_observation(), semantic);
+    assert!(rt.w.drawings.held() >= rt.w.drawings.whole());
+    let reads = crate::runtime::canvas::PROPERTY_READS.with(std::cell::Cell::get);
+    let (same_document, _, same_reads) = crate::runtime::canvas::expand(
+        &document,
+        &identity,
+        &scope().value(),
+        None,
+        Some(&mut rt.w.drawings),
+    )
+    .unwrap();
+    assert!(
+        crate::runtime::canvas::PROPERTY_READS.with(std::cell::Cell::get) > reads,
+        "the next real same-document/scope expand must rebuild the invalidated native property projection",
+    );
+    let (fresh_same, _, fresh_same_reads) =
+        crate::runtime::canvas::expand(&document, &identity, &scope().value(), None, None).unwrap();
+    assert!(same_document.same(&fresh_same));
+    assert_eq!(same_reads, fresh_same_reads);
+    assert_eq!(rt.w.drawings.newest_runtime().oracle_observation(), semantic);
+    assert!(rt.w.drawings.held() >= rt.w.drawings.whole());
+    let edited = set_line(&document, &format!("{identity}@content.text.value"), text("two"));
+    let (kept, _, kept_reads) =
+        crate::runtime::canvas::expand(&edited, &identity, &scope().value(), None, Some(&mut rt.w.drawings))
+            .unwrap();
+    let (fresh, _, fresh_reads) =
+        crate::runtime::canvas::expand(&edited, &identity, &scope().value(), None, None).unwrap();
+    assert!(kept.same(&fresh));
+    assert_eq!(kept_reads, fresh_reads);
+    let roots = items(&kept);
+    assert_eq!(roots.len(), 1);
+    assert_eq!(property(&roots[0], "content.text.value"), Some(text("two")));
+    assert!(rt.take_diagnostics().is_empty());
 }

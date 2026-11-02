@@ -116,3 +116,34 @@ pub(super) fn selected(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> EvalResul
     }
     Ok(Value::Boolean(false))
 }
+
+#[cfg(test)]
+impl Scopes {
+    pub(super) fn oracle_snapshot<'a>(&'a self, o: &super::oracle::Observer<'a>) -> super::OracleValue {
+        use super::oracle::*;
+        // Membership is a derived index, not an additional selection source.
+        // Check its real content, but cache presence is allowed to vary by mode.
+        for scope in self.0.values() {
+            if let Some(m) = &scope.members {
+                let mut actual = m.ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+                actual.sort();
+                let mut expected = m
+                    .source
+                    .iter()
+                    .filter_map(|v| if let Value::Text(v) = v { Some(v.to_string()) } else { None })
+                    .collect::<Vec<_>>();
+                expected.sort();
+                expected.dedup();
+                assert_eq!(
+                    actual, expected,
+                    "the retained membership index matches its actual immutable source"
+                );
+            }
+        }
+        sorted(self.0.iter().filter_map(|(&scope, s)| {
+            s.anchor.map(|anchor| {
+                record([("scope", o.thing_semantic(scope)), ("anchor", o.thing_semantic(anchor))])
+            })
+        }))
+    }
+}

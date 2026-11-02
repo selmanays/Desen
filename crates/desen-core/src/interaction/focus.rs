@@ -702,6 +702,47 @@ fn grid_step<T: FocusTree>(tree: &T, members: &[T::Id], position: usize, key: Na
 }
 
 #[cfg(test)]
+impl<I: Copy + PartialEq> Focus<I> {
+    pub(crate) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{boolean, optional, record, sequence};
+        record([
+            ("focused", optional(self.focused, |f| oracle_target(f, thing))),
+            ("last-holder", optional(self.last_holder, &mut *thing)),
+            (
+                "previous",
+                sequence(self.previous.iter().map(|(scope, target)| {
+                    record([("scope", thing(*scope)), ("target", optional(*target, &mut *thing))])
+                })),
+            ),
+            (
+                "last-focused",
+                sequence(
+                    self.last_focused.iter().map(|(scope, target)| {
+                        record([("scope", thing(*scope)), ("target", thing(*target))])
+                    }),
+                ),
+            ),
+            ("moved-by-keyboard", boolean(self.moved_by_keyboard)),
+            ("keyboard-since-move", boolean(self.keyboard_since_move)),
+        ])
+    }
+}
+#[cfg(test)]
+pub(crate) fn oracle_target<I: Copy>(
+    target: FocusTarget<I>,
+    thing: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+) -> crate::runtime::OracleValue {
+    use crate::runtime::oracle::{record, uint};
+    match target {
+        FocusTarget::Thing(t) => record([("thing", thing(t))]),
+        FocusTarget::Link(t, i) => record([("thing", thing(t)), ("link", uint(u64::from(i)))]),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use desen_frame::Modifiers;
 

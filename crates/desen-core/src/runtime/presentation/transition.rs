@@ -1187,3 +1187,85 @@ pub(crate) fn appeared(w: &mut super::super::world::World, thing: ThingRef) {
         }
     }
 }
+
+impl Transitions {
+    #[cfg(test)]
+    pub(in crate::runtime) fn oracle_snapshot<'a>(
+        &'a self,
+        o: &super::super::oracle::Observer<'a>,
+    ) -> super::super::oracle::OracleValue {
+        use super::super::oracle::{boolean, optional, real, record, sequence, text, uint};
+        let key =
+            |&(mount, leaf): &(u64, Leaf)| record([("mount", uint(mount)), ("leaf", text(leaf.path()))]);
+        record([
+            (
+                "entries",
+                sequence(self.entries.iter().flat_map(|(&mount, entries)| {
+                    entries.iter().map(move |(leaf, e)| {
+                        record([
+                            ("mount", uint(mount)),
+                            ("leaf", text(leaf.path())),
+                            ("thing", o.thing_semantic(e.thing)),
+                            ("ready", boolean(e.ready)),
+                            ("enter_seen", boolean(e.enter_seen)),
+                            ("appear_pending", boolean(e.appear_pending)),
+                            ("last", o.value(&e.last)),
+                            ("pending", optional(e.pending.as_ref(), |v| o.value(v))),
+                            ("pending_from", optional(e.pending_from.as_ref(), |v| o.value(v))),
+                            ("from_animation", optional(e.from_animation.as_ref(), |v| v.oracle_snapshot(o))),
+                            (
+                                "run",
+                                optional(e.run.as_ref(), |run| {
+                                    record([
+                                        (
+                                            "kind",
+                                            text(match run.kind {
+                                                Kind::Change => "change",
+                                                Kind::Enter => "enter",
+                                            }),
+                                        ),
+                                        ("from", o.value(&run.from)),
+                                        ("to", o.value(&run.to)),
+                                        ("start", real(run.start)),
+                                        ("duration", real(run.duration)),
+                                        ("delay", real(run.delay)),
+                                        ("easing", o.value(&run.easing)),
+                                        ("bounce", real(run.bounce)),
+                                        ("velocity", real(run.velocity)),
+                                    ])
+                                }),
+                            ),
+                            ("vsync", boolean(e.vsync)),
+                            ("due", optional(e.due, real)),
+                        ])
+                    })
+                })),
+            ),
+            ("active", sequence(self.active.iter().map(key))),
+            ("initial", sequence(self.initial.iter().map(|&v| uint(v)))),
+            ("prepared", sequence(self.prepared.iter().map(|&v| uint(v)))),
+            ("appeared", sequence(self.appeared.iter().map(|&v| uint(v)))),
+            (
+                "returns",
+                sequence(self.returns.iter().map(|(k, v)| {
+                    record([("key", key(k)), ("from", o.value(&v.from)), ("exit", o.value(&v.exit))])
+                })),
+            ),
+            (
+                "remounts",
+                sequence(self.remounts.iter().map(|(&mount, values)| {
+                    record([
+                        ("mount", uint(mount)),
+                        (
+                            "values",
+                            sequence(values.iter().map(|(leaf, v)| {
+                                record([("leaf", text(leaf.path())), ("value", o.value(v))])
+                            })),
+                        ),
+                    ])
+                })),
+            ),
+            ("pending_reports", o.reported_things(self.reports.as_ref())),
+        ])
+    }
+}

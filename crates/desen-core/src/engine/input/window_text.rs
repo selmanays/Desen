@@ -512,3 +512,28 @@ impl InputState {
         true
     }
 }
+
+#[cfg(test)]
+impl State {
+    pub(super) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{optional, record, uint};
+        record([
+            ("selection", self.selection.oracle_snapshot(thing)),
+            ("pending-reconcile", crate::runtime::oracle::boolean(self.reconcile)),
+            (
+                "drag-unit",
+                optional(self.drag_unit, |(a, b, n)| {
+                    record([
+                        ("anchor", owner::oracle_position(a, thing)),
+                        ("focus", owner::oracle_position(b, thing)),
+                        ("unit", uint(u64::from(n))),
+                    ])
+                }),
+            ),
+            ("handle", optional(self.handle.as_ref(), |h| h.oracle_snapshot(thing))),
+        ])
+    }
+}

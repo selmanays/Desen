@@ -10,7 +10,7 @@ pub(crate) fn reference(cx: &mut Cx<'_>, g: &mut G, mut site: Site, value: &Valu
     let mut value = value.clone();
     for _ in 0..=crate::layout::MAX_DEPTH {
         let Node::Var { name } = value.as_node()? else { return None };
-        let scope = Scope { cx: &mut *cx, g: &mut *g, site, event: None, tokens: Default::default() };
+        let mut scope = Scope { cx: &mut *cx, g: &mut *g, site, event: None, tokens: Default::default() };
         let node = scope.find_var(name)?;
         if scope.cx.w.requests.sources.contains(node) {
             return Some(node);

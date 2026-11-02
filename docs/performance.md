@@ -6,9 +6,21 @@ scope: core
 
 # Performans mimarisi
 
-Son güncelleme: 2026-10-30
+Son güncelleme: 2026-11-03
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
+
+## 3 Kasım — A6 seçili kaynak doğrulaması
+
+Tembel maddeleşme gerçek kaynak hücrelerini korur; kullanılmayan saf derived, template parameter, each item/index ve bind-alias graph adresleri ilk gerçek tüketiciye kadar kurulmaz. Yeniden kurma değer çalıştırmaz, UID veya mount sırası tüketmez. Gözlemci state, geçmiş, istek, timer, girdi ve native kaynak sahiplerini değer çalıştırmadan karşılaştırır.
+
+Layout’ın gerçek yerel ölçüm sertifikası, dokunulan düğümler ve önceki yerleşen pencere; kaynak okuma, readout, görünürlük ve çizim hazırlığının frontier’ını verir. Bağımsız dyadic doğrusal ölçümde prefix güncellenir; coupled/non-dyadic veya sertifikasız geometride tam canonical yol korunur. Kamera, kırpma ve tek gerçek boyut değişiminde 32/128/512 satırlı düz ve iç içe tasarımlar tam referansla eş kaldı. Çizim sırası tam kardeş bucket’ının gerçek mixed-z kararını ve kaynak sırasını korur; gizli kardeşler, signed-zero, fixed katman ve ghost sırası için eşik büyütülmedi.
+
+Gerçek lifecycle.update hedefleri ve listener sırası, Graph’ın structure sürümüne bağlı yeniden kurulabilir cache’tir. Yalnız gerçek sahipler tutulur; rollback, remount, navigation ve listener detach geçerliliği yeniler. İki uzak listener’ın yerel güncellemesinde gerçek sibling-order taraması üç ölçekte de sıfırdır. Cull edilmiş ama daha önce ölçülmüş hedefin yeni konumu, tam bir callback, sessiz karede tekrar olmaması ve yeni mount kimliği bağımsız beklenen günlüklerle doğrulandı; bu yardımcılar ayrıca BASE diye sunulmaz.
+
+[61 kritik kontrol](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/critical7-scoped-current/receipt.json), [geniş üç-mod karşılaştırması](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/critical7-wide-oracle/receipt.json) ve strict Clippy seçili1089 girdide geçti. İlk üç frontier BASE/GREEN’i aynı test dosyasıyla; sonraki callback maliyet BASE’leri [tam korunmuş kaynakla](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/scoped-BASE-source.json) bağlıdır. Ek toplam iş/safety kontrolleri ve eş anlamlı lint düzeltmeleri dosya bayt sınırı yaratır; bütün dosyalar için aynı-bayt çifti iddiası yoktur.
+
+SDK0.7.0 adayı, `Layout::node` için native prefix’i yansıtan sahip olunan `NodeLayout` değerini getirir. `Scene::layout_update_targets` gerçek native hedefleri bildirebilir; bilinmeyen Scene tam yolu korur. Bunlar tasarımcıya performans ayarı eklemez. Son framework kapısı, native/Wasm ölçümü, kurulu SDK ve App teslimi henüz bekler; bu kayıt A6 kapanışı veya bütün performans yol haritası için evrensel O(1) iddiası değildir.
 
 ## Neden
 
@@ -127,6 +139,10 @@ Genel kirli layout senkronizasyonu, görünmeyen çizim payload’ının bırak�
 - **Mount dilin kavramıdır ve anlamı değişmez** ([language/07](language/07-runtime.md) §8). Mount edilmiş bir thing'in state'i, watcher'ları, timer'ları, lifecycle'ı, aramaları, Tab sırası ve semantics tree'deki yeri vardır; ekranda olsun olmasın.
 - **Maddeleşme engine'in önbelleğidir.** Engine bir thing için kurduğu her şeyi (hücreler, graph node'ları, layout node'u, şekillenmiş metin, draw part'lar, semantics node'u) istediği an atıp yeniden kurabilir. Yeni kural (07 §5.9): kurmak hiçbir değer çalıştırmaz, başarısız olabilecek hiçbir şeyi değerlendirmez, `uid()` ya da sıra numarası tüketmez. Her message akışı için sonuç, her şeyi her an maddeleşmiş tutan bir engine'inkiyle bit bit aynıdır.
 - **Yerleşim terimleri** (schema/03 S7): her scroller'ın içindeki `each` kopyaları her layout'ta ya *yerleşir* ya da *ayıklanır*. Ayıklanan öğe yerini tutar ama yerleşmez, çizilmez, isabet almaz ve semantics diff'ine girmez. Focus, erişilebilirlik imleci, bir capture ya da metin seçimi tutan öğe *tutulur* ve nerede olursa olsun yerleşir.
+
+## 1 Kasım — Yerel ölçüm ardılı
+
+Tek değişen öğenin gerçek ölçümünde topology hazırlığı, prefix güncellemesi ve projected geometry okumasını birleştiren genel ardıl uygulandı. Dyadic ve birbirinden bağımsız doğrusal ölçümlerde yerel yol; diğer geometride tam canonical çözüm korunur. [Uygulama makbuzu](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/completion-audit-20261101/Core14-local-solver-adopt1/receipt.json) GREEN veya A6 kapanışı değildir; geniş yol haritası ve son normal doğrulama açık kalır.
 
 ## 29 Ekim — Tutulan görünür çizim sınırı
 

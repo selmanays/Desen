@@ -177,3 +177,31 @@ pub(crate) fn committed(cx: &mut Cx<'_>, g: &mut G) {
         }
     }
 }
+
+impl Snapshot {
+    #[cfg(test)]
+    pub(in crate::runtime) fn oracle_snapshot<'a>(
+        &'a self,
+        o: &super::super::oracle::Observer<'a>,
+    ) -> super::super::oracle::OracleValue {
+        use super::super::oracle::{boolean, real, record, text};
+        let driver = match self.driver {
+            Driver::Progress(u) => record([("kind", text("progress")), ("u", real(u))]),
+            Driver::Clock(clock) => record([
+                ("kind", text("clock")),
+                ("origin", real(clock.origin)),
+                ("duration", real(clock.duration)),
+                ("repeat", real(clock.repeat)),
+                ("alternate", boolean(clock.alternate)),
+            ]),
+        };
+        record([("prepared", o.value(&self.prepared)), ("driver", driver)])
+    }
+}
+
+impl Animations {
+    #[cfg(test)]
+    pub(super) fn oracle_reports(&self) -> Option<&Reports> {
+        self.reports.as_ref()
+    }
+}

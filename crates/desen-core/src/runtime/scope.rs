@@ -58,6 +58,86 @@ impl Cx<'_> {
         id
     }
 
+    /// First real read of a fixed lexical declaration. Constructing its cache
+    /// does not evaluate a value or alter mount/task/request/UID identities.
+    pub fn derived_declaration(
+        &mut self,
+        g: &mut G,
+        thing: ThingRef,
+        layer: LayerKind,
+        index: usize,
+    ) -> Option<NodeId> {
+        let (definition, cached) = {
+            let record = self.w.thing(thing)?;
+            match layer {
+                LayerKind::Own => (record.def, record.own.derived.get(&index).copied()),
+                LayerKind::Template => (record.template?, record.template_decls.derived.get(&index).copied()),
+            }
+        };
+        self.w.program.def(definition)?.layer.derived.get(index)?;
+        if let Some(node) = cached {
+            if g.contains(node) {
+                return Some(node);
+            }
+            self.w.nodes.remove(&node);
+        }
+        let node = self.derived(g, NodeKind::Derived { thing, layer, index });
+        let record = self.w.thing_mut(thing)?;
+        let nodes = match layer {
+            LayerKind::Own => &mut record.own,
+            LayerKind::Template => &mut record.template_decls,
+        };
+        nodes.derived.insert(index, node);
+        Some(node)
+    }
+
+    /// A parameter's cache address is separate from its lexical declaration.
+    /// Its default/argument is evaluated only by the existing Param computation.
+    pub fn parameter_node(&mut self, g: &mut G, copy: CopyId, index: usize) -> Option<NodeId> {
+        let instance = self.w.copy(copy)?;
+        if let Some(&node) = instance.params.get(&index) {
+            return Some(node);
+        }
+        let slot = self.w.slot(instance.slot)?;
+        let definition = super::mount::params_def(&self.w.program, slot.def, slot.parent.is_none())?;
+        self.w.program.def(definition)?.layer.params.get(index)?;
+        let thing = instance.thing;
+        let node = self.derived(g, NodeKind::Param { copy, index });
+        self.w.copy_mut(copy)?.params.insert(index, node);
+        if let Some(record) = thing.and_then(|thing| self.w.thing_mut(thing)) {
+            let declarations =
+                if record.template.is_some() { &mut record.template_decls } else { &mut record.own };
+            declarations.params.insert(index, node);
+        }
+        Some(node)
+    }
+
+    /// First actual read of an each item. The copy already owns the exact
+    /// current source value; readonly declaration lookup does not allocate.
+    pub fn item_node(&mut self, g: &mut G, copy: CopyId) -> Option<NodeId> {
+        let instance = self.w.copy(copy)?;
+        if let Some(node) = instance.item.filter(|node| g.contains(*node)) {
+            return Some(node);
+        }
+        let value = instance.item_source.as_ref()?.clone();
+        let node = g.cell(value);
+        self.w.copy_mut(copy)?.item = Some(node);
+        Some(node)
+    }
+
+    /// First actual read of an each index. Its source value is already
+    /// owned by the copy; creating the reactive address evaluates nothing.
+    pub fn index_node(&mut self, g: &mut G, copy: CopyId) -> Option<NodeId> {
+        let instance = self.w.copy(copy)?;
+        if let Some(node) = instance.index.filter(|node| g.contains(*node)) {
+            return Some(node);
+        }
+        let value = instance.index_source.as_ref()?.clone();
+        let node = g.cell(value);
+        self.w.copy_mut(copy)?.index = Some(node);
+        Some(node)
+    }
+
     pub fn remove_node(&mut self, g: &mut G, id: NodeId) {
         self.w.nodes.remove(&id);
         g.remove(id);
@@ -117,9 +197,17 @@ fn clone_decl_argument(argument: &Value) -> Value {
 /// What a `$name` resolves to.
 #[derive(Debug, Clone)]
 pub(crate) enum VarRef<T = crate::types::Type, V = Value> {
-    /// A `structure.each` alias's item or index cell.
-    Alias(NodeId),
-    Param(NodeId),
+    /// A `structure.each` item declaration, before its address is needed.
+    ItemAlias {
+        copy: CopyId,
+    },
+    IndexAlias {
+        copy: CopyId,
+    },
+    Param {
+        copy: CopyId,
+        index: usize,
+    },
     /// A `bind` parameter without an argument: the instance's own cell.
     BindCell {
         node: NodeId,
@@ -127,8 +215,8 @@ pub(crate) enum VarRef<T = crate::types::Type, V = Value> {
     },
     /// A `bind` parameter: reads and writes go to the argument's lvalue.
     BindArgument {
-        node: NodeId,
         copy: CopyId,
+        index: usize,
         argument: V,
     },
     Local {
@@ -136,15 +224,45 @@ pub(crate) enum VarRef<T = crate::types::Type, V = Value> {
         ty: T,
     },
     Derived(NodeId),
+    /// Read-only declaration identity, before or after its cache exists.
+    DeferredDerived {
+        thing: ThingRef,
+        layer: LayerKind,
+        index: usize,
+    },
+}
+
+enum NodeAddress {
+    Ready(NodeId),
+    Item { copy: CopyId },
+    Index { copy: CopyId },
+    Parameter { copy: CopyId, index: usize },
+    Derived { thing: ThingRef, layer: LayerKind, index: usize },
+}
+
+impl NodeAddress {
+    fn materialize(self, cx: &mut Cx<'_>, g: &mut G) -> Option<NodeId> {
+        match self {
+            Self::Ready(node) => Some(node),
+            Self::Item { copy } => cx.item_node(g, copy),
+            Self::Index { copy } => cx.index_node(g, copy),
+            Self::Parameter { copy, index } => cx.parameter_node(g, copy, index),
+            Self::Derived { thing, layer, index } => cx.derived_declaration(g, thing, layer, index),
+        }
+    }
 }
 
 impl<T, V> VarRef<T, V> {
-    fn node(self) -> NodeId {
+    fn node(self) -> NodeAddress {
         match self {
-            VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
-            VarRef::BindCell { node, .. }
-            | VarRef::BindArgument { node, .. }
-            | VarRef::Local { node, .. } => node,
+            VarRef::Derived(node) => NodeAddress::Ready(node),
+            VarRef::ItemAlias { copy } => NodeAddress::Item { copy },
+            VarRef::IndexAlias { copy } => NodeAddress::Index { copy },
+            VarRef::BindCell { node, .. } | VarRef::Local { node, .. } => NodeAddress::Ready(node),
+            VarRef::Param { copy, index } | VarRef::BindArgument { copy, index, .. } => {
+                NodeAddress::Parameter { copy, index }
+            }
+            VarRef::DeferredDerived { thing, layer, index } => NodeAddress::Derived { thing, layer, index },
         }
     }
 }
@@ -152,12 +270,16 @@ impl<T, V> VarRef<T, V> {
 impl VarRef<&crate::types::Type, &Value> {
     fn into_owned(self) -> VarRef {
         match self {
-            VarRef::Alias(node) => VarRef::Alias(node),
-            VarRef::Param(node) => VarRef::Param(node),
+            VarRef::ItemAlias { copy } => VarRef::ItemAlias { copy },
+            VarRef::IndexAlias { copy } => VarRef::IndexAlias { copy },
+            VarRef::Param { copy, index } => VarRef::Param { copy, index },
             VarRef::Derived(node) => VarRef::Derived(node),
+            VarRef::DeferredDerived { thing, layer, index } => {
+                VarRef::DeferredDerived { thing, layer, index }
+            }
             VarRef::BindCell { node, ty } => VarRef::BindCell { node, ty: clone_decl_type(ty) },
-            VarRef::BindArgument { node, copy, argument } => {
-                VarRef::BindArgument { node, copy, argument: clone_decl_argument(argument) }
+            VarRef::BindArgument { copy, index, argument } => {
+                VarRef::BindArgument { copy, index, argument: clone_decl_argument(argument) }
             }
             VarRef::Local { node, ty } => VarRef::Local { node, ty: clone_decl_type(ty) },
         }
@@ -205,8 +327,9 @@ impl Scope<'_, '_> {
     }
 
     /// The node holding `$name` as seen from the site.
-    pub fn find_var(&self, name: &str) -> Option<NodeId> {
-        self.resolve(name).map(VarRef::node)
+    pub fn find_var(&mut self, name: &str) -> Option<NodeId> {
+        let address = self.resolve(name)?.node();
+        address.materialize(self.cx, self.g)
     }
 
     /// What `$name` names as seen from the site (05 §6.1 items 3–4).
@@ -227,10 +350,10 @@ impl Scope<'_, '_> {
                     w.slot(copy.slot).and_then(|s| w.program.def(s.def)).and_then(|d| d.repeat.as_ref())
             {
                 if *repeat.item == *name {
-                    return copy.item.map(VarRef::Alias);
+                    return copy.item_source.as_ref().and(f.copy).map(|copy| VarRef::ItemAlias { copy });
                 }
                 if repeat.index.as_deref() == Some(name) {
-                    return copy.index.map(VarRef::Alias);
+                    return copy.index_source.as_ref().and(f.copy).map(|copy| VarRef::IndexAlias { copy });
                 }
             }
             frame = lexical_parent(w, &f);
@@ -272,24 +395,23 @@ impl Scope<'_, '_> {
                 // instance's arguments, a screen root's are its own.
                 (Some(Declared::Param(i)), _) => {
                     let copy = f.copy.and_then(|c| w.copy(c))?;
-                    let node = *copy.params.get(i)?;
                     let param = layer.params.get(i)?;
                     if !param.bind {
-                        return Some(VarRef::Param(node));
+                        return Some(VarRef::Param { copy: f.copy?, index: i });
                     }
                     let instance = w.slot(copy.slot).and_then(|s| w.program.def(s.def));
                     let argument = instance.and_then(|d| d.arguments.iter().find(|(n, _)| *n == param.name));
                     return Some(match argument {
-                        Some((_, argument)) => VarRef::BindArgument { node, copy: f.copy?, argument },
-                        None => VarRef::BindCell { node, ty: &param.ty },
+                        Some((_, argument)) => VarRef::BindArgument { copy: f.copy?, index: i, argument },
+                        None => VarRef::BindCell { node: *copy.params.get(&i)?, ty: &param.ty },
                     });
                 }
                 (Some(Declared::Local(i)), Some(nodes)) => {
                     let local = layer.locals.get(i)?;
                     return nodes.locals.get(i).map(|node| VarRef::Local { node: *node, ty: &local.ty });
                 }
-                (Some(Declared::Derived(i)), Some(nodes)) => {
-                    return nodes.derived.get(i).copied().map(VarRef::Derived);
+                (Some(Declared::Derived(i)), Some(_)) => {
+                    return Some(VarRef::DeferredDerived { thing: f.thing?, layer: f.layer, index: i });
                 }
                 (Some(Declared::Source(i)), Some(nodes)) => {
                     return nodes.sources.get(i).copied().map(VarRef::Derived);
@@ -398,18 +520,26 @@ impl Scope<'_, '_> {
     }
 }
 
-fn decl_node(layer: &Layer, nodes: &super::world::DeclNodes, name: &str, params: bool) -> Option<NodeId> {
-    if params && let Some(i) = layer.params.iter().position(|p| &*p.name == name) {
-        return nodes.params.get(i).copied();
+fn decl_node(
+    layer: &Layer,
+    nodes: &super::world::DeclNodes,
+    name: &str,
+    params: bool,
+    thing: ThingRef,
+    kind: LayerKind,
+    copy: CopyId,
+) -> Option<NodeAddress> {
+    if params && let Some(index) = layer.params.iter().position(|p| &*p.name == name) {
+        return Some(NodeAddress::Parameter { copy, index });
     }
     if let Some(i) = layer.locals.iter().position(|l| &*l.name == name) {
-        return nodes.locals.get(i).copied();
+        return nodes.locals.get(i).copied().map(NodeAddress::Ready);
     }
     if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
-        return nodes.derived.get(i).copied();
+        return Some(NodeAddress::Derived { thing, layer: kind, index: i });
     }
     if let Some(i) = layer.sources.iter().position(|s| &*s.name == name) {
-        return nodes.sources.get(i).copied();
+        return nodes.sources.get(i).copied().map(NodeAddress::Ready);
     }
     None
 }
@@ -446,7 +576,7 @@ impl Env for Scope<'_, '_> {
         let found = self
             .resolve(name)
             .ok_or_else(|| EvalError::new("D1006", format!("`${name}` is not declared here.")))?;
-        let node = found.node();
+        let node = found.node().materialize(self.cx, self.g).ok_or_else(detached)?;
         if let Some(source) = self.cx.w.requests.sources.reference(node) {
             return Ok(VarRead::whole(Value::Source(source)));
         }
@@ -694,13 +824,14 @@ impl Env for Scope<'_, '_> {
         let site_file = self.cx.w.site_def(self.site).and_then(|d| self.cx.w.program.def(d)).map(|d| d.file);
         let t = self.cx.w.thing(r).ok_or_else(detached)?;
         let template = t.template.and_then(|d| self.cx.w.program.def(d));
-        let (def, nodes) = match template {
-            Some(tdef) if Some(tdef.file) == site_file => (tdef.id, &t.template_decls),
-            _ => (t.def, &t.own),
+        let (def, nodes, kind) = match template {
+            Some(tdef) if Some(tdef.file) == site_file => (tdef.id, &t.template_decls, LayerKind::Template),
+            _ => (t.def, &t.own, LayerKind::Own),
         };
         let layer = self.layer_of(def).ok_or_else(detached)?;
-        let id = decl_node(layer, nodes, name, true)
+        let address = decl_node(layer, nodes, name, true, r, kind, t.copy)
             .ok_or_else(|| EvalError::new("D1102", format!("The thing declares no `${name}` here.")))?;
+        let id = address.materialize(self.cx, self.g).ok_or_else(detached)?;
         match self.cx.w.requests.sources.reference(id) {
             Some(source) => Ok(Value::Source(source)),
             None => self.read(id),

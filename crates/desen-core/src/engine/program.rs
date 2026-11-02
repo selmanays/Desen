@@ -236,7 +236,40 @@ pub trait Program: Scene {
     #[cfg(test)]
     fn oracle_evict_caches(&mut self) {}
 
+    #[cfg(test)]
+    fn oracle_materialize_declarations(&mut self) {}
+
     /// Existing semantic source cells, without evaluating or retaining values.
+    #[cfg(test)]
+    fn oracle_observation_with_aliases<'a>(
+        &'a self,
+        _aliases: &crate::runtime::oracle::OracleAliases<'a>,
+    ) -> Option<crate::runtime::OracleObservation> {
+        self.oracle_observation()
+    }
+
+    #[cfg(test)]
+    fn oracle_observation_with_input<'a>(
+        &'a self,
+        aliases: &crate::runtime::oracle::OracleAliases<'a>,
+        values: &[&'a Value],
+        focus: &[&'a crate::runtime::FocusRequest],
+    ) -> (
+        Option<crate::runtime::OracleObservation>,
+        Vec<crate::runtime::OracleValue>,
+        Vec<crate::runtime::OracleValue>,
+    ) {
+        assert!(
+            values.is_empty() && focus.is_empty(),
+            "native held input requires an actual Runtime observation authority"
+        );
+        (self.oracle_observation_with_aliases(aliases), Vec::new(), Vec::new())
+    }
+    #[cfg(test)]
+    fn oracle_identity(&self, _thing: ThingId) -> Option<String> {
+        None
+    }
+
     #[cfg(test)]
     fn oracle_observation(&self) -> Option<crate::runtime::OracleObservation> {
         None

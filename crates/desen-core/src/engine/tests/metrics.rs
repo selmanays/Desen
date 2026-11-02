@@ -180,6 +180,12 @@ impl OracleMode {
         engine
     }
 
+    fn after_message(self, engine: &mut Engine) {
+        if matches!(self, Self::EagerLayout) {
+            engine.oracle_materialize_declarations();
+        }
+    }
+
     fn before_message(self, engine: &mut Engine, message: &Message) {
         if matches!(self, Self::UncachedMeasurementsAndPaint) && matches!(&message.body, MessageBody::Tick) {
             // These are real diagnostic evictions, not a fresh Engine.
@@ -196,11 +202,12 @@ fn oracle_step(engines: &mut [Engine; 3], message: Message, modes: [OracleMode; 
     for (engine, mode) in engines.iter_mut().zip(modes) {
         mode.before_message(engine, &message);
         replies.push(engine.send(message.clone()));
+        mode.after_message(engine);
         snapshots.push(["gen", "items", "values", "show"].map(|name| engine.state(HOME, name)));
-        let observed = engine.program.oracle_observation().expect("the real loaded runtime");
+        let observed = engine.oracle_observation();
         assert_eq!(
             observed,
-            engine.program.oracle_observation().expect("the same real runtime"),
+            engine.oracle_observation(),
             "a read-only observation changed its semantic sources",
         );
         semantic.push(observed);
@@ -1043,3 +1050,5 @@ fn active_text_selection_keeps_its_offscreen_layout_and_range() {
 mod motion;
 
 mod oracle_evict_tests;
+
+mod oracle_engine_future;

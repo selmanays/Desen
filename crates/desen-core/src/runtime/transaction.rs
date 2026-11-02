@@ -128,6 +128,7 @@ fn commit(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
 /// and key renames. Values the engine stage and the shell wrote keep their
 /// last value.
 fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
+    cx.w.invalidate_lifecycle_cache();
     // Children were created after their parents.
     for r in txn.born_things.into_iter().rev() {
         mount::drop_thing(cx, g, r);
@@ -171,6 +172,23 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     for (id, old) in txn.copies {
         if let Some(copy) = cx.w.copies.get_mut(id.0 as usize).and_then(Option::as_mut) {
             copy.key = old.key;
+            if copy.item != old.item {
+                if let Some(node) = copy.item {
+                    g.remove(node);
+                }
+                copy.item = old.item;
+            }
+            copy.item_source = old.item_source;
+            // A cache first created against this transaction's future source
+            // must not survive rollback with that future value. Existing cells
+            // are already restored by the graph savepoint.
+            if copy.index != old.index {
+                if let Some(node) = copy.index {
+                    g.remove(node);
+                }
+                copy.index = old.index;
+            }
+            copy.index_source = old.index_source;
             copy.thing = old.thing;
             copy.applied = old.applied;
             copy.dirty = old.dirty;
@@ -201,6 +219,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     cx.w.requests.rollback(g, txn.requests);
     cx.w.timers.rollback(txn.timers);
     super::images::rollback(cx, txn.images);
+    cx.w.invalidate_lifecycle_cache();
     cx.w.dirty_parents.full = true;
 }
 
@@ -257,7 +276,7 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
     for buried in &txn.buried {
         let Buried::Thing(_, t) = buried else { continue };
         let copy = cx.w.copy(t.copy).or_else(|| buried_copies.get(&t.copy).copied());
-        let params = copy.map_or(&[][..], |c| c.params.as_slice());
+        let params = copy.into_iter().flat_map(|copy| copy.params.values());
         for cell in t.own.locals.iter().chain(&t.template_decls.locals).chain(params) {
             if let Some((count, _)) = live.cells.get(cell) {
                 total = total.saturating_sub(*count);
@@ -339,7 +358,8 @@ fn state_cells(program: &Program, w: &World, t: &ThingRec, out: &mut Vec<(NodeId
     let Some(slot) = w.slot(copy.slot) else { return };
     let Some(owner) = mount::params_def(program, slot.def, slot.parent.is_none()) else { return };
     let declared = program.def(owner).map_or(&[][..], |d| d.layer.params.as_slice());
-    for (index, (node, param)) in copy.params.iter().zip(declared).enumerate() {
+    for (&index, node) in &copy.params {
+        let Some(param) = declared.get(index) else { continue };
         if mount::own_bind_cell(program, slot.def, param) {
             out.push((*node, Declared::Param(owner, index)));
         }

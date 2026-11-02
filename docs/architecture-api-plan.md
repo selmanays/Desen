@@ -10,11 +10,11 @@ Kurucunun iki [vizyon değerlendirmesinden](archive/vision-assessment-2026-10-15
 
 ## 2 Kasım — Sekiz işin kayıtlı durumu ve ilk seçim
 
-Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını korur; A1–A5 satırları 2 Kasım’ın gerçek kapanışlarıyla güncellendi. Diğer üç yüzde 1 Kasım’da sunulan yaklaşık mühendislik tahminleridir; yeni test sonucu veya ölçülmüş tamamlanma yüzdesi değildir.
+Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını korur; A1–A5 satırları 2 Kasım’ın gerçek kapanışlarıyla güncellendi. A7/A8 yüzdeleri 1 Kasım’da sunulan yaklaşık mühendislik tahminleridir; yeni test sonucu veya ölçülmüş tamamlanma yüzdesi değildir.
 
 | Önceki öncelik | İş | Yaklaşık tamamlanma | Kalan ana kapanış |
 | --- | --- | --- | --- |
-| 1 | A6 — Büyük tasarımlarda performans | %60–70 | Görünür/değişen kadar iş, tam cache ve üç-mod eşliği, son ölçümler. |
+| 1 | A6 — Büyük tasarımlarda performans | Kritik kaynak doğrulandı (3 Kasım); teslim sürüyor | 61 kritik, geniş üç-mod ve strict Clippy geçti. Son framework/native/Wasm/SDK/App kapıları bekler. |
 | 2 | A7 — Görüntü, medya ve GPU çizimi | %80–85 | Font konumlandırma, hatanın tüketen metinde yalıtılması, güncel GPU/medya doğrulaması. |
 | 3 | A8 — Etkileşim ve erişilebilirlik | %85–90 | Gerçek platformlar arası sürükleme, touch ve erişilebilirlik kapanışları. |
 | 4 | A1 — Ortak değer kurucu | Tamamlandı (2 Kasım) | Native API, seçili kaynak SDK0.6.0 ve App kabulü kapalı; [kayıt](authoring-api-tests.md#2-kasım--a1-kapanışı). Diğer işlerin bekleyen üreticileri bu teslimde yoktur. |
@@ -35,7 +35,7 @@ A3 kurucunun açık talimatıyla tek başına yürütüldü ve kapandı: mevcut 
 
 **A5 de kurucunun ayrı onayıyla kapandı.** Dependency pin/alias/vendor kimliği, lexical type/asset sahipliği, embedded yalıtım ve parameters/environment/modes/data/statuses, parent input/focus/frame/Core semantics ve source hot reload mevcut0.6.0 üreticileri üzerinde doğrulandı. [130 Core ve3 gerçek App preview kontrolü](tests.md#2-kasım--a5-kütüphane-ve-embedded-kapanışı) yeni kod/test/SDK gerektirmedi. A1–A5 kapalıdır; A6/A7/A8 ve onların ortak son teslimi açıktır.
 
-**Sonraki öneri A6 — Büyük tasarımlarda performans; kurucu onayı bekler.** Ortak runtime/cache/layout işi, kalan medya ve etkileşim üreticilerinin temelini etkilediği için önce A6 önerilir. Tam üç-mod eşliği, tembel maddeleşme ve görünür/değişen kadar işin son kaynak/SDK/App kapanışı ayrı yürütülür. Bu öneri A6’ya başlama veya süre garantisi değildir.
+**A6 kurucunun ayrı onayıyla yürütülüyor.** Tembel kaynak adresleri, yerel native layout ve görünür/değişen frontier ile gerçek lifecycle hedef/sıra cache’i seçili kaynakta uygulandı;61 kritik kontrol ve geniş üç-mod eşliği geçti. Son SDK0.7.0/framework/App teslimi bekler; A6 henüz kapanmadı. A7/A8 üreticileri başlatılmaz; A6 bittiğinde sonraki iş kurucunun onayına sunulur.
 
 ## Dört onaylı aşama
 

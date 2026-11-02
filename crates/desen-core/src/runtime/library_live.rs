@@ -178,6 +178,15 @@ impl Instances {
     }
 
     #[cfg(test)]
+    pub(crate) fn oracle_materialize_declarations(&mut self) {
+        for instance in self.live.values_mut() {
+            if let Some(engine) = instance.engine.as_mut() {
+                engine.engine_mut().oracle_materialize_declarations();
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn oracle_evict_caches(&mut self) {
         for instance in self.live.values_mut() {
             if let Some(engine) = instance.engine.as_mut() {

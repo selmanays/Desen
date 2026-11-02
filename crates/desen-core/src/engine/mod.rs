@@ -170,6 +170,12 @@ impl Default for Engine {
 
 impl Engine {
     #[cfg(test)]
+    pub(crate) fn oracle_materialize_declarations(&mut self) {
+        self.program.oracle_materialize_declarations();
+        self.embedded.oracle_materialize_declarations();
+    }
+
+    #[cfg(test)]
     pub(crate) fn oracle_evict_caches(&mut self) {
         self.program.oracle_evict_caches();
         self.pipeline.oracle_evict_caches();
@@ -2227,3 +2233,6 @@ impl Engine {
             + self.embedded.native_source_semantics_heap_bytes(count)
     }
 }
+
+#[cfg(test)]
+pub(crate) mod oracle;

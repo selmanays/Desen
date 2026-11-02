@@ -103,3 +103,18 @@ impl InputState {
         self.press_builtins(cx, press.thing, 1, false, Some(press.position), TaskModality::Pointer);
     }
 }
+
+#[cfg(test)]
+impl SelectedTextPress {
+    pub(super) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{record, uint};
+        record([
+            ("thing", thing(self.thing)),
+            ("pointer", uint(self.pointer)),
+            ("position", crate::engine::oracle::point(self.position)),
+        ])
+    }
+}

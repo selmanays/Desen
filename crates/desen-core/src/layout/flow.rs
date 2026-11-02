@@ -297,107 +297,120 @@ impl Solver<'_> {
         len: usize,
         cc: Option<f64>,
     ) {
+        for i in 0..len {
+            let child = self.flow_child(start + i);
+            let item = self.prepare_flow_item(id, child, main, fb, cc);
+            self.s.work.push(item);
+        }
+    }
+
+    /// The same real L5 child producer used by a retained linear update.
+    pub(super) fn prepare_flow_item(
+        &mut self,
+        id: NodeId,
+        child: NodeId,
+        main: Axis,
+        fb: &FlowBox,
+        cc: Option<f64>,
+    ) -> Item {
         let style = self.style(id);
         let cross = main.other();
         let (mi, ci) = (main.index(), cross.index());
         let cm = fb.size[mi];
         let ctx = fb.ctx();
-        for i in 0..len {
-            let child = self.flow_child(start + i);
-            let cs = self.style(child);
-            let stretch = style.align_children == Alignment::Stretch && cs.alignment.is_none();
-            let mut fills_cross = false;
-            let cross_in = match cs.size(cross) {
-                SizeValue::Length(l) => match l.resolve(fb.reference[ci]) {
-                    Some(v) => AxisIn::Exact(self.clamp(child, cross, v, fb.reference)),
-                    None => AxisIn::Fit(cc),
-                },
-                SizeValue::Fill => {
-                    let target = if fb.scrolled[ci] { fb.reference[ci] } else { cc };
-                    match target {
-                        Some(t) => AxisIn::Exact(self.clamp(child, cross, t, fb.reference)),
-                        None => {
-                            fills_cross = true;
-                            AxisIn::Fit(None)
-                        }
+        let cs = self.style(child);
+        let stretch = style.align_children == Alignment::Stretch && cs.alignment.is_none();
+        let mut fills_cross = false;
+        let cross_in = match cs.size(cross) {
+            SizeValue::Length(l) => match l.resolve(fb.reference[ci]) {
+                Some(v) => AxisIn::Exact(self.clamp(child, cross, v, fb.reference)),
+                None => AxisIn::Fit(cc),
+            },
+            SizeValue::Fill => {
+                let target = if fb.scrolled[ci] { fb.reference[ci] } else { cc };
+                match target {
+                    Some(t) => AxisIn::Exact(self.clamp(child, cross, t, fb.reference)),
+                    None => {
+                        fills_cross = true;
+                        AxisIn::Fit(None)
                     }
                 }
-                SizeValue::Fit => match cc {
-                    Some(t) if stretch => AxisIn::Exact(self.clamp(child, cross, t, fb.reference)),
-                    _ => {
-                        fills_cross = stretch;
-                        AxisIn::Fit(cc)
-                    }
-                },
-            };
-            let mut flex_fill = false;
-            let main_in = match cs.size(main) {
-                SizeValue::Length(l) => match l.resolve(fb.reference[mi]) {
-                    Some(v) => AxisIn::Exact(self.clamp(child, main, v, fb.reference)),
-                    None => AxisIn::Fit(None),
-                },
-                // S3: on a scrolled axis `fill` uses its reference box;
-                // unbounded pan has no reference on that axis.
-                SizeValue::Fill if fb.scrolled[mi] => match fb.reference[mi] {
-                    Some(t) => AxisIn::Exact(self.clamp(child, main, t, fb.reference)),
-                    None => AxisIn::Fit(None),
-                },
-                SizeValue::Fill if cm.is_some() => {
-                    flex_fill = true;
-                    AxisIn::Fit(None)
+            }
+            SizeValue::Fit => match cc {
+                Some(t) if stretch => AxisIn::Exact(self.clamp(child, cross, t, fb.reference)),
+                _ => {
+                    fills_cross = stretch;
+                    AxisIn::Fit(cc)
                 }
-                SizeValue::Fill | SizeValue::Fit => AxisIn::Fit(None),
-            };
-            let known_basis = match cs.basis.and_then(|b| b.resolve(fb.reference[mi])) {
-                Some(b) => Some(nonneg(b)),
-                None if flex_fill => Some(0.0),
-                None => match main_in {
-                    AxisIn::Exact(v) => Some(v),
-                    AxisIn::Fit(_) => None,
-                },
-            };
-            let (w_in, h_in) = axes(main, main_in, cross_in);
-            let eager = self.measures_eagerly(child);
-            let (basis, measured) = match known_basis {
-                // Step 2: the fit main size, measured at the cross input. A
-                // row reads only the width.
-                None if main == Axis::X && !eager => (self.width_at(child, w_in, h_in, ctx), None),
-                None => {
-                    let size = self.size_node(child, w_in, h_in, ctx);
-                    (size.get(main), Some(size))
-                }
-                // Measuring would give only the cross size at the basis,
-                // which only a shrinking column reads (L6), so it waits until
-                // read. A child measured eagerly is measured now, unless it
-                // is a `fill` with an exact cross size, whose size is known.
-                Some(basis) => {
-                    let now = eager && !(flex_fill && matches!(cross_in, AxisIn::Exact(_)));
-                    (basis, now.then(|| self.size_node(child, w_in, h_in, ctx)))
-                }
-            };
-            let basis_cross = match cross_in {
-                AxisIn::Exact(c) => Some(c),
-                AxisIn::Fit(_) => measured.map(|m| m.get(cross)),
-            };
-            let grow = nonneg(finite(cs.grow));
-            let shrink = nonneg(finite(cs.shrink));
-            let flexible_main = matches!(cs.size(main), SizeValue::Fit | SizeValue::Fill);
-            self.s.work.push(Item {
-                id: child,
-                main_in,
-                cross_in,
-                basis,
-                main: basis,
-                basis_cross,
-                cross: 0.0,
-                grow: if grow > 0.0 { grow } else { 1.0 },
-                shrink,
-                grower: (grow > 0.0 && cm.is_some()) || flex_fill,
-                shrinker: shrink > 0.0 && (flexible_main || cs.basis.is_some()),
-                frozen: false,
-                fills_cross,
-                fit_main: matches!(cs.size(main), SizeValue::Fit) && cs.basis.is_none(),
-            });
+            },
+        };
+        let mut flex_fill = false;
+        let main_in = match cs.size(main) {
+            SizeValue::Length(l) => match l.resolve(fb.reference[mi]) {
+                Some(v) => AxisIn::Exact(self.clamp(child, main, v, fb.reference)),
+                None => AxisIn::Fit(None),
+            },
+            // S3: on a scrolled axis `fill` uses its reference box;
+            // unbounded pan has no reference on that axis.
+            SizeValue::Fill if fb.scrolled[mi] => match fb.reference[mi] {
+                Some(t) => AxisIn::Exact(self.clamp(child, main, t, fb.reference)),
+                None => AxisIn::Fit(None),
+            },
+            SizeValue::Fill if cm.is_some() => {
+                flex_fill = true;
+                AxisIn::Fit(None)
+            }
+            SizeValue::Fill | SizeValue::Fit => AxisIn::Fit(None),
+        };
+        let known_basis = match cs.basis.and_then(|b| b.resolve(fb.reference[mi])) {
+            Some(b) => Some(nonneg(b)),
+            None if flex_fill => Some(0.0),
+            None => match main_in {
+                AxisIn::Exact(v) => Some(v),
+                AxisIn::Fit(_) => None,
+            },
+        };
+        let (w_in, h_in) = axes(main, main_in, cross_in);
+        let eager = self.measures_eagerly(child);
+        let (basis, measured) = match known_basis {
+            // Step 2: the fit main size, measured at the cross input. A
+            // row reads only the width.
+            None if main == Axis::X && !eager => (self.width_at(child, w_in, h_in, ctx), None),
+            None => {
+                let size = self.size_node(child, w_in, h_in, ctx);
+                (size.get(main), Some(size))
+            }
+            // Measuring would give only the cross size at the basis,
+            // which only a shrinking column reads (L6), so it waits until
+            // read. A child measured eagerly is measured now, unless it
+            // is a `fill` with an exact cross size, whose size is known.
+            Some(basis) => {
+                let now = eager && !(flex_fill && matches!(cross_in, AxisIn::Exact(_)));
+                (basis, now.then(|| self.size_node(child, w_in, h_in, ctx)))
+            }
+        };
+        let basis_cross = match cross_in {
+            AxisIn::Exact(c) => Some(c),
+            AxisIn::Fit(_) => measured.map(|m| m.get(cross)),
+        };
+        let grow = nonneg(finite(cs.grow));
+        let shrink = nonneg(finite(cs.shrink));
+        let flexible_main = matches!(cs.size(main), SizeValue::Fit | SizeValue::Fill);
+        Item {
+            id: child,
+            main_in,
+            cross_in,
+            basis,
+            main: basis,
+            basis_cross,
+            cross: 0.0,
+            grow: if grow > 0.0 { grow } else { 1.0 },
+            shrink,
+            grower: (grow > 0.0 && cm.is_some()) || flex_fill,
+            shrinker: shrink > 0.0 && (flexible_main || cs.basis.is_some()),
+            frozen: false,
+            fills_cross,
+            fit_main: matches!(cs.size(main), SizeValue::Fit) && cs.basis.is_none(),
         }
     }
 
@@ -426,19 +439,11 @@ impl Solver<'_> {
                 self.shrink_items(base, len, cm - gaps, main, fb);
             }
         }
-        let ctx = fb.ctx();
         let mut sum_main = 0.0;
         let mut cross_max = 0.0f64;
         for i in 0..len {
-            let Some(mut it) = self.item(base + i) else { break };
-            it.main = self.clamp(it.id, main, it.main, fb.reference);
-            it.cross = match it.cross_in {
-                AxisIn::Exact(v) => v,
-                AxisIn::Fit(_) => {
-                    let (w_in, h_in) = axes(main, AxisIn::Exact(it.main), it.cross_in);
-                    self.size_node(it.id, w_in, h_in, ctx).get(cross)
-                }
-            };
+            let Some(it) = self.item(base + i) else { break };
+            let it = self.resolve_flow_item(it, main, fb);
             sum_main += it.main;
             cross_max = cross_max.max(it.cross);
             self.set_item(base + i, it);
@@ -461,6 +466,18 @@ impl Solver<'_> {
             }
         };
         Line { sum_main, gaps, cross: nonneg(cross_max), cc: line_cc, grew }
+    }
+
+    pub(super) fn resolve_flow_item(&mut self, mut item: Item, main: Axis, fb: &FlowBox) -> Item {
+        item.main = self.clamp(item.id, main, item.main, fb.reference);
+        item.cross = match item.cross_in {
+            AxisIn::Exact(value) => value,
+            AxisIn::Fit(_) => {
+                let (w, h) = axes(main, AxisIn::Exact(item.main), item.cross_in);
+                self.size_node(item.id, w, h, fb.ctx()).get(main.other())
+            }
+        };
+        item
     }
 
     /// Grows the growers with the free space, freezing each at its max
@@ -593,7 +610,6 @@ impl Solver<'_> {
         cross_start: f64,
     ) {
         let style = self.style(id);
-        let cross = main.other();
         let dir = self.dir(id);
         let n = len as f64;
         let free = cm - line.sum_main - line.gaps;
@@ -631,44 +647,61 @@ impl Solver<'_> {
             let Some(it) = self.item(base + i) else { break };
             let main_pos = if rtl_main { cm - cursor - it.main } else { cursor };
             cursor += it.main + gap + extra;
-            let cs = self.style(it.id);
-            let free_cross = line.cc - it.cross;
-            let (start, end) = match (cross, dir) {
-                (Axis::X, Direction::Rtl) => (free_cross, 0.0),
-                _ => (0.0, free_cross),
-            };
-            let cross_pos = match cs.alignment {
-                Some(a) => match cross {
-                    Axis::Y => align_v(a.vertical(), line.cc, it.cross),
-                    Axis::X => align_h(a.horizontal(), self.dir(it.id), line.cc, it.cross),
-                },
-                None => match style.align_children {
-                    Alignment::Center => free_cross / 2.0,
-                    Alignment::End => end,
-                    Alignment::Baseline => match &baselines {
-                        Some(list) => max_baseline - list.get(i).copied().unwrap_or(0.0),
-                        None => start,
-                    },
-                    Alignment::Start | Alignment::Stretch => start,
-                },
-            };
-            let size = Size::from_axes(main, it.main, it.cross);
-            let (x, y) = match main {
-                Axis::X => (main_pos, cross_start + cross_pos),
-                Axis::Y => (cross_start + cross_pos, main_pos),
-            };
-            let dx = cs.x.resolve_or_px(fb.reference[0]);
-            let dy = cs.y.resolve_or_px(fb.reference[1]);
-            let rect = Rect::new(fb.origin.x + x + dx, fb.origin.y + y + dy, size.width, size.height);
-            let main_again =
-                if it.fit_main && it.main == it.basis { AxisIn::Fit(None) } else { AxisIn::Exact(it.main) };
-            let (w_in, h_in) = axes(main, main_again, it.cross_in);
+            let baseline = baselines.as_ref().map(|list| max_baseline - list.get(i).copied().unwrap_or(0.0));
+            let placed = self.place_flow_item(id, main, fb, it, main_pos, cross_start, line.cc, baseline);
             if matches!(style.flow, Flow::Wrap { .. }) {
                 let start = fb.origin.y + cross_start;
                 self.record_flow_band(id, it.id, start, start + line.cross);
             }
-            self.s.placed.push(Placed { id: it.id, rect, w_in, h_in, ctx: fb.ctx() });
+            self.s.placed.push(placed);
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn place_flow_item(
+        &self,
+        id: NodeId,
+        main: Axis,
+        fb: &FlowBox,
+        it: Item,
+        main_pos: f64,
+        cross_start: f64,
+        cc: f64,
+        baseline: Option<f64>,
+    ) -> Placed {
+        let style = self.style(id);
+        let cross = main.other();
+        let dir = self.dir(id);
+        let cs = self.style(it.id);
+        let free_cross = cc - it.cross;
+        let (start, end) = match (cross, dir) {
+            (Axis::X, Direction::Rtl) => (free_cross, 0.0),
+            _ => (0.0, free_cross),
+        };
+        let cross_pos = match cs.alignment {
+            Some(a) => match cross {
+                Axis::Y => align_v(a.vertical(), cc, it.cross),
+                Axis::X => align_h(a.horizontal(), self.dir(it.id), cc, it.cross),
+            },
+            None => match style.align_children {
+                Alignment::Center => free_cross / 2.0,
+                Alignment::End => end,
+                Alignment::Baseline => baseline.unwrap_or(start),
+                Alignment::Start | Alignment::Stretch => start,
+            },
+        };
+        let size = Size::from_axes(main, it.main, it.cross);
+        let (x, y) = match main {
+            Axis::X => (main_pos, cross_start + cross_pos),
+            Axis::Y => (cross_start + cross_pos, main_pos),
+        };
+        let dx = cs.x.resolve_or_px(fb.reference[0]);
+        let dy = cs.y.resolve_or_px(fb.reference[1]);
+        let rect = Rect::new(fb.origin.x + x + dx, fb.origin.y + y + dy, size.width, size.height);
+        let main_again =
+            if it.fit_main && it.main == it.basis { AxisIn::Fit(None) } else { AxisIn::Exact(it.main) };
+        let (w_in, h_in) = axes(main, main_again, it.cross_in);
+        Placed { id: it.id, rect, w_in, h_in, ctx: fb.ctx() }
     }
 
     // --- wrap (L7) -------------------------------------------------------

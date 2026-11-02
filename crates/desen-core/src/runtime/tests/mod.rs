@@ -177,3 +177,9 @@ mod source_identity;
 mod samples_timeline;
 
 mod credential_causality;
+
+mod oracle_eager_declarations;
+mod oracle_runtime_owners;
+mod oracle_timer_owners;
+
+mod lazy_bind_alias;

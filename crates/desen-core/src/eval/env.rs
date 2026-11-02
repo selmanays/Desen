@@ -112,6 +112,12 @@ impl Locals {
         self.bindings.iter().rev().find(|(n, _)| &**n == name).map(|(_, v)| v)
     }
 
+    /// Test oracle borrows lexical frames and values; never clones handles.
+    #[cfg(test)]
+    pub(crate) fn oracle_bindings(&self) -> (&[usize], &[(Rc<str>, Value)]) {
+        (&self.frames, &self.bindings)
+    }
+
     pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
         self.bindings.iter().map(|(_, value)| value)
     }

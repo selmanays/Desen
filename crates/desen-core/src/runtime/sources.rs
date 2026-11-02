@@ -1154,3 +1154,113 @@ pub(crate) fn commit_live(cx: &mut Cx<'_>, change: LiveChange) {
         }
     }
 }
+
+#[cfg(test)]
+impl Sources {
+    pub(super) fn oracle_snapshot<'a>(&'a self, o: &super::oracle::Observer<'a>) -> super::OracleValue {
+        use super::oracle::*;
+        fn measurement(m: &super::PaginationMeasurement, o: &super::oracle::Observer<'_>) -> OracleValue {
+            record([
+                ("scroller", optional(m.scroller, |r| o.thing_semantic(r))),
+                ("offset_x", real(m.offset.x)),
+                ("offset_y", real(m.offset.y)),
+                ("width", real(m.size.width)),
+                ("height", real(m.size.height)),
+            ])
+        }
+        fn source<'a>(s: &'a Source, o: &super::oracle::Observer<'a>) -> OracleValue {
+            record([
+                ("authorization", s.authorization.oracle_snapshot()),
+                ("site", o.site(s.site)),
+                ("arguments", o.cell_address(s.arguments)),
+                ("member", text(&s.member)),
+                ("empty", o.value(&s.empty)),
+                ("tuple", optional(s.tuple.as_ref(), |v| o.value(v))),
+                ("base", boolean(s.base)),
+                ("base_value", o.value(&s.base_value)),
+                ("base_status", text(&s.base_status)),
+                ("optimistic", s.optimistic.oracle_snapshot(o)),
+                ("captured", sequence(s.captured.iter().map(|&id| uint(id)))),
+                ("attached", boolean(s.attached)),
+                ("request", optional(s.request, uint)),
+                ("sent", boolean(s.sent)),
+                ("body", s.body.borrow().oracle_snapshot()),
+                ("cells", uint(s.cells)),
+                ("position", o.page_position(&s.position)),
+                ("page_edge", optional(s.page_edge, boolean)),
+                ("page_measurement", optional(s.page_measurement.as_ref(), |m| measurement(m, o))),
+                (
+                    "blocked_measurements",
+                    sorted(s.blocked_measurements.iter().map(|(r, m)| {
+                        record([
+                            ("scroller", optional(*r, |r| o.thing_semantic(r))),
+                            ("measurement", measurement(m, o)),
+                        ])
+                    })),
+                ),
+            ])
+        }
+        let nodes =
+            |nodes: &std::collections::BTreeSet<NodeId>| sorted(nodes.iter().map(|&n| o.cell_address(n)));
+        let undo = sequence(self.undo.iter().map(|entry| match entry {
+            Undo::Reference(n, r) => record([
+                ("kind", text("reference")),
+                ("cell", o.cell_address(*n)),
+                ("before", optional(r.as_ref(), |r| o.source(r))),
+            ]),
+            Undo::Source(n, s) => record([
+                ("kind", text("source")),
+                ("cell", o.cell_address(*n)),
+                ("before", optional(s.as_ref(), |s| source(s, o))),
+            ]),
+            Undo::Flight(id, n) => record([
+                ("kind", text("flight")),
+                ("id", uint(*id)),
+                ("before", optional(*n, |n| o.cell_address(n))),
+            ]),
+            Undo::Cancel(id, b) => {
+                record([("kind", text("cancel")), ("id", uint(*id)), ("before", boolean(*b))])
+            }
+            Undo::Reload(n, b) => {
+                record([("kind", text("reload")), ("cell", o.cell_address(*n)), ("before", boolean(*b))])
+            }
+            Undo::Load(n, b) => {
+                record([("kind", text("load")), ("cell", o.cell_address(*n)), ("before", boolean(*b))])
+            }
+        }));
+        record([
+            (
+                "references",
+                sorted(
+                    self.references
+                        .iter()
+                        .map(|(&n, r)| record([("cell", o.cell_address(n)), ("reference", o.source(r))])),
+                ),
+            ),
+            (
+                "entries",
+                sorted(
+                    self.entries
+                        .iter()
+                        .map(|(&n, s)| record([("cell", o.cell_address(n)), ("source", source(s, o))])),
+                ),
+            ),
+            (
+                "flights",
+                sequence(
+                    self.flights
+                        .iter()
+                        .map(|(&id, &n)| record([("id", uint(id)), ("cell", o.cell_address(n))])),
+                ),
+            ),
+            ("dirty", nodes(&self.dirty)),
+            ("written", nodes(&self.written)),
+            ("cancelled", sequence(self.cancelled.iter().map(|&id| uint(id)))),
+            ("rejected", nodes(&self.rejected)),
+            ("reloads", nodes(&self.reloads)),
+            ("loads", nodes(&self.loads)),
+            ("task_changes", nodes(&self.task_changes)),
+            ("undo", undo),
+        ])
+    }
+}

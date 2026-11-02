@@ -388,3 +388,133 @@ impl Fetches {
         }
     }
 }
+
+impl Fetches {
+    #[cfg(test)]
+    pub(in crate::runtime) fn oracle_snapshot(&self) -> super::super::oracle::OracleValue {
+        use super::super::oracle::{OracleValue, boolean, optional, record, sequence, text, uint};
+        let owner = |&(mount, leaf): &Owner| record([("mount", uint(mount)), ("leaf", text(leaf.path()))]);
+        record([
+            (
+                "entries",
+                sequence(self.entries.iter().map(|(&id, fetch)| {
+                    record([
+                        ("id", uint(id)),
+                        ("url", text(&fetch.url)),
+                        ("sent", boolean(fetch.sent)),
+                        ("owners", sequence(fetch.owners.iter().map(owner))),
+                        (
+                            "live_leases",
+                            uint(fetch.leases.values().filter(|v| v.strong_count() != 0).count() as u64),
+                        ),
+                        (
+                            "state",
+                            match &fetch.state {
+                                State::Receiving { head, bytes, .. } => record([
+                                    ("kind", text("receiving")),
+                                    ("head", boolean(*head)),
+                                    ("bytes", OracleValue::Bytes(bytes.to_vec())),
+                                ]),
+                                State::Ready(encoded) => record([
+                                    ("kind", text("ready")),
+                                    ("bytes", OracleValue::Bytes(encoded.bytes.to_vec())),
+                                    ("width", uint(encoded.metadata.width as u64)),
+                                    ("height", uint(encoded.metadata.height as u64)),
+                                ]),
+                                State::Error => text("error"),
+                            },
+                        ),
+                    ])
+                })),
+            ),
+            (
+                "owners",
+                sequence(self.owners.iter().map(|(k, &id)| record([("owner", owner(k)), ("id", uint(id))]))),
+            ),
+            (
+                "pending",
+                sequence(
+                    self.pending
+                        .iter()
+                        .map(|(k, id)| record([("owner", owner(k)), ("id", optional(*id, uint))])),
+                ),
+            ),
+            (
+                "pending_log",
+                sequence(self.pending_log.iter().map(|(k, before)| {
+                    record([
+                        ("owner", owner(k)),
+                        ("before", optional(*before, |id| record([("id", optional(id, uint))]))),
+                    ])
+                })),
+            ),
+            ("created", sequence(self.created.iter().map(|&id| uint(id)))),
+            // The pointer key is used only for its real pending action; its
+            // address is neither copied nor an oracle equality value.
+            (
+                "retired",
+                optional(self.retired.as_ref(), |retired| {
+                    sequence(retired.borrow().entries.iter().map(|&(id, key)| {
+                        record([
+                            ("id", uint(id)),
+                            (
+                                "removes_current_dead_lease",
+                                boolean(
+                                    self.entries
+                                        .get(&id)
+                                        .and_then(|f| f.leases.get(&key))
+                                        .is_some_and(|v| v.strong_count() == 0),
+                                ),
+                            ),
+                        ])
+                    }))
+                }),
+            ),
+        ])
+    }
+}
+
+#[cfg(test)]
+mod oracle_receiving_owner_tests {
+    use super::*;
+    use crate::runtime::tests::{Harness, package};
+    #[test]
+    fn oracle_image_receiving_payload_is_observed_without_consuming_it() {
+        let mut h = Harness::launch(&package("s", &[("screens/s.dsn", "thing s\n")]));
+        let memory = h.rt.w.images.memory.clone();
+        let fetches = &mut h.rt.w.images.fetches;
+        fetches.create(23, "https://images.example.test/actual.png".into(), &memory);
+        let lease = fetches
+            .lease(
+                23,
+                crate::value::Value::text("https://images.example.test/actual.png"),
+                1.0,
+                Ok(None),
+                &memory,
+            )
+            .expect("actual retained image consumer");
+        assert!(fetches.send(23));
+        fetches.response(23, &ResponsePart::Head { status: 200, headers: Vec::new() }, &memory);
+        let before = h.rt.oracle_observation();
+        h.rt.w.images.fetches.response(23, &ResponsePart::Chunk { bytes: vec![137, 80, 78, 71] }, &memory);
+        let after = h.rt.oracle_observation();
+        assert_ne!(
+            before, after,
+            "the next chunk/end must use the actual accumulated encoded response bytes"
+        );
+        assert_eq!(
+            after,
+            h.rt.oracle_observation(),
+            "observation cannot drain a response or a pending journal"
+        );
+        let fetch = &h.rt.w.images.fetches.entries[&23];
+        let State::Receiving { head, bytes, .. } = &fetch.state else {
+            panic!("actual transfer still receives")
+        };
+        assert!(*head);
+        assert_eq!(bytes, &[137, 80, 78, 71]);
+        assert!(fetch.sent);
+        assert!(h.rt.w.images.fetches.created.contains(&23));
+        assert_eq!(Rc::strong_count(&lease), 1, "observation does not retain the image consumer");
+    }
+}

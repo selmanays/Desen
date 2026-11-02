@@ -283,12 +283,8 @@ pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'sta
 /// initial layout transaction (07 §7.3). The visibility suffix drains emits.
 pub(crate) fn layout_updated(cx: &mut Cx<'_>, g: &mut G) {
     let events = std::mem::take(&mut cx.w.layout_update_events);
-    let mut ordered: Vec<_> = {
-        let mut keys = super::world::OrderKeys::new(cx.w);
-        events.into_iter().map(|thing| (keys.key(thing), thing)).collect()
-    };
-    ordered.sort();
-    for (_, thing) in ordered {
+    let ordered = cx.w.order_lifecycle(g, events);
+    for thing in ordered {
         if cx.w.is_mounted(thing) {
             lifecycle(cx, g, thing, "lifecycle.update");
         }
@@ -327,7 +323,8 @@ pub(crate) fn take_lifecycle_visits() -> usize {
 /// Without `events.listen` keys, only a thing whose own lines handle the
 /// event runs anything: the others are passed over in the same order.
 pub(crate) fn layout_completed(cx: &mut Cx<'_>, g: &mut G) {
-    let things = if cx.w.program.listens { cx.w.pre_order() } else { cx.w.layout_handled() };
+    let things = cx.w.lifecycle_targets(g, "lifecycle.layout");
+    let things = cx.w.order_lifecycle(g, things);
     for thing in things {
         lifecycle(cx, g, thing, "lifecycle.layout");
     }
@@ -486,7 +483,14 @@ fn listeners_keyboard(
         return;
     }
     let mut found: Vec<(ThingRef, LayerKind, Value)> = Vec::new();
-    for listener in cx.w.pre_order() {
+    let owners = if matches!(event, Event::Ontology { path, .. }
+        if matches!(*path, "lifecycle.update" | "lifecycle.layout"))
+    {
+        cx.w.lifecycle_listener_owners(g)
+    } else {
+        cx.w.pre_order()
+    };
+    for listener in owners {
         let Some(t) = cx.w.thing(listener).filter(|t| !t.listeners_detached) else { continue };
         let layers = [(LayerKind::Template, t.template), (LayerKind::Own, Some(t.def))];
         let mut direction = None;

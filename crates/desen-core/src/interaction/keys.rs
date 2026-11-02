@@ -691,6 +691,25 @@ impl<I: Copy + PartialEq> SpaceActivation<I> {
 }
 
 #[cfg(test)]
+impl<I> KeyTracker<I> {
+    pub(crate) fn oracle_snapshot(
+        &self,
+        target: &mut impl FnMut(&I) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{optional, record, sequence, text};
+        record([
+            (
+                "held",
+                sequence(self.held.iter().map(|h| {
+                    record([("name", text(&h.name)), ("target", optional(h.target.as_ref(), &mut *target))])
+                })),
+            ),
+            ("modifiers", crate::engine::oracle::modifiers(self.modifiers)),
+        ])
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::testing::FakeUnicode;
     use super::*;

@@ -8,6 +8,7 @@
 //! and structure that differ.
 
 mod drag;
+mod frontier;
 pub(super) use drag::{DragKind, DragProjection};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,6 +43,26 @@ std::thread_local! {
 #[cfg(test)]
 pub(super) fn take_paint_order_work() -> [usize; 4] {
     PAINT_ORDER_WORK.with(|work| work.replace([0; 4]))
+}
+
+// Actual visits in the six compute/readout owners. This observation is
+// identical on BASE and GREEN; it never replaces or predicts a visit.
+#[cfg(test)]
+std::thread_local! {
+    static FRONTIER_WORK: std::cell::Cell<[usize; 8]> = const { std::cell::Cell::new([0; 8]) };
+    static FORCE_FULL_FRONTIER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+fn frontier_visit(owner: usize) {
+    FRONTIER_WORK.with(|work| {
+        let mut next = work.get();
+        next[owner] += 1;
+        work.set(next);
+    });
+}
+#[cfg(test)]
+fn take_frontier_work() -> [usize; 8] {
+    FRONTIER_WORK.with(|work| work.replace([0; 8]))
 }
 
 /// LAYOUT_PASSES (07 §17): layout passes per frame.
@@ -456,6 +477,17 @@ pub(super) struct Scrolled {
     pub offset_one_way: bool,
 }
 
+fn paint_order_visit(kind: usize) {
+    #[cfg(test)]
+    PAINT_ORDER_WORK.with(|work| {
+        let mut counts = work.get();
+        counts[kind] += 1;
+        work.set(counts);
+    });
+    #[cfg(not(test))]
+    let _ = kind;
+}
+
 /// How one layout phase ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PhaseReport {
@@ -474,6 +506,7 @@ pub(super) enum LayoutTask {
 
 /// The layout and paint state of one engine instance.
 pub struct Pipeline {
+    frontier: frontier::Frontier,
     pub(super) measurer: Option<TextMeasurer>,
     pub(super) tree: LayoutTree,
     pub(super) layout: Layout,
@@ -514,7 +547,7 @@ pub struct Pipeline {
     /// paint order. Culled subtrees never enter a later paint walk.
     pub(super) paint_frontier_starts: Vec<usize>,
     paint_frontier_children: Vec<usize>,
-    paint_frontier_ranges: Vec<(u32, u32)>,
+    paint_frontier_ranges: BTreeMap<usize, (u32, u32)>,
     /// The fixed overlay suffix within the filtered starts.
     paint_frontier_overlay_start: usize,
     paint_frontier_dirty: bool,
@@ -675,6 +708,7 @@ impl Pipeline {
     ) -> usize {
         use std::mem::size_of;
         let Pipeline {
+            frontier,
             measurer: _,
             tree: _,
             layout: _,
@@ -748,7 +782,8 @@ impl Pipeline {
             ghosts,
             drag,
         } = self;
-        let mut bytes = drag.as_ref().map_or(0, |drag| drag.heap_bytes())
+        let mut bytes = frontier.heap_bytes(count)
+            + drag.as_ref().map_or(0, |drag| drag.heap_bytes())
             + slots.capacity() * size_of::<Slot>()
             + free.capacity() * size_of::<NodeId>()
             + list.capacity() * size_of::<SceneThing>()
@@ -761,7 +796,7 @@ impl Pipeline {
             + paint_ranges.capacity() * size_of::<(u32, u32)>()
             + paint_frontier_starts.capacity() * size_of::<usize>()
             + paint_frontier_children.capacity() * size_of::<usize>()
-            + paint_frontier_ranges.capacity() * size_of::<(u32, u32)>()
+            + count.map(paint_frontier_ranges.len(), size_of::<usize>(), size_of::<(u32, u32)>())
             + touched.capacity() * size_of::<ThingId>()
             + entries.capacity() * size_of::<Entry>()
             + styles.capacity() * size_of::<(usize, Style)>()
@@ -885,6 +920,7 @@ impl Pipeline {
         // out and paints everything but text.
         let measurer = FontRegistry::bundled().ok().map(TextMeasurer::new);
         Pipeline {
+            frontier: frontier::Frontier::default(),
             measurer,
             tree: LayoutTree::new(),
             layout: Layout::new(),
@@ -909,7 +945,7 @@ impl Pipeline {
             paint_ranges: Vec::new(),
             paint_frontier_starts: Vec::new(),
             paint_frontier_children: Vec::new(),
-            paint_frontier_ranges: Vec::new(),
+            paint_frontier_ranges: BTreeMap::new(),
             paint_frontier_overlay_start: 0,
             paint_frontier_dirty: true,
             paint_order_dirty: true,
@@ -1049,13 +1085,87 @@ impl Pipeline {
     }
 
     pub(super) fn paint_children_of(&self, index: usize) -> &[usize] {
-        let (start, len) = self.paint_frontier_ranges.get(index).copied().unwrap_or((0, 0));
+        let (start, len) = self.paint_frontier_ranges.get(&index).copied().unwrap_or((0, 0));
         self.paint_frontier_children.get(start as usize..(start + len) as usize).unwrap_or_default()
     }
 
     /// The layout and paint-order owners invalidate this frontier. An
     /// appearance-only frame reuses it without examining mounted siblings.
     pub(super) fn prepare_paint_frontier(&mut self) {
+        if frontier::full_reference() {
+            self.prepare_paint_frontier_full();
+            return;
+        }
+        if !self.paint_frontier_dirty {
+            return;
+        }
+        self.paint_frontier_dirty = false;
+        self.paint_frontier_starts.clear();
+        self.paint_frontier_children.clear();
+        self.paint_frontier_ranges.clear();
+        self.paint_frontier_overlay_start = 0;
+        // The layout owner already retains the actual placed rows. Frozen
+        // exits have their own sparse owner; neither source needs a walk of
+        // every logical sibling to find the current paintable children.
+        let mut candidates = self.frontier.active.clone();
+        for &thing in self.ghosts.entries.keys() {
+            paint_order_visit(2);
+            if let Some(index) = self.position_of(thing) {
+                candidates.insert(index);
+            }
+        }
+        let mut buckets: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for index in candidates {
+            paint_order_visit(2);
+            let Some(entry) = self.entries.get(index) else { continue };
+            let paintable = self.ghosts.contains(entry.thing)
+                || (entry.facts.shown
+                    && self.layout.node(entry.node).is_some_and(|node| node.seen && !node.culled));
+            if !paintable {
+                continue;
+            }
+            match (entry.position == PositionMode::Fixed, entry.parent) {
+                (false, Some(parent)) => buckets.entry(parent).or_default().push(index),
+                _ => self.paint_frontier_starts.push(index),
+            }
+        }
+        let entries = &self.entries;
+        let layered = self.paint_layered;
+        self.paint_frontier_starts.sort_unstable_by(|a, b| {
+            paint_order_visit(3);
+            if layered {
+                return layer_paint_order(entries, *a, *b);
+            }
+            match (entries[*a].position == PositionMode::Fixed, entries[*b].position == PositionMode::Fixed) {
+                (false, false) => a.cmp(b),
+                (false, true) => std::cmp::Ordering::Less,
+                (true, false) => std::cmp::Ordering::Greater,
+                (true, true) => {
+                    entries[*a].z.total_cmp(&entries[*b].z).then(entries[*a].thing.cmp(&entries[*b].thing))
+                }
+            }
+        });
+        for &index in &self.paint_frontier_starts {
+            paint_order_visit(0);
+            if !self.paint_layered && self.entries[index].position != PositionMode::Fixed {
+                self.paint_frontier_overlay_start += 1;
+            }
+        }
+        for (parent, mut children) in buckets {
+            paint_order_visit(1);
+            let mixed = self.frontier.paint_mixed_z.contains(&parent);
+            children.sort_unstable_by(|a, b| {
+                paint_order_visit(3);
+                if mixed { entries[*a].z.total_cmp(&entries[*b].z).then(a.cmp(b)) } else { a.cmp(b) }
+            });
+            let start = self.paint_frontier_children.len();
+            self.paint_frontier_children.extend(children);
+            self.paint_frontier_ranges
+                .insert(parent, (start as u32, (self.paint_frontier_children.len() - start) as u32));
+        }
+    }
+
+    fn prepare_paint_frontier_full(&mut self) {
         if !self.paint_frontier_dirty {
             return;
         }
@@ -1088,7 +1198,7 @@ impl Pipeline {
         }
         self.paint_frontier_children.clear();
         self.paint_frontier_ranges.clear();
-        for &(at, len) in &self.paint_ranges {
+        for (parent, &(at, len)) in self.paint_ranges.iter().enumerate() {
             #[cfg(test)]
             PAINT_ORDER_WORK.with(|work| {
                 let mut counts = work.get();
@@ -1108,7 +1218,7 @@ impl Pipeline {
                 }),
             );
             self.paint_frontier_ranges
-                .push((start as u32, (self.paint_frontier_children.len() - start) as u32));
+                .insert(parent, (start as u32, (self.paint_frontier_children.len() - start) as u32));
         }
     }
 
@@ -1288,7 +1398,10 @@ impl Pipeline {
     /// expression's value and is never written.
     fn adopt_scroll(&mut self) {
         self.sync.clear();
-        for entry in &self.entries {
+        for index in self.frontier_scrollers() {
+            let entry = &self.entries[index];
+            #[cfg(test)]
+            frontier_visit(1);
             let Some(sources) = entry.facts.scroll.map(|s| s.sources) else { continue };
             if !self.layout.laid_out_last(&self.tree, entry.node) {
                 continue;
@@ -1406,6 +1519,9 @@ impl Pipeline {
         let mut index = 0;
         let mut flags = RowFlags::default();
         let same_things = self.list == self.listed;
+        if !same_things {
+            self.frontier.ready = false;
+        }
         let reuse = self.listing.is_some() && same_things;
         #[cfg(test)]
         let reuse = reuse && !FORCE_TOPOLOGY_REBUILD.with(std::cell::Cell::get);
@@ -1614,6 +1730,7 @@ impl Pipeline {
         index: usize,
         flags: &mut RowFlags,
     ) {
+        self.frontier.sources.insert(index);
         let Listed { parent, depth, node } = listed;
         #[cfg(test)]
         ROW_READS.with(|reads| reads.set(reads.get() + 1));
@@ -2034,6 +2151,9 @@ impl Pipeline {
     /// Inserts new things, updates changed styles and puts children in
     /// the listed order.
     fn apply(&mut self, structure_changed: bool) -> bool {
+        if structure_changed {
+            self.frontier.ready = false;
+        }
         let mut changed = false;
         // Parents come before their children, as in the entries.
         for (index, style) in std::mem::take(&mut self.styles) {
@@ -2059,6 +2179,31 @@ impl Pipeline {
                 changed |= inserted.is_ok();
                 self.complete &= inserted.is_ok();
             } else if self.tree.style(node).is_some_and(|current| *current != style) {
+                // Camera inputs are projection-only. A local source size or
+                // clipping change needs the solver's real successful window
+                // certificate before it can use the same sparse owners.
+                let camera_only = self.tree.style(node).is_some_and(|current| {
+                    let mut comparable = style.clone();
+                    if let (Some(next), Some(old)) = (comparable.scroll.as_mut(), current.scroll) {
+                        next.offset = old.offset;
+                        next.zoom = old.zoom;
+                    }
+                    comparable == *current
+                });
+                if !camera_only {
+                    let local_measurement = self.tree.style(node).is_some_and(|current| {
+                        let mut comparable = style.clone();
+                        comparable.width = current.width;
+                        comparable.height = current.height;
+                        comparable.clipping = current.clipping;
+                        comparable == *current
+                    });
+                    if local_measurement {
+                        self.frontier.measurements.insert(index);
+                    } else {
+                        self.frontier.full_geometry = true;
+                    }
+                }
                 if let Some(current) = self.tree.style_mut(node) {
                     *current = style;
                 }
@@ -2171,6 +2316,7 @@ impl Pipeline {
             self.paint_starts.sort_by(|a, b| layer_paint_order(&self.entries, *a, *b));
             self.paint_overlay_start = 0;
         }
+        self.frontier.paint_mixed_z.clear();
         self.paint_children.clear();
         self.paint_ranges.clear();
         self.paint_ranges.resize(self.entries.len(), (0, 0));
@@ -2197,7 +2343,7 @@ impl Pipeline {
             let entries = &self.entries;
             let z = |child: usize| entries.get(child).map_or(0.0, |e| e.z);
             // Keep exactly the native equal-z rule, including signed zero.
-            if children.windows(2).any(|pair| {
+            let needs_sort = children.windows(2).any(|pair| {
                 #[cfg(test)]
                 PAINT_ORDER_WORK.with(|work| {
                     let mut counts = work.get();
@@ -2205,7 +2351,9 @@ impl Pipeline {
                     work.set(counts);
                 });
                 z(pair[0]) != z(pair[1])
-            }) {
+            });
+            if needs_sort {
+                self.frontier.paint_mixed_z.insert(parent);
                 children.sort_by(|a, b| {
                     #[cfg(test)]
                     PAINT_ORDER_WORK.with(|work| {
@@ -2289,7 +2437,7 @@ impl Pipeline {
             let mut frontier = if self.paint_frontier_dirty {
                 None
             } else {
-                let (start, count) = self.paint_frontier_ranges[parent];
+                let (start, count) = self.paint_frontier_ranges.get(&parent).copied().unwrap_or_default();
                 Some(&mut self.paint_frontier_children[start as usize..(start + count) as usize])
             };
             let (at, len) = self.kid_range[parent];
@@ -2328,6 +2476,11 @@ impl Pipeline {
                 z(pair[0]) != z(pair[1])
             });
             if needs_sort {
+                self.frontier.paint_mixed_z.insert(parent);
+            } else {
+                self.frontier.paint_mixed_z.remove(&parent);
+            }
+            if needs_sort {
                 children.sort_by(|a, b| {
                     #[cfg(test)]
                     PAINT_ORDER_WORK.with(|work| {
@@ -2358,10 +2511,14 @@ impl Pipeline {
     /// Returns whether geometry changed, whether a virtual item asks for
     /// another pass, and whether the scene has settled work pending.
     fn compute(&mut self, scene: &mut dyn Scene, view: &View) -> (bool, bool, bool) {
+        self.frontier_topology();
         let env =
             layout::Environment { viewport: view.viewport, density: view.density, direction: view.direction };
         // Anchoring never corrects a one-way offset (S13 item 3).
-        for entry in &self.entries {
+        for index in self.frontier_scrollers() {
+            let entry = &self.entries[index];
+            #[cfg(test)]
+            frontier_visit(0);
             if entry.facts.scroll.is_some_and(|s| s.sources.offset_one_way())
                 || self.anchoring_skips.contains(&entry.thing)
             {
@@ -2401,12 +2558,18 @@ impl Pipeline {
         self.paint_frontier_dirty = true;
         self.pending = false;
         self.adopt_scroll();
+        let mut update_targets = Vec::new();
+        let update_targets_complete = scene.layout_update_targets(&mut |thing| update_targets.push(thing));
+        let rows = self.frontier_rows(update_targets_complete, &update_targets);
         let mut changed = false;
         if self.seen.len() < self.slots.len() {
             self.seen.resize(self.slots.len(), None);
         }
         let mut updates = false;
-        for entry in &self.entries {
+        for &index in &rows {
+            let entry = &self.entries[index];
+            #[cfg(test)]
+            frontier_visit(2);
             if scene.navigation_covered(entry.thing) {
                 continue;
             }
@@ -2430,7 +2593,7 @@ impl Pipeline {
                 changed = true;
             }
         }
-        changed |= self.write_readouts(scene, view);
+        changed |= self.write_readouts(scene, view, &rows);
         let pending = changed
             && scene.layout_changed(&Geometry::new(
                 &self.tree,
@@ -2439,11 +2602,94 @@ impl Pipeline {
                 &self.parents,
                 self.live,
             ));
-        let visibility = self.update_visibility(scene, view);
+        let visibility = self.update_visibility(scene, view, &rows);
         (changed, report.unsettled, pending || visibility || updates)
     }
 
-    fn update_visibility(&mut self, scene: &mut dyn Scene, view: &View) -> bool {
+    fn update_visibility(&mut self, scene: &mut dyn Scene, view: &View, rows: &[usize]) -> bool {
+        if frontier::full_reference() {
+            return self.update_visibility_full(scene, view);
+        }
+        let window = Rect::new(0.0, 0.0, view.viewport.width, view.viewport.height);
+        let intersection = |a: Rect, b: Rect| {
+            let x = a.x.max(b.x);
+            let y = a.y.max(b.y);
+            Rect::new(
+                x,
+                y,
+                (a.right().min(b.right()) - x).max(0.0),
+                (a.bottom().min(b.bottom()) - y).max(0.0),
+            )
+        };
+        self.visibility.resize(self.entries.len(), Visibility::default());
+        self.visibility_updates += 1;
+        let update = self.visibility_updates;
+        for &index in rows {
+            #[cfg(test)]
+            frontier_visit(3);
+            let entry = &self.entries[index];
+            let parent = entry.parent.and_then(|p| self.visibility.get(p)).copied();
+            let fixed = entry.position == PositionMode::Fixed;
+            let shown =
+                entry.visible && parent.is_none_or(|p| p.shown) && !scene.navigation_covered(entry.thing);
+            let laid_out = self.layout.node(entry.node).is_some_and(|n| n.seen && !n.culled)
+                && (fixed || parent.is_none_or(|p| p.laid_out));
+            let clip = if fixed { window } else { parent.map_or(window, |p| p.clip) };
+            let clipped = if shown && laid_out {
+                let bounds = self.layout.bounds(
+                    &self.tree,
+                    entry.node,
+                    layout::SpaceRef::Space(layout::Space::Viewport),
+                );
+                if let Ok(bounds) = bounds {
+                    let at = entry.node as usize;
+                    if self.viewport.len() <= at {
+                        self.viewport.resize(at + 1, (0, Rect::ZERO));
+                    }
+                    self.viewport[at] = (update, bounds);
+                }
+                bounds.map_or(Rect::ZERO, |bounds| intersection(bounds, clip))
+            } else {
+                Rect::ZERO
+            };
+            if shown && laid_out && clipped.width > 0.0 && clipped.height > 0.0 {
+                self.frontier.shown.insert(entry.thing);
+            } else {
+                self.frontier.shown.remove(&entry.thing);
+            }
+            let clip = if self.tree.style(entry.node).is_some_and(|s| s.clipping) { clipped } else { clip };
+            self.visibility[index] = Visibility { shown, laid_out, clip };
+        }
+        self.next_on_screen.clear();
+        for &thing in &self.frontier.shown {
+            #[cfg(test)]
+            frontier_visit(6);
+            self.next_on_screen.push(thing);
+        }
+        let mut pending = false;
+        let (mut old, mut new) = (0, 0);
+        while old < self.on_screen.len() || new < self.next_on_screen.len() {
+            match (self.on_screen.get(old), self.next_on_screen.get(new)) {
+                (Some(a), Some(b)) if a == b => {
+                    old += 1;
+                    new += 1;
+                }
+                (Some(&thing), next) if next.is_none_or(|&next| thing < next) => {
+                    pending |= scene.set_on_screen(thing, false);
+                    old += 1;
+                }
+                (_, Some(&thing)) => {
+                    pending |= scene.set_on_screen(thing, true);
+                    new += 1;
+                }
+                _ => break,
+            }
+        }
+        std::mem::swap(&mut self.on_screen, &mut self.next_on_screen);
+        pending
+    }
+
+    fn update_visibility_full(&mut self, scene: &mut dyn Scene, view: &View) -> bool {
         let window = Rect::new(0.0, 0.0, view.viewport.width, view.viewport.height);
         let intersection = |a: Rect, b: Rect| {
             let x = a.x.max(b.x);
@@ -2460,6 +2706,8 @@ impl Pipeline {
         self.visibility_updates += 1;
         let update = self.visibility_updates;
         for entry in &self.entries {
+            #[cfg(test)]
+            frontier_visit(3);
             let parent = entry.parent.and_then(|p| self.visibility.get(p)).copied();
             let fixed = entry.position == PositionMode::Fixed;
             let shown =
@@ -2520,31 +2768,43 @@ impl Pipeline {
     /// they changed: `scroll.extent`, `content.text.metrics`,
     /// `content.text.truncated`, `geometry.position.sticky.stuck`,
     /// `appearance.overflow` and `responsive.container.*`.
-    fn write_readouts(&mut self, scene: &mut dyn Scene, view: &View) -> bool {
+    fn write_readouts(&mut self, scene: &mut dyn Scene, view: &View, rows: &[usize]) -> bool {
         // PA6: a thing overflows where its content or an in-flow or
         // absolute child reaches beyond its content box.
-        let mut overflow = vec![(false, false); self.entries.len()];
-        for entry in &self.entries {
-            let (Some(parent), true) = (entry.parent, entry.position != PositionMode::Fixed) else {
-                continue;
-            };
-            let Some(parent_node) = self.entries.get(parent).map(|p| p.node) else { continue };
-            if !self.layout.laid_out_last(&self.tree, entry.node) {
-                continue;
+        let overflow = if frontier::full_reference() {
+            let mut overflow = vec![(false, false); self.entries.len()];
+            for entry in &self.entries {
+                #[cfg(test)]
+                frontier_visit(4);
+                let (Some(parent), true) = (entry.parent, entry.position != PositionMode::Fixed) else {
+                    continue;
+                };
+                let Some(parent_node) = self.entries.get(parent).map(|p| p.node) else { continue };
+                if !self.layout.laid_out_last(&self.tree, entry.node) {
+                    continue;
+                }
+                let (Some(child), Some(outer)) =
+                    (self.layout.node(entry.node), self.layout.node(parent_node))
+                else {
+                    continue;
+                };
+                let (x, y) = beyond(child.frame, outer.content_box);
+                if let Some(flags) = overflow.get_mut(parent) {
+                    flags.0 |= x;
+                    flags.1 |= y;
+                }
             }
-            let (Some(child), Some(outer)) = (self.layout.node(entry.node), self.layout.node(parent_node))
-            else {
-                continue;
-            };
-            let (x, y) = beyond(child.frame, outer.content_box);
-            if let Some(flags) = overflow.get_mut(parent) {
-                flags.0 |= x;
-                flags.1 |= y;
-            }
-        }
+            Some(overflow)
+        } else {
+            self.frontier_overflow(rows);
+            None
+        };
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
         let mut changed = false;
-        for (index, entry) in self.entries.iter().enumerate() {
+        for &index in rows {
+            let entry = &self.entries[index];
+            #[cfg(test)]
+            frontier_visit(5);
             if self.ghosts.contains(entry.thing) || scene.navigation_covered(entry.thing) {
                 continue;
             }
@@ -2560,7 +2820,10 @@ impl Pipeline {
             next.stuck = node.sticky_stuck;
             next.metrics = Written::DEFAULTS.metrics;
             next.truncated = false;
-            next.overflow = overflow.get(index).copied().unwrap_or_default();
+            next.overflow = overflow.as_ref().map_or_else(
+                || self.frontier.overflow(index),
+                |overflow| overflow.get(index).copied().unwrap_or_default(),
+            );
             let content = node.content_box;
             if entry.text.is_some()
                 && let Some(measurer) = self.measurer.as_mut()
@@ -2863,3 +3126,7 @@ impl Pipeline {
             + self.ghosts.snapshot_heap_bytes(count, seen)
     }
 }
+
+#[cfg(test)]
+#[path = "pipeline/frontier_tests.rs"]
+mod frontier_tests;

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::dispatch;
 use super::evaluate::{self, Step};
 use super::scope::{Cx, Scope, VarRef};
-use super::world::{CopyId, G, LayerKind, Payload, Rename, Site};
+use super::world::{CopyId, G, LayerKind, NodeKind, Payload, Rename, Site};
 use crate::compile::Program;
 use crate::eval::select::{self, LocationStep};
 use crate::eval::{EvalError, EvalResult, Locals};
@@ -429,7 +429,7 @@ impl Run<'_> {
                 super::navigation::request(cx, g, target, args, *replace)
             }
             Node::Reload { source: crate::syntax::node::NameOrHole::Name(name) } => {
-                let scope = super::scope::Scope {
+                let mut scope = super::scope::Scope {
                     cx,
                     g,
                     site: self.site,
@@ -568,7 +568,7 @@ impl Run<'_> {
                 let mut locals = Locals::new();
                 let target = host.lvalue_inner(cx, g, &mut locals, &argument, depth + 1, check_aliases)?;
                 if check_aliases {
-                    let guard = cx.w.copy(copy).and_then(|copy| copy.bind_aliases);
+                    let guard = bind_alias_guard(cx, g, copy);
                     if let Some(guard) = guard {
                         let conflicts = cx.read(g, guard)?;
                         let Value::Record(conflicts) = conflicts else {
@@ -635,6 +635,26 @@ impl Run<'_> {
     }
 }
 
+/// A lexical copy address precedes this cache node. Creating it performs
+/// no value evaluation, source action, UID or ordering operation.
+fn bind_alias_guard(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<NodeId> {
+    if let Some(node) = cx.w.copy(copy)?.bind_aliases {
+        return Some(node);
+    }
+    let (definition, is_root) = {
+        let instance = cx.w.copy(copy)?;
+        let slot = cx.w.slot(instance.slot)?;
+        (slot.def, slot.parent.is_none())
+    };
+    super::mount::declared_params(&cx.w.program, definition, is_root)
+        .iter()
+        .filter(|param| param.bind)
+        .nth(1)?;
+    let node = cx.derived(g, NodeKind::BindAliases { copy });
+    cx.w.copy_mut(copy)?.bind_aliases = Some(node);
+    Some(node)
+}
+
 fn alias_error() -> EvalError {
     EvalError::new("R7002", "The bind argument overlaps another bind argument in this instance.")
 }
@@ -678,7 +698,7 @@ pub(crate) fn bind_aliases(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> EvalResu
                 };
                 (target.cell, path)
             }
-            None => (*instance.params.get(index).ok_or_else(missing)?, Some(Vec::new())),
+            None => (*instance.params.get(&index).ok_or_else(missing)?, Some(Vec::new())),
         };
         let paths = occupied.entry(cell).or_default();
         if let Some(&owner) = unresolved.get(&cell) {

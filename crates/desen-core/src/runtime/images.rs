@@ -974,3 +974,31 @@ impl Catalog {
 
 #[cfg(test)]
 mod value_tests;
+
+impl Catalog {
+    #[cfg(test)]
+    pub(in crate::runtime) fn oracle_snapshot<'a>(
+        &'a self,
+        o: &super::oracle::Observer<'a>,
+    ) -> super::oracle::OracleValue {
+        use super::oracle::{optional, record, sequence, text, uint};
+        let key =
+            |&(mount, leaf): &(u64, Leaf)| record([("mount", uint(mount)), ("leaf", text(leaf.path()))]);
+        record([
+            (
+                "inputs",
+                sequence(self.inputs.iter().map(|(k, v)| {
+                    record([
+                        ("key", key(k)),
+                        ("thing", o.thing_semantic(v.thing)),
+                        ("last", optional(v.last.as_ref(), |v| o.value(v))),
+                    ])
+                })),
+            ),
+            ("dirty", sequence(self.dirty.iter().map(key))),
+            ("touched", sequence(self.touched.iter().map(key))),
+            ("fetches", self.fetches.oracle_snapshot()),
+            ("requests", sequence(self.image_requests.iter().map(|r| text(&format!("{r:?}"))))),
+        ])
+    }
+}

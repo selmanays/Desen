@@ -121,9 +121,9 @@ mod watch;
 mod world;
 
 #[cfg(test)]
-mod oracle;
+pub(crate) mod oracle;
 #[cfg(test)]
-pub use oracle::{OracleObservation, OracleValue};
+pub use oracle::{OracleAliases, OracleObservation, OracleValue};
 
 #[cfg(test)]
 thread_local! {
@@ -705,6 +705,9 @@ impl Runtime {
             layout_update_events: Vec::new(),
             layout_updated_frame: BTreeSet::new(),
             layout_handlers: Vec::new(),
+            update_handlers: Vec::new(),
+            lifecycle_listeners: Vec::new(),
+            lifecycle_cache: world::LifecycleCache::default(),
             package_owners: Vec::new(),
             root_modes: None,
             source_entry: None,
@@ -1187,13 +1190,22 @@ impl Runtime {
         }
     }
 
+    /// Exact native target owners, including current resolved listener
+    /// targets. No value/readout/UID is evaluated or materialized here.
+    pub(crate) fn layout_update_targets(&mut self) -> Vec<ThingRef> {
+        if !self.update_enabled || self.w.canvas.is_some() {
+            return Vec::new();
+        }
+        self.w.lifecycle_targets(&self.g, "lifecycle.update")
+    }
+
     /// Records one real border-box change per frame (06 §4.10). Unread
     /// handlers/listeners allocate no event or per-thing geometry baseline.
     pub(crate) fn layout_updated(&mut self, thing: ThingRef) -> bool {
         if !self.update_enabled || self.w.canvas.is_some() || !self.w.is_mounted(thing) {
             return false;
         }
-        if !self.layout_listeners[2] && !self.handles(thing, "lifecycle.update") {
+        if !self.w.lifecycle_update_member(&self.g, thing) {
             return false;
         }
         if !self.w.layout_updated_frame.insert(thing) {
@@ -2035,6 +2047,12 @@ impl Runtime {
     #[cfg(test)]
     pub(crate) fn take_lifecycle_visits() -> usize {
         dispatch::take_lifecycle_visits()
+    }
+
+    /// Neutral observation of the existing native sibling-prefix counter.
+    #[cfg(test)]
+    pub(crate) fn take_lifecycle_order_scans() -> usize {
+        world::take_order_scans()
     }
 
     /// The retainers whose reports `take_touched` keeps.

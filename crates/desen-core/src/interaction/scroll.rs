@@ -762,6 +762,48 @@ impl ScrollbarFade {
 }
 
 #[cfg(test)]
+impl<I: Copy + PartialEq> WheelRouter<I> {
+    pub(crate) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{boolean, optional, real, record, text};
+        optional(self.sequence.as_ref(), |s| {
+            record([
+                ("last-time", real(s.last_t)),
+                ("phased", boolean(s.phased)),
+                ("ended", boolean(s.ended)),
+                ("momentum", boolean(s.momentum)),
+                (
+                    "latch",
+                    match s.latch {
+                        Latch::Pending => text("pending"),
+                        Latch::Nothing => text("nothing"),
+                        Latch::Scroll(t) => record([("scroll", thing(t))]),
+                        Latch::Zoom(t) => record([("zoom", thing(t))]),
+                    },
+                ),
+            ])
+        })
+    }
+}
+#[cfg(test)]
+impl<I: Copy + PartialEq> PinchRouter<I> {
+    pub(crate) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(I) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{optional, real, record};
+        optional(self.latch.as_ref(), |s| {
+            record([
+                ("target", optional(s.target, &mut *thing)),
+                ("scroller", optional(s.scroller, |(t, z)| record([("thing", thing(t)), ("zoom", real(z))]))),
+            ])
+        })
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use desen_frame::{Modifiers, WheelSource};
 

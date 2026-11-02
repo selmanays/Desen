@@ -290,3 +290,14 @@ impl InputState {
         }
     }
 }
+
+#[cfg(test)]
+impl Selection {
+    pub(super) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::runtime::oracle::{optional, record};
+        optional(self.pending.as_ref(), |d| record([("scope", thing(d.scope)), ("thing", thing(d.thing))]))
+    }
+}

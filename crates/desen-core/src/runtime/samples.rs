@@ -627,3 +627,114 @@ pub(crate) fn begin_delivery(cx: &mut Cx<'_>, g: &mut G, delivery: Delivery) {
         event => super::requests::sample_event(cx, g, delivery.request, event),
     }
 }
+
+#[cfg(test)]
+impl Samples {
+    pub(super) fn oracle_snapshot<'a>(&'a self, o: &super::oracle::Observer<'a>) -> super::OracleValue {
+        use super::oracle::*;
+        fn options<'a>(s: &'a SampleOptions, o: &super::oracle::Observer<'a>) -> OracleValue {
+            record([("data", o.record_value(&s.data)), ("statuses", o.record_value(&s.statuses))])
+        }
+        fn invocation<'a>(i: &'a SampleInvocation, o: &super::oracle::Observer<'a>) -> OracleValue {
+            record([("member", text(&i.member)), ("arguments", o.record_value(&i.arguments))])
+        }
+        fn event<'a>(e: &'a Event, o: &super::oracle::Observer<'a>) -> OracleValue {
+            match e {
+                Event::Data(Ok(p)) => record([
+                    ("kind", text("data-ok")),
+                    ("value", o.value(&p.value)),
+                    ("more", boolean(p.more)),
+                    ("next", optional(p.next.as_ref(), |p| o.page_position(p))),
+                ]),
+                Event::Data(Err(v)) => record([("kind", text("data-error")), ("value", o.value(v))]),
+                Event::Complete { status, result, error } => record([
+                    ("kind", text("complete")),
+                    ("status", text(status)),
+                    ("result", o.value(result)),
+                    ("error", o.value(error)),
+                ]),
+                Event::Chunk(v) => record([("kind", text("chunk")), ("value", o.value(v))]),
+                Event::Streaming => text("streaming"),
+                Event::Progress(p) => record([("kind", text("progress")), ("value", real(*p))]),
+            }
+        }
+        fn plan<'a>(p: &'a Plan, o: &super::oracle::Observer<'a>) -> OracleValue {
+            let mode = match &p.mode {
+                Mode::Once(e) => record([("kind", text("once")), ("event", event(e, o))]),
+                Mode::Stream { chunks, index, interval, keep_open } => record([
+                    ("kind", text("stream")),
+                    ("chunks", o.value(chunks)),
+                    ("index", uint(*index as u64)),
+                    ("interval", real(*interval)),
+                    ("keep_open", boolean(*keep_open)),
+                ]),
+                Mode::Held => text("held"),
+            };
+            let r = &p.recipe;
+            record([
+                ("mode", mode),
+                ("due", optional(p.due, real)),
+                ("began", real(p.began)),
+                ("delay", real(p.delay)),
+                ("progress", boolean(p.progress)),
+                ("last_progress", optional(p.last_progress, real)),
+                ("invocation", optional(p.invocation.as_ref(), |i| invocation(i, o))),
+                (
+                    "recipe",
+                    record([
+                        ("member", text(&r.member)),
+                        ("result", text(&r.result.to_string())),
+                        ("is_data", boolean(r.is_data)),
+                        ("is_stream", boolean(r.is_stream)),
+                        ("progress", boolean(r.progress)),
+                        ("missing", boolean(r.missing)),
+                        ("evaluated", o.record_value(&r.evaluated)),
+                        ("position", o.page_position(&r.position)),
+                    ]),
+                ),
+                ("next_answer", real(p.next_answer)),
+                ("delivered", uint(p.delivered as u64)),
+            ])
+        }
+        let due = |set: &BTreeSet<Due>| {
+            sequence(set.iter().map(|d| record([("time", real(d.time)), ("request", uint(d.request))])))
+        };
+        record([
+            ("options", options(&self.options, o)),
+            ("pending_options", optional(self.pending_options.as_ref(), |s| options(s, o))),
+            (
+                "notices",
+                sequence(self.notices.iter().map(|n| match n {
+                    SourceNotification::Invoked(i) => {
+                        record([("kind", text("invoked")), ("invocation", invocation(i, o))])
+                    }
+                    SourceNotification::Requested(r) => record([
+                        ("kind", text("requested")),
+                        ("request", o.value(&r.request)),
+                        ("arguments", o.record_value(&r.arguments)),
+                        ("activation", boolean(r.activation)),
+                    ]),
+                })),
+            ),
+            (
+                "jobs",
+                sequence(self.jobs.iter().map(|(&id, p)| record([("id", uint(id)), ("plan", plan(p, o))]))),
+            ),
+            ("due", due(&self.due)),
+            ("frame_due", optional(self.frame_due.as_ref(), due)),
+            ("frame_jobs", sequence(self.frame_jobs.iter().map(|&id| uint(id)))),
+            (
+                "undo",
+                sequence(self.undo.iter().map(|u| match u {
+                    Undo::Job(id, p) => record([
+                        ("kind", text("job")),
+                        ("id", uint(*id)),
+                        ("plan", optional(p.as_ref(), |p| plan(p, o))),
+                    ]),
+                    Undo::Notice => text("notice"),
+                    Undo::Options(s) => record([("kind", text("options")), ("value", options(s, o))]),
+                })),
+            ),
+        ])
+    }
+}

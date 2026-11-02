@@ -136,7 +136,8 @@ pub(crate) fn source_arguments(cx: &mut Cx<'_>, g: &mut G, given: Record) -> Eva
         slot.arguments = Some(next.clone());
     }
     let program = cx.w.program.clone();
-    for (param, node) in mount::declared_params(&program, def, true).iter().zip(params) {
+    for (index, node) in params {
+        let Some(param) = mount::declared_params(&program, def, true).get(index) else { continue };
         if before.get(&param.name) == next.get(&param.name) {
             continue;
         }
@@ -232,6 +233,7 @@ fn history(w: &World) -> Value {
 }
 
 fn sync(cx: &mut Cx<'_>, g: &mut G) {
+    cx.w.invalidate_lifecycle_cache();
     let value = history(cx.w);
     if let Some(&cell) = cx.w.globals.get("navigation.history") {
         g.write(cell, value);
@@ -1020,4 +1022,61 @@ pub(crate) fn destination_covered(w: &World, thing: ThingRef) -> bool {
         .map(|destination| destination.root);
     Some(root) != top
         && w.destinations.iter().any(|destination| destination.root == root && !destination.overlay)
+}
+
+#[cfg(test)]
+pub(super) fn oracle_snapshot<'a>(w: &'a World, o: &super::oracle::Observer<'a>) -> super::OracleValue {
+    use super::oracle::*;
+    let destinations = sequence(w.destinations.iter().map(|d| {
+        record([
+            ("root", o.thing_semantic(d.root)),
+            ("slot", o.slot(d.slot)),
+            ("screen", o.definition(d.screen)),
+            ("arguments", o.record_value(&d.arguments)),
+            ("overlay", boolean(d.overlay)),
+            (
+                "entering",
+                optional(d.entering.as_ref(), |e| {
+                    record([
+                        (
+                            "kind",
+                            text(match e.config.kind {
+                                crate::motion::navigation::Kind::Fade => "fade",
+                                crate::motion::navigation::Kind::End => "end",
+                                crate::motion::navigation::Kind::Bottom => "bottom",
+                            }),
+                        ),
+                        ("duration", real(e.config.duration)),
+                        ("easing", o.value(&e.config.easing)),
+                        ("bounce", real(e.config.bounce)),
+                        ("start", optional(e.start, real)),
+                        ("now", real(e.now)),
+                        ("outgoing", optional(e.outgoing, |r| o.thing_semantic(r))),
+                        (
+                            "extent",
+                            optional(e.extent, |(x, y, vertical)| {
+                                record([("x", real(x)), ("y", real(y)), ("vertical", boolean(vertical))])
+                            }),
+                        ),
+                    ])
+                }),
+            ),
+        ])
+    }));
+    let pending = sequence(w.pending_navigation.iter().map(|c| {
+        record([
+            ("screen", optional(c.screen, |d| o.definition(d))),
+            ("arguments", o.record_value(&c.arguments)),
+            ("replace", boolean(c.replace)),
+            ("history_back", boolean(c.history_back)),
+            ("overlay", boolean(c.overlay)),
+            ("close", optional(c.close, |r| o.thing_semantic(r))),
+        ])
+    }));
+    record([
+        ("destinations", destinations),
+        ("pending", pending),
+        ("source_entry", optional(w.source_entry, |r| o.thing_semantic(r))),
+        ("source_pending_entry", boolean(w.source_pending_entry)),
+    ])
 }

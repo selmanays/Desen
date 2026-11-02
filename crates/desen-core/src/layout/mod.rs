@@ -18,6 +18,7 @@ mod memo;
 mod space;
 mod style;
 mod tree;
+mod window;
 
 pub use engine::{Environment, Layout, LayoutReport, NodeLayout, ScrollState, clamp_zoom, zoom_about};
 pub use geom::{Axis, Matrix, Point, Rect, Size};

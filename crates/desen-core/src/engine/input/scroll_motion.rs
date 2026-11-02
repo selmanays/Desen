@@ -365,3 +365,44 @@ impl InputState {
         }
     }
 }
+
+#[cfg(test)]
+impl ScrollMotion {
+    pub(super) fn oracle_snapshot(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::engine::oracle::{point, point64};
+        use crate::runtime::oracle::{boolean, optional, real, record, uint};
+        record([
+            (
+                "contact",
+                optional(self.contact.as_ref(), |c| {
+                    record([
+                        ("pointer", uint(c.pointer)),
+                        ("origin", point(c.origin)),
+                        ("target", optional(c.target, &mut *thing)),
+                        ("last", point(c.last)),
+                        ("at", real(c.at)),
+                        ("interval", real(c.interval)),
+                        ("velocity", point64(c.velocity)),
+                        ("pan", optional(c.pan, &mut *thing)),
+                        ("eligible", boolean(c.eligible)),
+                    ])
+                }),
+            ),
+            (
+                "fling",
+                optional(self.fling.as_ref(), |f| {
+                    record([
+                        ("owner", thing(f.owner)),
+                        ("source-epoch", uint(f.source_epoch)),
+                        ("offset", point64(f.offset)),
+                        ("velocity", point64(f.velocity)),
+                        ("at", real(f.at)),
+                    ])
+                }),
+            ),
+        ])
+    }
+}

@@ -4726,3 +4726,367 @@ fn config_of(cx: &mut Cx<'_, '_>, thing: ThingId) -> Option<InputConfig> {
 pub(super) fn source_can_receive(pipeline: &Pipeline, thing: ThingId) -> bool {
     Tree::new(pipeline).can_receive(thing)
 }
+
+#[cfg(test)]
+impl InputState {
+    pub(super) fn oracle_controls(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::engine::oracle::{modifiers, point, tag};
+        use crate::interaction::{
+            focus::oracle_target,
+            pointer::{oracle_event, oracle_follow_up},
+        };
+        use crate::runtime::oracle::{boolean, optional, real, record, sequence, text, uint};
+        record([
+            ("extended-owned-input", self.oracle_remaining(thing)),
+            ("pointer", self.pointer.oracle_snapshot(thing)),
+            ("hover", self.hover.oracle_snapshot(thing)),
+            ("focus", self.focus.oracle_snapshot(thing)),
+            ("focus-revision", uint(self.focus_revision)),
+            ("window-revision", uint(self.window_revision)),
+            // focus_observed is a Pipeline cache revision, not a semantic owner.
+            ("destination-root", optional(self.destination_root, &mut *thing)),
+            (
+                "destination-focus",
+                sequence(self.destination_focus.iter().map(|(root, f)| {
+                    record([("root", thing(*root)), ("focus", optional(*f, |f| oracle_target(f, thing)))])
+                })),
+            ),
+            ("space-armed", optional(self.space_armed, &mut *thing)),
+            ("position", optional(self.position, point)),
+            ("last-position", optional(self.last_position, point)),
+            ("delta", point(self.delta)),
+            ("hit", optional(self.hit, &mut *thing)),
+            ("committed", optional(self.committed, &mut *thing)),
+            ("focus-modality", tag(self.focus_modality)),
+            (
+                "touches",
+                sequence(
+                    self.touches.iter().map(|(id, p)| record([("id", uint(*id)), ("position", point(*p))])),
+                ),
+            ),
+            (
+                "touch-pinch",
+                optional(self.touch_pinch, |(scale, started)| {
+                    record([("scale-bits", uint(u64::from(scale.to_bits()))), ("started", boolean(started))])
+                }),
+            ),
+            (
+                "text-press",
+                optional(self.text_press.as_ref(), |p| {
+                    record([
+                        ("pointer", uint(p.pointer)),
+                        ("input", uint(p.input)),
+                        (
+                            "focus",
+                            optional(p.focus, |(t, revision)| {
+                                record([("thing", thing(t)), ("revision", uint(revision))])
+                            }),
+                        ),
+                    ])
+                }),
+            ),
+            (
+                "typeahead",
+                sequence(self.typeahead.iter().map(|(t, (s, time))| {
+                    record([("thing", thing(*t)), ("text", text(s)), ("time", real(*time))])
+                })),
+            ),
+            ("reveal", optional(self.reveal, |f| oracle_target(f, thing))),
+            (
+                "queue",
+                sequence(self.queue.iter().map(|n| match n {
+                    Next::NavigationBack => text("navigation-back"),
+                    Next::Pointer(p) => oracle_follow_up(p, thing),
+                    Next::DoubleClick(e) => {
+                        record([("kind", text("double-click")), ("event", oracle_event(e, thing))])
+                    }
+                    Next::Context { position, button, pointer_type, modifiers: m, kind, origin } => record([
+                        ("kind", text("context")),
+                        ("position", point(*position)),
+                        ("button", tag(button)),
+                        ("pointer-type", tag(pointer_type)),
+                        ("modifiers", modifiers(*m)),
+                        ("menu-kind", tag(kind)),
+                        ("origin", optional(*origin, &mut *thing)),
+                    ]),
+                    Next::KeyClick { target, modifiers: m } => record([
+                        ("kind", text("key-click")),
+                        ("target", thing(*target)),
+                        ("modifiers", modifiers(*m)),
+                    ]),
+                })),
+            ),
+        ])
+    }
+}
+
+#[cfg(test)]
+impl InputState {
+    pub(super) fn oracle_values(&self) -> Vec<(&'static str, ThingId, &Value)> {
+        self.oracle_drag_values()
+    }
+    pub(super) fn oracle_focus_operands(&self) -> Vec<&crate::runtime::FocusRequest> {
+        self.focus_requests.iter().map(|f| &f.request).collect()
+    }
+    fn oracle_remaining(
+        &self,
+        thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+    ) -> crate::runtime::OracleValue {
+        use crate::engine::oracle::{modifiers, point, point64, rect64, tag};
+        use crate::interaction::focus::Restore;
+        use crate::runtime::oracle::{boolean, optional, real, record, sequence, text, uint};
+        fn motion(
+            m: &PointerMotion,
+            thing: &mut impl FnMut(ThingId) -> crate::runtime::OracleValue,
+        ) -> crate::runtime::OracleValue {
+            record([
+                ("raw", point64(m.raw)),
+                (
+                    "scrolls",
+                    sequence(m.scrolls.iter().map(|(t, (p, z))| {
+                        record([("thing", thing(*t)), ("offset", point64(*p)), ("zoom", real(*z))])
+                    })),
+                ),
+                ("last-pointer", point(m.last_pointer)),
+            ])
+        }
+        fn pointer(p: &PointerInput) -> crate::runtime::OracleValue {
+            record([
+                ("kind", tag(p.kind)),
+                ("id", uint(p.pointer)),
+                ("type", tag(p.pointer_type)),
+                ("button", optional(p.button, tag)),
+                ("buttons", sequence(p.buttons.iter().map(tag))),
+                ("position", point(p.position)),
+                ("pressure-bits", uint(u64::from(p.pressure.to_bits()))),
+                ("modifiers", modifiers(p.modifiers)),
+            ])
+        }
+        fn activation(a: FocusActivation) -> crate::runtime::OracleValue {
+            match a {
+                FocusActivation::Input { id, window } => {
+                    record([("input", uint(id)), ("window", uint(window))])
+                }
+                FocusActivation::TouchPress(id) => record([("touch-press", uint(id))]),
+            }
+        }
+        let mut shown: Vec<_> = self.focus_shown.iter().collect();
+        shown.sort_by_key(|(t, _)| **t);
+        let mut releases: Vec<_> = self.text_releases.iter().collect();
+        releases.sort_by_key(|(id, _)| **id);
+        let mut activations: Vec<_> = self.text_activations.iter().collect();
+        activations.sort_by_key(|(id, _)| **id);
+        record([
+            ("selection", self.selection.oracle_snapshot(thing)),
+            ("window", self.window.oracle_snapshot()),
+            (
+                "focus-chain",
+                sequence(self.focus_chain.iter().map(|(t, s)| {
+                    record([
+                        ("thing", thing(*t)),
+                        (
+                            "scope",
+                            optional(s.as_ref(), |s| {
+                                record([
+                                    ("trap", boolean(s.trap)),
+                                    ("navigation", optional(s.navigation, tag)),
+                                    ("wrap", boolean(s.wrap)),
+                                    ("typeahead", boolean(s.typeahead)),
+                                    ("entry", tag(s.entry)),
+                                    (
+                                        "restore",
+                                        match s.restore {
+                                            Restore::Previous => text("previous"),
+                                            Restore::Skip => text("skip"),
+                                            Restore::Thing(t) => record([("thing", thing(t))]),
+                                        },
+                                    ),
+                                ])
+                            }),
+                        ),
+                    ])
+                })),
+            ),
+            (
+                "foreign-focus-members",
+                sequence(self.foreign_focus_members.iter().map(|(t, v)| {
+                    record([("thing", thing(*t)), ("target", super::window_focus::oracle_target(v))])
+                })),
+            ),
+            (
+                "focus-shown",
+                sequence(
+                    shown.into_iter().map(|(t, v)| record([("thing", thing(*t)), ("shown", boolean(*v))])),
+                ),
+            ),
+            (
+                "focus-values",
+                sequence(
+                    self.focus_values
+                        .iter()
+                        .map(|(t, v)| record([("thing", thing(*t)), ("value", boolean(*v))])),
+                ),
+            ),
+            (
+                "pending-focus-activations",
+                sequence(self.focus_requests.iter().map(|f| optional(f.activation, activation))),
+            ),
+            (
+                "text-releases",
+                sequence(releases.into_iter().map(|(press, (release, window))| {
+                    record([("press", uint(*press)), ("release", uint(*release)), ("window", uint(*window))])
+                })),
+            ),
+            (
+                "text-activations",
+                sequence(activations.into_iter().map(|(id, (t, revision))| {
+                    record([("id", uint(*id)), ("thing", thing(*t)), ("revision", uint(*revision))])
+                })),
+            ),
+            ("wheel", self.wheel.oracle_snapshot(thing)),
+            ("pinch", self.pinch.oracle_snapshot(thing)),
+            ("scroll-motion", self.scroll_motion.oracle_snapshot(thing)),
+            (
+                "texts",
+                sequence(
+                    self.texts
+                        .iter()
+                        .map(|(t, m)| record([("thing", thing(*t)), ("model", m.oracle_snapshot())])),
+                ),
+            ),
+            ("text-scroll", record([("x", real(self.text_scroll.x)), ("y", real(self.text_scroll.y))])),
+            ("touch-handles", optional(self.touch_handles, &mut *thing)),
+            (
+                "text-handle-drag",
+                optional(self.text_handle_drag.as_ref(), |d| {
+                    record([
+                        ("thing", thing(d.thing)),
+                        ("anchor", optional(d.anchor, |a| uint(a as u64))),
+                        ("offset", point(d.offset)),
+                        ("pointer", pointer(&d.pointer)),
+                    ])
+                }),
+            ),
+            (
+                "selected-text-press",
+                optional(self.selected_text_press.as_ref(), |p| p.oracle_snapshot(thing)),
+            ),
+            ("window-text", optional(self.window_text.as_ref(), |s| s.oracle_snapshot(thing))),
+            ("touch-rotation", optional(self.touch_rotation.as_ref(), |r| r.oracle_snapshot())),
+            ("rotation-target", optional(self.rotation_target, &mut *thing)),
+            (
+                "rotation-value",
+                optional(self.rotation_value, |(angle, p)| {
+                    record([("angle-bits", uint(u64::from(angle.to_bits()))), ("position", point(p))])
+                }),
+            ),
+            (
+                "bar-drag",
+                optional(self.bar_drag.as_ref(), |d| {
+                    record([
+                        ("scroller", thing(d.scroller)),
+                        ("vertical", boolean(d.vertical)),
+                        ("start", point64(d.start)),
+                    ])
+                }),
+            ),
+            ("drag", self.oracle_drag(thing)),
+            (
+                "drag-press",
+                optional(self.drag_press, |(pointer, input)| {
+                    record([("pointer", uint(pointer)), ("input", uint(input))])
+                }),
+            ),
+            (
+                "moving",
+                optional(self.moving.as_ref(), |m| {
+                    record([
+                        ("thing", thing(m.thing)),
+                        ("axis", tag(m.axis)),
+                        ("start", rect64(m.start)),
+                        ("bounds", optional(m.bounds, rect64)),
+                        ("motion", motion(&m.motion, thing)),
+                        ("offset", point64(m.offset)),
+                        ("center", point64(m.center)),
+                        ("key", optional(m.key.as_deref(), text)),
+                    ])
+                }),
+            ),
+            (
+                "resizing",
+                optional(self.resizing.as_ref(), |r| {
+                    record([
+                        ("thing", thing(r.thing)),
+                        ("zone", tag(r.zone)),
+                        ("start", rect64(r.start)),
+                        ("proportional", boolean(r.proportional)),
+                        ("motion", motion(&r.motion, thing)),
+                        ("offset", point64(r.offset)),
+                    ])
+                }),
+            ),
+            (
+                "rotating",
+                optional(self.rotating.as_ref(), |r| {
+                    record([
+                        ("thing", thing(r.thing)),
+                        ("pivot", point64(r.pivot)),
+                        ("x", point64(r.x)),
+                        ("y", point64(r.y)),
+                        ("last", real(r.last)),
+                        ("raw", real(r.raw)),
+                        ("angle", real(r.angle)),
+                        ("pointer", boolean(r.pointer)),
+                    ])
+                }),
+            ),
+            (
+                "press-zone",
+                optional(self.press_zone, |(t, z)| record([("thing", thing(t)), ("zone", tag(z))])),
+            ),
+            ("press-position", optional(self.press_position, point)),
+            ("scroll-move", boolean(self.scroll_move)),
+            ("pointer-input", optional(self.pointer_input.as_ref(), pointer)),
+            ("autoscroll-at", optional(self.autoscroll_at, real)),
+            (
+                "menu",
+                optional(self.menu.as_ref(), |m| {
+                    record([
+                        ("target", thing(m.target)),
+                        ("token", uint(m.token)),
+                        ("kind", tag(m.kind)),
+                        ("position", point(m.position)),
+                        ("focus-revision", uint(m.focus_revision)),
+                        ("window-selection", boolean(m.window_selection)),
+                        ("selection-lease", optional(m.selection_lease, uint)),
+                    ])
+                }),
+            ),
+            ("menu-token", uint(self.menu_token)),
+            ("focused-at-menu", optional(self.focused_at_menu, &mut *thing)),
+            (
+                "written",
+                record([
+                    ("scroll-active", sequence(self.written.scroll_active.iter().copied().map(&mut *thing))),
+                    ("scroll-momentum", optional(self.written.scroll_momentum, &mut *thing)),
+                    ("hovered", sequence(self.written.hovered.iter().copied().map(&mut *thing))),
+                    ("captured", sequence(self.written.captured.iter().copied().map(&mut *thing))),
+                    ("pressed", sequence(self.written.pressed.iter().copied().map(&mut *thing))),
+                    ("focus-within", sequence(self.written.focus_within.iter().copied().map(&mut *thing))),
+                    ("focused", optional(self.written.focused, &mut *thing)),
+                    (
+                        "focused-run",
+                        optional(self.written.focused_run, |(t, i)| {
+                            record([("thing", thing(t)), ("run", uint(i as u64))])
+                        }),
+                    ),
+                    ("focus-visible", optional(self.written.focus_visible, &mut *thing)),
+                    ("editing", optional(self.written.editing, &mut *thing)),
+                ]),
+            ),
+        ])
+    }
+}
