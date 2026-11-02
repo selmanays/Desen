@@ -285,10 +285,23 @@ impl Draft {
                 Draft::Hole { seed, .. } => {
                     out.push((CompletionSlot::Editable(path.clone()), ast.clone(), seed.clone()))
                 }
-                Draft::Object(object) if object.open && object.pending_key => {
-                    let mut at = ast.clone();
-                    at.push(object.entries.len());
-                    out.push((CompletionSlot::ObjectWitness(path.clone()), at, object.witness.clone()));
+                Draft::Object(object) if object.open => {
+                    let mut index = object.entries.len();
+                    for (name, witness) in object.missing_fields() {
+                        let mut at = ast.clone();
+                        at.push(index);
+                        index += 1;
+                        out.push((
+                            CompletionSlot::RecordWitnessField(path.clone(), name.clone()),
+                            at,
+                            witness.clone(),
+                        ));
+                    }
+                    if object.pending_key {
+                        let mut at = ast.clone();
+                        at.push(index);
+                        out.push((CompletionSlot::ObjectWitness(path.clone()), at, object.witness.clone()));
+                    }
                 }
                 Draft::Record { entries, required, witness: Value::Record(witness), open: true, .. } => {
                     let mut index = entries.len();
@@ -356,14 +369,15 @@ impl Draft {
                 object.element = expected;
                 object.witness = seed;
             }
-            CompletionSlot::RecordWitnessField(path, name) => {
-                let Self::Record { witness: Value::Record(record), .. } = self.at_mut(path)? else {
-                    return None;
-                };
-                let mut next = (**record).clone();
-                next.insert(name.clone(), seed);
-                *record = Rc::new(next);
-            }
+            CompletionSlot::RecordWitnessField(path, name) => match self.at_mut(path)? {
+                Self::Record { witness: Value::Record(record), .. } => {
+                    let mut next = (**record).clone();
+                    next.insert(name.clone(), seed);
+                    *record = Rc::new(next);
+                }
+                Self::Object(object) => object.complete_field(name, seed)?,
+                _ => return None,
+            },
         }
         Some(())
     }
@@ -372,6 +386,15 @@ impl Draft {
         match slot {
             CompletionSlot::Editable(path) => match self.at(path)? {
                 Self::Hole { expected, fixed: true, .. } => Some(expected.clone()),
+                _ => {
+                    let (index, parent) = path.split_last()?;
+                    let Self::Object(object) = self.at(parent)? else { return None };
+                    let (name, _) = object.entries.get(*index)?;
+                    object.field_type(name).cloned()
+                }
+            },
+            CompletionSlot::RecordWitnessField(path, name) => match self.at(path)? {
+                Self::Object(object) => object.field_type(name).cloned(),
                 _ => None,
             },
             _ => None,
@@ -394,6 +417,7 @@ impl Draft {
             },
             CompletionSlot::RecordWitnessField(path, _) => match self.at(path)? {
                 Self::Record { constant, .. } => Some(*constant),
+                Self::Object(object) => Some(object.constant),
                 _ => None,
             },
         }

@@ -5,7 +5,7 @@ use crate::syntax::{
     lexer,
     node::{Node, expr},
 };
-use crate::types::Type;
+use crate::types::{Field, Type};
 use crate::value::{Record, Value};
 
 use super::draft::Draft;
@@ -24,14 +24,59 @@ pub(super) struct Object {
     pub element: Type,
     pub entries: Vec<(Rc<str>, Draft)>,
     pub witness: Value,
+    prototype: Option<RecordPrototype>,
     pub constant: bool,
     pub pending_key: bool,
     pub open: bool,
 }
 
+#[derive(Debug, Clone)]
+struct RecordPrototype {
+    value: Rc<Record>,
+    fields: Rc<[Field]>,
+}
+
 impl Object {
     pub fn new(kind: ObjectKind, element: Type, witness: Value, constant: bool) -> Self {
-        Self { kind, element, entries: Vec::new(), witness, constant, pending_key: true, open: true }
+        Self {
+            kind,
+            element,
+            entries: Vec::new(),
+            witness,
+            prototype: None,
+            constant,
+            pending_key: true,
+            open: true,
+        }
+    }
+
+    /// Only a normal checker result may describe private missing fields. The
+    /// prototype is absent from the value as soon as the object is finished.
+    pub fn inherit_record(&mut self, value: &Value, ty: &Type) {
+        if self.kind == ObjectKind::Record
+            && let (Value::Record(value), Type::Record(fields)) = (value, ty)
+        {
+            self.prototype = Some(RecordPrototype { value: value.clone(), fields: fields.clone() });
+        }
+    }
+
+    pub fn missing_fields(&self) -> impl Iterator<Item = (&Rc<str>, &Value)> {
+        self.prototype
+            .iter()
+            .flat_map(|prototype| prototype.value.iter())
+            .filter(|(name, _)| !self.has_key(name))
+    }
+
+    pub fn field_type(&self, name: &str) -> Option<&Type> {
+        self.prototype.as_ref()?.fields.iter().find(|field| &*field.name == name).map(|field| &field.ty)
+    }
+
+    pub fn complete_field(&mut self, name: &Rc<str>, value: Value) -> Option<()> {
+        let prototype = self.prototype.as_mut()?;
+        let mut next = (*prototype.value).clone();
+        next.insert(name.clone(), value);
+        prototype.value = Rc::new(next);
+        Some(())
     }
 
     pub fn has_key(&self, key: &str) -> bool {
@@ -40,7 +85,12 @@ impl Object {
 
     pub fn fresh_name(&self) -> String {
         let mut n = 1;
-        while self.has_key(&format!("field-{n}")) {
+        while self.has_key(&format!("field-{n}"))
+            || self
+                .prototype
+                .as_ref()
+                .is_some_and(|prototype| prototype.value.get(&format!("field-{n}")).is_some())
+        {
             n += 1;
         }
         format!("field-{n}")
@@ -58,8 +108,13 @@ impl Object {
             return Err(Rejection::new("This key already has a value in the draft."));
         }
         let mut next = self.clone();
-        next.entries
-            .push((key, Draft::hole(self.element.clone(), self.witness.clone(), self.constant, false)));
+        let witness = self
+            .prototype
+            .as_ref()
+            .and_then(|prototype| prototype.value.get(&key))
+            .unwrap_or(&self.witness)
+            .clone();
+        next.entries.push((key, Draft::hole(self.element.clone(), witness, self.constant, false)));
         next.pending_key = false;
         Ok(next)
     }
@@ -68,6 +123,11 @@ impl Object {
         let mut record = Record::new();
         for (name, value) in &self.entries {
             record.insert(name.clone(), value.value(complete));
+        }
+        if self.open {
+            for (name, value) in self.missing_fields() {
+                record.insert(name.clone(), if complete { value.clone() } else { expr(Node::Hole) });
+            }
         }
         if self.open && self.pending_key {
             record.insert(
@@ -83,6 +143,7 @@ impl Object {
             .entries
             .iter()
             .map(|(_, value)| value.nesting())
+            .chain(self.missing_fields().filter(|_| self.open).map(|(_, value)| value.nesting()))
             .chain((self.open && self.pending_key).then(|| self.witness.nesting()))
             .max()
             .unwrap_or(0)

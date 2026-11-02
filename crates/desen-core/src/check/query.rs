@@ -384,6 +384,39 @@ pub(crate) fn construction<R>(
                 return Some(result);
             }
         }
+        // The native tree constraint has a record/list inhabitant even when
+        // no such binding is visible. This stays a private completion witness;
+        // the author still answers every field of the finished literal.
+        if call.tree {
+            let node = Value::record(crate::value::Record::from_iter([(
+                Rc::from("children"),
+                Value::list(Vec::new()),
+            )]));
+            let value = Value::record(crate::value::Record::from_iter([(
+                Rc::from("children"),
+                Value::list(vec![node]),
+            )]));
+            let before = checker.out.len();
+            let (ty, unresolved) = checker.operand(&value, &captured.cx);
+            let valid = !unresolved
+                && !checker.out[before..].iter().any(|diagnostic| diagnostic.is_error())
+                && checker.tree_node(&ty).is_some();
+            checker.out.truncate(before);
+            if valid {
+                let binding = Binding { value, ty, writable: None };
+                if let Some(plan) = checker.construction(
+                    &call.forms,
+                    arguments,
+                    call.tree,
+                    call.witness.as_ref(),
+                    &captured.cx,
+                    Some((&binding, &bindings)),
+                ) && let Some(result) = accept(plan)
+                {
+                    return Some(result);
+                }
+            }
+        }
         None
     })
     .flatten()

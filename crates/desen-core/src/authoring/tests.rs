@@ -8697,3 +8697,59 @@ fn authoring_review_matches_literals_to_the_covering_token_type() {
     );
     assert_eq!(code(&refused), "command-refused", "{}", refused.to_text());
 }
+
+#[test]
+fn authoring_tree_callbacks_construct_literal_roots_without_visible_tree_bindings() {
+    let mut session = open_reference_operands("$unrelated = 7", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let root = begin_json_callback(&mut session, &builder, "tree-map");
+    assert_eq!(root.get("question").unwrap().get("expected"), Some(&text("any")));
+    assert!(!builder_choice_labels(&root).iter().any(|label| label == "$unrelated"));
+    let root = builder_answer(&mut session, &root, "record", None);
+    let root = builder_answer(&mut session, &root, "<name>", Some("value"));
+    let root = builder_answer(&mut session, &root, "<number>", Some("1"));
+    assert!(
+        !builder_choice_labels(&root).iter().any(|label| label == "finish"),
+        "a finished root must have actual authored children"
+    );
+    let root = builder_answer(&mut session, &root, "add field", None);
+    let root = builder_answer(&mut session, &root, "<name>", Some("children"));
+    let child = builder_answer(&mut session, &root, "list", None);
+    let child = builder_answer(&mut session, &child, "record", None);
+    let child = builder_answer(&mut session, &child, "<name>", Some("value"));
+    let child = builder_answer(&mut session, &child, "<number>", Some("2"));
+    let child = builder_answer(&mut session, &child, "add field", None);
+    let child = builder_answer(&mut session, &child, "<name>", Some("children"));
+    let child = builder_answer(&mut session, &child, "[]", None);
+    let children = builder_answer(&mut session, &child, "finish", None);
+    let root = builder_answer(&mut session, &children, "finish", None);
+    let callback = builder_answer(&mut session, &root, "finish", None);
+    let body = builder_answer(&mut session, &callback, "lambda $x1", None);
+    let body = builder_answer(&mut session, &body, "$x1", None);
+    let nav = builder_references(&mut session, &body, Json::Array(Vec::new()));
+    assert_eq!(
+        nav.get("current").unwrap().get("label"),
+        Some(&text("tree-map({ value: 1, children: [{ value: 2, children: [] }] }, $x1 -> $x1)"))
+    );
+    let complete = finish_json_callback(&mut session, &body);
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    let snapshot = preview.get("snapshot").unwrap();
+    let saved = source(snapshot, "pages/home.dsn");
+    let (file, diagnostics) = crate::syntax::parse_file("pages/home.dsn", saved.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let Some(crate::syntax::document::File::Page(page)) = file else { panic!("saved page") };
+    let title = page.tree("home").unwrap().things.iter().find(|thing| thing.name == "title").unwrap();
+    let expected = crate::syntax::parse_expr(
+        "format-json(tree-map({ value: 1, children: [{ value: 2, children: [] }] }, $x1 -> $x1))",
+    )
+    .unwrap();
+    assert_eq!(title.property("content.text.value").unwrap().value, expected);
+    let applied = result(&apply_proposal(&mut session, &preview)).clone();
+    let mut reopened = Session::new();
+    result(&call(&mut reopened, "open", vec![("files", applied.get("files").unwrap().clone())]));
+    reference_fixture_clean(&mut reopened);
+}

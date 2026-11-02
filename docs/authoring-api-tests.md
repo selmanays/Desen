@@ -8,6 +8,12 @@ scope: core
 
 Bu rehber genel core/editor ve CLI testlerinin kapsamını ve yeni mimariye aktarımın doğrulama durumunu gösterir. App arayüzü, hesap/provider bağlantıları ve insan kabulü kendi uygulama kasasına aittir; framework testleri App kaynağını yüklemez.
 
+## 2 Kasım — A1 literal ağaç kökü
+
+Ortak kurucu görünür bir tree referansı bulunmadığında da callback kökünü gerçek record/list sorularıyla oluşturur. Native `call.tree` kısıtının özel, checker’dan geçirilmiş yapısal tanığı yalnız açık taslağı yönlendirir; public soru `any` kalır. Kullanıcı gerçek `children` alanlarını yazmadan root Finish sunulmaz; tanık tamamlanmış kaynağa veya varsayılan kullanıcı değerine dönüşmez. Görünür tanık, native checker/formatter, revision ve Apply sınırı, maliyet bütçeleri ve dil grameri korunur. App aynı soruları genel API’den gösterir; ayrı App kurucu/özel tree parser eklenmez.
+
+Bu teslim adayı yalnız A1'in dört üretim dosyası, bir native regresyon ve gerekli sürüm metadatasını seçer. A4–A8'in bekleyen kirli üreticileri bu SDK'ya girmez. Yeni yetenek için framework/SDK `0.6.0`, CLI/npm `0.6.0-dev.1` kullanılır; App bağımsız sürümünü korur. [Bu kaynak kesitinin doğrulama kayıtları](../artifacts/claude-agent-token-handoff/codex-takeover/a1-closure-20261102/) gerçek koşu sonuçlarını taşır; aday metin tek başına başarı veya insan kabulü değildir.
+
 ## 2 Kasım — A3 kapanışının App bağlantısı
 
 A3'ün native merge/Save üreticisi aşağıdaki tarihli107 kontrolle korunur. App'in aynı-owner, görünür çakışma, tek Undo/Redo ve gerçek revision ile kayıt testi önceki212'lik tam App koşusunda gerçekten yer almıştır; sessiz çıktı test adlarını tek tek yazmadığı için yalnız log aramasıyla “koşmadı” sonucu çıkarılmaz. Sonraki güçlendirmede gerçek Save → fresh GET → eski editörü bırakma → yeni hesap rotasından açma → tam belge ve dosya byte eşliği doğrulandı. [App'in güncel A3 kaydı](../apps/desen-app/docs/tests.md#2-kasım--a3-birleştirme-ve-kayıt-kapanışı) 3/3 dar kontrol,1198 eş girdi, gerçek yeni harness ve bağımsız denetimi taşır.

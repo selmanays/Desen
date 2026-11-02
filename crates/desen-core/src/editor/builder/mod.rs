@@ -1449,7 +1449,15 @@ impl ValueBuilder {
                         _ => return Err(unsupported()),
                     };
                     let witness = self.seed(&element, *constant)?;
-                    Draft::Object(Object::new(kind, element, witness, *constant))
+                    let mut object = Object::new(kind, element, witness, *constant);
+                    if kind == ObjectKind::Record
+                        && matches!(seed, Value::Record(_))
+                        && let Some(binding) =
+                            self.query_scope(Some(seed)).ok().and_then(|scope| scope.current)
+                    {
+                        object.inherit_record(&binding.value, &binding.ty);
+                    }
+                    Draft::Object(object)
                 }
                 _ => return Err(unsupported()),
             });
