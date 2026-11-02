@@ -14,7 +14,7 @@ Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını
 
 | Önceki öncelik | İş | Yaklaşık tamamlanma | Kalan ana kapanış |
 | --- | --- | --- | --- |
-| 1 | A6 — Büyük tasarımlarda performans | Kritik kaynak doğrulandı (3 Kasım); teslim sürüyor | 61 kritik, geniş üç-mod ve strict Clippy geçti. Son framework/native/Wasm/SDK/App kapıları bekler. |
+| 1 | A6 — Büyük tasarımlarda performans | Son kapı düzeltmeleri tanı koşusunda geçti; teslim sürüyor | İlk tam kapı reddi korundu; son normal framework/native/Wasm/SDK/App kapıları ve aynı8000 teslimi bekler. |
 | 2 | A7 — Görüntü, medya ve GPU çizimi | %80–85 | Font konumlandırma, hatanın tüketen metinde yalıtılması, güncel GPU/medya doğrulaması. |
 | 3 | A8 — Etkileşim ve erişilebilirlik | %85–90 | Gerçek platformlar arası sürükleme, touch ve erişilebilirlik kapanışları. |
 | 4 | A1 — Ortak değer kurucu | Tamamlandı (2 Kasım) | Native API, seçili kaynak SDK0.6.0 ve App kabulü kapalı; [kayıt](authoring-api-tests.md#2-kasım--a1-kapanışı). Diğer işlerin bekleyen üreticileri bu teslimde yoktur. |

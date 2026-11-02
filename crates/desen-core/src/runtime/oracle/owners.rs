@@ -413,6 +413,9 @@ impl<'a> Observer<'a> {
     ) -> OracleValue {
         sequence(reports.into_iter().flat_map(|reports| {
             let places = reports.0.borrow();
+            if places.oracle_cache_only && self.runtime.g.oracle_cache_reports_only() {
+                return Vec::new();
+            }
             places
                 .list
                 .iter()

@@ -390,6 +390,10 @@ pub struct Graph<V, E, P = ()> {
     unweighed: Vec<NodeId>,
     /// The bytes the weighed results hold alone, summed.
     sole: usize,
+    #[cfg(test)]
+    oracle_activity: u64,
+    #[cfg(test)]
+    oracle_cache_reports: Option<(u64, u64, u64)>,
 }
 
 impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Default for Graph<V, E, P> {
@@ -429,6 +433,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             tracks_sole: false,
             unweighed: Vec::new(),
             sole: 0,
+            #[cfg(test)]
+            oracle_activity: 0,
+            #[cfg(test)]
+            oracle_cache_reports: None,
         }
     }
 
@@ -493,6 +501,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     /// Notes that `id`'s result changed: what it held alone is no longer
     /// counted, and the new result waits to be weighed.
     fn changed_result(&mut self, id: NodeId) {
+        #[cfg(test)]
+        {
+            self.oracle_activity += 1;
+        }
         let tracks = self.tracks_sole;
         let Some(slot) = self.slots.get_mut(id.index as usize) else { return };
         self.sole -= slot.sole as usize;
@@ -613,9 +625,16 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     /// node is removed or another owner is set.
     pub fn set_owner(&mut self, id: NodeId, owner: u32) {
         let Some((slot, marks)) = self.parts_mut(id) else { return };
+        #[cfg(test)]
+        let owner_changed = !slot.owned || marks.owner != owner.saturating_add(1);
         slot.owned = true;
         marks.owner = owner.saturating_add(1);
-        if slot.state != State::Clean {
+        let stale = slot.state != State::Clean;
+        #[cfg(test)]
+        if owner_changed {
+            self.oracle_activity += 1;
+        }
+        if stale {
             self.touch_owner(owner);
         }
     }
@@ -633,6 +652,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
 
     /// Reports an owner once until the next `take_touched`.
     pub fn touch_owner(&mut self, owner: u32) {
+        #[cfg(test)]
+        {
+            self.oracle_activity += 1;
+        }
         let word = owner as usize / 64;
         if self.touched_bits.len() <= word {
             self.touched_bits.resize(word + 1, 0);
@@ -650,6 +673,22 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         if let Some(owner) = owner.checked_sub(1) {
             self.touch_owner(owner);
         }
+    }
+
+    /// Whether an untouched batch came only from diagnostic cache retirement.
+    #[cfg(test)]
+    pub(crate) fn oracle_cache_reports_only(&self) -> bool {
+        self.oracle_cache_reports == Some((self.changes, self.clock, self.oracle_activity))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn oracle_pending_reports_empty(&self) -> bool {
+        self.touched.is_empty() || self.oracle_cache_reports_only()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn oracle_mark_cache_reports(&mut self, only_cache: bool) {
+        self.oracle_cache_reports = only_cache.then_some((self.changes, self.clock, self.oracle_activity));
     }
 
     /// Diagnostic cache eviction. The previous result remains solely the
@@ -670,6 +709,12 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
                 // Invalidating a memo does not mutate its retained payload.
                 // Actual writes/removals keep their normal owner reports.
                 self.marks[index].oracle_recompute = true;
+            }
+            // Diagnostic eviction can retire every optional reader at once.
+            // Discard its hole history before rebuilding the same live graph;
+            // normal edits retain unlink's existing amortized threshold.
+            if slot.live && self.marks[index].holes != 0 {
+                self.pack_readers(NodeId { index: index as u32, generation: slot.generation });
             }
         }
         self.projections = WordMap::default();
@@ -759,6 +804,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             tracks_sole: _,
             unweighed,
             sole: _,
+            #[cfg(test)]
+                oracle_activity: _,
+            #[cfg(test)]
+                oracle_cache_reports: _,
         } = self;
         let links: usize = slots
             .iter()
@@ -978,6 +1027,12 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         if marks.holes as usize * 2 <= slot.readers.len() {
             return;
         }
+        self.pack_readers(node);
+    }
+
+    /// Retains native reader order and repairs every moved back-reference.
+    fn pack_readers(&mut self, node: NodeId) {
+        let Some((slot, marks)) = self.parts_mut(node) else { return };
         marks.holes = 0;
         let mut readers = std::mem::take(&mut slot.readers);
         readers.retain(|r| r.dep != HOLE);

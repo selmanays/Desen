@@ -17,6 +17,14 @@ Kamera/kırpma/yerel boyut BASE’leri gerçek durum ve çıktı eşliği sonras
 
 Önceki derleme hataları, eksik yardımcı, operatör önkoşulu ve Clippy retleri gerçek davranış RED’i değildir; ham makbuzlar değiştirilmedi. Çizim sırasına eklenmiş gereksiz rank turunun gerçek `[0,1,6]` maliyeti kaldırıldı; özgün `[0,1,3]` sınırı değişmeden geçti. Üç ölçekli doğrudan ve iç içe frontier eşliği, gerçek callback günlükleri ve küçük sıralama maliyeti [performans kaydındadır](performance.md#3-kasım--a6-seçili-kaynak-doğrulaması). A7/A8’in bekleyen üreticileri bu seçili kaynak kesitinde değildir.
 
+### A6 son kapı ardılları
+
+[İlk tam kapı](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/framework-gate/receipt.json) exit101 verdi; 2409/2/4 normal Core sonucu tam PASS değildir. Measured cache canonical farkı gerçek ürün regresyonudur. Referansın reader boşluğu tutulması ve cache ipuçlarının semantic olay sanılması diagnostic harness sahipliğidir; gerçek callback kaybı diye yeniden adlandırılmaz. Ham kapı/log ve önceki SDK adayı değişmez; bu aday App’e kurulmadı.
+
+[Üç tanı kontrolü](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/critical13-native-memory-scope/receipt.json)1089 eş kaynak girdisiyle opt0/debug0, assertion ve overflow açık profilde geçti. Hareketin Native-only fazında aynı mesajlar/ısınma ve bütün özgün allocation/work/owner/çıktı sınırları; ardından32/128/512 tam üç-mod source/future/Reply, finished/quiet/restart/hide/UID/watcher akışı vardır. Üç-mod toplamının aktif kare non-growth kontrolü de korunur. Yalnız native ölçeklenme iddiası gerçek tek-Normal fazına aittir. Önceki birleşik üç-motor farkı Native bellek diye kullanılmaz; test dosyası için yeni strict aynı-bayt BASE/GREEN iddiası yoktur.
+
+Mevcut borrowed-source observer testine eklenen gerçek coalesced insert, Graph touch, derived invalidate ve kuyruk tüketim/yeniden yayın kontrolleri güvenlik ekleridir; yeni test adı veya BASE iddiası değildir. `critical11` operatörünün yanlış `tests` namespace varsayımı test başlamadan reddedildi; aynı gerçek pin doğru `source_observer_tests` adıyla ayrı makbuzda çalıştı. Metadata/ham retler rewrite edilmedi. Rustfmt ve tanı log etiketi dışında son normal kapı kaynağı hazırlanıyor; bu tanı sonucu final normal/release/framework veya App kapısının yerine geçmez.
+
 ## 2 Kasım — A5 kütüphane ve embedded kapanışı
 
 Kurucunun ayrı onayıyla yalnız özgün A5 kapatıldı. Tam dependency pin’i/vendor otoritesi, alias ve lexical type/asset sahibi, bağımsız/diamond package örnekleri, embedded source/entry/parameters/environment/modes/data/statuses, parent system/input/focus/frame/Core semantics ve hot reload mevcut SDK0.6.0 üreticilerindedir. A6–A8’in kirli oracle, medya/font ve dış platform semantics ekleri alınmadı; yeni ürün/test kodu veya SDK gerekmedi.

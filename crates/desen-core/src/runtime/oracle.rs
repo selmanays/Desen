@@ -343,7 +343,15 @@ impl Runtime {
     /// semantic baselines remain owned by their existing native owners.
     #[cfg(test)]
     pub(crate) fn oracle_evict_all_caches(&mut self) {
-        self.oracle_evict_caches();
+        let only_cache = self.g.oracle_pending_reports_empty()
+            && self.w.reports.iter().filter_map(std::rc::Weak::upgrade).all(|places| {
+                let places = places.borrow();
+                places.list.is_empty() || (places.oracle_cache_only && self.g.oracle_cache_reports_only())
+            });
+        assert!(
+            self.w.task.is_none() && self.w.txn.is_none() && self.w.marks.is_empty(),
+            "oracle cache eviction is a message-boundary operation"
+        );
         for entry in &mut self.w.things {
             let Some(thing) = &mut entry.rec else { continue };
             for node in
@@ -353,6 +361,12 @@ impl Runtime {
                 self.g.remove(node);
             }
         }
+        // Evict the graph scratch after all optional addresses retired, so
+        // their now-unused reader entries are part of the same eviction.
+        self.oracle_evict_caches();
+        // No pending semantic report is normalized. Only an empty boundary
+        // can attribute the following untouched broadcast to cache retirement.
+        self.g.oracle_mark_cache_reports(only_cache);
         self.w.drawings.oracle_each_runtime(Runtime::oracle_evict_all_caches, true);
     }
 
@@ -687,6 +701,94 @@ mod source_observer_tests {
         assert_ne!(nodes[1], nodes[2]);
         assert_eq!(observations[0], observations[1], "raw graph allocation is not semantic identity");
         assert_eq!(observations[0], observations[2]);
+        assert_genuine_pending_report_origins_remain_observable();
+    }
+
+    fn assert_genuine_pending_report_origins_remain_observable() {
+        for cause in ["coalesced-insert", "touch", "result-invalidate", "consume"] {
+            let p = package(
+                "reports",
+                &[(
+                    "screens/reports.dsn",
+                    "thing reports\n  state.local: { $value = 1 }\n  state.derived: { $doubled = $value * 2 }\n  content.text.value: \"{$doubled}\"\n",
+                )],
+            );
+            let mut h = Harness::launch(&p);
+            assert!(h.diagnostics().is_empty());
+            let root = h.find("screens/reports.dsn#reports");
+            assert_eq!(h.state(root, "doubled"), Value::Number(2.0));
+            let derived = h.rt.w.thing(root).unwrap().own.derived[&0];
+            let reports = crate::runtime::Reports::new();
+            let consumer = crate::runtime::Reports::new();
+            assert!(
+                crate::runtime::read_reports::take_touched(&mut h.rt.w, &mut h.rt.g, &reports,).is_empty()
+            );
+            assert!(
+                crate::runtime::read_reports::take_touched(&mut h.rt.w, &mut h.rt.g, &consumer,).is_empty()
+            );
+            let leaf = crate::schema::Leaf::of("content.text.value").unwrap();
+            assert_eq!(h.leaf(root, "content.text.value"), Value::text("2"));
+            let _reads = h.rt.resolve_read_leaves(root, &[leaf]).unwrap();
+            crate::runtime::read_reports::take_touched(&mut h.rt.w, &mut h.rt.g, &consumer);
+            reports.take();
+            h.rt.oracle_evict_all_caches();
+            assert_eq!(
+                crate::runtime::read_reports::take_touched(&mut h.rt.w, &mut h.rt.g, &consumer),
+                vec![root.index],
+                "the actual retired Leaf must still reach its real retained-read consumer",
+            );
+            assert_eq!(reports.0.borrow().list, [root.index]);
+            let expected = OracleValue::List(vec![record([
+                ("kind", text("live-thing")),
+                ("identity", text("screens/reports.dsn#reports")),
+                ("mount", uint(h.rt.w.thing(root).unwrap().mount_seq)),
+            ])]);
+            match cause {
+                "coalesced-insert" => {
+                    reports.0.borrow_mut().insert(root.index);
+                    assert_eq!(reports.0.borrow().list, [root.index]);
+                }
+                "touch" => {
+                    let before = (h.rt.g.changes(), h.rt.g.clock());
+                    h.rt.g.touch_owner(root.index);
+                    h.rt.g.touch_owner(root.index);
+                    assert_eq!((h.rt.g.changes(), h.rt.g.clock()), before);
+                }
+                "result-invalidate" => {
+                    let before = (h.rt.g.changes(), h.rt.g.clock());
+                    let Some(Ok(value)) = h.rt.g.invalidate(derived) else {
+                        panic!("the real authored derived must still own its prior result");
+                    };
+                    assert_eq!(value, Value::Number(2.0));
+                    assert_eq!((h.rt.g.changes(), h.rt.g.clock()), before);
+                }
+                "consume" => {
+                    assert_eq!(reports.take(), vec![root.index]);
+                    assert_eq!(
+                        Observer::new(&h.rt).reported_things(Some(&reports)),
+                        OracleValue::List(Vec::new()),
+                        "an actual consumer must not replay an old normalization baseline",
+                    );
+                    h.rt.g.touch_owner(root.index);
+                    assert_eq!(
+                        crate::runtime::read_reports::take_touched(&mut h.rt.w, &mut h.rt.g, &consumer,),
+                        vec![root.index],
+                    );
+                }
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                Observer::new(&h.rt).reported_things(Some(&reports)),
+                expected,
+                "a real {cause} must remain observable even when its owner was already queued",
+            );
+            assert_eq!(reports.take(), vec![root.index]);
+            assert_eq!(
+                Observer::new(&h.rt).reported_things(Some(&reports)),
+                OracleValue::List(Vec::new()),
+                "consumption is the actual queue's lifetime, not an observer-owned replay",
+            );
+        }
     }
 
     #[test]

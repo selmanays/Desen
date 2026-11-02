@@ -2054,7 +2054,9 @@ impl<'a> Solver<'a> {
             }
             cache.source_mark = self.tree.change_mark();
             for &(_, actual) in &changes {
-                if let Some(node) = self.node_mut(actual.id) {
+                if self.info(actual.id).live
+                    && let Some(node) = self.node_mut(actual.id)
+                {
                     node.measured = Some(actual.rect.size());
                 }
             }

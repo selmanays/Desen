@@ -364,7 +364,7 @@ impl Reports {
         ) else {
             return 0;
         };
-        let Places { list, bits } = &*report.borrow();
+        let Places { list, bits, oracle_cache_only: _ } = &*report.borrow();
         header + list.capacity() * size_of::<u32>() + bits.capacity() * size_of::<u64>()
     }
 
@@ -429,10 +429,23 @@ pub(crate) fn assert_read_buffer_byte_bounds() {
 pub struct Places {
     list: Vec<u32>,
     bits: Vec<u64>,
+    #[cfg(test)]
+    oracle_cache_only: bool,
 }
 
 impl Places {
+    #[cfg(test)]
+    fn insert_cache_hint(&mut self, place: u32) {
+        let only_cache = self.list.is_empty() || self.oracle_cache_only;
+        self.insert(place);
+        self.oracle_cache_only = only_cache;
+    }
+
     pub fn insert(&mut self, place: u32) {
+        #[cfg(test)]
+        {
+            self.oracle_cache_only = false;
+        }
         let word = place as usize / 64;
         if self.bits.len() <= word {
             self.bits.resize(word + 1, 0);
@@ -445,6 +458,10 @@ impl Places {
     }
 
     pub fn take(&mut self) -> Vec<u32> {
+        #[cfg(test)]
+        {
+            self.oracle_cache_only = false;
+        }
         for &place in &self.list {
             if let Some(word) = self.bits.get_mut(place as usize / 64) {
                 *word &= !(1 << (place % 64));

@@ -57,10 +57,10 @@ fn design(scale: usize) -> Vec<(String, String)> {
     ]
 }
 
-fn step(
-    engines: &mut [Engine; 3],
+fn step<const N: usize>(
+    engines: &mut [Engine; N],
     message: Message,
-    modes: [OracleMode; 3],
+    modes: [OracleMode; N],
     times: &mut Vec<f64>,
 ) -> (Reply, Work) {
     let mut replies = Vec::new();
@@ -86,7 +86,7 @@ fn step(
         replies.push(reply);
         observations.push(engine.oracle_observation());
     }
-    for index in 1..3 {
+    for index in 1..N {
         assert_eq!(
             observations[0], observations[index],
             "source, mount, uid, state or watcher drift at {message:?}"
@@ -117,7 +117,20 @@ fn marker_color(reply: &Reply) -> Rgba8 {
 
 #[test]
 fn authored_motion_culling_has_scale_independent_active_work_and_quiet_stop() {
-    let modes = [OracleMode::Normal, OracleMode::EagerLayout, OracleMode::UncachedMeasurementsAndPaint];
+    // held() counts the whole thread, including every reference engine's
+    // deliberate per-owner cache retirement scratch. Audit native retained
+    // growth in the real Normal engine first, using the identical trace.
+    let native_payload_deltas = motion_trace([OracleMode::Normal]);
+    assert!(
+        native_payload_deltas.iter().all(|bytes| *bytes <= native_payload_deltas[0]),
+        "motion materialization grew with dormant rows: {native_payload_deltas:?}"
+    );
+    // The full reference trace keeps every semantic/output/owner/work guard,
+    // including per-active-Tick non-growth of the three-engine total.
+    motion_trace([OracleMode::Normal, OracleMode::EagerLayout, OracleMode::UncachedMeasurementsAndPaint]);
+}
+
+fn motion_trace<const N: usize>(modes: [OracleMode; N]) -> Vec<isize> {
     let mut costs = Vec::new();
     let mut payload_deltas = Vec::new();
     for scale in [32, 128, 512] {
@@ -222,7 +235,7 @@ fn authored_motion_culling_has_scale_independent_active_work_and_quiet_stop() {
         );
         assert_eq!(times.len(), timed_ticks.len(), "the planned actual tick trace was completely observed");
         eprintln!(
-            "authored-motion scale{scale}: {}ms; active {:?}; native payload delta{}; layout{:?}; pipeline{:?}; paint{:?}",
+            "authored-motion modes{N} scale{scale}: {}ms; active {:?}; thread payload delta{}; layout{:?}; pipeline{:?}; paint{:?}",
             spread(times),
             costs.last().unwrap(),
             payload_deltas.last().unwrap(),
@@ -235,8 +248,5 @@ fn authored_motion_culling_has_scale_independent_active_work_and_quiet_stop() {
         costs.iter().all(|cost| cost == &costs[0]),
         "unchanged hidden/culled rows caused global work: {costs:?}"
     );
-    assert!(
-        payload_deltas.iter().all(|bytes| *bytes <= payload_deltas[0]),
-        "motion materialization grew with dormant rows: {payload_deltas:?}"
-    );
+    payload_deltas
 }

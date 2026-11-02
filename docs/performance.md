@@ -22,6 +22,14 @@ Gerçek lifecycle.update hedefleri ve listener sırası, Graph’ın structure s
 
 SDK0.7.0 adayı, `Layout::node` için native prefix’i yansıtan sahip olunan `NodeLayout` değerini getirir. `Scene::layout_update_targets` gerçek native hedefleri bildirebilir; bilinmeyen Scene tam yolu korur. Bunlar tasarımcıya performans ayarı eklemez. Son framework kapısı, native/Wasm ölçümü, kurulu SDK ve App teslimi henüz bekler; bu kayıt A6 kapanışı veya bütün performans yol haritası için evrensel O(1) iddiası değildir.
 
+### Son kapının yakaladığı düzeltmeler
+
+İlk tam framework kapısı 2409 Core kontrolü geçti/2 ret/4 mevcut ignored ile durdu; `check: ok` yoktur. Yerel tahmini yerleşim, gerçek ölçüm kaydı olmayan culled satıra `measured` yazıyordu; native `Info.live` koşulu canonical yolla eşitlendi. Referans motorun toplu cache retirement’ında kalan reader boşlukları aynı sıra ve geri bağlantılarla sıkıştırılır; normal unlink eşiği değişmedi.
+
+Sessiz karede yalnız diagnostic cache silmesinin ürettiği source-owner ipuçları, gerçek bekleyen olaylardan ayrı gözlenir. Kuyruklar alınmaz/silinmez; boş semantic sınırdan gelen yayın provenance’ı, Graph değişim/clock/gerçek owner activity damgasıyla sınırlıdır. Gerçek insert aynı owner’a birleşse de, touch, sonuç invalidation ve tüketim görünür kalır. Aynı sahibin aynı temiz bağa yeniden atanması mutasyon değildir.
+
+Hareket belleği aynı mesaj akışıyla önce yalnız Normal motorda gerçek thread allocator üzerinden sınanır; sonra tam üç-mod oracle çalışır. Özgün active `held<=warm` sınırı iki fazda da, ölçekler arası native delta sınırı Normal fazında korunur. Üç referansın toplamına kasıtlı cache silme defterleri de girer; bu toplam native maddeleşme sayısı diye sunulmaz. Isınma noktası, ölçekler, rezervler, mesajlar ve sayısal eşikler değişmedi. [Son tanı koşusu](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/critical13-native-memory-scope/receipt.json) optimizasyonsuz üç kontrolü geçti; Normal delta32/128/512’de10801 istenen bayttır. Bu sayım RSS veya bütün Engine heap’i değildir; [kapsam kararı](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/motion-measurement-scope-decision.json) eski ham retleri korur. Son normal framework/SDK/App teslimi hâlâ bekler.
+
 ## Neden
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
@@ -137,7 +145,7 @@ Genel kirli layout senkronizasyonu, görünmeyen çizim payload’ının bırak�
 ## Model: mount ve maddeleşme
 
 - **Mount dilin kavramıdır ve anlamı değişmez** ([language/07](language/07-runtime.md) §8). Mount edilmiş bir thing'in state'i, watcher'ları, timer'ları, lifecycle'ı, aramaları, Tab sırası ve semantics tree'deki yeri vardır; ekranda olsun olmasın.
-- **Maddeleşme engine'in önbelleğidir.** Engine bir thing için kurduğu her şeyi (hücreler, graph node'ları, layout node'u, şekillenmiş metin, draw part'lar, semantics node'u) istediği an atıp yeniden kurabilir. Yeni kural (07 §5.9): kurmak hiçbir değer çalıştırmaz, başarısız olabilecek hiçbir şeyi değerlendirmez, `uid()` ya da sıra numarası tüketmez. Her message akışı için sonuç, her şeyi her an maddeleşmiş tutan bir engine'inkiyle bit bit aynıdır.
+- **Maddeleşme engine'in önbelleğidir.** Engine bir thing için kurduğu her şeyi (hücreler, graph node'ları, layout node'u, şekillenmiş metin, draw part'lar, semantics node'u) istediği an atıp yeniden kurabilir. Planlanan kural (07 §5.9): kurmak hiçbir değer çalıştırmaz, başarısız olabilecek hiçbir şeyi değerlendirmez, `uid()` ya da sıra numarası tüketmez. Her message akışı için sonuç, her şeyi her an maddeleşmiş tutan bir engine'inkiyle bit bit aynıdır.
 - **Yerleşim terimleri** (schema/03 S7): her scroller'ın içindeki `each` kopyaları her layout'ta ya *yerleşir* ya da *ayıklanır*. Ayıklanan öğe yerini tutar ama yerleşmez, çizilmez, isabet almaz ve semantics diff'ine girmez. Focus, erişilebilirlik imleci, bir capture ya da metin seçimi tutan öğe *tutulur* ve nerede olursa olsun yerleşir.
 
 ## 1 Kasım — Yerel ölçüm ardılı
