@@ -6657,6 +6657,82 @@ fn shared_builder_press(p: &mut Direct, label: &str) {
 }
 
 #[test]
+fn properties_shared_builder_constructs_literal_tree_callback_and_undo() {
+    let mut p = shared_builder_fixture(false);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.open_group("content");
+    shared_builder_press(&mut p, "Build content.text.value value");
+    for name in ["format-json", "tree-map"] {
+        shared_builder_press(&mut p, "Browse references");
+        let prefix = format!("call {name}(");
+        let labels = p
+            .tree()
+            .nodes
+            .values()
+            .filter(|node| node.role == "button" && node.name.starts_with(&prefix))
+            .map(|node| node.name.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels.len(),
+            1,
+            "the native {name} operation must be offered without a visible tree root"
+        );
+        shared_builder_press(&mut p, &labels[0]);
+    }
+    for (label, input) in [
+        ("record", None),
+        ("<name>", Some("value")),
+        ("<number>", Some("1")),
+        ("add field", None),
+        ("<name>", Some("children")),
+        ("list", None),
+        ("record", None),
+        ("<name>", Some("value")),
+        ("<number>", Some("2")),
+        ("add field", None),
+        ("<name>", Some("children")),
+        ("[]", None),
+        ("finish", None),
+        ("finish", None),
+        ("finish", None),
+        ("lambda $x1", None),
+        ("$x1", None),
+    ] {
+        shared_builder_press(&mut p, label);
+        if let Some(input) = input {
+            let id = p.named_control("textbox", "Value");
+            let identity = p.engine.identity(id).unwrap().to_string();
+            let field = p.field(&identity);
+            p.commit(field, input);
+            shared_builder_press(&mut p, "Use value");
+        }
+    }
+    for _ in 0..2 {
+        shared_builder_press(&mut p, "Browse references");
+        shared_builder_press(&mut p, "Use reference");
+    }
+    shared_builder_press(&mut p, "Review value");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()));
+    shared_builder_press(&mut p, "Apply value");
+    let after = p.engine.state(ROOT, "document").unwrap();
+    let written = desen_core::eval::package_map::written_value(&after).unwrap();
+    let actual =
+        &written.package.pages["home"].trees[0].root().unwrap().property("content.text.value").unwrap().value;
+    let expected = desen_core::syntax::parse_expr(
+        "format-json(tree-map({ value: 1, children: [{ value: 2, children: [] }] }, $x1 -> $x1))",
+    )
+    .unwrap();
+    assert_eq!(actual, &expected);
+    p.press(p.named_control("button", "Select"));
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+    p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(after));
+}
+
+#[test]
 fn properties_shared_builder_uses_native_literal_question_review_and_single_undo() {
     use desen_core::value::Value;
     let mut p = shared_builder_fixture(false);

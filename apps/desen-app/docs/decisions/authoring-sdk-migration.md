@@ -6,7 +6,19 @@ scope: desen-app
 
 # AI için kaynak SDK bağlantısı
 
-App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.5.3’tür. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
+App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.6.0’dır. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
+
+## 2 Kasım — A1 otomatik kabulü ve canlı teslim
+
+SDK0.6.0 ile aynı testin gerçek eski-SDK RED/GREEN’i, tam App/framework kapıları ve aynı8000 normal program teslimi tamamlandı. [App kapanışı](../tests.md#2-kasım--a1-kurucu-sdk-ve-app-kapanışı) gerçek kaynak/program/child bağlarını taşır. Eski0.5.3 dosyaları, consumer72/binding29 ve hesap geçmişi korunur; diğer beş iş veya insan kabulü kapanmış sayılmaz.
+
+## 2 Kasım — A1 için SDK 0.6.0
+
+Görünür hazır tree kökü olmadan literal record/list ve callback kurulması ortak native API’de tamamlandı. App mevcut soru/işlem panelini kullanır; tasarım, binding ve kaydedilmiş hesap kaynağı değiştirilmez. Yeni yetenek nedeniyle framework/SDK0.6.0, CLI/npm0.6.0-dev.1’dir; App backend0.6.0 bağımsız sürümünü korur.
+
+Kurucunun devrettiği yerel kurulum yetkisiyle kaynak commit’i `8200a8df` olan arşiv kuruldu: SHA-256 `441e1ed0c04d24b4537439550467b3e23a4aaf91e80afd538707d723820205b3`,9.781.961 bayt; kurulu içerik `e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4`. Bütün967 dosya/arşiv/kaynak bağı ve yerel bootstrap verify kontrolü geçti; eski0.5.3 kurulu dosyaları korunur. [Arşiv denetimi](../../../../artifacts/claude-agent-token-handoff/codex-takeover/a1-closure-20261102/archive-verified.json), [App kurulum makbuzu](../../artifacts/ai-design-migration/a1-closure-20261102/pin/receipt.json).
+
+Seçilmiş SDK kaynağı yalnız A1 ve gerekli sürüm/belge kesitidir; A4–A8’in bekleyen kirli üreticileri paketlenmedi. Altı tree kontrolü ve bütün debug Core geçti; [tam framework sonucu](../../../../artifacts/claude-agent-token-handoff/codex-takeover/a1-closure-20261102/framework-gate/receipt.json) ile [App kabul/kapı kayıtları](../../artifacts/ai-design-migration/a1-closure-20261102/) kendi gerçek sonuçlarıyla değerlendirilir. Kurulum tek başına bu kapıların veya fiziksel insan kabulünün başarısı değildir.
 
 ## 1 Kasım — Son pin ve normal program kapanışı
 

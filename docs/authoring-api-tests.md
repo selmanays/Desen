@@ -8,6 +8,14 @@ scope: core
 
 Bu rehber genel core/editor ve CLI testlerinin kapsamını ve yeni mimariye aktarımın doğrulama durumunu gösterir. App arayüzü, hesap/provider bağlantıları ve insan kabulü kendi uygulama kasasına aittir; framework testleri App kaynağını yüklemez.
 
+## 2 Kasım — A1 kapanışı
+
+Özgün A1 ortak değer kurucu kapsamı, kurucunun ayrı onayıyla kapatıldı. Son eksik, görünür tree referansı olmadan literal record/list kökü ve callback kurmaktı. Private yapısal tanık yalnız açık taslağı yönlendirir; gerçek çocuklar yazılmadan Finish yoktur ve tamamlanmış AST’ye varsayılan alan eklenmez. Native checker, WorkScope/revision, gramer ve bütçeler korunur; App ayrı parser veya kurucu taşımaz.
+
+[Altı güncel tree kontrolü](../artifacts/claude-agent-token-handoff/codex-takeover/a1-closure-20261102/core-tree6/receipt.json), yeni regresyon ve beş mevcut kontrolü birlikte doğrular. [Tam framework kapısı](../artifacts/claude-agent-token-handoff/codex-takeover/a1-closure-20261102/framework-gate/receipt.json) seçili1079 kaynakta exit0/check:ok ve before=after verdi; Core debug ve release ayrı ayrı2374 geçti/0 hata/4 mevcut ignored. Diğer A4–A8 kirli üreticileri bu kaynak kesitinde değildir. [Arşiv/kaynak denetimi](../artifacts/claude-agent-token-handoff/codex-takeover/a1-closure-20261102/independent-source-sdk-review.json)967 dosyanın hash/boyut/modunu, commit8200a8df’yi ve eski SDK’nın değişmezliğini doğrular.
+
+App’in yeni görünür kontrol testi eski0.5.3 SDK’da `tree-map` seçeneğinin yokluğunda gerçek assertion RED verdi; aynı test baytları0.6.0’da literal root/child, callback, Review/Apply, tam AST ve tek Undo/Redo akışında geçti. Bu ilk RED bütün derin dallara ayrı RED değildir. [App kapısı ve canlı teslim](../apps/desen-app/docs/tests.md#2-kasım--a1-kurucu-sdk-ve-app-kapanışı) ayrıca kaydedilir. A1’in otomatik kabulü kapalıdır; sonsuz gramer birleşimi veya yeni fiziksel insan kabulü iddiası yoktur. Sonraki iş yalnız kurucu onayıyla başlar.
+
 ## 2 Kasım — A1 literal ağaç kökü
 
 Ortak kurucu görünür bir tree referansı bulunmadığında da callback kökünü gerçek record/list sorularıyla oluşturur. Native `call.tree` kısıtının özel, checker’dan geçirilmiş yapısal tanığı yalnız açık taslağı yönlendirir; public soru `any` kalır. Kullanıcı gerçek `children` alanlarını yazmadan root Finish sunulmaz; tanık tamamlanmış kaynağa veya varsayılan kullanıcı değerine dönüşmez. Görünür tanık, native checker/formatter, revision ve Apply sınırı, maliyet bütçeleri ve dil grameri korunur. App aynı soruları genel API’den gösterir; ayrı App kurucu/özel tree parser eklenmez.

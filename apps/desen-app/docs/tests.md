@@ -8,6 +8,16 @@ scope: desen-app
 
 Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız hedefi veya genel motorun performans ölçüsü değildir. Komut, kaynak kimliği, profil ve gerçek sonuç birlikte kaydedilir. Genel kapı ve platform/insan kanıt ayrımı [Desen test rehberinde](../.desen/sdk/docs/tests.md) tanımlıdır.
 
+## 2 Kasım — A1 kurucu, SDK ve App kapanışı
+
+Ortak kurucu görünür hazır tree kökü olmadan literal record/list ve callback oluşturur. App’in yayımlanmış paneli aynı native soruları/işlemleri gösterir; yeni App parser veya tasarım kaynağı eklenmedi. Consumer72 dosya ve29 binding, hesap Save/r2324 ve yayın0.5.4 korunur; yeniden Save/Publish yapılmadı.
+
+[Gerçek eski-SDK RED](../artifacts/ai-design-migration/a1-closure-20261102/base/receipt.json) derleme exit0 sonrası eksik `tree-map` seçeneğinde1 assertion fail/exit101 verdi. [Aynı test baytlarıyla GREEN](../artifacts/ai-design-migration/a1-closure-20261102/green/receipt.json) literal root/child, identity callback, Review’ün kaynak değiştirmemesi, tam accepted AST ve tek Undo/Redo’yu doğrular. İlk RED sonraki bütün dalların ayrı RED’i değildir; compile/başlangıç hatası veya stale binary sayılmadı.
+
+[Tam App kapısı](../artifacts/ai-design-migration/a1-closure-20261102/app-gate-2/receipt.json) exit0/check:ok, 1198 eş owner/SDK girdisi ve değişmeyen72 tasarım dosyası verdi. Gerçek test runner listeleri/program pinleri ve [CLI/backend child bağları](../artifacts/ai-design-migration/a1-closure-20261102/app-gate-2/actual-child-bindings.json) korunur. Önceki tam koşu aynı5s sınırında mevcut iptal/listeleme/kalıcı kayıt kontrolünde zaman aşımıyla durdu; [ham ret](../artifacts/ai-design-migration/a1-closure-20261102/app-gate/receipt.json) değiştirilmedi. [Aynı program, kaynak ve SD ortamındaki dar tekrar](../artifacts/ai-design-migration/a1-closure-20261102/http-replay1/receipt.json) sınır/assertion değişmeden geçti; ilk ret hangi adımın geciktiğini tek başına kanıtlamaz. SDK0.6.0/e526dc71… ve normal release/abort programları [aynı8000 tesliminde](../../../artifacts/claude-agent-token-handoff/codex-takeover/a1-closure-20261102/activation/receipt.json) doğrulandı;14 served runtime dosyası ile paket/binding byte’ları hazır içerikle eş. Mola sırasında durdurulan servisler yeni programlarla başlatıldı; bellek oturumları için normal hesap girişi gerekir. Bu yeni fiziksel tarayıcı/insan kabulü değildir.
+
+A1’in otomatik kabulü kapalıdır; A2/A3 kapanışları korunur. Sonraki A4 işi kurucu onayı bekler. [Güncel sekiz iş tablosu](../../../docs/architecture-api-plan.md) diğer beş işi ayrı tutar.
+
 ## 2 Kasım — A2 App kurucu ve token kapanışı
 
 Kurucunun ayrı onayıyla yalnız özgün A2 entegrasyonu kapatıldı. Mevcut ortak değer kurucu/capability keşfi, DTCG dosya seçme-review-Apply-export ve iptal/geç-yanıt koruması, collection/group/entry metadata ve sıra, axis/mode rename, katman taşıma/sıralama, RGBA/strict-token kontrolleri ve çalışan preview aynı yayımlanmış72 dosyalı tasarımda doğrulandı. Yeni yerel parser/kurucu veya engine istisnası eklenmedi.
@@ -16,7 +26,7 @@ Kurucunun ayrı onayıyla yalnız özgün A2 entegrasyonu kapatıldı. Mevcut or
 
 [Kapsam ve eski kanıt sınırları](../artifacts/ai-design-migration/a2-closure-20261102/scope-audit.json),28 özgün A2 testi ile6 mevcut ek kontrolü ayırır. Özgün tabanda26 test gövdesi aynı; reparent ve embedded-preview fixture düzeltmeleri nedeniyle bütün28 için strict same-bytes iddiası yoktur. İlk eksik görünür kontrolün RED'i her derin dalın RED'i değildir; yeni test/assertion veya bütçe değişmedi. [Aynı8000 HTTP kontrolü](../artifacts/ai-design-migration/a2-closure-20261102/HTTP-8000.json),14 runtime dosyası ile yayımlanmış paket/binding'i byte eşit buldu. [Güncel native token görüntüsü](../artifacts/ai-design-migration/a2-closure-20261102/native-token-modal.png) incelendi. Bunlar yeni fiziksel tarayıcı/insan kabulü değildir.
 
-A2'nin yayımlanmış ortak API'yi kullanan App entegrasyonu kapalıdır. A1'deki yeni literal-tree callback üreticisi henüz kurulu SDK'da değildir; o genel dil/API teslimi ve kalan altı iş, güncel kirli Core'un son SDK/framework/App kapıları ayrı açık kalır. Sonraki iş kurucu onayı bekler.
+A2'nin yayımlanmış ortak API'yi kullanan App entegrasyonu kapalıdır. A2 kapanış anında henüz kurulu olmayan A1 literal-tree callback üreticisi, yukarıdaki ayrı A1 kapanışında SDK0.6.0 ile teslim edildi. Diğer beş işin bekleyen üreticileri bu SDK kesitine alınmadı; onların son kaynak/framework/App teslimi ayrıca açık kalır. Sonraki iş kurucu onayı bekler.
 
 ## 2 Kasım — A3 birleştirme ve kayıt kapanışı
 
