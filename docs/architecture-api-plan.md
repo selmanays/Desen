@@ -10,7 +10,7 @@ Kurucunun iki [vizyon değerlendirmesinden](archive/vision-assessment-2026-10-15
 
 ## 2 Kasım — Sekiz işin kayıtlı durumu ve ilk seçim
 
-Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını korur; A1–A4 satırları 2 Kasım’ın gerçek kapanışlarıyla güncellendi. Diğer dört yüzde 1 Kasım’da sunulan yaklaşık mühendislik tahminleridir; yeni test sonucu veya ölçülmüş tamamlanma yüzdesi değildir.
+Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını korur; A1–A5 satırları 2 Kasım’ın gerçek kapanışlarıyla güncellendi. Diğer üç yüzde 1 Kasım’da sunulan yaklaşık mühendislik tahminleridir; yeni test sonucu veya ölçülmüş tamamlanma yüzdesi değildir.
 
 | Önceki öncelik | İş | Yaklaşık tamamlanma | Kalan ana kapanış |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını
 | 4 | A1 — Ortak değer kurucu | Tamamlandı (2 Kasım) | Native API, seçili kaynak SDK0.6.0 ve App kabulü kapalı; [kayıt](authoring-api-tests.md#2-kasım--a1-kapanışı). Diğer işlerin bekleyen üreticileri bu teslimde yoktur. |
 | 5 | A3 — Birleştirme ve güvenli kayıt | Tamamlandı (2 Kasım) | Özgün geliştirme ve otomatik kabul kapalı; [güncel kanıt](authoring-api-tests.md#2-kasım--a3-kapanışının-app-bağlantısı). Ortak son teslim ve insan kabulü ayrıdır. |
 | 6 | A4 — Veri kaynakları yaşam döngüsü | Tamamlandı (2 Kasım) | Mevcut SDK0.6.0 üzerinde92 Rust kontrolü ve18 Web senaryosu, aynı8000 ve App kullanımı doğrulandı; [kayıt](tests.md#2-kasım--a4-veri-kaynakları-kapanışı). Tarihsel BASE sınırları korunur. |
-| 7 | A5 — Kütüphaneler ve bağımlılıklar | %90–95 | Güncel SDK/App dependency/embedded kimlik ve reload bağlantısının doğrulanması. |
+| 7 | A5 — Kütüphaneler ve bağımlılıklar | Tamamlandı (2 Kasım) | Güncel SDK0.6.0’da130 Core ve3 App preview kontrolüyle kimlik/yalıtım/override/hot reload doğrulandı; [kayıt](tests.md#2-kasım--a5-kütüphane-ve-embedded-kapanışı). |
 | 8 | A2 — App kurucu ve token arayüzü | Tamamlandı (2 Kasım) | Yayımlanmış ortak API üzerinde özgün App entegrasyonu ve34 güncel kontrol kapalı; [App kaydı](../apps/desen-app/docs/tests.md#2-kasım--a2-app-kurucu-ve-token-kapanışı). A1 yeni SDK ve ortak son teslim ayrıdır. |
 
 **İlk seçilen ve kapatılan iş A3'tür.** [Native merge ve kayıt kanıtı](authoring-api-tests.md#28-ekim--a3-native-merge-ve-kayıt) 107 dar kontrol içerir. App'te de gerçek scratch backend, görünür çakışma kararı, aynı canlı editör, tek merge Undo/Redo ve gerçek revision ile Save akışı için [mevcut test](../apps/desen-app/tests/acceptance/tests/app_web/account.rs) vardır. Bunlar yeniden yazılmadı; güncel kaynak/koşu bağlantısı kuruldu ve yeniden açma kontrolü eklendi. Eski nottaki “App açık” cümlesi bütün App kodunun eksik olduğu anlamında okunmaz.
@@ -33,7 +33,9 @@ A3 kurucunun açık talimatıyla tek başına yürütüldü ve kapandı: mevcut 
 
 **A4 de kurucunun ayrı onayıyla kapandı.** Data/source identity, kapılı argument, reload/retry, pagination, optimistic overlay, sample, stream/multipart ve credential/cookie yaşam döngüsü mevcut0.6.0 üreticileri üzerinde doğrulandı. Yeni ürün kodu veya SDK gerekmedi; gerçek güncel kontroller ve tarihsel BASE sınırları [test kaydındadır](tests.md#2-kasım--a4-veri-kaynakları-kapanışı). A1/A2/A3/A4 kapalı, diğer dört iş açıktır.
 
-**Sonraki aday A5 — Kütüphaneler ve bağımlılıklar; kurucu onayı bekler.** Güncel dependency/embedded kaynak kimliği, override/reload ve SDK/App bağının kalan kapanışları ayrı ele alınır. Yeni A5 işi başlatılmadı; bu öneri tamamlanma veya süre garantisi değildir.
+**A5 de kurucunun ayrı onayıyla kapandı.** Dependency pin/alias/vendor kimliği, lexical type/asset sahipliği, embedded yalıtım ve parameters/environment/modes/data/statuses, parent input/focus/frame/Core semantics ve source hot reload mevcut0.6.0 üreticileri üzerinde doğrulandı. [130 Core ve3 gerçek App preview kontrolü](tests.md#2-kasım--a5-kütüphane-ve-embedded-kapanışı) yeni kod/test/SDK gerektirmedi. A1–A5 kapalıdır; A6/A7/A8 ve onların ortak son teslimi açıktır.
+
+**Sonraki öneri A6 — Büyük tasarımlarda performans; kurucu onayı bekler.** Ortak runtime/cache/layout işi, kalan medya ve etkileşim üreticilerinin temelini etkilediği için önce A6 önerilir. Tam üç-mod eşliği, tembel maddeleşme ve görünür/değişen kadar işin son kaynak/SDK/App kapanışı ayrı yürütülür. Bu öneri A6’ya başlama veya süre garantisi değildir.
 
 ## Dört onaylı aşama
 

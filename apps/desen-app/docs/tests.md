@@ -8,13 +8,22 @@ scope: desen-app
 
 Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız hedefi veya genel motorun performans ölçüsü değildir. Komut, kaynak kimliği, profil ve gerçek sonuç birlikte kaydedilir. Genel kapı ve platform/insan kanıt ayrımı [Desen test rehberinde](../.desen/sdk/docs/tests.md) tanımlıdır.
 
+## 2 Kasım — A5 kütüphane ve preview kabulü
+
+Mevcut SDK0.6.0’ın A5 kaynakları, Git HEAD ve A1’de gerçekten derlenen kaynakla byte eşittir; yeni SDK veya servis geçişi gerekmedi. [Üç güncel `working_preview_*` kontrolü](../artifacts/ai-design-migration/a5-closure-20261102/receipt.json), yayımlanmış sıradan App’in genel `structure.package` yolunda gerçek handler’ı accepted source/history’ye yazmadan çalıştırmasını, seçili Drawing’in gerçek settled bounds’undan viewport almasını ve source değişince preview’ı emekli ederken edit/Undo’yu korumasını doğrular. Fixture native engine/render yoludur; fiziksel tarayıcı veya insan kabulü değildir.
+
+Bu üç test vendored dependency veya aynı-instance reload’un bütün kanıtı diye sunulmaz; [130 Core kontrolü](../../../artifacts/claude-agent-token-handoff/codex-takeover/a5-closure-20261102/receipt.json) native library/identity/override/reload sahiplerini ayrıca sınar. Mevcut gerçek programlarla1198 App/SDK girdisi önce/sonra eş, [aynı8000’in16 dosyası](../../../artifacts/claude-agent-token-handoff/codex-takeover/a5-closure-20261102/delivery-binding.json) hazır normal teslimle byte eşittir. A1’in aynı ürün kaynağındaki tam framework/App kapıları korunur; yeniden koşulmuş kapı denmez. Consumer72/binding29, Save/r2324 ve yayın0.5.4 değişmedi; source/history elle yazılmadı ve Save/Publish yapılmadı.
+
+A5’in özgün geliştirme ve otomatik kabulü kapalıdır. [Tarihsel ilk-RED/derin-dal ayrımları ve eski iki reload reti](../../../docs/tests.md#2-kasım--a5-kütüphane-ve-embedded-kapanışı) korunur; yeni ürün düzeltmesi veya sınırsız platform garantisi uydurulmaz. A1–A5 kapalıdır; A6 önerisi kurucu onayı bekler.
+
+
 ## 2 Kasım — A4 veri yaşam döngüsü kabulü
 
 Mevcut kurulu SDK0.6.0’ın A4 üreticileri, gerçek derlenmiş framework kesiti ve Git kaynağıyla byte eşittir; yeni SDK kurulumu veya servis geçişi gerekmedi. [İki güncel App kontrolü](../artifacts/ai-design-migration/a4-closure-20261102/receipt.json) sıradan yayımlanmış arayüz/contract üzerinden proje listesini yenileme, proje açma/geri dönüşte aynı belge/Undo’yu tutma ve login/private proje/logout sonrası editör ile oturumu temizleme akışlarını geçti. Bunlar fixture’ın gerçek App backend/Store/native editör yoludur; canlı kullanıcının hesabı veya fiziksel tarayıcı kabulü değildir.
 
 [A4’ün92 Rust+18 Web kontrolleri](../../../artifacts/claude-agent-token-handoff/codex-takeover/a4-closure-20261102/receipt.json) native source/reload/stale/cancel/pagination/optimistic/sample, stream/multipart ve credential/cookie sınırlarını taşır. Değişmeyen1198 App/SDK girdisi ve aynı mevcut program pinleri, A1 tam App kapısıyla bağlıdır; yeni tam kapı diye sunulmaz. Normal8000’de gerçek native HTTP kabulü geçti; consumer72 dosya/29 binding, Save/r2324 ve yayın0.5.4 değişmedi. Tasarım/history elle yazılmadı, Save/Publish tekrarlanmadı.
 
-A4’ün özgün geliştirme ve otomatik kabulü kapalıdır; tarihsel derin BASE kanıt sınırları [core kaydında](../../../docs/tests.md#2-kasım--a4-veri-kaynakları-kapanışı) dürüstçe korunur. A1–A4 kapalıdır; sıradaki A5 işi kurucu onayı bekler.
+A4’ün özgün geliştirme ve otomatik kabulü kapalıdır; tarihsel derin BASE kanıt sınırları [core kaydında](../../../docs/tests.md#2-kasım--a4-veri-kaynakları-kapanışı) dürüstçe korunur. A1–A4 kapanışları korunur; ayrı A5 kapanışı yukarıda, sıradaki A6 işi kurucu onayı bekler.
 
 
 ## 2 Kasım — A1 kurucu, SDK ve App kapanışı
@@ -25,7 +34,7 @@ Ortak kurucu görünür hazır tree kökü olmadan literal record/list ve callba
 
 [Tam App kapısı](../artifacts/ai-design-migration/a1-closure-20261102/app-gate-2/receipt.json) exit0/check:ok, 1198 eş owner/SDK girdisi ve değişmeyen72 tasarım dosyası verdi. Gerçek test runner listeleri/program pinleri ve [CLI/backend child bağları](../artifacts/ai-design-migration/a1-closure-20261102/app-gate-2/actual-child-bindings.json) korunur. Önceki tam koşu aynı5s sınırında mevcut iptal/listeleme/kalıcı kayıt kontrolünde zaman aşımıyla durdu; [ham ret](../artifacts/ai-design-migration/a1-closure-20261102/app-gate/receipt.json) değiştirilmedi. [Aynı program, kaynak ve SD ortamındaki dar tekrar](../artifacts/ai-design-migration/a1-closure-20261102/http-replay1/receipt.json) sınır/assertion değişmeden geçti; ilk ret hangi adımın geciktiğini tek başına kanıtlamaz. SDK0.6.0/e526dc71… ve normal release/abort programları [aynı8000 tesliminde](../../../artifacts/claude-agent-token-handoff/codex-takeover/a1-closure-20261102/activation/receipt.json) doğrulandı;14 served runtime dosyası ile paket/binding byte’ları hazır içerikle eş. Mola sırasında durdurulan servisler yeni programlarla başlatıldı; bellek oturumları için normal hesap girişi gerekir. Bu yeni fiziksel tarayıcı/insan kabulü değildir.
 
-A1’in otomatik kabulü kapalıdır; A2/A3 kapanışları korunur. A4’ün ayrı kapanışı yukarıda, sonraki A5 işi kurucu onayındadır. [Güncel sekiz iş tablosu](../../../docs/architecture-api-plan.md) diğer dört işi ayrı tutar.
+A1’in otomatik kabulü kapalıdır; A2/A3 kapanışları korunur. A4/A5’in ayrı kapanışları yukarıda, sonraki A6 işi kurucu onayındadır. [Güncel sekiz iş tablosu](../../../docs/architecture-api-plan.md) diğer üç işi ayrı tutar.
 
 ## 2 Kasım — A2 App kurucu ve token kapanışı
 

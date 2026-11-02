@@ -9,6 +9,19 @@ scope: core
 Desen testleri dilin ve genel motorun kurallara uymasını; App testleri bu altyapıyla yapılmış uygulamanın doğru çalışmasını sınar. Aynı sonucun otomatik test, canlı platform denemesi ve insan kabulü üç ayrı kanıttır. Test sayısı bu belgede sabit tutulmaz; gerçek koşunun makbuzu hangi kaynak ve testlerin çalıştığını gösterir.
 
 
+## 2 Kasım — A5 kütüphane ve embedded kapanışı
+
+Kurucunun ayrı onayıyla yalnız özgün A5 kapatıldı. Tam dependency pin’i/vendor otoritesi, alias ve lexical type/asset sahibi, bağımsız/diamond package örnekleri, embedded source/entry/parameters/environment/modes/data/statuses, parent system/input/focus/frame/Core semantics ve hot reload mevcut SDK0.6.0 üreticilerindedir. A6–A8’in kirli oracle, medya/font ve dış platform semantics ekleri alınmadı; yeni ürün/test kodu veya SDK gerekmedi.
+
+[Güncel koşu](../artifacts/claude-agent-token-handoff/codex-takeover/a5-closure-20261102/receipt.json)130 tam-adlı Core ve3 App preview kontrolü, toplam133 geçti/0 hata verdi. Core’un84 `library_live` kontrolü; yeniden derlemede identity/declared type, named/Any handle ve eski source referansı, navigation, gerçek input/focus, kaynak/Frame/glyph/caret/semantics sahipliği ve emeklilik sınırlarını taşır. Library/dependency otoritesi, asset codec/sharing ve altı vendor/checker/editor kontrolü aynı kohorttadır; A6 ölçümleri eklenmedi. Gerçek program listesi/hash/boyut/0555 modu ve loglar korunur; yeni kopya/derleme yoktur.
+
+[28 seçili A5 kaynak/test dosyası](../artifacts/claude-agent-token-handoff/codex-takeover/a5-closure-20261102/source-SDK-binding.json) HEAD, gerçekten derlenen A1 kaynak kesiti ve kurulu değişmez SDK0.6.0 arasında byte eşittir. 1198 App/SDK girdisi ve seçili28 girdi önce/sonra değişmedi. Başarılı A1 tam framework/App kapıları aynı ürün kaynağıyla bağlandı; yalnız yeni owning notlar bakım kapısında doğrulanır. [Aynı8000’de16 gerçek runtime/paket/binding byte eşliği](../artifacts/claude-agent-token-handoff/codex-takeover/a5-closure-20261102/delivery-binding.json) yeniden gözlendi; servis, tasarım ve kayıt geçmişi değiştirilmedi.
+
+[Tarihsel reload bağı](../artifacts/claude-agent-token-handoff/codex-takeover/a5-closure-20261102/historical-binding.json), eski `source-reload36-base-exec0-2`269 geçti/7 ret ile `source-reload36-current-exec0-1`274 geçti/2 ret kayıtlarını korur. Eski CURRENT tam GREEN değildir; named-Any-handle ve eski SourceRef retarget assertion’larının ikisi de bugünkü130 içinde geçti. Bu tur yeni ürün düzeltmesi yapıldı denmez. Gerçek eski54 BASE’in çoğu ilk load/admission; dört system transport çifti ve diğer eski pagination/asset RED’leri kendi ilk sınırlarıdır; bütün derin dallar için ayrı RED uydurulmadı veya eski koşular yeniden çalıştırılmadı.
+
+[Üç App kullanımı](../apps/desen-app/docs/tests.md#2-kasım--a5-kütüphane-ve-preview-kabulü) genel embedded belge/handler yalıtımı, authored viewport ve source edit sonrası preview retirement/Undo’yu doğrular. Vendoring ve aynı-instance hot reload kanıtını tek başına vermez; bunlar Core kohortundan gelir. Dış platform AX/ARIA/assistive köprüsü A8’dir; Core embedded semantics ile karıştırılmaz. A5’in özgün geliştirme ve otomatik kabulü kapalıdır; diğer üç iş, sınırsız ortam/gramer ve fiziksel insan kabulü ayrı kalır.
+
+
 ## 2 Kasım — A4 veri kaynakları kapanışı
 
 Kurucunun ayrı onayıyla yalnız özgün A4 kapatıldı. Data/source identity ve readonly aktarım, kapılı tuple, reload/iptal/geç yanıt, açık retry, pagination, optimistic overlay, sample takvimi, SSE/NDJSON/WebSocket/multipart ve credential/cookie sahipliği mevcut native üreticilerdedir. Yeni ürün kodu, test veya SDK eklenmedi; A5–A8’in bekleyen kirli üreticileri alınmadı.
