@@ -315,14 +315,14 @@ fn each_grapheme_falls_back_to_the_first_covering_face() {
         p.caret(1 + uncovered.len(), Affinity::Downstream).x - p.caret(1, Affinity::Downstream).x,
         notdef,
     );
-    // Mono text with a bold request uses mono 400 (TX2) and italic the
-    // synthetic oblique (TX3).
+    // Mono text with a bold request uses the real mono 700 (TX2),
+    // with a synthetic oblique when no italic face exists (TX3).
     let s = TextStyle { family: BundledFamily::Mono, weight: 700.0, italic: true, ..style(16.0) };
     let p = para("x", &s);
     let mut glyphs = Vec::new();
     p.write_glyphs(Point64::default(), &mut glyphs, &mut Vec::new());
     let entry = fonts().entry(FaceId(glyphs[0].face)).unwrap();
-    assert_eq!((entry.family, entry.weight), (BundledFamily::Mono, 400));
+    assert_eq!((entry.family, entry.weight), (BundledFamily::Mono, 700));
     assert!(entry.face.is_synthetic_oblique());
 }
 

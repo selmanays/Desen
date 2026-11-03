@@ -158,15 +158,21 @@ fn bundled_emoji_emits_the_exact_approved_font_palette_layers() {
             })
         })
         .expect("the actual bundled emoji must reach its Frame color resource");
-    // Exact approved font SHA6d90152e...: cmap U+1F600→884,
-    // COLR glyphs3150/8287/8288, CPAL indices195/823/11.
-    assert_eq!(layers.len(), 3);
+    // Exact approved OpenMoji16 SHA34ecd539...: cmap U+1F600→2117,
+    // COLR glyphs21856/21852/21853/21857/21854/21855/21858/21859,
+    // CPAL indices32/34/27/3/3/3/3/3, read independently from the SFNT tables.
+    assert_eq!(layers.len(), 8);
     assert_eq!(
         layers.iter().map(|layer| layer.color).collect::<Vec<_>>(),
         vec![
-            desen_frame::LayerColor::Rgba(Rgba8::new(255, 204, 77, 255)),
-            desen_frame::LayerColor::Rgba(Rgba8::new(102, 69, 0, 255)),
+            desen_frame::LayerColor::Rgba(Rgba8::new(252, 234, 43, 255)),
             desen_frame::LayerColor::Rgba(Rgba8::new(255, 255, 255, 255)),
+            desen_frame::LayerColor::Rgba(Rgba8::new(234, 90, 71, 255)),
+            desen_frame::LayerColor::Rgba(Rgba8::new(0, 0, 0, 255)),
+            desen_frame::LayerColor::Rgba(Rgba8::new(0, 0, 0, 255)),
+            desen_frame::LayerColor::Rgba(Rgba8::new(0, 0, 0, 255)),
+            desen_frame::LayerColor::Rgba(Rgba8::new(0, 0, 0, 255)),
+            desen_frame::LayerColor::Rgba(Rgba8::new(0, 0, 0, 255)),
         ]
     );
     assert!(layers.iter().all(|layer| !layer.commands.is_empty()));
