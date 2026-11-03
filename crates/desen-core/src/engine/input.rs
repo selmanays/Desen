@@ -3094,13 +3094,12 @@ impl InputState {
         let Some(thing) = target.filter(|thing| cx.tree().can_receive(*thing)) else {
             return;
         };
-        if let AssistAction::Invoke(name) = &input.action {
-            if !super::semantics::custom_actions(cx.leaf(thing, leaf!("accessibility.actions.custom")))
+        if let AssistAction::Invoke(name) = &input.action
+            && !super::semantics::custom_actions(cx.leaf(thing, leaf!("accessibility.actions.custom")))
                 .iter()
                 .any(|a| a.name == *name)
-            {
-                return;
-            }
+        {
+            return;
         }
         self.focus_modality = TaskModality::Assistive;
         self.focus.modality_changed(false);

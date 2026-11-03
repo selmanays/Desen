@@ -292,7 +292,7 @@ impl Extra {
     }
     fn live(&self, role: &str, busy: bool) -> Option<Live> {
         self.politeness
-            .or_else(|| match role {
+            .or(match role {
                 "status" | "log" => Some(Politeness::Polite),
                 "alert" => Some(Politeness::Assertive),
                 _ => None,
@@ -561,8 +561,7 @@ struct Sent {
 }
 
 impl Sent {
-    /// The node as it crosses the boundary: relations and live regions
-    /// (A5, A6) are not in this engine.
+    /// The current node, including authored relations and live metadata.
     fn node(&self) -> SemanticsNode {
         SemanticsNode {
             id: self.id.to_string(),
@@ -1286,16 +1285,7 @@ impl Semantics {
                     activatable,
                     !detail.extra.custom.is_empty(),
                 ),
-                metadata: metadata(
-                    program,
-                    entry.thing,
-                    &self.built,
-                    at,
-                    entries,
-                    &self.kept,
-                    detail,
-                    role.as_str(),
-                ),
+                metadata: metadata(program, &self.built, at, entries, &self.kept, detail, role.as_str()),
                 relations: read
                     .links
                     .as_deref()
@@ -1545,7 +1535,6 @@ const SET_ITEMS: &[&str] = &[
 ];
 fn metadata(
     program: &mut dyn Program,
-    thing: ThingId,
     built: &[Built],
     at: usize,
     entries: &[Entry],
@@ -1578,7 +1567,7 @@ fn metadata(
         _ => {}
     }
     if SET_ITEMS.contains(&role)
-        && let Some((position, size)) = program.semantics_set(thing)
+        && let Some((position, size)) = program.semantics_set(entries[built[at].entry].thing)
     {
         set("position", position.to_string());
         set("set-size", size.to_string());

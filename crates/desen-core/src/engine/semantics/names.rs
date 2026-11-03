@@ -94,7 +94,7 @@ impl<'a, S: Source> Resolver<'a, S> {
         if node.merge {
             let mut text = String::new();
             if let Some(own) = node.own.as_ref().filter(|text| gives(text)) {
-                join(&mut text, &own);
+                join(&mut text, own);
             }
             for child in self.source.children(key) {
                 let name = self.names.get(&child).cloned().unwrap_or_else(empty);
