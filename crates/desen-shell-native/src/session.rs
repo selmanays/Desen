@@ -28,6 +28,7 @@ use crate::update::Updater;
 /// already written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ticked {
+    pub semantics: Option<desen_frame::SemanticsDiff>,
     pub frame: Option<FrameReport>,
     /// The density the frame was rendered at: its device px per point.
     pub density: f64,
@@ -346,6 +347,7 @@ impl Session {
         }
         Ticked {
             frame: report.frame,
+            semantics: report.semantics,
             density,
             requests,
             inputs: report.inputs,

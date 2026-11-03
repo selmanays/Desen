@@ -123,6 +123,7 @@ mod tests {
         autocomplete: Option<&str>,
     ) -> TextInputSession {
         TextInputSession {
+            target: None,
             phase: TextInputPhase::Open,
             caret: Rect::new(0.0, 0.0, 1.0, 16.0),
             value: String::new(),

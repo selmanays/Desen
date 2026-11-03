@@ -30,3 +30,8 @@ required-features = ["native-tests"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "native_semantics"
+harness = false
+required-features = ["native-tests"]

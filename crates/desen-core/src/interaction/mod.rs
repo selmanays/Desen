@@ -31,6 +31,7 @@ pub mod keys;
 pub mod pointer;
 pub mod scroll;
 pub mod text_edit;
+pub(crate) mod text_mask;
 
 use desen_frame::Os;
 

@@ -1,7 +1,8 @@
 //! What the macOS and iOS shells share below their UI frameworks: the
 //! Objective-C runtime, Foundation, Core Graphics, IOSurface and Quartz
 //! Core, frames shown through reused IOSurfaces and HTTP through
-//! `NSURLSession`. AppKit and UIKit stay in their shell crates.
+//! `NSURLSession`. The shared native semantics projection uses the target
+//! AppKit/UIKit SDK; window/input integration stays in its shell crate.
 //!
 //! - [`present`]: which buffer shows a frame and what it copies.
 //! - [`frame_bytes`]: a frame as an image's bytes.

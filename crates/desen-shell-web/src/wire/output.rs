@@ -8,10 +8,11 @@
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    BodyPart, CredentialHeader, CredentialValue, Cursor, DragEffect, DragFile, EditCommand, EditMenuKind,
-    HttpBody, HttpMethod, HttpRequest, HttpStream, InputResult, LoadFailure, LoadResult, MediaKind,
-    MediaOpen, MediaSettings, MediaSource, NavigationOperation, PartContent, Rect, RuntimeDiagnostic,
-    Schedule, Severity, StoreFile, StoreOperation, TextInputPhase, TextInputSession, TextInputType,
+    Announcement, BodyPart, CredentialHeader, CredentialValue, Cursor, CustomAction, DragEffect, DragFile,
+    EditCommand, EditMenuKind, HttpBody, HttpMethod, HttpRequest, HttpStream, InputResult, Live, LoadFailure,
+    LoadResult, MediaKind, MediaOpen, MediaSettings, MediaSource, NavigationOperation, PartContent,
+    Politeness, Rect, RuntimeDiagnostic, Schedule, SemanticsDiff, SemanticsNode, Severity, StoreFile,
+    StoreOperation, TextInputPhase, TextInputSession, TextInputType,
 };
 pub use desen_shell::host::{Bitmap, CursorBitmap, DragBitmap, FrameReport, ShellRequest, TickReport};
 pub use desen_shell::pixels::PixelRect;
@@ -22,6 +23,7 @@ use super::message::{
 };
 
 impl_code!(Severity, "severity", [Error, Warning, Info]);
+impl_code!(Politeness, "semantics politeness", [Off, Polite, Assertive]);
 impl_code!(LoadFailure, "load failure", [Hash, Archive, Header, Engine, Check]);
 impl_code!(EditMenuKind, "edit menu kind", [Menu, Callout]);
 impl_code!(EditCommand, "edit command", [Cut, Copy, Paste, SelectAll]);
@@ -81,6 +83,7 @@ pub fn encode_output_into(output: &Output, buf: Vec<u8>) -> Vec<u8> {
             w.option(tick.schedule.due, Writer::f64);
             w.bool(tick.schedule.vsync);
             w.list(&tick.diagnostics, write_diagnostic);
+            w.option(tick.semantics.as_ref(), write_semantics);
         }
         Output::Media { frame } => {
             w.u8(OUTPUT_MEDIA);
@@ -121,6 +124,7 @@ pub fn decode_output(bytes: &[u8]) -> WireResult<Output> {
             })?,
             schedule: Schedule { due: r.option(Reader::f64)?, vsync: r.bool()? },
             diagnostics: r.list(read_diagnostic)?,
+            semantics: r.option(read_semantics)?,
         }),
         OUTPUT_MEDIA => Output::Media { frame: r.option(read_frame_report)? },
         OUTPUT_REJECTED => Output::Rejected(r.string()?),
@@ -202,6 +206,7 @@ fn write_session(w: &mut Writer, s: &TextInputSession) {
         }
     }
     w.u8(flags);
+    w.option(s.target.as_deref(), Writer::str);
 }
 
 fn read_session(r: &mut Reader<'_>) -> WireResult<TextInputSession> {
@@ -217,7 +222,9 @@ fn read_session(r: &mut Reader<'_>) -> WireResult<TextInputSession> {
     if flags & !(SESSION_SECURE | SESSION_READONLY | SESSION_EDITABLE | SESSION_RESET) != 0 {
         return Err(WireError::Bits { what: "text input flags", bits: u64::from(flags) });
     }
+    let target = r.option(Reader::string)?;
     Ok(TextInputSession {
+        target,
         phase,
         caret,
         value,
@@ -720,5 +727,96 @@ fn read_media_source(r: &mut Reader<'_>) -> WireResult<MediaSource> {
         1 => MediaSource::Url(r.string()?),
         2 => MediaSource::Content { name: r.string()?, mime_type: r.string()?, bytes: r.bytes()? },
         tag => return Err(WireError::Tag { what: "media source", tag }),
+    })
+}
+
+fn write_semantics(w: &mut Writer, diff: &SemanticsDiff) {
+    w.list(&diff.add, write_semantics_node);
+    w.list(&diff.update, write_semantics_node);
+    w.list(&diff.remove, |w, id| w.str(id));
+    w.option(diff.focus.as_deref(), Writer::str);
+    w.list(&diff.announcements, |w, notice| {
+        w.str(&notice.text);
+        w.code(notice.politeness);
+    });
+}
+
+fn read_semantics(r: &mut Reader<'_>) -> WireResult<SemanticsDiff> {
+    Ok(SemanticsDiff {
+        add: r.list(read_semantics_node)?,
+        update: r.list(read_semantics_node)?,
+        remove: r.list(Reader::string)?,
+        focus: r.option(Reader::string)?,
+        announcements: r.list(|r| Ok(Announcement { text: r.string()?, politeness: r.code()? }))?,
+    })
+}
+
+fn write_semantics_node(w: &mut Writer, node: &SemanticsNode) {
+    w.str(&node.id);
+    w.option(node.parent.as_deref(), Writer::str);
+    w.u32(node.index);
+    w.str(&node.role);
+    w.str(&node.name);
+    w.str(&node.description);
+    // Defense at the custody boundary: a protected input has no semantic value.
+    w.option(node.value.as_deref().filter(|_| !node.protected), Writer::str);
+    w.list(&node.states, |w, (key, value)| {
+        w.str(key);
+        w.str(value);
+    });
+    w.list(&node.relations, |w, (key, ids)| {
+        w.str(key);
+        w.list(ids, |w, id| w.str(id));
+    });
+    w.list(&node.actions, |w, action| w.str(action));
+    write_rect(w, node.bounds);
+    w.option(node.live, |w, live| {
+        w.code(live.politeness);
+        w.bool(live.atomic);
+        w.bool(live.busy);
+    });
+    w.bool(node.protected);
+    w.list(&node.custom_actions, |w, action| {
+        w.str(&action.name);
+        w.str(&action.label);
+    });
+    w.bool(node.name_from_relation);
+    w.bool(node.description_from_relation);
+}
+
+fn read_semantics_node(r: &mut Reader<'_>) -> WireResult<SemanticsNode> {
+    let id = r.string()?;
+    let parent = r.option(Reader::string)?;
+    let index = r.u32()?;
+    let role = r.string()?;
+    let name = r.string()?;
+    let description = r.string()?;
+    let value = r.option(Reader::string)?;
+    let states = r.list(|r| Ok((r.string()?, r.string()?)))?;
+    let relations = r.list(|r| Ok((r.string()?, r.list(Reader::string)?)))?;
+    let actions = r.list(Reader::string)?;
+    let bounds = read_rect(r)?;
+    let live = r.option(|r| Ok(Live { politeness: r.code()?, atomic: r.bool()?, busy: r.bool()? }))?;
+    let protected = r.bool()?;
+    let custom_actions = r.list(|r| Ok(CustomAction { name: r.string()?, label: r.string()? }))?;
+    let name_from_relation = r.bool()?;
+    let description_from_relation = r.bool()?;
+    Ok(SemanticsNode {
+        id,
+        parent,
+        index,
+        role,
+        name,
+        description,
+        value: value.filter(|_| !protected),
+        states,
+        relations,
+        actions,
+        bounds,
+        live,
+        protected,
+        custom_actions,
+        name_from_relation,
+        description_from_relation,
     })
 }

@@ -100,94 +100,69 @@ All integers are wasm `i32` (pointers, lengths, handles) or `f64` (times).
 | `desen_update(handle, ptr, len, bytes_ptr, bytes_len) → out_len` | a release-check request (JSON) about the bytes in the second buffer (both consumed); the output is the JSON answer (`src/update.rs`) |
 | `desen_output_ptr(handle)`, `desen_output_len(handle)` | the last encoded output |
 | `desen_pixels_ptr(handle)`, `desen_pixels_len(handle)` | straight-alpha RGBA8 of the last frame |
-| `desen_wire_version() → 4` | |
+| `desen_media(handle, id_lo, id_hi, width, height, ptr, len) → out_len` | consumes premultiplied RGBA8 and repaints one admitted resource; it does not send a Core message |
+| `desen_media_admit(handle, ptr, len) → out_len` | consumes a bounded metadata snapshot; returns admission JSON through the output buffer before any platform decoding |
+| `desen_wire_version() → 7` | strict wire version |
 
 Pointers move when memory grows; the worker re-reads them after every call.
 
-## Wire format, version 4
+## Wire format, version 7
 
-Every buffer starts with the version byte `0x04`. Little-endian throughout.
+Every buffer starts with `0x07`; other versions are rejected whole. Rust and
+JavaScript must come from the same delivery. The authoritative layouts are
+[`src/wire/message.rs`](../src/wire/message.rs),
+[`src/wire/output.rs`](../src/wire/output.rs) and [`wire.js`](wire.js).
 
-- `u8`, `bool` (0 or 1), `u16`; `f32`, `f64` (IEEE 754).
-- `varint`: unsigned LEB128, shortest form, at most 64 bits. `u32` and `u64` fields,
-  lengths and counts use it.
-- `bytes`/`string`: varint length + bytes (strings are UTF-8). `bytes32`: 32 raw bytes.
-- `option<T>`: `0` or `1` + `T`. `list<T>`: varint count + items.
-- An enum is one byte: its declaration index in `desen-frame` (the same order as the
-  arrays in `wire.js`).
-- `Point` = f32 x, y. `Rect` = f32 x, y, width, height. `TextRange` = varint start, end.
-- `Modifiers` = one byte: shift 1, alt 2, ctrl 4, cmd 8.
-- `buttons` = one byte: bit `code` per pressed `PointerButton` (a set).
-- `File` = varint ref, string name, string type, varint size, option<bytes>.
+All numeric fields are little-endian. Unsigned integers, lengths and counts use
+shortest-form unsigned LEB128 (at most 64 bits); strings are length-prefixed UTF-8.
+Options are `0` or `1` followed by the value; lists begin with their item count.
+Coordinates use f32; times and environment dimensions use f64. Nested reply
+values are bounded by the decoder. Unknown tags, bits, noncanonical integers,
+truncation and trailing bytes are rejected.
 
-### Messages (page → module)
+Messages contain `f64 t`, then their tag: load0, launch1, input2, environment3,
+response4, data5, tick6. Input tags are pointer0, wheel1, gesture2, key3, text4,
+clipboard5, select-all6, assist8, back9, deep-link10, history-back11, native swipe12,
+drop13 and assist-cursor14. Old drop7 is reserved. Assist-cursor carries an optional
+actual semantics identity and does not perform a keyboard focus action.
 
-`f64 t`, then a tag and its fields:
+| Output tag | Payload |
+|---|---|
+| 0 none | no fields |
+| 1 load-result | hash, success/failure and diagnostics |
+| 2 tick | optional frame, requests, input results, schedule, diagnostics, optional complete semantics diff |
+| 3 rejected | decoding reason |
+| 4 media | optional renderer-only frame, without replayed requests, input results or Core schedule |
 
-| Tag | Message | Fields |
-|---|---|---|
-| 0 | load | bytes archive, option<bytes32> hash, option<bytes> bindings |
-| 1 | launch | varint seed, EnvironmentValues, list<(bytes32, bytes)> storage, option<string> deep-link, list<Cursor> |
-| 2 | input | varint id, Input |
-| 3 | environment | varint presence mask, then each present field in EnvironmentValues order |
-| 4 | response | varint request, part: 0 head (u16 status, list<(string, string)>), 1 chunk (bytes), 2 progress (f64), 3 end, 4 error (NetworkFailure) |
-| 5 | data | varint request, part: 0 update (Value), 1 end (Value), 2 error (DataErrorKind, string), 3 cancelled |
-| 6 | tick | — |
+A frame carries device-pixel dimensions and damage rectangles; pixels remain in
+the output pixel buffer. Each input result carries its actual consumed,
+text-input and native-drag-ready flags. Semantics include ordered relationships,
+custom action names and labels, protected-value scrubbing, name/description
+provenance, bounds, keyboard focus and task-ordered live announcements. Text-input
+sessions also carry their actual runtime target. The existing text/IME session
+continues to own input routing.
 
-EnvironmentValues, in order: viewport (f64 width, height, safe-area top, right, bottom,
-left), f64 density, PointerKind, bool touch, hover, keyboard, Modality, Os, Shell,
-ColorScheme, string locale, Direction, string time-zone, bool reduced-motion,
-reduced-transparency, Contrast, f64 text-scale, bool window-focused, fullscreen,
-option<f64> multi-click, option<(f64 delay, f64 interval)> key-repeat,
-option<f64> caret-blink, option<f64> scroll-line, bool suspended,
-option<list<ClipboardFormat>>, permissions (3 × Permission). In an update, bit `i`
-of the mask marks field `i`; an optional field carries its `option<T>`.
+[`semantics.js`](semantics.js) projects this tree onto ARIA nodes and associates
+it with the real existing text input. Core-projected focus is guarded against
+feedback. Browser DOM focus is observable; a screen reader's virtual cursor is
+not universally observable, and no missing platform event is invented.
 
-Input tags: 0 pointer (PointerPhase, varint pointer, PointerType, option<PointerButton>,
-buttons, Point, f32 pressure, Modifiers); 1 wheel (Point position, Point delta,
-WheelUnit, Modifiers, WheelSource, option<GesturePhase>, bool momentum); 2 gesture
-(GestureKind, GesturePhase, f32 scale, f32 angle, Point); 3 key (KeyPhase, string key,
-string physical, option<string> text, bool repeat, Modifiers, option<(option<string> text,
-list<File> files)> clipboard — the pasted content on a mod+v down, 09 §4.4 item 6); 4 text event (0 insert
-string, 1 delete DeleteDirection DeleteUnit, 2 compose string varint cursor,
-3 compose-end string, 4 compose-cancel, 5 replace TextRange string, 6 select TextRange);
-5 clipboard (ClipboardCommand, option<string>, list<File>); 6 select-all (option<u64> token); 7 drop
-(DropPhase, Point, list<File>, option<string>); 8 assist (string node, action 0–7 or
-8 + string for invoke); 9 back; 10 deep-link (string).
+[`media.js`](media.js) obtains the actual source, validates bounded metadata
+through the shared Rust admission ABI, then creates its decoder. Original source
+windows and canonical metadata prefixes are distinct. Decoded frames cross only
+the renderer media ABI, guarded by live resource leases and source generations;
+stale pixels, bitmaps or play promises cannot replay old Core outputs. The shared
+admission implementation is [`desen-shell`](../../desen-shell/src/media_admission.rs).
 
-Value: 0 none, 1 bool, 2 f64, 3 string, 4 list<Value>, 5 list<(string, Value)>,
-6 File; at most 256 levels deep.
+The complete cross-language examples are generated by Rust into
+[`tests/fixtures.json`](tests/fixtures.json). After a deliberate protocol change:
 
-### Outputs (module → page)
+```sh
+DESEN_UPDATE_FIXTURES=1 cargo test --offline --locked -p desen-shell-web --lib \
+  wire::tests::web_fixtures_match_the_rust_encoding -- --exact
+node crates/desen-shell-web/web/tests/wire.test.mjs
+```
 
-A tag and its fields:
-
-| Tag | Output | Fields |
-|---|---|---|
-| 0 | none | — |
-| 1 | load-result | bytes32 hash, bool ok, option<LoadFailure>, list<Diagnostic> |
-| 2 | tick | option<frame>, list<Request>, list<(varint id, bool consumed, bool text-input)>, option<f64> due, bool vsync, list<Diagnostic> |
-| 3 | rejected | string reason (the message did not decode) |
-
-`frame` = varint width, height (device px), list<(varint x, y, width, height)> damage:
-the pixel buffer holds the rendered frame and the page copies the damaged rectangles.
-Diagnostic = string code, Severity, string message, option<string> subject.
-
-Request tags: 0 storage-write (bytes32, bytes), 1 storage-delete (bytes32),
-2 clipboard-write (string), 3 clipboard-read (varint id), 4 open-url (string),
-5 cursor (Cursor, option<(varint width, height, Point hotspot, bytes straight-alpha
-RGBA8)>), 6 edit-menu (EditMenuKind, Point, Rect anchor, list<EditCommand>, u64 token),
-7 edit-menu-close, 8 text-input (TextInputPhase, Rect caret, string value, TextRange
-selection, option<TextRange> preedit, TextInputType, string keyboard-type,
-option<string> autocomplete, flags byte: secure 1, readonly 2, editable 4, reset 8),
-9 window (varint id, option<string> title, option<bool> fullscreen), 10 request-cancel
-(varint), 11 file-open (varint id, bool multiple, list<string>), 12 file-save (varint id,
-string name, option<bytes>, option<string> url), 13 http-cancel (varint),
-14 image-fetch (varint id, string url), 15 http (below), 16 directory-open (varint id).
-
-An http request (spec 09 §5.4): varint id, HttpMethod (get, post, put, patch, delete),
-string url, list<(string name, string value)> headers, option<body>, list<(string slot,
-string header, string format)> credentials, bool cookies, option<HttpStream> stream (sse,
-ndjson, websocket), varint timeout (ms until the head). A body is 0 + bytes, or 1 +
-list<Part> for multipart; a Part is string name, option<string> filename, string type,
-then 0 + bytes or 1 + File.
+Run the normal Rust wire suite again without the update variable. Generated
+fixtures, unit checks, real Wasm, browser/assistive-technology checks and native
+platform acceptance are separate evidence; one does not imply the others.

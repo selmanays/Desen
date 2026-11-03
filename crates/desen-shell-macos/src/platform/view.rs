@@ -11,6 +11,8 @@
 
 mod outgoing;
 
+mod semantics;
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_void};
@@ -116,6 +118,7 @@ struct PointerCursor {
 
 /// The Rust side of one view.
 pub struct ViewState {
+    semantics: RefCell<desen_shell_apple::platform::semantics::Consumer>,
     /// The session, its clock and what waits for it.
     driver: Driver,
     pointer: RefCell<PointerTracker>,
@@ -186,6 +189,7 @@ impl ViewState {
         }
         ViewState {
             driver: Driver::new(session, clock),
+            semantics: RefCell::new(Default::default()),
             pointer: RefCell::new(PointerTracker::new()),
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
@@ -434,6 +438,7 @@ pub fn methods() -> Vec<Method> {
     methods.extend(keyboard::methods());
     methods.extend(edit::methods());
     methods.extend(text::methods());
+    methods.extend(semantics::methods());
     methods
 }
 
@@ -471,6 +476,7 @@ impl DesenView {
         // SAFETY: `offset` is the pointer-sized `desenState` ivar of our
         // class; the instance is live and nothing else has written it.
         unsafe { view.as_object().cast::<u8>().offset(offset).cast::<*mut ViewState>().write(boxed) };
+        semantics::install(view.as_object())?;
         let types = super::foundation::NSArray::of(&[
             // SAFETY: immutable global NSPasteboardType strings.
             unsafe { super::ffi::NSPasteboardTypeFileURL },
@@ -675,6 +681,7 @@ fn tick_now(state: &ViewState) {
             });
         }
     }
+    semantics::tick(state, ticked.semantics, ticked.density, &ticked.requests);
     apply_requests(state, ticked.requests);
     paint_media(state);
 }
@@ -1562,6 +1569,7 @@ extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
         // session is free. Then the edit menu and the text session end, the
         // link and the timer (which retain the view) stop, and the HTTP
         // clients end.
+        semantics::close(state);
         state.driver.close(|mut session| {
             session.flush_storage();
             for problem in session.take_problems() {
@@ -1735,6 +1743,7 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
                 // notification comes to it once it is gone.
                 text::secure_input(&*state, false);
                 settings::stop_observing(this);
+                semantics::close(&*state);
                 drop(Box::from_raw(state));
             }
         }

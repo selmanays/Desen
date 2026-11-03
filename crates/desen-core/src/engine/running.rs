@@ -39,6 +39,8 @@ struct Names {
 /// A running package (07) as the engine's program.
 pub struct Running {
     runtime: Runtime,
+    semantics_allocation: Option<crate::base::memory::Allocation>,
+    announcement_sink: Option<Rc<dyn Fn(Vec<desen_frame::Announcement>)>>,
     names: Names,
     closed_focus_scopes: Vec<crate::interaction::focus::ClosedScope<ThingId>>,
     exits: Vec<crate::motion::exit::Change>,
@@ -78,6 +80,8 @@ impl Running {
     pub(crate) fn from_runtime(runtime: Runtime) -> Running {
         Running {
             runtime,
+            semantics_allocation: None,
+            announcement_sink: None,
             names: Names::default(),
             closed_focus_scopes: Vec::new(),
             exits: Vec::new(),
@@ -384,8 +388,11 @@ impl Running {
         &mut self,
         geometry: &Geometry<'_>,
         previous: Option<ThingRef>,
-        result: TaskResult,
+        mut result: TaskResult,
     ) -> Effects {
+        if let Some(sink) = &self.announcement_sink {
+            sink(std::mem::take(&mut result.announcements));
+        }
         if previous != self.runtime.root() {
             let snapshot = Rc::new(geometry.snapshot());
             for id in geometry.listed() {
@@ -904,6 +911,42 @@ impl Program for Running {
     fn bind_media_frame_ids(&mut self, ids: &crate::paint::FrameIds) {
         self.runtime.bind_media_frame_ids(ids);
     }
+    fn input_validation(&mut self, geometry: &Geometry<'_>, thing: ThingId) -> Option<(bool, bool)> {
+        let thing = self.ref_of(thing)?;
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.input_validation(&mut host, thing)
+    }
+
+    fn semantic_journal_accountant(&self) -> Option<Rc<dyn Fn(usize, usize)>> {
+        let owner = std::cell::RefCell::new(self.runtime.allocation_memory().own(0));
+        Some(Rc::new(move |least, most| {
+            let header = 2 * std::mem::size_of::<usize>() + std::mem::size_of_val(&owner);
+            owner.borrow_mut().resize_bounds(least + header, most + header);
+        }))
+    }
+
+    fn account_semantics(&mut self, least: usize, most: usize) {
+        if let Some(allocation) = &mut self.semantics_allocation {
+            allocation.resize_bounds(least, most);
+        } else {
+            self.semantics_allocation = Some(self.runtime.allocation_memory().own_bounds(least, most));
+        }
+    }
+
+    fn uses_announcements(&self) -> bool {
+        self.runtime.program().defs.iter().any(|def| {
+            def.leaves.slot(crate::leaf!("accessibility.role")).is_some()
+                || def.leaves.slot(crate::leaf!("accessibility.live-region.politeness")).is_some()
+        })
+    }
+    fn set_announcement_sink(&mut self, sink: Rc<dyn Fn(Vec<desen_frame::Announcement>)>) {
+        self.announcement_sink = Some(sink);
+    }
+
+    fn semantics_set(&self, thing: ThingId) -> Option<(usize, usize)> {
+        self.ref_of(thing).and_then(|r| self.runtime.semantics_set(r))
+    }
+
     fn begin_motion_frame(&mut self) {
         self.runtime.motion_begin_frame();
     }

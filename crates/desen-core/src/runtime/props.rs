@@ -81,6 +81,7 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
             }
             NodeKind::Effective { thing, leaf } => compute_effective(self, g, thing, leaf),
             NodeKind::Selection { thing } => super::selection::selected(self, g, thing),
+            NodeKind::InputValidation { thing } => input_validation(self, g, thing),
             NodeKind::WindowTextRange { thing, signal } => super::window_range::value(self, g, thing, signal),
             NodeKind::ImageInput { thing, leaf } => super::images::input(self, g, thing, leaf),
             NodeKind::MediaInput { thing, source } => super::media::input(self, g, thing, source),
@@ -88,6 +89,9 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
             NodeKind::Source { slot } => source(self, g, slot),
             NodeKind::Test { watcher } => test(self, g, watcher),
             NodeKind::IdIndex => id_index(self, g),
+            NodeKind::AccessibilityModal => super::accessibility::modal(self, g),
+            NodeKind::AccessibilityOwnership => super::accessibility::ownership(self, g),
+            NodeKind::AccessibilityLive { thing } => super::accessibility::input(self, g, thing),
         };
         self.w.budgets.pop();
         result.map_err(ReadError::Failed)
@@ -1186,6 +1190,28 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
     }
 }
 
+/// Native validation is reactive even while the input has never had focus.
+/// Reading the effective leaves records the actual value/error/rule dependencies.
+fn input_validation(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> EvalResult<Value> {
+    let kind = effective(cx, g, thing, leaf!("input.type"))?;
+    let line = matches!(&kind,Value::Symbol(kind) if &**kind == "line");
+    if !line && !matches!(&kind,Value::Symbol(kind) if &**kind == "multiline") {
+        return Ok(Value::Boolean(true));
+    }
+    let value = effective(cx, g, thing, leaf!("input.value"))?;
+    let Value::Text(value) = value else { return Ok(Value::Boolean(false)) };
+    let required = effective(cx, g, thing, leaf!("input.required"))? == Value::Boolean(true);
+    let no_error = effective(cx, g, thing, leaf!("input.validation.error"))? == Value::None;
+    let mask = if line { effective(cx, g, thing, leaf!("input.formatting.mask"))? } else { Value::None };
+    let complete = match mask {
+        Value::None => true,
+        Value::Text(mask) => crate::interaction::text_mask::Mask::parse(&mask)
+            .is_some_and(|mask| mask.complete(&value, &crate::text::EngineUnicode)),
+        _ => false,
+    };
+    Ok(Value::Boolean(!(required && value.trim().is_empty()) && no_error && complete))
+}
+
 /// A per-thing readout the engine stage maintains; unset readouts read
 /// their schema default (schema/00 §10.5).
 pub(crate) fn readout(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) -> EvalResult<Value> {
@@ -1211,6 +1237,11 @@ pub(crate) fn readout_cell(
     }
     if path == "manipulation.selected" && cx.w.canvas.is_none() {
         let id = cx.derived(g, NodeKind::Selection { thing });
+        cx.w.thing_mut(thing)?.readouts.insert(path, id);
+        return Some(id);
+    }
+    if path == "input.validation.valid" && cx.w.canvas.is_none() {
+        let id = cx.derived(g, NodeKind::InputValidation { thing });
         cx.w.thing_mut(thing)?.readouts.insert(path, id);
         return Some(id);
     }

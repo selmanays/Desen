@@ -25,6 +25,8 @@ pub enum TextInputType {
 /// A text-input session update: core → shell (spec 09 §6.1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextInputSession {
+    /// The exact runtime semantics identity, independent of the caret box.
+    pub target: Option<String>,
     pub phase: TextInputPhase,
     /// The caret box in logical window px.
     pub caret: Rect,

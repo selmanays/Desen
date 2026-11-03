@@ -11,13 +11,15 @@ fn checked(command: &mut Command) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    const SOURCES: [&str; 4] = [
+    const SOURCES: [&str; 5] = [
         "src/platform/http_protocols.m",
         "src/platform/http_cookies.m",
         "src/platform/media/protocols.m",
         "src/platform/file_protocols.m",
+        "src/platform/semantics/native_elements.m",
     ];
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/platform/semantics/public_probe.m");
     for source in SOURCES {
         println!("cargo:rerun-if-changed={source}");
     }
@@ -71,10 +73,41 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let sdk_root = String::from_utf8(root.stdout)?;
     let sdk_root = sdk_root.trim();
+    // Rust drives the final link, so include the selected Clang runtime
+    // used by Objective-C availability checks on this exact platform.
+    let runtime = Command::new("xcrun")
+        .args(["--sdk", sdk, "clang", "-target", &clang_target, "-print-libgcc-file-name"])
+        .env_remove("SDKROOT")
+        .output()?;
+    if !runtime.status.success() {
+        return Err("installed Clang runtime is unavailable".into());
+    }
+    let runtime = PathBuf::from(String::from_utf8(runtime.stdout)?.trim());
+    if !runtime.is_file() {
+        return Err("selected Clang runtime archive is unavailable".into());
+    }
+    let runtime_name = runtime
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("lib"))
+        .and_then(|s| s.strip_suffix(".a"))
+        .ok_or("unsupported Clang runtime archive name")?;
+    println!(
+        "cargo:rustc-link-search=native={}",
+        runtime.parent().ok_or("missing Clang runtime directory")?.display()
+    );
+    // The installed runtime may be a universal archive. Keep it as a named
+    // final-link dependency: Apple's linker selects the target architecture;
+    // rustc must not try to bundle the fat archive into this crate's rlib.
+    println!("cargo:rustc-link-lib=static:-bundle={runtime_name}");
     let out = PathBuf::from(env::var("OUT_DIR")?);
     let archive = out.join("libdesen_http_protocols.a");
+    let mut sources = SOURCES.to_vec();
+    if env::var_os("CARGO_FEATURE_NATIVE_TESTS").is_some() {
+        sources.push("src/platform/semantics/public_probe.m");
+    }
     let mut objects = Vec::new();
-    for source in SOURCES {
+    for source in sources {
         let object = out
             .join(PathBuf::from(source).file_stem().ok_or("missing native source stem")?)
             .with_extension("o");
@@ -89,7 +122,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "-isysroot",
                 sdk_root,
                 "-fblocks",
-                "-fno-objc-arc",
+                if source == "src/platform/semantics/public_probe.m"
+                    || source == "src/platform/semantics/native_elements.m"
+                {
+                    "-fobjc-arc"
+                } else {
+                    "-fno-objc-arc"
+                },
                 "-c",
                 source,
                 "-o",
@@ -104,5 +143,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     checked(&mut ar)?;
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=desen_http_protocols");
+    // This shared SDK translation unit owns native semantic elements. Its
+    // target UI framework is already the corresponding shell's platform.
+    println!("cargo:rustc-link-lib=framework={}", if os == "macos" { "AppKit" } else { "UIKit" });
     Ok(())
 }

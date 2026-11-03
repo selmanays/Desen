@@ -231,6 +231,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 | `select-all` | `token: u64?` (§5.10) |
 | `drop` | `phase: enter \| over \| leave \| drop`, `position`, `offered: list<files \| plain-text>`, `modifiers`, `files: list<File>`, `text: text?` |
 | `assist` | `node` (semantics node id'si), `action: activate \| focus \| increment \| decrement \| dismiss \| scroll-forward \| scroll-backward \| scroll-into-view \| invoke(name)` |
+| `assist-cursor` | `node: text?`; shell’in gerçekten gözlediği erişilebilirlik hedefi veya ayrılma |
 | `back` | alan yok |
 | `deep-link` | `url: text` |
 | `history-back` | `url: text` (tarayıcının gittiği girişin package'a göre adresi) |
@@ -470,7 +471,9 @@ SemanticsDiff = { add: list<SemanticsNode>, update: list<SemanticsNode>, remove:
                   focus: text?, announcements: list<{ text: text, politeness: polite | assertive }> }
 SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
                   description: text, value: text?, states: map<any>,
-                  relations: map<list<text>>, actions: list<symbol>, bounds: Rect,
+                  relations: map<list<text>>, actions: list<symbol>,
+                  custom-actions: list<{ name: text, label: text }>,
+                  name-from-relation: boolean, description-from-relation: boolean, bounds: Rect,
                   live: { politeness: off | polite | assertive, atomic: boolean, busy: boolean }?,
                   protected: boolean }
 ```
@@ -482,6 +485,10 @@ SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
 3. `focus`, focus'taki node'un id'sidir. Her diff o anki focus'u taşır; focus'taki thing bir node değilse ya da focus'ta thing yoksa `none`'dır. `announcements`, bu frame'in task'larındaki live region duyurularıdır, sırasıyla.
 4. `protected` bir `secure-entry` input'udur: node değer taşımaz.
 5. Hangi thing'in node olduğu, rolü, adı ve duyuruların kuralları [schema/05](schema/05-motion-responsive-system-structure.md)'tedir. Shell diff'i platformun accessibility API'sine çevirir.
+
+`custom-actions` gerçek `invoke(name)` anahtarı ve tasarımın label’ını ayrı taşır; yalnız sunulmuş güncel eylem çağrılabilir. İki `*-from-relation` alanı A4 önceliğiyle seçilmiş ad/açıklamanın ilişkiden gelip gelmediğini taşır; shell daha öncelikli açık label’ı ilişki özniteliğiyle değiştirmez.
+
+`assist-cursor` klavye focus’unu değiştirmeyen gerçek platform gözlemidir; `assist focus` eyleminden türetilmez. `node` güncel runtime identity’sidir; `none` önceki hedefi temizler. Core bunu retention/reveal için kullanır. Platformun gözleyemediği sanal imleç hareketi klavye focus’u veya arama sonucundan uydurulmaz.
 
 ### 5.10 Input sonuçları
 
@@ -518,7 +525,7 @@ SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
 ### 6.1 Session: core → shell
 
 ```text
-text-input = { phase: open | update | close, caret: Rect, value: text,
+text-input = { phase: open | update | close, target: text?, caret: Rect, value: text,
                selection: { start: u32, end: u32 }, preedit: { start: u32, end: u32 }?,
                type: line | multiline, keyboard-type: symbol, autocomplete: symbol?,
                secure: boolean, readonly: boolean, editable: boolean, reset: boolean }
@@ -531,6 +538,8 @@ text-input = { phase: open | update | close, caret: Rect, value: text,
 4. `keyboard-type` ve `autocomplete` input'un satırlarından gelir ([schema/03](schema/03-interaction-input.md)).
 5. `reset: true`, değerin input'un kendi edit'i dışında değiştiğini ya da core'un sürmekte olan composition'ı kendisinin bitirdiğini söyler (örneğin input readonly ya da düzenlenemez olunca). Shell sürmekte olan composition'ı ve kendi IME durumunu atar; IME'nin bu sırada yaptığı eklemeleri ve komutları core'a göndermez. Shell'in `compose-end` ya da `compose-cancel` ile bitirdiği composition reset istemez.
 6. `secure: true` olan bir session'da shell platformun güvenli metin girişini kullanır: autocorrect, öneriler ve dikte kapalıdır, metin hiçbir yere kaydedilmez.
+
+`target`, gerçek metin oturumunun runtime identity’sidir; embedded kaynakta host namespace’iyle taşınır. Var olan native text/IME oturumu ve Core focus owner’ı düzenlemeyi yönlendirir; bu metadata ikinci bir input hedef seçicisi değildir.
 
 ### 6.2 Text olayları: shell → core
 

@@ -552,7 +552,19 @@ fn items(
         );
         (Some(image), rect)
     } else {
-        (None, NSRect::new(f64::from(point.x), f64::from(point.y), 0.0, 0.0))
+        // AppKit requires a nonempty dragging frame even when contents is nil.
+        // A hidden preview has no image geometry; use the real view bounds,
+        // which remain invisible, rather than inventing a one-pixel image.
+        // SAFETY: the live platform view owns these point-space bounds.
+        let bounds: NSRect = unsafe { send(state.view, sel!(c"bounds"), ()) };
+        if !bounds.size.width.is_finite()
+            || !bounds.size.height.is_finite()
+            || bounds.size.width <= 0.0
+            || bounds.size.height <= 0.0
+        {
+            return Err(Error::Unavailable("nonempty native drag view bounds"));
+        }
+        (None, bounds)
     };
     let contents = image.as_ref().map_or(nil(), |object| object.as_object());
     if let Some(text) = &offer.text {
@@ -575,8 +587,9 @@ fn items(
         let queue = promise_write_queue(state)?;
         let provider = promise(&name, size, reader, queue)?;
         let first = keep.is_empty();
-        let frame = if first { rect } else { NSRect::new(rect.origin.x, rect.origin.y, 0.0, 0.0) };
-        keep.push(item(provider.as_object(), frame, if first { contents } else { nil() })?);
+        // Nil contents hides later items; a zero frame throws NSRangeException.
+        // All providers share the same real frame and only the first paints it.
+        keep.push(item(provider.as_object(), rect, if first { contents } else { nil() })?);
     }
     if keep.is_empty() {
         return Err(Error::Unavailable("drag pasteboard data"));

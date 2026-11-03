@@ -14,6 +14,20 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-11-01 — Sekiz işin ürün geliştirme hedefi
+
+**Soru.** Kurucu sekiz işin sonunda Desen ile üretim için gerçek ürün geliştirebileceğimiz altyapıya ulaşılıp ulaşılmayacağını sordu.
+
+**Yanıt ve sınır.** Evet, amaç App/genel yazarlık hattı ile tasarlanan arayüzün geliştiricinin backend binding’lerine bağlandığı yeniden kullanılabilir altyapıdır; [ürün ilkeleri](decisions.md) değişmedi. Sekiz kapsamın son doğrulamaları ve App teslimi bitmeden üretime hazır veya kusursuz denmez; her ürünün kendine ait kabul/yayın işi ayrıca vardır. Önceki 6–7 saat tahmini yanlıştı. Bağımsız yeni hedef açmadan özgün A1–A8 açıkları kapatılır. **Durum: uygulanıyor.**
+
+Kurucu aynı gün3–4 saat sonra biten ana iş olup olmadığını ve çalışmanın dağılıp dağılmadığını tekrar sordu. Bu sürede yeni bir A1–A8 başlığı uçtan uca kapanmadı; geçen dar düzeltmeler yeni SDK/App teslimi sayılmaz. Erken geniş tanı koşusu yönetim hatası olarak kaydedildi; aynı programla ilgili dar kontroller bitirilip tam kapılar son kaynağa toplanır. Özgün kapsam korunur; yeni bağımsız hedef açılmaz.
+
+## 2026-11-01 — Emoji dosyası ve şekillendirme hatası
+
+**Karar: onaylandı, uygulama sürüyor.** Kurucu Mozilla Twemoji v0.7.0 fontunun indirilmesini ve şekillendirme sınırında kaynak metni koruyan, başarısız glyph üretimini yayımlamayan, açık tanı veren genel davranışı onayladı. İlk sorudaki R7214 zaten THING_DEPTH için ayrıdır; yeni davranış R7215 kullanır, R7214 değiştirilmez. Başarısız paragraph/run eski ya da kısmi glyph/metric bırakmaz; diğer geçerli çizim sürer. Sessiz başka font ya da uydurma glyph ile hata gizlenmez.
+
+[Exact kaynak makbuzu](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/completion-audit-20261101/approved-emoji-source1/import-receipt.json)1.474.284B font, SHA2566d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e, COLR0/CPAL ve bütün tablo checksum'larını taşır. Lisans/attribution korunur. Bu Twemoji14 kaynağı tek başına engine Unicode16'nın bütün RGI dizilerinin kapsandığı anlamına gelmez; kurulu motor/App desteği henüz ilan edilmez. Font baytlarının yeni teslimi minor sürüm gerektirir.
+
 ## 2026-10-31 — Doğrulanmış SDK kurulum yetkisi
 
 **Kurucu kararı.** “sdk kurulumunu bana sormana gerek yok”. Bu proje kapsamındaki doğrulanmış, yerelde üretilen Desen SDK arşivlerini kurma ve pin güncelleme işi Codex’e devredildi; her farklı arşiv için yeniden onay sorulmaz. Kaynak/arşiv hash, envanter/boyut/mod, değişmez SDK ve bağımsız tüketici doğrulamaları korunur. Diğer indirme/kurulum, global ayar ve yayın yetkileri bu karardan çıkarılmaz. [Agent talimatı](../AGENTS.md#working-with-the-founder) güncellendi. **Durum: kapandı.**

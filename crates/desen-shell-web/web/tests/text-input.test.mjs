@@ -51,6 +51,7 @@ globalThis.document = Object.assign(new EventTarget(), {
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
 const { WebShell } = await import('../desen.js');
 const { OutgoingDrag } = await import('../outgoing-drag.js');
+const { SemanticsDOM } = await import('../semantics.js');
 
 test('platform selectionchange moves the active text caret and range in code points', () => {
   const s = shell();
@@ -103,6 +104,7 @@ function shell() {
     input(value) { this.sent.push(value); return this.sent.length; },
   });
   s.files = new Map();
+  s.semantics = new SemanticsDOM({ document, send: (node, action) => s.input({ type: 'assist', node, action }) });
   s.outgoingDrag = new OutgoingDrag({ files: s.files, respond: (id, part) => s.data(id, part) });
   s.createTextElements();
   s.listen();

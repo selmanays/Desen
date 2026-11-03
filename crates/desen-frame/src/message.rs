@@ -67,6 +67,8 @@ pub enum InputKind {
     },
     Drop(DropInput),
     Assist(AssistInput),
+    /// A platform-reported AT cursor fact; never a keyboard Focus action.
+    AssistCursor(Option<String>),
     Back,
     DeepLink {
         url: String,

@@ -2662,9 +2662,13 @@ mod action_timers;
 
 mod authored_media;
 
+mod accessibility_regressions;
+mod authored_accessibility;
 mod canvas_shapes;
 
 mod color_fonts;
+
+mod input_validation_mask;
 
 mod font_failures;
 mod font_outline_faults;

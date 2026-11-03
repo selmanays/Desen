@@ -144,6 +144,27 @@ pub trait Program: Scene {
         false
     }
     fn bind_media_frame_ids(&mut self, _ids: &crate::paint::FrameIds) {}
+    /// Native readouts are not assignable schema leaves.
+    fn input_validation(&mut self, _geometry: &Geometry<'_>, _thing: ThingId) -> Option<(bool, bool)> {
+        None
+    }
+
+    fn semantic_journal_accountant(&self) -> Option<Rc<dyn Fn(usize, usize)>> {
+        None
+    }
+
+    fn account_semantics(&mut self, _least: usize, _most: usize) {}
+
+    fn uses_announcements(&self) -> bool {
+        false
+    }
+    fn set_announcement_sink(&mut self, _sink: Rc<dyn Fn(Vec<desen_frame::Announcement>)>) {}
+
+    /// Nearest actual ancestor-or-self each copy, including dormant copies.
+    fn semantics_set(&self, _thing: ThingId) -> Option<(usize, usize)> {
+        None
+    }
+
     fn begin_motion_frame(&mut self) {}
     fn motion_frame(&mut self, _geometry: &Geometry<'_>, _time: f64) -> bool {
         false

@@ -272,6 +272,7 @@ impl ShellRequest {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TickReport {
     pub frame: Option<FrameReport>,
+    pub semantics: Option<desen_frame::SemanticsDiff>,
     pub requests: Vec<ShellRequest>,
     pub inputs: Vec<InputResult>,
     pub schedule: Schedule,
@@ -502,6 +503,7 @@ impl Host {
                     .collect();
                 HostOutput::Tick(TickReport {
                     frame,
+                    semantics: tick.semantics,
                     requests,
                     inputs: tick.inputs,
                     schedule: tick.schedule,

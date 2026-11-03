@@ -257,6 +257,7 @@ export async function loadArchives(
       continue;
     }
     const hash = candidate.hash === null ? null : unhex(candidate.hash);
+    shell.semantics?.reset();
     shell.media?.reset();
     shell.mediaFrames?.reset();
     const loaded = await shell.engine.load(now(), bytes, bindings, hash);

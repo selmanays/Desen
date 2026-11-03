@@ -25,5 +25,10 @@ name = "uikit_precontact"
 harness = false
 required-features = ["native-tests"]
 
+[[test]]
+name = "uikit_semantics"
+harness = false
+required-features = ["native-tests"]
+
 [lints]
 workspace = true

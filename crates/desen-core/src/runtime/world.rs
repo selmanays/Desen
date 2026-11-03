@@ -452,6 +452,11 @@ impl NodeKinds {
 /// What a derived node computes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
+    AccessibilityModal,
+    AccessibilityOwnership,
+    AccessibilityLive {
+        thing: ThingRef,
+    },
     Derived {
         thing: ThingRef,
         layer: LayerKind,
@@ -525,6 +530,9 @@ pub(crate) enum NodeKind {
         leaf: Leaf,
     },
     Selection {
+        thing: ThingRef,
+    },
+    InputValidation {
         thing: ThingRef,
     },
     WindowTextRange {
@@ -897,6 +905,7 @@ pub(crate) struct World {
     pub watchers: Vec<Option<Watcher>>,
     pub free_watchers: Vec<u32>,
     pub nodes: NodeKinds,
+    pub accessibility: Option<Box<super::accessibility::Accessibility>>,
     pub presentations: super::presentation::Presentations,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
@@ -1286,6 +1295,9 @@ impl World {
             watchers,
             free_watchers,
             nodes,
+            // This sparse owner's real allocation is charged to the same
+            // Memory returned by images.allocation_bounds below.
+            accessibility: _,
             presentations,
             root: _,
             root_slot: _,

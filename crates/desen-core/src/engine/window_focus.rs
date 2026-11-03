@@ -28,9 +28,19 @@ pub(crate) struct Change {
     pub cause: Cause,
 }
 
+struct SemanticLedger(Rc<dyn Fn(usize, usize)>);
+impl std::fmt::Debug for SemanticLedger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SemanticLedger")
+    }
+}
+
 #[derive(Default, Debug)]
 struct Window {
     focused: Option<Target>,
+    semantic_ledger: Option<SemanticLedger>,
+    assistive: Option<Target>,
+    assistive_changes: Vec<(Option<Target>, Option<Target>, f64)>,
     changes: Vec<Change>,
     keys: crate::interaction::keys::KeyTracker<Target>,
     session: Option<Session>,
@@ -39,6 +49,8 @@ struct Window {
     /// At most one ordinary text selection across the real opaque source scopes.
     text_selection_scope: Option<Rc<[SourceOwner]>>,
     text_selection_lease: u64,
+    /// Committed task order is shared by all native scopes of this window.
+    announcements: Vec<(Rc<[SourceOwner]>, desen_frame::Announcement)>,
 }
 
 #[derive(Clone, Debug)]
@@ -55,7 +67,46 @@ impl Default for Context {
 }
 
 impl Context {
-    pub(crate) fn bind_child(&mut self, parent: &Self, owner: SourceOwner, enabled: bool) {
+    pub(crate) fn needs_semantic_ledger(&self) -> bool {
+        self.is_root() && self.window.borrow().semantic_ledger.is_none()
+    }
+    pub(crate) fn semantic_ledger(&self, ledger: Rc<dyn Fn(usize, usize)>) {
+        if !self.is_root() {
+            return;
+        }
+        self.window.borrow_mut().semantic_ledger = Some(SemanticLedger(ledger));
+        self.fit_semantic_journal();
+    }
+    fn fit_semantic_journal(&self) {
+        use crate::base::{bytes::Count, hash::WordSet};
+        let window = self.window.borrow();
+        let Some(ledger) = &window.semantic_ledger else { return };
+        let bytes = [Count::Least, Count::Most].map(|count| {
+            // The real shared Window allocation also contains the inline AT
+            // identity/queue headers; dynamic semantic owners are counted below.
+            2 * std::mem::size_of::<usize>()
+                + std::mem::size_of::<std::cell::RefCell<Window>>()
+                + semantic_payload_bytes(&window, count, &mut WordSet::default())
+        });
+        (ledger.0)(bytes[0], bytes[1]);
+    }
+    pub(crate) fn announce(&self, notices: Vec<desen_frame::Announcement>) {
+        if notices.is_empty() {
+            return;
+        }
+        self.window.borrow_mut().announcements.extend(notices.into_iter().map(|n| (self.scope.clone(), n)));
+        self.fit_semantic_journal();
+    }
+    pub(crate) fn take_announcements(&self) -> Vec<(Rc<[SourceOwner]>, desen_frame::Announcement)> {
+        let notices = if self.is_root() {
+            std::mem::take(&mut self.window.borrow_mut().announcements)
+        } else {
+            Vec::new()
+        };
+        self.fit_semantic_journal();
+        notices
+    }
+    pub(crate) fn bind_child(&mut self, parent: &Self, owner: SourceOwner, enabled: bool) -> bool {
         let same = Rc::ptr_eq(&self.window, &parent.window)
             && self.scope.len() == parent.scope.len() + 1
             && self.scope.starts_with(&parent.scope)
@@ -66,7 +117,41 @@ impl Context {
             self.window = parent.window.clone();
             self.scope = scope.into();
         }
-        self.enabled = parent.enabled && enabled;
+        let enabled = parent.enabled && enabled;
+        let changed = !same || self.enabled != enabled;
+        self.enabled = enabled;
+        changed
+    }
+
+    pub(crate) fn assistive(&self) -> Option<ThingId> {
+        self.window.borrow().assistive.as_ref().filter(|t| t.scope == self.scope).map(|t| t.target.thing())
+    }
+    pub(crate) fn set_assistive(&self, target: Option<ThingId>, time: f64) {
+        let mut window = self.window.borrow_mut();
+        if target.is_none()
+            && !self.is_root()
+            && window.assistive.as_ref().is_none_or(|t| t.scope != self.scope)
+        {
+            return;
+        }
+        let next =
+            target.map(|target| Target { scope: self.scope.clone(), target: FocusTarget::Thing(target) });
+        if window.assistive == next {
+            return;
+        }
+        let old = std::mem::replace(&mut window.assistive, next.clone());
+        window.assistive_changes.push((old, next, time));
+        drop(window);
+        self.fit_semantic_journal();
+    }
+    pub(crate) fn take_assistive_changes(&self) -> Vec<(Option<Target>, Option<Target>, f64)> {
+        let changes = if self.is_root() {
+            std::mem::take(&mut self.window.borrow_mut().assistive_changes)
+        } else {
+            Vec::new()
+        };
+        self.fit_semantic_journal();
+        changes
     }
 
     pub(crate) fn text_selection_revision(&self) -> u64 {
@@ -145,6 +230,15 @@ impl Context {
 
     pub(crate) fn retire(&self, owner: SourceOwner, cause: Cause) {
         let mut window = self.window.borrow_mut();
+        window.announcements.retain(|(scope, _)| {
+            !(scope.starts_with(&self.scope) && scope.get(self.scope.len()) == Some(&owner))
+        });
+        if window.assistive.as_ref().is_some_and(|target| {
+            target.scope.starts_with(&self.scope) && target.scope.get(self.scope.len()) == Some(&owner)
+        }) {
+            let old = window.assistive.take();
+            window.assistive_changes.push((old, None, cause.time));
+        }
         let selection_retires = window.text_selection_scope.as_ref().is_some_and(|scope| {
             scope.starts_with(&self.scope) && scope.get(self.scope.len()) == Some(&owner)
         });
@@ -160,6 +254,8 @@ impl Context {
             window.session = None;
             window.changes.push(Change { old, new: None, cause });
         }
+        drop(window);
+        self.fit_semantic_journal();
     }
 
     pub(crate) fn take_changes(&self) -> Vec<Change> {
@@ -344,6 +440,50 @@ impl Context {
     }
 }
 
+fn semantic_payload_bytes(
+    window: &Window,
+    count: crate::base::bytes::Count,
+    seen: &mut crate::base::hash::WordSet<usize>,
+) -> usize {
+    use std::mem::size_of;
+    let mut bytes = window.announcements.capacity()
+        * size_of::<(Rc<[SourceOwner]>, desen_frame::Announcement)>()
+        + window.announcements.iter().map(|(_, n)| n.text.capacity()).sum::<usize>()
+        + window.assistive_changes.capacity() * size_of::<(Option<Target>, Option<Target>, f64)>();
+    let mut scope = |scope: &Rc<[SourceOwner]>| {
+        bytes += count
+            .shared(
+                scope.as_ptr() as usize,
+                Rc::strong_count(scope),
+                2 * size_of::<usize>() + size_of_val(scope.as_ref()),
+                seen,
+            )
+            .unwrap_or(0);
+    };
+    for (path, _) in &window.announcements {
+        scope(path);
+    }
+    if let Some(target) = &window.assistive {
+        scope(&target.scope);
+    }
+    for (old, new, _) in &window.assistive_changes {
+        for t in [old, new].into_iter().flatten() {
+            scope(&t.scope);
+        }
+    }
+    bytes
+}
+impl Context {
+    #[cfg(test)]
+    pub(crate) fn semantic_payload_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        if self.is_root() { semantic_payload_bytes(&self.window.borrow(), count, seen) } else { 0 }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn oracle_target(t: &Target) -> crate::runtime::OracleValue {
     use crate::runtime::oracle::{record, uint};
@@ -371,6 +511,7 @@ impl Context {
             let v = &s.value;
             record([
                 ("owner", oracle_target(&s.owner)),
+                ("target", optional(v.target.as_deref(), text)),
                 ("phase", tag(v.phase)),
                 ("caret", frame_rect(v.caret)),
                 ("value", text(&v.value)),
@@ -401,6 +542,17 @@ impl Context {
             ("scope", oracle_scope(&self.scope)),
             ("enabled", boolean(self.enabled)),
             ("focused", optional(w.focused.as_ref(), oracle_target)),
+            ("assistive", optional(w.assistive.as_ref(), oracle_target)),
+            (
+                "assistive-changes",
+                sequence(w.assistive_changes.iter().map(|(old, new, t)| {
+                    record([
+                        ("old", optional(old.as_ref(), oracle_target)),
+                        ("new", optional(new.as_ref(), oracle_target)),
+                        ("time", real(*t)),
+                    ])
+                })),
+            ),
             (
                 "changes",
                 sequence(w.changes.iter().map(|c| {
@@ -428,6 +580,16 @@ impl Context {
             ),
             ("text-selection-scope", optional(w.text_selection_scope.as_ref(), |s| oracle_scope(s))),
             ("text-selection-lease", uint(w.text_selection_lease)),
+            (
+                "announcements",
+                sequence(w.announcements.iter().map(|(scope, n)| {
+                    record([
+                        ("scope", oracle_scope(scope)),
+                        ("text", text(&n.text)),
+                        ("politeness", tag(n.politeness)),
+                    ])
+                })),
+            ),
         ])
         // semantic_ledger is an accounting callback, not authored/future
         // behavior. It is neither called nor serialized by this observer.

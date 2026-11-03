@@ -131,6 +131,8 @@ const MESSAGES = {
   'select-all': input(10, { type: 'select-all', token: null }),
   'select-all-menu': input(10, { type: 'select-all', token: 9007199254740993n }),
   drop: input(11, { type: 'drop', phase: 'drop', position: P, offered: ['files', 'plain-text'], modifiers: mods(true, true, false, false), files: [{ ...FILE, bytes: null }], text: 't' }),
+  'assist-cursor': { t:4998,type:'input',id:71n,input:{type:'assist-cursor',node:'screens/home.dsn#home/item'} },
+  'assist-cursor-clear': { t:4999,type:'input',id:72n,input:{type:'assist-cursor',node:null} },
   'assist-invoke': input(12, { type: 'assist', node: '/a/b', action: { invoke: 'expand' } }),
   'assist-activate': input(13, { type: 'assist', node: 'n', action: 'activate' }),
   back: input(14, { type: 'back' }),
@@ -169,6 +171,7 @@ const MESSAGES = {
 };
 
 const SESSION = {
+  target:'screens/access.dsn#access/editor',
   type: 'text-input',
   phase: 'update',
   caret: { x: 1, y: 2, width: 1.5, height: 16 },
@@ -228,6 +231,14 @@ const OUTPUTS = {
   'media-empty': { type: 'media', frame: null },
   'media-frame': { type: 'media', frame: { width: 16, height: 12, damage: [{ x: 2, y: 3, width: 4, height: 5 }] } },
   'tick-empty': { type: 'tick', frame: null, requests: [], inputs: [], schedule: { due: null, vsync: false }, diagnostics: [] },
+  'tick-semantics': { type:'tick',frame:null,requests:[],inputs:[],schedule:{due:null,vsync:false},diagnostics:[],
+    semantics:{add:[{id:'screens/access.dsn#access/control',parent:null,index:0,role:'slider',name:'Actual name',
+      description:'Actual description',value:null,states:[['value-now','2'],['language','en']],
+      relations:[['controls',['screens/access.dsn#access/panel']]],actions:['increment','invoke'],
+      customActions:[{name:'archive',label:'Archive selected note'}],nameFromRelation:false,descriptionFromRelation:true,
+      bounds:{x:1,y:2,width:30,height:40},live:{politeness:'polite',atomic:true,busy:false},protected:true}],
+      update:[],remove:['retired-generation'],focus:null,
+      announcements:[{text:'First',politeness:'polite'},{text:'Second',politeness:'assertive'}]}},
   'tick-full': {
     type: 'tick',
     frame: { width: 2560, height: 1600, damage: [{ x: 0, y: 0, width: 2560, height: 1600 }] },

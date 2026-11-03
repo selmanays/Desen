@@ -314,6 +314,7 @@ fn normalize_message(v: &mut desen_frame::Message, b: &mut Vec<u64>) {
             | InputKind::Clipboard(_)
             | InputKind::SelectAll { .. }
             | InputKind::Assist(_)
+            | InputKind::AssistCursor(_)
             | InputKind::Back
             | InputKind::DeepLink { .. }
             | InputKind::HistoryBack { .. } => {}

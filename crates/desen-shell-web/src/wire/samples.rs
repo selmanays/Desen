@@ -395,6 +395,20 @@ pub fn messages() -> Vec<(&'static str, Message)> {
             ),
         ),
         (
+            "assist-cursor",
+            msg(
+                4998.0,
+                MessageBody::Input(Input {
+                    id: 71,
+                    kind: InputKind::AssistCursor(Some("screens/home.dsn#home/item".into())),
+                }),
+            ),
+        ),
+        (
+            "assist-cursor-clear",
+            msg(4999.0, MessageBody::Input(Input { id: 72, kind: InputKind::AssistCursor(None) })),
+        ),
+        (
             "data-end",
             msg(
                 5000.0,
@@ -421,6 +435,7 @@ pub fn messages() -> Vec<(&'static str, Message)> {
 
 pub fn session() -> TextInputSession {
     TextInputSession {
+        target: Some("screens/access.dsn#access/editor".into()),
         phase: TextInputPhase::Update,
         caret: Rect { x: 1.0, y: 2.0, width: 1.5, height: 16.0 },
         value: "añb".into(),
@@ -475,6 +490,42 @@ pub fn outputs() -> Vec<(&'static str, Output)> {
             },
         ),
         ("tick-empty", Output::Tick(TickReport::default())),
+        (
+            "tick-semantics",
+            Output::Tick(TickReport {
+                semantics: Some(SemanticsDiff {
+                    add: vec![SemanticsNode {
+                        id: "screens/access.dsn#access/control".into(),
+                        parent: None,
+                        index: 0,
+                        role: "slider".into(),
+                        name: "Actual name".into(),
+                        description: "Actual description".into(),
+                        value: None,
+                        states: vec![("value-now".into(), "2".into()), ("language".into(), "en".into())],
+                        relations: vec![("controls".into(), vec!["screens/access.dsn#access/panel".into()])],
+                        actions: vec!["increment".into(), "invoke".into()],
+                        custom_actions: vec![CustomAction {
+                            name: "archive".into(),
+                            label: "Archive selected note".into(),
+                        }],
+                        name_from_relation: false,
+                        description_from_relation: true,
+                        bounds: Rect { x: 1.0, y: 2.0, width: 30.0, height: 40.0 },
+                        live: Some(Live { politeness: Politeness::Polite, atomic: true, busy: false }),
+                        protected: true,
+                    }],
+                    update: vec![],
+                    remove: vec!["retired-generation".into()],
+                    focus: None,
+                    announcements: vec![
+                        Announcement { text: "First".into(), politeness: Politeness::Polite },
+                        Announcement { text: "Second".into(), politeness: Politeness::Assertive },
+                    ],
+                }),
+                ..TickReport::default()
+            }),
+        ),
         (
             "tick-full",
             Output::Tick(TickReport {
@@ -608,6 +659,7 @@ pub fn outputs() -> Vec<(&'static str, Output)> {
                 ],
                 schedule: Schedule { due: Some(1_700_000_000_123.5), vsync: true },
                 diagnostics: vec![diagnostic],
+                semantics: None,
             }),
         ),
         ("tick-http", Output::Tick(TickReport { requests: http_requests(), ..TickReport::default() })),

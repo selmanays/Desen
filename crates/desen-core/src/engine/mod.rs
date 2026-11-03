@@ -283,7 +283,9 @@ impl Engine {
         owner: crate::runtime::library_live::SourceOwner,
         enabled: bool,
     ) {
-        self.input.window.bind_child(parent, owner, enabled);
+        if self.input.window.bind_child(parent, owner, enabled) {
+            self.bind_announcements();
+        }
     }
 
     pub(crate) fn project_window_path(
@@ -340,7 +342,39 @@ impl Engine {
         }
     }
 
+    pub(crate) fn project_assistive_path(
+        &mut self,
+        path: &[crate::runtime::library_live::SourceOwner],
+        time: f64,
+        out: &mut TickOutput,
+    ) {
+        let mut task = TaskOut::default();
+        {
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                env: &self.environment,
+                t: time,
+                out: &mut task,
+                boundary: None,
+            };
+            self.input.project_assistive_task(&mut cx);
+        }
+        self.finish_task(task, time, out);
+        if let Some((owner, rest)) = path.split_first() {
+            self.embedded.project_assistive_path(*owner, rest, time, out);
+        }
+    }
+
     fn project_window_changes(&mut self, out: &mut TickOutput) {
+        for (old, new, time) in self.input.window.take_assistive_changes() {
+            if let Some(old) = old {
+                self.project_assistive_path(&old.scope, time, out);
+            }
+            if let Some(new) = new {
+                self.project_assistive_path(&new.scope, time, out);
+            }
+        }
         for change in self.input.window.take_changes() {
             if let Some(old) = &change.old {
                 self.project_window_path(&old.scope, change.cause, out);
@@ -410,6 +444,7 @@ impl Engine {
     pub fn with_program(program: Box<dyn Program>) -> Self {
         let mut engine = Engine { phase: Phase::Loaded, program, ..Engine::new() };
         engine.bind_media_frame_ids();
+        engine.bind_announcements();
         engine
     }
 
@@ -421,6 +456,19 @@ impl Engine {
 
     /// An engine that draws `scene` without behavior (see
     /// [`program::Inert`]). Headless drawing tests run this way.
+    fn bind_announcements(&mut self) {
+        if self.input.window.needs_semantic_ledger()
+            && let Some(ledger) = self.program.semantic_journal_accountant()
+        {
+            self.input.window.semantic_ledger(ledger);
+        }
+
+        if self.program.uses_announcements() {
+            let window = self.input.window.clone();
+            self.program.set_announcement_sink(std::rc::Rc::new(move |notices| window.announce(notices)));
+        }
+    }
+
     pub fn with_scene<S: Scene + 'static>(scene: S) -> Self {
         Engine::with_program(Box::new(Inert(scene)))
     }
@@ -616,6 +664,7 @@ impl Engine {
         self.embedded_sources = crate::runtime::library_sources::embedded_sources(&folder);
         self.program = Box::new(running);
         self.bind_media_frame_ids();
+        self.bind_announcements();
         self.document = Some(document);
         self.phase = Phase::Loaded;
         result
@@ -1260,6 +1309,24 @@ impl Engine {
         if self.embedded.is_empty() {
             self.embedded_semantics = None;
         }
+        let notices: Vec<_> = self
+            .input
+            .window
+            .take_announcements()
+            .into_iter()
+            .filter(|(scope, _)| self.source_semantics_alive(scope))
+            .map(|(_, notice)| notice)
+            .collect();
+        if !notices.is_empty() {
+            let focus = match &self.embedded_semantics {
+                Some(composition) => composition.native_focus().cloned(),
+                None => self.semantics.native_focus().cloned(),
+            };
+            out.semantics
+                .get_or_insert_with(|| desen_frame::SemanticsDiff { focus, ..Default::default() })
+                .announcements
+                .extend(notices);
+        }
         if paint {
             self.drawn = Some((self.program.version(), editing));
         }
@@ -1298,7 +1365,7 @@ impl Engine {
                 || self.program.data_pending();
             out.schedule.vsync |= self.dirty;
         }
-        self.input.session_requests(&self.pipeline);
+        self.input.session_requests(&self.pipeline, &*self.program);
         self.window_session_requests(&mut out.requests);
         self.input.close_menu(&self.pipeline, &mut out.requests);
         self.pipeline.report_font_failures(self.program.as_scene());
@@ -1438,6 +1505,15 @@ impl Engine {
             }));
             return;
         }
+        if let InputKind::AssistCursor(Some(id)) = &input.kind
+            && let Some((owner, node)) = self.embedded_semantics.as_ref().and_then(|c| c.route(id))
+            && self.source_semantics_alive(&[owner])
+        {
+            let mut native = input.clone();
+            native.kind = InputKind::AssistCursor(Some(node));
+            self.source_input_task(owner, &native, input_ids, t, boundary, out);
+            return;
+        }
         if let InputKind::Assist(assist) = &input.kind
             && let Some((owner, node)) =
                 self.embedded_semantics.as_ref().and_then(|composition| composition.route(&assist.node))
@@ -1516,6 +1592,14 @@ impl Engine {
                 InputKind::SelectAll { token } => self.input.select_all_input(&mut cx, *token),
                 InputKind::Gesture(gesture) => self.input.gesture_input(&mut cx, gesture),
                 InputKind::Swipe(swipe) => self.input.swipe_input(&mut cx, swipe),
+                InputKind::AssistCursor(id) => match id {
+                    None => self.input.assistive_input(&mut cx, None),
+                    Some(id) => {
+                        if let Some(target) = self.semantics.target(id) {
+                            self.input.assistive_input(&mut cx, Some(target));
+                        }
+                    }
+                },
                 InputKind::Assist(assist) => {
                     if let Some(target) = self.semantics.link_target(&assist.node) {
                         self.input.assist_link(&mut cx, assist, Some(target));
@@ -1658,12 +1742,35 @@ impl Engine {
         input_boundary::parent_rect(&self.pipeline.geometry(), owner.thing, child)
     }
 
+    fn source_semantics_alive(&self, path: &[crate::runtime::library_live::SourceOwner]) -> bool {
+        let Some((owner, rest)) = path.split_first() else { return true };
+        // The same current A1/A2/Source placement, not keyboard input permission.
+        self.semantics.source_anchor(&self.pipeline, owner.thing).is_some()
+            && self.embedded.input_engine(*owner).is_some_and(|child| child.source_semantics_alive(rest))
+    }
+
+    pub(crate) fn source_identity(
+        &self,
+        path: &[crate::runtime::library_live::SourceOwner],
+        id: &str,
+    ) -> Option<String> {
+        let Some((owner, rest)) = path.split_first() else { return Some(id.to_string()) };
+        if !self.source_can_receive(*owner) {
+            return None;
+        }
+        let child = self.embedded.input_engine(*owner)?.source_identity(rest, id)?;
+        Some(format!("{}/+{}", self.program.identity(owner.thing)?, child))
+    }
+
     fn window_session_requests(&self, out: &mut Vec<Request>) {
         if !self.input.window.is_root() {
             return;
         }
         let session = self.input.window.take_session().and_then(|mut session| {
             session.value.caret = self.source_rect(&session.owner.scope, session.value.caret)?;
+            if let Some(target) = session.value.target.take() {
+                session.value.target = self.source_identity(&session.owner.scope, &target);
+            }
             Some(session)
         });
         out.extend(self.input.window.session_requests(session));
@@ -2288,7 +2395,10 @@ impl Engine {
     /// and from Runtime World's drawing byte room.
     #[cfg(test)]
     pub(crate) fn native_source_semantics_heap_bytes(&self, count: crate::base::bytes::Count) -> usize {
-        self.embedded_semantics.as_ref().map_or(0, |composition| composition.heap_bytes(count))
+        let mut seen = crate::base::hash::WordSet::default();
+        self.semantics.heap_bytes(count, &mut seen)
+            + self.input.window.semantic_payload_bytes(count, &mut seen)
+            + self.embedded_semantics.as_ref().map_or(0, |composition| composition.heap_bytes(count))
             + self.embedded.native_source_semantics_heap_bytes(count)
     }
 }

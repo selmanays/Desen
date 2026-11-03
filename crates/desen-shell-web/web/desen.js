@@ -9,6 +9,7 @@ import { HttpTransport } from './http.js';
 import { FileSaver } from './file-save.js';
 import { StoreAdapter, archiveOwner } from './store.js';
 import { BrowserNavigation } from './navigation.js';
+import { SemanticsDOM } from './semantics.js';
 import { OutgoingDrag } from './outgoing-drag.js';
 import { MediaLifecycle } from './media.js';
 import { MediaFrames } from './media-frames.js';
@@ -220,6 +221,11 @@ export class WebShell {
     this.keyboardSeen = false;
     this.layoutMap = null;
     this.permissions = { camera: 'unsupported', microphone: 'unsupported', notifications: 'unsupported' };
+    this.semantics = new SemanticsDOM({ document: network.semanticsDocument ?? document,
+      send: (node, action) => this.input({ type: 'assist', node, action }),
+      assistiveFocus: network.assistiveFocus ?? null });
+    this.engine.closed?.then(() => this.semantics.reset(), () => this.semantics.reset());
+    window.addEventListener?.('pagehide', () => this.semantics.reset());
     this.files = new Map();
     this.outgoingDrag = new OutgoingDrag({ files: this.files, respond: (id, part) => this.data(id, part) });
     this.nextFileRef = 1n;
@@ -456,6 +462,8 @@ export class WebShell {
         if (out.frame) this.present(out.frame, pixelRatio);
         for (const request of out.requests) this.request(request);
         if (out.frame) this.media.refresh();
+        this.semantics.apply(out.semantics ?? null,
+          { density: pixelRatio ?? this.pixelRatio ?? window.devicePixelRatio });
         for (const { id, consumed, textInput, nativeDragReady } of out.inputs) this.settleInput(Number(id), consumed, textInput, nativeDragReady);
         this.panel.add('runtime', out.diagnostics);
         this.schedule = out.schedule;
@@ -1279,6 +1287,7 @@ export class WebShell {
   }
 
   onKey(event) {
+    if (this.semantics?.handleKey(event)) return;
     if (this.panel.contains(event.target) || this.panel.hasSelection()) return;
     // Keys the IME composition consumes are never sent (spec 09 §6.3 item 2).
     if (event.isComposing || event.keyCode === 229) return;
@@ -1421,6 +1430,7 @@ export class WebShell {
   session(s) {
     this.textActivation = null;
     if (s.phase === 'close') {
+      this.semantics?.setInput(null, null);
       if (this.text) {
         const { element } = this.text;
         this.text = null;
@@ -1437,6 +1447,7 @@ export class WebShell {
     }
     const composing = this.text?.element === element && this.text.composing;
     this.text = { element, session: s, composing, compositionStart: this.text?.compositionStart ?? 0 };
+    this.semantics?.setInput(s.target ?? null, element);
     this.configure(element, s);
     if (s.reset && composing) {
       // Ends the platform's composition: an IME drops its state on blur.

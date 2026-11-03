@@ -16,6 +16,8 @@ mod selection;
 mod touch;
 mod window_text;
 
+mod accessible_name;
+
 use touch::TouchRotation;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -298,6 +300,7 @@ pub(super) struct InputState {
     pointer: PointerMachine<ThingId>,
     hover: HoverTracker<ThingId>,
     pub focus: Focus<ThingId>,
+    assistive_cursor: Option<ThingId>,
     pub(crate) window: super::window_focus::Context,
     focus_revision: u64,
     focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
@@ -389,6 +392,7 @@ impl InputState {
             pointer: PointerMachine::new(env.density, env.multi_click),
             hover: HoverTracker::new(),
             focus: Focus::new(),
+            assistive_cursor: None,
             window: Default::default(),
             focus_revision: 0,
             focus_chain: Vec::new(),
@@ -656,70 +660,9 @@ fn task_modality(modality: Modality) -> TaskModality {
     }
 }
 
-/// The accessible name available in this engine (A4); unnamed members
-/// use shown subtree text in reading order (06 §7.11 item 4).
+/// A4's same native name resolver also owns focus-scope typeahead.
 fn focus_name(cx: &mut Cx<'_, '_>, thing: ThingId) -> String {
-    let text = |value| match value {
-        Value::Text(text) => Some(text),
-        _ => None,
-    };
-    let label = text(cx.leaf(thing, leaf!("accessibility.label")));
-    let authored_role = match cx.leaf(thing, leaf!("accessibility.role")) {
-        Value::Symbol(role) => Some(role),
-        _ => None,
-    };
-    let input = cx.pipeline.entry_of(thing).and_then(|entry| entry.facts.input.as_ref());
-    let input_role = input.map(super::semantics::input_role);
-    let own = text(
-        cx.leaf(thing, if input_role.is_some() { leaf!("input.value") } else { leaf!("content.text.value") }),
-    );
-    let placeholder =
-        if input_role.is_some() { text(cx.leaf(thing, leaf!("input.placeholder"))) } else { None };
-    let role = authored_role.as_deref().or(input_role).unwrap_or_else(|| {
-        if own.as_deref().is_some_and(|text| !text.is_empty()) {
-            super::semantics::STATIC_TEXT
-        } else {
-            "group"
-        }
-    });
-    let mut out = String::new();
-    let mut stack = vec![thing];
-    while let Some(id) = stack.pop() {
-        if !cx.tree().shown(id)
-            || cx.leaf(id, leaf!("accessibility.semantics.hidden")) == Value::Boolean(true)
-        {
-            continue;
-        }
-        if let Value::Text(text) = cx.leaf(id, leaf!("content.text.value"))
-            && !text.trim().is_empty()
-        {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(&text);
-        }
-        let tree = cx.tree();
-        let children: Vec<_> = (0..tree.child_count(id)).filter_map(|index| tree.child(id, index)).collect();
-        let mut ordered: Vec<_> = children
-            .into_iter()
-            .enumerate()
-            .map(|(index, id)| {
-                let order = match cx.leaf(id, leaf!("accessibility.reading-order")) {
-                    Value::Number(order) => order,
-                    _ => 0.0,
-                };
-                (order, index, id)
-            })
-            .collect();
-        ordered.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        stack.extend(ordered.into_iter().rev().map(|(_, _, id)| id));
-    }
-    match super::semantics::name_source(role, label.as_ref(), own.as_ref(), &out, placeholder.as_ref()) {
-        super::semantics::NameSource::Label(label) => label.to_string(),
-        super::semantics::NameSource::Content | super::semantics::NameSource::None => out,
-        super::semantics::NameSource::Own(own) => own.to_string(),
-        super::semantics::NameSource::Placeholder(placeholder) => placeholder.to_string(),
-    }
+    accessible_name::name(cx, thing)
 }
 
 fn button_name(button: PointerButton) -> &'static str {
@@ -2581,7 +2524,9 @@ impl InputState {
             }
             return;
         }
+        let mask = mask_of(cx, target);
         let Some(model) = self.texts.get_mut(&target) else { return };
+        model.set_mask(mask.as_deref());
         let outcome = model.clipboard(command, pasted, cx.t, &UNICODE);
         if outcome.selection_changed {
             self.reveal_caret(cx, target);
@@ -3149,6 +3094,14 @@ impl InputState {
         let Some(thing) = target.filter(|thing| cx.tree().can_receive(*thing)) else {
             return;
         };
+        if let AssistAction::Invoke(name) = &input.action {
+            if !super::semantics::custom_actions(cx.leaf(thing, leaf!("accessibility.actions.custom")))
+                .iter()
+                .any(|a| a.name == *name)
+            {
+                return;
+            }
+        }
         self.focus_modality = TaskModality::Assistive;
         self.focus.modality_changed(false);
         let activation = matches!(
@@ -3394,10 +3347,15 @@ impl InputState {
     /// comes back for the caller to deliver after that, where its task
     /// puts it.
     fn leave_session(&mut self, cx: &mut Cx<'_, '_>, input: ThingId) -> Option<Commit> {
+        let mask = mask_of(cx, input);
         let model = self.texts.get_mut(&input)?;
+        model.set_mask(mask.as_deref());
         let mut outcome = model.focus_lost(cx.t, &UNICODE);
         let commit = outcome.commit.take();
         self.apply(cx, input, outcome, false);
+        if commit.is_some() {
+            cx.readout(input, "input.validation.touched", Value::Boolean(true));
+        }
         commit
     }
 
@@ -3541,6 +3499,7 @@ impl InputState {
     /// Deferred requests run once after the task's first layout pass
     /// (06 §7.2), after the layout sync writes (07 §7.3).
     pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_, '_>) {
+        self.sync_assistive_cursor(cx);
         self.selection_reconcile(cx);
         self.reconcile_drop(cx);
         let closed_scopes: BTreeMap<_, _> =
@@ -3688,7 +3647,9 @@ impl InputState {
         // Its `input.type` went in this task: it is no text input (I1).
         let Some(config) = config_of(cx, input) else { return };
         let selection = selection_of(cx, input);
+        let mask = mask_of(cx, input);
         let model = self.texts.entry(input).or_insert_with(|| TextInput::new(&value, config));
+        model.set_mask(mask.as_deref());
         let mut outcome = catch_up(model, &value, config, selection, cx.t);
         let gained = model.focus_gained(cx.t, by_pointer);
         outcome.selection_changed |= gained.selection_changed;
@@ -3825,6 +3786,7 @@ impl InputState {
         input: ThingId,
         f: impl FnOnce(&mut TextInput, &InputGeometry<'_>, f64) -> R,
     ) -> Option<R> {
+        let mask = mask_of(cx, input);
         let entry = cx.pipeline.entry_of(input)?;
         let laid = cx.pipeline.layout.node(entry.node)?;
         let content = laid.content_box;
@@ -3832,6 +3794,7 @@ impl InputState {
         let measurer = cx.pipeline.measurer.as_ref()?;
         let current = measurer.paragraph(entry.node)?;
         let model = self.texts.get_mut(&input)?;
+        model.set_mask(mask.as_deref());
         let mut display = String::new();
         model.display(&mut display);
         let secure = !display.is_empty() && entry.facts.input.as_ref().is_some_and(|input| input.secure);
@@ -3884,7 +3847,13 @@ impl InputState {
                 cx.out.requests.push(Request::EditMenuClose);
             }
             let value = text(model.value());
+            let previous = cx.leaf(input, leaf!("input.value"));
             cx.bind(input, leaf!("input.value"), value);
+            // One-way source expressions and rejected writes do not change the
+            // effective value. Only an accepted user change touches the input.
+            if cx.leaf(input, leaf!("input.value")) != previous {
+                cx.readout(input, "input.validation.touched", Value::Boolean(true));
+            }
         }
         if outcome.selection_changed {
             let TextRange { start, end } = model.selection_graphemes(&UNICODE);
@@ -3933,7 +3902,9 @@ impl InputState {
             return;
         };
         let selection = selection_of(cx, thing);
+        let mask = mask_of(cx, thing);
         let Some(model) = self.texts.get_mut(&thing) else { return };
+        model.set_mask(mask.as_deref());
         let mut outcome = catch_up(model, &value, config, selection, cx.t);
         let commit = outcome.commit.take();
         if outcome.selection_changed {
@@ -4498,7 +4469,7 @@ impl InputState {
 
     /// The text-input session requests when the focused input's session
     /// opened, changed or closed (09 §6.1).
-    pub fn session_requests(&mut self, pipeline: &Pipeline) {
+    pub fn session_requests(&mut self, pipeline: &Pipeline, program: &dyn Program) {
         let focused =
             self.window.focused().map(FocusTarget::thing).filter(|&f| pipeline.entry_of(f).is_some());
         let current = focused.and_then(|thing| {
@@ -4509,7 +4480,9 @@ impl InputState {
             let model = self.texts.get_mut(&thing)?;
             let fields =
                 SessionFields { keyboard_type: &keyboard_type, autocomplete: autocomplete.as_deref() };
-            Some((thing, model.session(TextInputPhase::Update, caret, fields)))
+            let mut session = model.session(TextInputPhase::Update, caret, fields);
+            session.target = program.identity(thing).map(|id| id.to_string());
+            Some((thing, session))
         });
         self.window.offer_session(current);
     }
@@ -4564,6 +4537,7 @@ fn commit_event(commit: &Commit) -> (Event, Payload) {
 /// session. `ended`: the session ended because the input became disabled
 /// or invisible, and its keys still run (§4.11 item 7, §9.3 item 5).
 fn queue_commit(cx: &mut Cx<'_, '_>, input: ThingId, commit: &Commit, ended: bool) {
+    cx.readout(input, "input.validation.touched", Value::Boolean(true));
     let (event, payload) = commit_event(commit);
     cx.enqueue(input, &event, &payload, ended);
 }
@@ -4702,6 +4676,13 @@ fn sync_selection(model: &mut TextInput, selection: Option<TextRange>) -> bool {
 /// folds in the ancestors of the last layout. `None` when `input.type` no
 /// longer makes the thing a text input (I1). The paragraph direction is the
 /// laid-out one.
+fn mask_of(cx: &mut Cx<'_, '_>, thing: ThingId) -> Option<Rc<str>> {
+    match cx.leaf(thing, leaf!("input.formatting.mask")) {
+        Value::Text(mask) => Some(mask),
+        _ => None,
+    }
+}
+
 fn config_of(cx: &mut Cx<'_, '_>, thing: ThingId) -> Option<InputConfig> {
     let ancestors: Vec<ThingId> = cx.tree().chain(thing).skip(1).collect();
     let mut leaves = |leaf: Leaf| cx.leaf(thing, leaf);
@@ -4725,6 +4706,52 @@ fn config_of(cx: &mut Cx<'_, '_>, thing: ThingId) -> Option<InputConfig> {
 
 pub(super) fn source_can_receive(pipeline: &Pipeline, thing: ThingId) -> bool {
     Tree::new(pipeline).can_receive(thing)
+}
+
+impl InputState {
+    fn assistive_visible(cx: &mut Cx<'_, '_>, thing: ThingId) -> bool {
+        let Some(index) = cx.pipeline.entries.iter().position(|entry| entry.thing == thing) else {
+            return false;
+        };
+        if !cx.pipeline.input_allowed(index) || !cx.tree().shown(thing) {
+            return false;
+        }
+        let chain: Vec<_> = cx.tree().chain(thing).collect();
+        !chain
+            .into_iter()
+            .any(|thing| cx.leaf(thing, leaf!("accessibility.semantics.hidden")) == Value::Boolean(true))
+    }
+    pub(super) fn assistive_input(&mut self, cx: &mut Cx<'_, '_>, target: Option<ThingId>) {
+        let target = target.filter(|thing| Self::assistive_visible(cx, *thing));
+        self.window.set_assistive(target, cx.t);
+    }
+    fn sync_assistive_cursor(&mut self, cx: &mut Cx<'_, '_>) {
+        let current = self.window.assistive();
+        let next = current.filter(|thing| Self::assistive_visible(cx, *thing));
+        if next != current {
+            self.window.set_assistive(next, cx.t);
+        }
+        if self.assistive_cursor == next {
+            return;
+        }
+        if let Some(old) = self.assistive_cursor
+            && cx.program.mounted(old).unwrap_or_else(|| cx.pipeline.entry_of(old).is_some())
+        {
+            cx.readout(old, "accessibility.focus", Value::Boolean(false));
+        }
+        if let Some(next) = next {
+            cx.readout(next, "accessibility.focus", Value::Boolean(true));
+        }
+        self.assistive_cursor = next;
+    }
+    pub(super) fn project_assistive_task(&mut self, cx: &mut Cx<'_, '_>) {
+        if self.assistive_cursor == self.window.assistive() {
+            return;
+        }
+        cx.begin(TaskKind::FollowUp { activation: false });
+        self.sync_assistive_cursor(cx);
+        cx.end();
+    }
 }
 
 #[cfg(test)]

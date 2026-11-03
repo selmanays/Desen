@@ -20,6 +20,7 @@ pub struct TaskResult {
     pub seq: u64,
     /// Effects in commit order (07 §3.2 item 3).
     pub effects: Vec<Effect>,
+    pub announcements: Vec<desen_frame::Announcement>,
     /// Follow-up transactions the task ran (07 §3.4).
     pub follow_ups: u32,
 }
@@ -83,6 +84,7 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
                 }
             }
             NodeKind::Held { thing, leaf } => super::props::release(cx, g, thing, leaf),
+            NodeKind::AccessibilityLive { thing } => super::accessibility::changed(cx, thing),
             NodeKind::ImageInput { thing, leaf } => super::images::changed(cx, thing, leaf),
             NodeKind::MediaInput { thing, source } => super::media::changed(cx, thing, source),
             _ => {}
@@ -152,6 +154,7 @@ pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
         super::requests::begin_delivery(cx, g, delivery);
         let follow_up = end_one(cx, g);
         result.effects.extend(follow_up.effects);
+        result.announcements.extend(follow_up.announcements);
     }
     // A kept drawing holds no handle the task's states let go when the
     // ledger collects.
@@ -183,8 +186,11 @@ fn end_one(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     super::presentation::animation::committed(cx, g);
     super::presentation::clock::committed(cx, g);
     super::presentation::transition::committed(cx, g);
+    let announcements = super::accessibility::completed(cx, g);
     match cx.w.task.take() {
-        Some(task) => TaskResult { seq: task.seq, effects: task.effects, follow_ups: task.follow_ups },
+        Some(task) => {
+            TaskResult { seq: task.seq, effects: task.effects, announcements, follow_ups: task.follow_ups }
+        }
         None => TaskResult::default(),
     }
 }

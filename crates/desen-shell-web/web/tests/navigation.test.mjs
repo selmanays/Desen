@@ -185,7 +185,9 @@ function harness(path = '/docs/install') {
 globalThis.window = globalThis;
 globalThis.innerWidth = 640; globalThis.innerHeight = 480; globalThis.devicePixelRatio = 1;
 const { WebShell } = await import(process.env.DESEN_NAV_SHELL ?? '../desen.js');
-const shell = new WebShell({ engine: {}, canvas: { getContext() {} }, panel: {} });
+// This navigation-only fixture emits no semantics projection.
+const shell = new WebShell({ engine: {}, canvas: { getContext() {} }, panel: {},
+  network: { semanticsDocument: {} } });
 let applied;
 let settled;
 shell.navigation = {

@@ -74,6 +74,7 @@
 pub mod globals;
 pub mod persist;
 
+mod accessibility;
 mod actions;
 mod authorization;
 mod canvas;
@@ -323,7 +324,6 @@ pub struct ResolvedReads {
 }
 
 impl ResolvedReads {
-    #[cfg(test)]
     pub(crate) fn retained_heap_bytes(
         &self,
         count: crate::base::bytes::Count,
@@ -349,7 +349,6 @@ impl ResolvedReads {
 pub struct Reports(Rc<RefCell<Places>>);
 
 impl Reports {
-    #[cfg(test)]
     pub(crate) fn retained_heap_bytes(
         &self,
         count: crate::base::bytes::Count,
@@ -365,7 +364,7 @@ impl Reports {
         ) else {
             return 0;
         };
-        let Places { list, bits, oracle_cache_only: _ } = &*report.borrow();
+        let Places { list, bits, .. } = &*report.borrow();
         header + list.capacity() * size_of::<u32>() + bits.capacity() * size_of::<u64>()
     }
 
@@ -786,6 +785,7 @@ impl Runtime {
             watchers: Vec::new(),
             free_watchers: Vec::new(),
             nodes,
+            accessibility: None,
             root: None,
             root_slot: None,
             destinations: Vec::new(),
@@ -1609,6 +1609,36 @@ impl Runtime {
 
     pub fn parent(&self, thing: ThingRef) -> Option<ThingRef> {
         self.w.thing(thing)?.parent
+    }
+
+    /// A3 derives set metadata from the actual native each source, not its
+    /// visible or materialized projection.
+    pub(crate) fn semantics_set(&self, thing: ThingRef) -> Option<(usize, usize)> {
+        let mut at = Some(thing);
+        while let Some(current) = at {
+            let record = self.w.thing(current)?;
+            let copy = self.w.copy(record.copy)?;
+            let slot = self.w.slot(copy.slot)?;
+            if self.w.program.def(slot.def).is_some_and(|definition| definition.repeat.is_some()) {
+                let index = slot.copies.iter().position(|c| *c == record.copy)?;
+                return Some((index + 1, slot.copies.len()));
+            }
+            at = record.parent;
+        }
+        None
+    }
+
+    pub(crate) fn input_validation(&mut self, host: &mut dyn Host, thing: ThingRef) -> Option<(bool, bool)> {
+        if !self.w.is_mounted(thing) {
+            return None;
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        let valid = props::readout(&mut cx, &mut self.g, thing, "input.validation.valid").ok()?;
+        let touched = props::readout(&mut cx, &mut self.g, thing, "input.validation.touched").ok()?;
+        match (valid, touched) {
+            (Value::Boolean(valid), Value::Boolean(touched)) => Some((valid, touched)),
+            _ => None,
+        }
     }
 
     pub fn children(&self, thing: ThingRef) -> Vec<ThingRef> {

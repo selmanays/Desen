@@ -483,4 +483,40 @@ mod tests {
         }
         assert!(shell.present.is_empty(), "opaque frames never allocate the fallback buffer");
     }
+
+    #[test]
+    fn a_semantics_only_tick_reaches_the_actual_shell_output_without_a_frame() {
+        use desen_frame::{SemanticsDiff, SemanticsNode};
+        let marker = "real-semantic-payload-custody-71";
+        let node = SemanticsNode {
+            id: "real-owner/+actual-child".to_string(),
+            parent: None,
+            index: 0,
+            role: "button".to_string(),
+            name: marker.to_string(),
+            description: String::new(),
+            value: None,
+            states: Vec::new(),
+            relations: Vec::new(),
+            actions: vec!["activate".to_string()],
+            bounds: Rect { x: 10.0, y: 20.0, width: 30.0, height: 40.0 },
+            live: None,
+            protected: false,
+            custom_actions: Vec::new(),
+            name_from_relation: false,
+            description_from_relation: false,
+        };
+        let mut h = harness(vec![Reply::Tick(Box::new(TickOutput {
+            semantics: Some(SemanticsDiff { add: vec![node], ..SemanticsDiff::default() }),
+            ..TickOutput::default()
+        }))]);
+        let encoded = h.shell.tick(3.0).to_vec();
+        // The normal decoder must still accept the whole real product output.
+        assert!(matches!(crate::wire::decode_output(&encoded), Ok(crate::wire::Output::Tick(_))));
+        assert!(
+            encoded.windows(marker.len()).any(|bytes| bytes == marker.as_bytes()),
+            "the actual Core semantics payload was dropped before leaving sharedHost/wire"
+        );
+        assert_eq!(*h.renders.borrow(), 0, "semantics output must not require or invent a Frame");
+    }
 }

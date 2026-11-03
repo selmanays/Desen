@@ -433,6 +433,7 @@ impl<'a> Observer<'a> {
             ("presentations", w.presentations.oracle_snapshot(self)),
             ("media", optional(w.media.as_deref(), |m| m.oracle_snapshot(self))),
             ("images", w.images.oracle_snapshot(self)),
+            ("accessibility", optional(w.accessibility.as_deref(), |a| a.oracle_snapshot(self))),
             ("drawing_handles", w.drawings.oracle_handles()),
             (
                 "moves",

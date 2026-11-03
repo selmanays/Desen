@@ -1,7 +1,8 @@
 //! Raw declarations every Apple platform has: libobjc, libSystem,
 //! Foundation, Core Foundation, Security, Core Graphics, IOSurface and Quartz Core.
-//! No other file of this crate declares `extern` items; a shell crate
-//! adds only its own UI framework's (AppKit, UIKit).
+//! No other file of this crate declares `extern` items. The shared SDK
+//! semantics translation unit links the target AppKit/UIKit framework; each
+//! shell still owns its window and input declarations.
 
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 
@@ -338,4 +339,25 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
     pub fn dispatch_release(object: *mut c_void);
+}
+
+// SDK-backed semantic element translation unit; ids are real Foundation
+// strings so interior NUL custom names/labels remain lossless.
+unsafe extern "C" {
+    pub fn DAXCreate(
+        view: *mut Object,
+        context: *mut c_void,
+        dispatch: unsafe extern "C" fn(*mut c_void, u64, *mut Object, *mut Object, *mut Object) -> BOOL,
+    ) -> *mut c_void;
+    pub fn DAXUpsert(owner: *mut c_void, id: *mut Object, token: u64, snapshot: *mut Object);
+    pub fn DAXRemove(owner: *mut c_void, id: *mut Object);
+    pub fn DAXRoots(owner: *mut c_void) -> *mut Object;
+    pub fn DAXFocused(owner: *mut c_void) -> *mut Object;
+    pub fn DAXSetRootsAndFocus(owner: *mut c_void, roots: *mut Object, focus: *mut Object);
+    pub fn DAXSetInputTarget(owner: *mut c_void, target: *mut Object);
+    pub fn DAXSetDensity(owner: *mut c_void, density: f64);
+    pub fn DAXNotify(owner: *mut c_void, changed: BOOL, focus_changed: BOOL);
+    pub fn DAXClose(owner: *mut c_void);
+    pub fn DAXRelease(owner: *mut c_void);
+    pub fn DAXAnnounce(owner: *mut c_void, text: *mut Object, assertive: BOOL);
 }

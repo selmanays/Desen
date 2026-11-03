@@ -12,23 +12,19 @@
 //! what they read at the last walk (`Scene::unchanged_since`); the tree is
 //! walked again only in a frame whose layout, scene or focus changed.
 //!
-//! Not in this engine (docs/mvp-subset.md): relations (A6) with the name
-//! and the description they give, and so the description's fallbacks;
-//! live regions and announcements (A5); `semantics.merge`; the
-//! `level`, `position`, `set-size`, `orientation`, `shortcut` and
-//! `language` rows; `value.now`, `.min` and `.max`; custom actions; and
-//! the derivation of `state.invalid`, which reads validation readouts this
-//! engine does not keep. Native M3 selection supplies derived `state.selected`.
+//! Relations, names and live policy use the same retained native leaf reads.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use desen_frame::{Rect, SemanticsDiff, SemanticsNode};
+use desen_frame::{CustomAction, Live, Politeness, Rect, SemanticsDiff, SemanticsNode};
 
 use crate::layout;
 use crate::leaf;
 use crate::schema::Leaf;
-use crate::value::Value;
+use crate::value::{ThingRef, Value};
+
+pub(crate) mod names;
 
 use super::facts::{Facts, InputFacts};
 use super::pipeline::{Entry, Pipeline, SceneLeaves};
@@ -59,35 +55,6 @@ const CONTENT_NAMED: &[&str] = &[
     "heading",
     "tooltip",
 ];
-
-pub(super) enum NameSource<'a> {
-    Label(&'a Rc<str>),
-    Content,
-    Own(&'a Rc<str>),
-    Placeholder(&'a Rc<str>),
-    None,
-}
-
-/// The supported A4 sources, shared with focus-scope typeahead.
-pub(super) fn name_source<'a>(
-    role: &str,
-    label: Option<&'a Rc<str>>,
-    own: Option<&'a Rc<str>>,
-    content: &str,
-    placeholder: Option<&'a Rc<str>>,
-) -> NameSource<'a> {
-    if let Some(label) = label.filter(|label| gives(label)) {
-        NameSource::Label(label)
-    } else if CONTENT_NAMED.contains(&role) && gives(content) {
-        NameSource::Content
-    } else if let Some(own) = own.filter(|own| role == STATIC_TEXT && gives(own)) {
-        NameSource::Own(own)
-    } else if let Some(placeholder) = placeholder.filter(|placeholder| gives(placeholder)) {
-        NameSource::Placeholder(placeholder)
-    } else {
-        NameSource::None
-    }
-}
 
 pub(super) fn input_role(input: &InputFacts) -> &'static str {
     match (input.editable, &*input.keyboard_type) {
@@ -140,11 +107,6 @@ const INTERACTIVE: &[&str] = &[
 
 /// The `has-popup` kinds (`desen::HasPopup`).
 const POPUPS: &[&str] = &["menu", "listbox", "tree", "grid", "dialog"];
-
-/// The actions of a node that can be activated (A1), and of one that
-/// cannot.
-const ACTIVATE: &[&str] = &["activate"];
-const NO_ACTIONS: &[&str] = &[];
 
 fn truth(b: bool) -> &'static str {
     if b { "true" } else { "false" }
@@ -211,6 +173,8 @@ struct Read {
     modal: bool,
     /// `accessibility.reading-order`.
     order: f64,
+    merge: bool,
+    links: Option<Box<Links>>,
     /// What only a node needs, read the first time the thing is one.
     detail: Option<Box<Detail>>,
 }
@@ -239,6 +203,102 @@ struct Detail {
     invalid: Option<bool>,
     current: bool,
     has_popup: Option<&'static str>,
+    extra: Extra,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Links {
+    labelled_by: Option<ThingRef>,
+    described_by: Option<ThingRef>,
+    controls: Option<ThingRef>,
+    owns: Vec<ThingRef>,
+}
+impl Links {
+    fn read(leaves: &mut dyn Leaves) -> Option<Box<Self>> {
+        let thing = |v| if let Value::Thing(r) = v { Some(r) } else { None };
+        let labelled_by = thing(leaves.leaf(leaf!("accessibility.relations.labelled-by")));
+        let described_by = thing(leaves.leaf(leaf!("accessibility.relations.described-by")));
+        let controls = thing(leaves.leaf(leaf!("accessibility.relations.controls")));
+        let owns = match leaves.leaf(leaf!("accessibility.relations.owns")) {
+            Value::List(items) => items
+                .iter()
+                .filter_map(|v| match v {
+                    Value::Thing(r) => Some(*r),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        (labelled_by.is_some() || described_by.is_some() || controls.is_some() || !owns.is_empty())
+            .then(|| Box::new(Self { labelled_by, described_by, controls, owns }))
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Extra {
+    metadata: Vec<(&'static str, Rc<str>)>,
+    custom: Vec<CustomAction>,
+    politeness: Option<Politeness>,
+    atomic: bool,
+    validation_error: Option<Rc<str>>,
+    flow: Option<Rc<str>>,
+}
+impl Extra {
+    fn read(leaves: &mut dyn Leaves, input: bool) -> Self {
+        let mut out = Self::default();
+        for (name, leaf) in [
+            ("value-now", leaf!("accessibility.value.now")),
+            ("value-min", leaf!("accessibility.value.min")),
+            ("value-max", leaf!("accessibility.value.max")),
+            ("level", leaf!("accessibility.semantics.level")),
+            ("position", leaf!("accessibility.semantics.position")),
+            ("set-size", leaf!("accessibility.semantics.set-size")),
+        ] {
+            if let Value::Number(number) = leaves.leaf(leaf)
+                && number.is_finite()
+            {
+                out.metadata.push((name, number.to_string().into()));
+            }
+        }
+        for (name, leaf) in [
+            ("orientation", leaf!("accessibility.semantics.orientation")),
+            ("shortcut", leaf!("accessibility.semantics.shortcut")),
+            ("language", leaf!("accessibility.semantics.language")),
+        ] {
+            match leaves.leaf(leaf) {
+                Value::Text(text) | Value::Symbol(text) => out.metadata.push((name, text)),
+                _ => {}
+            }
+        }
+        out.custom = custom_actions(leaves.leaf(leaf!("accessibility.actions.custom")));
+        out.politeness = match leaves.leaf(leaf!("accessibility.live-region.politeness")) {
+            Value::Symbol(p) => match p.as_ref() {
+                "off" => Some(Politeness::Off),
+                "polite" => Some(Politeness::Polite),
+                "assertive" => Some(Politeness::Assertive),
+                _ => None,
+            },
+            _ => None,
+        };
+        out.atomic = flag(leaves, leaf!("accessibility.live-region.atomic")) == Some(true);
+        out.flow = match leaves.leaf(leaf!("layout.flow")) {
+            Value::Symbol(flow) => Some(flow),
+            _ => None,
+        };
+        if input {
+            out.validation_error = optional_text(leaves.leaf(leaf!("input.validation.error")));
+        }
+        out
+    }
+    fn live(&self, role: &str, busy: bool) -> Option<Live> {
+        self.politeness
+            .or_else(|| match role {
+                "status" | "log" => Some(Politeness::Polite),
+                "alert" => Some(Politeness::Assertive),
+                _ => None,
+            })
+            .map(|politeness| Live { politeness, atomic: self.atomic, busy })
+    }
 }
 
 /// What a thing's definition gives, fixed while it stays mounted.
@@ -274,6 +334,7 @@ impl Leaves for Own<'_, '_, '_> {
 
     fn leaf(&mut self, leaf: Leaf) -> Value {
         if let Some(assigned) = self.assigned
+            && leaf != leaf!("accessibility.semantics.language")
             && leaf.path().starts_with("accessibility.")
             && !assigned.contains(&leaf)
         {
@@ -316,6 +377,8 @@ fn read(
             Value::Number(x) if x.is_finite() => x,
             _ => 0.0,
         },
+        merge: flag(leaves, leaf!("accessibility.semantics.merge")) == Some(true),
+        links: Links::read(leaves),
         detail: None,
     }
 }
@@ -361,6 +424,7 @@ fn detail(
             Value::Symbol(kind) => POPUPS.iter().copied().find(|p| **p == *kind),
             _ => None,
         },
+        extra: Extra::read(leaves, input),
     }
 }
 
@@ -394,7 +458,7 @@ fn role<'r>(read: &'r Read, facts: &Facts) -> Option<Role<'r>> {
     if !read.text.is_empty() {
         return Some(Role::Derived(STATIC_TEXT));
     }
-    (facts.can_focus() || read.label.is_some()).then_some(Role::Derived("group"))
+    (facts.can_focus() || read.label.is_some() || read.merge).then_some(Role::Derived("group"))
 }
 
 /// A node's states in row order (A3), at most one per row.
@@ -419,7 +483,7 @@ impl PartialEq for States {
 /// The states of a node (A3). A state whose leaf is unset takes the row's
 /// derivation, and a row without one leaves the state out; `busy` and
 /// `current` always have a value.
-fn states(detail: &Detail, facts: &Facts) -> States {
+fn states(detail: &Detail, facts: &Facts, validation: Option<(bool, bool)>) -> States {
     let locked = facts.input.as_ref().is_some_and(|input| input.readonly || !facts.editable_subtree);
     let all = [
         ("selected", detail.selected.map(truth)),
@@ -433,7 +497,10 @@ fn states(detail: &Detail, facts: &Facts) -> States {
         // `manipulation.editable`.
         ("readonly", Some(truth(detail.readonly.unwrap_or(locked)))),
         ("required", Some(truth(detail.required_state.unwrap_or(detail.required)))),
-        ("invalid", detail.invalid.map(truth)),
+        (
+            "invalid",
+            detail.invalid.or_else(|| validation.map(|(valid, touched)| touched && !valid)).map(truth),
+        ),
         ("current", Some(truth(detail.current))),
         ("has-popup", detail.has_popup),
     ];
@@ -482,7 +549,13 @@ struct Sent {
     description: Shared,
     value: Option<Shared>,
     states: States,
-    actions: &'static [&'static str],
+    actions: Vec<&'static str>,
+    metadata: Vec<(&'static str, Rc<str>)>,
+    relations: Vec<(&'static str, Vec<Rc<str>>)>,
+    custom: Vec<CustomAction>,
+    name_from_relation: bool,
+    description_from_relation: bool,
+    live: Option<Live>,
     bounds: Rect,
     protected: bool,
 }
@@ -499,11 +572,24 @@ impl Sent {
             name: self.name.as_str().to_string(),
             description: self.description.as_str().to_string(),
             value: self.value.as_ref().map(|v| v.as_str().to_string()),
-            states: self.states.as_slice().iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-            relations: Vec::new(),
+            states: self
+                .states
+                .as_slice()
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .chain(self.metadata.iter().map(|(k, v)| (k.to_string(), v.to_string())))
+                .collect(),
+            relations: self
+                .relations
+                .iter()
+                .map(|(k, ids)| (k.to_string(), ids.iter().map(ToString::to_string).collect()))
+                .collect(),
             actions: self.actions.iter().map(|a| a.to_string()).collect(),
             bounds: self.bounds,
-            live: None,
+            live: self.live,
+            custom_actions: self.custom.clone(),
+            name_from_relation: self.name_from_relation,
+            description_from_relation: self.description_from_relation,
             protected: self.protected,
         }
     }
@@ -541,6 +627,7 @@ struct Place {
     inside: bool,
     /// Under a node with presentational children (A1).
     presentational: bool,
+    merged: bool,
     node: bool,
     order: f64,
 }
@@ -555,37 +642,6 @@ struct Built {
     parent: Option<usize>,
     index: u32,
     children: u32,
-}
-
-/// The text of a thing's subtree in reading order, joined with spaces
-/// (A4 item 3): the non-blank `content.text.value` of every shown
-/// descendant-or-self.
-fn subtree_text(
-    start: usize,
-    entries: &[Entry],
-    places: &[Place],
-    pipeline: &Pipeline,
-    sorted: &Sorted,
-    kept: &[Option<Kept>],
-    out: &mut String,
-) {
-    out.clear();
-    let mut stack = vec![start];
-    while let Some(index) = stack.pop() {
-        let (Some(place), Some(entry)) = (places.get(index), entries.get(index)) else { continue };
-        if !place.shown {
-            continue;
-        }
-        if let Some(Some(kept)) = kept.get(entry.node as usize)
-            && gives(&kept.read.text)
-        {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(&kept.read.text);
-        }
-        stack.extend(sorted.children(pipeline, index).iter().rev());
-    }
 }
 
 /// Things' children in reading order: the layout's child order, except
@@ -637,7 +693,7 @@ fn by_reading_order(siblings: &mut [usize], places: &[Place]) {
 }
 
 /// Native TX13 and semantics share signed-zero ordering and stable child ties.
-pub(super) fn sort_reading<T>(siblings: &mut [T], order: impl Fn(&T) -> f64) {
+pub(crate) fn sort_reading<T>(siblings: &mut [T], order: impl Fn(&T) -> f64) {
     siblings.sort_by(|a, b| order(a).total_cmp(&order(b)));
 }
 
@@ -660,7 +716,6 @@ pub struct Semantics {
     places: Vec<Place>,
     sorted: Sorted,
     built: Vec<Built>,
-    name: String,
     link_nodes: BTreeMap<String, SemanticsNode>,
     link_targets: BTreeMap<String, (ThingId, usize)>,
     /// This walk's touched reports and the handles they are about.
@@ -827,6 +882,9 @@ impl Semantics {
         self.version = program.version();
         self.focused = focused;
         self.focused_run = focused_run;
+        let bytes = [crate::base::bytes::Count::Least, crate::base::bytes::Count::Most]
+            .map(|count| self.heap_bytes(count, &mut crate::base::hash::WordSet::default()));
+        program.account_semantics(bytes[0], bytes[1]);
         diff
     }
 
@@ -930,32 +988,46 @@ impl Semantics {
         let kept = &self.kept;
         let read_of =
             |entry: &Entry| kept.get(entry.node as usize).and_then(Option::as_ref).map(|kept| &kept.read);
+        self.places.clear();
         let modal = entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| {
-                entry.facts.shown
+            .filter_map(|(index, entry)| {
+                let read = read_of(entry);
+                let hidden = read.is_some_and(|read| read.hidden)
+                    || entry.parent.and_then(|p| self.places.get(p)).is_some_and(|p| p.hidden);
+                self.places.push(Place { hidden, ..Place::default() });
+                (entry.facts.shown
+                    && !hidden
                     && !program.navigation_covered(entry.thing)
-                    && read_of(entry).is_some_and(|read| read.modal)
+                    && read.is_some_and(|read| read.modal))
+                .then_some(index)
             })
-            .max_by_key(|(_, entry)| entry.thing)
-            .map(|(index, _)| index);
-        self.places.clear();
+            .max_by_key(|&index| entries[index].thing);
         for (index, entry) in entries.iter().enumerate() {
             let parent = entry.parent.and_then(|p| self.places.get(p).copied());
+            let hidden = self.places[index].hidden;
             let Some(read) = read_of(entry) else {
-                self.places.push(Place::default());
+                self.places[index] = Place { hidden, ..Place::default() };
                 continue;
             };
-            let hidden = read.hidden || parent.is_some_and(|p| p.hidden);
             let shown = entry.facts.shown && !hidden && !program.navigation_covered(entry.thing);
             let inside = modal.is_none_or(|m| m == index) || parent.is_some_and(|p| p.inside);
             let under = parent.is_some_and(|p| p.presentational);
             let role = role(read, &entry.facts);
-            let node = shown && inside && role.is_some() && (!under || entry.facts.can_focus());
+            let merged = parent.is_some_and(|p| p.merged);
+            let node = shown && inside && !merged && role.is_some() && (!under || entry.facts.can_focus());
             let presentational =
                 under || (node && role.is_some_and(|r| PRESENTATIONAL.contains(&r.as_str())));
-            self.places.push(Place { shown, hidden, inside, presentational, node, order: read.order });
+            self.places[index] = Place {
+                shown,
+                hidden,
+                inside,
+                presentational,
+                merged: merged || read.merge,
+                node,
+                order: read.order,
+            };
         }
 
         // Siblings in reading order.
@@ -1007,6 +1079,87 @@ impl Semantics {
             stack.extend(self.sorted.children(pipeline, index).iter().rev().map(|&c| (c, holder)));
         }
 
+        // A6 ownership uses only current projected nodes. It never reparents the
+        // authored/runtime tree and cannot form a semantics ancestry cycle.
+        let by_thing: BTreeMap<_, _> = self
+            .built
+            .iter()
+            .enumerate()
+            .filter_map(|(at, built)| entries.get(built.entry).map(|e| (e.thing, at)))
+            .collect();
+        let mut owned = BTreeSet::new();
+        let mut owned_order = BTreeMap::new();
+        for at in 0..self.built.len() {
+            let Some(entry) = entries.get(self.built[at].entry) else { continue };
+            let Some(links) = self
+                .kept
+                .get(entry.node as usize)
+                .and_then(Option::as_ref)
+                .and_then(|k| k.read.links.as_deref())
+            else {
+                continue;
+            };
+            for (rank, target) in links.owns.iter().enumerate() {
+                let Some(child) = program.thing_id(*target).and_then(|t| by_thing.get(&t).copied()) else {
+                    continue;
+                };
+                if child == at || owned.contains(&child) {
+                    continue;
+                }
+                let mut ancestor = Some(at);
+                let mut cycle = false;
+                while let Some(parent) = ancestor {
+                    if parent == child {
+                        cycle = true;
+                        break;
+                    }
+                    ancestor = self.built[parent].parent;
+                }
+                if cycle {
+                    continue;
+                }
+                self.built[child].parent = Some(at);
+                owned_order.insert(child, rank);
+                owned.insert(child);
+            }
+        }
+        // Ordinary children precede appended owned children for equal reading
+        // order. An owns list retains its actual authored order. Emit the new
+        // projection in pre-order without changing any native/source identity.
+        let old = std::mem::take(&mut self.built);
+        let mut children: BTreeMap<Option<usize>, Vec<usize>> = BTreeMap::new();
+        for (at, built) in old.iter().enumerate() {
+            children.entry(built.parent).or_default().push(at);
+        }
+        for siblings in children.values_mut() {
+            siblings.sort_by_key(|at| owned_order.get(at).map_or((false, *at), |rank| (true, *rank)));
+            sort_reading(siblings, |at| self.places.get(old[*at].entry).map_or(0.0, |p| p.order));
+        }
+        let mut stack: Vec<(usize, Option<usize>)> =
+            children.get(&None).into_iter().flatten().rev().map(|at| (*at, None)).collect();
+        let mut root = 0u32;
+        while let Some((at, parent)) = stack.pop() {
+            let index = match parent.and_then(|at| self.built.get_mut(at)) {
+                Some(parent) => {
+                    let index = parent.children;
+                    parent.children += 1;
+                    index
+                }
+                None => {
+                    let index = root;
+                    root += 1;
+                    index
+                }
+            };
+            let mut built = old[at].clone();
+            built.parent = parent;
+            built.index = index;
+            built.children = 0;
+            self.built.push(built);
+            let parent = Some(self.built.len() - 1);
+            stack.extend(children.get(&Some(at)).into_iter().flatten().rev().map(|at| (*at, parent)));
+        }
+
         // What only nodes read.
         for built in &self.built {
             let Some(entry) = entries.get(built.entry) else { continue };
@@ -1027,6 +1180,36 @@ impl Semantics {
         // reads what this walk read.
         self.mark = program.mark();
 
+        let indices: BTreeMap<_, _> = entries.iter().enumerate().map(|(i, e)| (e.thing, i)).collect();
+        let relation_indices: BTreeMap<_, _> = self
+            .kept
+            .iter()
+            .flatten()
+            .flat_map(|k| {
+                k.read.links.iter().flat_map(|links| {
+                    [links.labelled_by, links.described_by, links.controls]
+                        .into_iter()
+                        .flatten()
+                        .chain(links.owns.iter().copied())
+                })
+            })
+            .filter_map(|r| program.thing_id(r).and_then(|t| indices.get(&t).copied()).map(|i| (r, i)))
+            .collect();
+        let mut source = CachedNames {
+            entries,
+            places: &self.places,
+            kept: &self.kept,
+            pipeline,
+            sorted: &self.sorted,
+            relations: &relation_indices,
+        };
+        let mut resolver = names::Resolver::new(&mut source);
+        let mut resolved_names = BTreeMap::new();
+        for built in &self.built {
+            resolved_names
+                .insert(built.entry, (resolver.name(built.entry), resolver.description(built.entry)));
+        }
+
         // Each node's fields; a node that differs from the shell's is sent.
         let mut changed: Vec<(usize, Sent)> = Vec::new();
         for (at, built) in self.built.iter().enumerate() {
@@ -1045,10 +1228,22 @@ impl Semantics {
             // A node made from the same reads, facts, place and bounds as
             // the one sent is that node, unless its name may come from its
             // subtree's text: a label that gives a name comes first (A4).
+            let validation =
+                entry.facts.input.as_ref().and_then(|_| program.input_validation(&geometry, entry.thing));
+            let states = states(detail, &entry.facts, validation);
             let parent = built.parent.and_then(|p| self.built.get(p)).map(|p| &p.id);
-            let named =
-                !CONTENT_NAMED.contains(&role.as_str()) || read.label.as_ref().is_some_and(|l| gives(l));
+            let Some((resolved_name, resolved_description)) = resolved_names.get(&built.entry) else {
+                continue;
+            };
+            let named = kept.sent.as_ref().is_some_and(|sent| {
+                sent.name.as_str() == resolved_name.text.as_ref()
+                    && sent.description.as_str() == resolved_description.text.as_ref()
+                    && sent.name_from_relation == resolved_name.from_relation
+                    && sent.description_from_relation == resolved_description.from_relation
+            });
             if kept.read_walk != walk
+                && role.as_str() != "treeitem"
+                && !SET_ITEMS.contains(&role.as_str())
                 && named
                 && kept.sent_facts.as_ref() == Some(&entry.facts)
                 && kept.sent.as_ref().is_some_and(|sent| {
@@ -1056,6 +1251,7 @@ impl Semantics {
                         && sent.parent.as_ref() == parent
                         && sent.index == built.index
                         && sent.bounds == bounds
+                        && sent.states == states
                 })
             {
                 continue;
@@ -1063,40 +1259,7 @@ impl Semantics {
             #[cfg(test)]
             NODE_BUILDS.with(|builds| builds.set(builds.get() + 1));
             let input = entry.facts.input.as_ref();
-            // A4: the first source that gives a name. An input that only
-            // displays is static text named by its value.
-            let own = match input {
-                Some(_) => detail.input_value.as_ref(),
-                None => Some(&read.text),
-            };
-            let content = CONTENT_NAMED.contains(&role.as_str()) && {
-                subtree_text(
-                    built.entry,
-                    entries,
-                    &self.places,
-                    pipeline,
-                    &self.sorted,
-                    &self.kept,
-                    &mut self.name,
-                );
-                gives(&self.name)
-            };
-            let name = match name_source(
-                role.as_str(),
-                read.label.as_ref(),
-                own,
-                if content { &self.name } else { "" },
-                detail.placeholder.as_ref(),
-            ) {
-                NameSource::Label(label) => Shared::Leaf(label.clone()),
-                NameSource::Content => match kept.sent.as_ref().map(|sent| &sent.name) {
-                    Some(name) if name.as_str() == self.name => name.clone(),
-                    _ => Shared::Leaf(Rc::from(self.name.as_str())),
-                },
-                NameSource::Own(own) => Shared::Leaf(own.clone()),
-                NameSource::Placeholder(placeholder) => Shared::Leaf(placeholder.clone()),
-                NameSource::None => Shared::Fixed(""),
-            };
+            let name = Shared::Leaf(resolved_name.text.clone());
             let protected = input.is_some_and(|input| input.secure);
             let value = match (protected, &detail.value) {
                 // A secure-entry input's node carries no value (09 §5.9 item 4).
@@ -1110,12 +1273,38 @@ impl Semantics {
                 id: built.id.clone(),
                 parent: built.parent.and_then(|p| self.built.get(p)).map(|p| p.id.clone()),
                 index: built.index,
-                role,
+                role: role.clone(),
                 name,
-                description: detail.description.clone().map_or(Shared::Fixed(""), Shared::Leaf),
+                description: Shared::Leaf(resolved_description.text.clone()),
                 value,
-                states: states(detail, &entry.facts),
-                actions: if activatable { ACTIVATE } else { NO_ACTIONS },
+                states,
+                actions: actions(
+                    program,
+                    pipeline,
+                    entry,
+                    role.as_str(),
+                    activatable,
+                    !detail.extra.custom.is_empty(),
+                ),
+                metadata: metadata(
+                    program,
+                    entry.thing,
+                    &self.built,
+                    at,
+                    entries,
+                    &self.kept,
+                    detail,
+                    role.as_str(),
+                ),
+                relations: read
+                    .links
+                    .as_deref()
+                    .map(|links| relations(links, &relation_indices, &self.built, at))
+                    .unwrap_or_default(),
+                custom: detail.extra.custom.clone(),
+                name_from_relation: resolved_name.from_relation,
+                description_from_relation: resolved_description.from_relation,
+                live: detail.extra.live(role.as_str(), detail.busy),
                 bounds,
                 protected,
             };
@@ -1217,6 +1406,9 @@ impl Semantics {
                     actions: if entry.facts.active { vec!["activate".into()] } else { Vec::new() },
                     bounds: device(bounds, density),
                     live: None,
+                    custom_actions: Vec::new(),
+                    name_from_relation: false,
+                    description_from_relation: false,
                     protected: false,
                 };
                 match self.link_nodes.get(&id) {
@@ -1252,5 +1444,296 @@ impl Semantics {
         }
         self.focus = focus.clone();
         Some(SemanticsDiff { add: added, update, remove, focus, announcements: Vec::new() })
+    }
+}
+
+struct CachedNames<'a> {
+    entries: &'a [Entry],
+    places: &'a [Place],
+    kept: &'a [Option<Kept>],
+    pipeline: &'a Pipeline,
+    sorted: &'a Sorted,
+    relations: &'a BTreeMap<ThingRef, usize>,
+}
+impl names::Source for CachedNames<'_> {
+    type Key = usize;
+    fn node(&mut self, index: usize) -> Option<names::Node<usize>> {
+        let entry = self.entries.get(index)?;
+        let place = self.places.get(index)?;
+        if !place.shown || !place.inside {
+            return None;
+        }
+        let kept = self.kept.get(entry.node as usize)?.as_ref()?;
+        let read = &kept.read;
+        let detail = read.detail.as_deref();
+        let links = read.links.as_deref();
+        let input = entry.facts.input.as_ref();
+        let own = if input.is_some_and(|input| input.secure) {
+            None
+        } else if input.is_some() {
+            detail.and_then(|d| d.input_value.clone())
+        } else {
+            Some(read.text.clone())
+        };
+        Some(names::Node {
+            role: role(read, &entry.facts).map(|r| Rc::from(r.as_str())),
+            label: read.label.clone(),
+            own,
+            text: read.text.clone(),
+            placeholder: detail.and_then(|d| d.placeholder.clone()),
+            labelled_by: links.and_then(|l| l.labelled_by).and_then(|r| self.relations.get(&r).copied()),
+            described_by: links.and_then(|l| l.described_by).and_then(|r| self.relations.get(&r).copied()),
+            description: detail.and_then(|d| d.description.clone()),
+            validation_error: detail.and_then(|d| d.extra.validation_error.clone()),
+            merge: read.merge,
+        })
+    }
+    fn children(&mut self, index: usize) -> Vec<usize> {
+        self.sorted
+            .children(self.pipeline, index)
+            .iter()
+            .copied()
+            .filter(|i| self.places.get(*i).is_some_and(|p| p.shown && p.inside))
+            .collect()
+    }
+}
+
+fn relations(
+    links: &Links,
+    indices: &BTreeMap<ThingRef, usize>,
+    built: &[Built],
+    owner: usize,
+) -> Vec<(&'static str, Vec<Rc<str>>)> {
+    let id = |r: ThingRef| {
+        indices.get(&r).and_then(|index| built.iter().find(|b| b.entry == *index)).map(|b| b.id.clone())
+    };
+    let mut out = Vec::new();
+    for (name, target) in [
+        ("labelled-by", links.labelled_by),
+        ("described-by", links.described_by),
+        ("controls", links.controls),
+    ] {
+        if let Some(target) = target.and_then(id) {
+            out.push((name, vec![target]));
+        }
+    }
+    let owns: Vec<_> = links
+        .owns
+        .iter()
+        .filter(|r| {
+            indices.get(r).is_some_and(|at| built.iter().any(|b| b.entry == *at && b.parent == Some(owner)))
+        })
+        .filter_map(|r| id(*r))
+        .collect();
+    if !owns.is_empty() {
+        out.push(("owns", owns));
+    }
+    out
+}
+
+const SET_ITEMS: &[&str] = &[
+    "article",
+    "listitem",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "option",
+    "radio",
+    "row",
+    "tab",
+    "treeitem",
+];
+fn metadata(
+    program: &mut dyn Program,
+    thing: ThingId,
+    built: &[Built],
+    at: usize,
+    entries: &[Entry],
+    kept: &[Option<Kept>],
+    detail: &Detail,
+    role: &str,
+) -> Vec<(&'static str, Rc<str>)> {
+    let mut out = detail.extra.metadata.clone();
+    let mut set = |key, value: String| {
+        if !out.iter().any(|(name, _)| *name == key) {
+            out.push((key, value.into()));
+        }
+    };
+    match role {
+        "heading" => set("level", "2".into()),
+        "treeitem" => {
+            let mut level = 1usize;
+            let mut parent = built[at].parent;
+            while let Some(p) = parent {
+                if let Some(entry) = entries.get(built[p].entry)
+                    && let Some(kept) = kept.get(entry.node as usize).and_then(Option::as_ref)
+                    && self::role(&kept.read, &entry.facts).is_some_and(|r| r.as_str() == "treeitem")
+                {
+                    level += 1;
+                }
+                parent = built[p].parent;
+            }
+            set("level", level.to_string());
+        }
+        _ => {}
+    }
+    if SET_ITEMS.contains(&role)
+        && let Some((position, size)) = program.semantics_set(thing)
+    {
+        set("position", position.to_string());
+        set("set-size", size.to_string());
+    }
+    let orientation = match role {
+        "slider" | "separator" => Some("horizontal"),
+        "scrollbar" => Some("vertical"),
+        _ => match detail.extra.flow.as_deref() {
+            Some("horizontal" | "wrap") => Some("horizontal"),
+            Some("vertical") => Some("vertical"),
+            _ => None,
+        },
+    };
+    if let Some(orientation) = orientation {
+        set("orientation", orientation.into());
+    }
+    out
+}
+fn actions(
+    program: &dyn Program,
+    pipeline: &Pipeline,
+    entry: &Entry,
+    role: &str,
+    activatable: bool,
+    custom: bool,
+) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if activatable {
+        out.push("activate");
+    }
+    if entry.facts.can_focus() {
+        out.push("focus");
+    }
+    if ["slider", "spinbutton", "scrollbar"].contains(&role) {
+        out.extend(["increment", "decrement"]);
+    }
+    for (action, path) in [
+        ("dismiss", "accessibility.actions.dismiss"),
+        ("scroll-forward", "accessibility.actions.scroll-forward"),
+        ("scroll-backward", "accessibility.actions.scroll-backward"),
+    ] {
+        let scroll = action.starts_with("scroll-")
+            && pipeline.tree.style(entry.node).is_some_and(|s| s.scroll.is_some());
+        if scroll || program.handles(entry.thing, path) {
+            out.push(action);
+        }
+    }
+    out.push("scroll-into-view");
+    if custom {
+        out.push("invoke");
+    }
+    out
+}
+
+pub(super) fn custom_actions(value: Value) -> Vec<CustomAction> {
+    let mut custom: Vec<CustomAction> = Vec::new();
+    if let Value::List(items) = value {
+        for item in items.iter() {
+            let Value::Record(item) = item else { continue };
+            let (Some(Value::Text(name)), Some(Value::Text(label))) = (item.get("name"), item.get("label"))
+            else {
+                continue;
+            };
+            if gives(name) && gives(label) && !custom.iter().any(|a| a.name == name.as_ref()) {
+                custom.push(CustomAction { name: name.to_string(), label: label.to_string() });
+            }
+        }
+    }
+    custom
+}
+
+impl Semantics {
+    /// Actual retained semantics allocations. This is not the native Frame subtotal.
+    pub(crate) fn heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        use std::mem::size_of;
+        let shared = |value: &Shared, seen: &mut crate::base::hash::WordSet<usize>| match value {
+            Shared::Fixed(_) => 0,
+            Shared::Leaf(text) => count.text(text, seen),
+        };
+        let custom = |actions: &Vec<CustomAction>| {
+            actions.capacity() * size_of::<CustomAction>()
+                + actions.iter().map(|a| a.name.capacity() + a.label.capacity()).sum::<usize>()
+        };
+        let mut bytes = self.kept.capacity() * size_of::<Option<Kept>>()
+            + self.places.capacity() * size_of::<Place>()
+            + self.sorted.kids.capacity() * size_of::<usize>()
+            + self.sorted.ranges.capacity() * size_of::<Option<(usize, usize)>>()
+            + self.built.capacity() * size_of::<Built>()
+            + self.built.iter().map(|b| count.text(&b.id, seen)).sum::<usize>()
+            + self.focus.as_ref().map_or(0, String::capacity)
+            + count.map(self.link_nodes.len(), size_of::<String>(), size_of::<SemanticsNode>())
+            + self
+                .link_nodes
+                .iter()
+                .map(|(id, node)| id.capacity() + super::embedded_semantics::node_heap_bytes(node))
+                .sum::<usize>()
+            + count.map(self.link_targets.len(), size_of::<String>(), size_of::<(ThingId, usize)>())
+            + self.link_targets.keys().map(String::capacity).sum::<usize>()
+            + self.touched.capacity() * size_of::<ThingId>()
+            + self.reports.retained_heap_bytes(count, seen);
+        for kept in self.kept.iter().flatten() {
+            bytes += kept.leaves.capacity() * size_of::<Leaf>()
+                + kept.resolved.as_ref().map_or(0, |r| r.retained_heap_bytes(count, seen))
+                + kept.lines.accessibility.as_ref().map_or(0, |leaves| leaves.capacity() * size_of::<Leaf>())
+                + count.text(&kept.read.text, seen)
+                + kept.read.role.as_ref().map_or(0, |t| count.text(t, seen))
+                + kept.read.label.as_ref().map_or(0, |t| count.text(t, seen));
+            if let Some(links) = &kept.read.links {
+                bytes += size_of::<Links>() + links.owns.capacity() * size_of::<ThingRef>();
+            }
+            if let Some(detail) = &kept.read.detail {
+                bytes += size_of::<Detail>()
+                    + detail.extra.metadata.capacity() * size_of::<(&'static str, Rc<str>)>()
+                    + detail.extra.metadata.iter().map(|(_, text)| count.text(text, seen)).sum::<usize>()
+                    + custom(&detail.extra.custom);
+                for text in [
+                    &detail.description,
+                    &detail.value,
+                    &detail.input_value,
+                    &detail.placeholder,
+                    &detail.extra.validation_error,
+                    &detail.extra.flow,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    bytes += count.text(text, seen);
+                }
+            }
+            if let Some(sent) = &kept.sent {
+                bytes += count.text(&sent.id, seen)
+                    + sent.parent.as_ref().map_or(0, |p| count.text(p, seen))
+                    + shared(&sent.role, seen)
+                    + shared(&sent.name, seen)
+                    + shared(&sent.description, seen)
+                    + sent.value.as_ref().map_or(0, |v| shared(v, seen))
+                    + sent.actions.capacity() * size_of::<&str>()
+                    + sent.metadata.capacity() * size_of::<(&'static str, Rc<str>)>()
+                    + sent.metadata.iter().map(|(_, text)| count.text(text, seen)).sum::<usize>()
+                    + sent.relations.capacity() * size_of::<(&'static str, Vec<Rc<str>>)>()
+                    + sent
+                        .relations
+                        .iter()
+                        .map(|(_, ids)| {
+                            ids.capacity() * size_of::<Rc<str>>()
+                                + ids.iter().map(|id| count.text(id, seen)).sum::<usize>()
+                        })
+                        .sum::<usize>()
+                    + custom(&sent.custom);
+            }
+        }
+        bytes
     }
 }

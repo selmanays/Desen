@@ -63,4 +63,6 @@ node crates/desen-shell-web/web/tests/touch.test.mjs
 node crates/desen-shell-web/web/tests/text-input.test.mjs
 node --test crates/desen-shell-web/web/tests/media-transport.test.mjs
 node --test crates/desen-shell-web/web/tests/worker-media.test.mjs
+node --test crates/desen-shell-web/web/tests/semantics.test.mjs
+node --test crates/desen-shell-web/web/tests/semantics-wire.test.mjs
 echo "check: ok"

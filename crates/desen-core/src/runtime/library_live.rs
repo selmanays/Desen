@@ -279,6 +279,26 @@ impl Instances {
         self.window = window;
         self.input_sites = eligible.collect();
     }
+    pub(crate) fn project_assistive_path(
+        &mut self,
+        owner: SourceOwner,
+        rest: &[SourceOwner],
+        time: f64,
+        out: &mut desen_frame::TickOutput,
+    ) {
+        let Some(instance) = self.live.get_mut(&owner.thing).filter(|i| i.generation == owner.generation)
+        else {
+            return;
+        };
+        let Some(engine) = instance.engine.as_mut() else {
+            return;
+        };
+        let mut child = desen_frame::TickOutput::default();
+        engine.engine_mut().project_assistive_path(rest, time, &mut child);
+        self.outgoing.extend(child.requests.into_iter().map(|request| (owner, request)));
+        out.schedule.vsync |= child.schedule.vsync;
+    }
+
     pub(crate) fn project_window_path(
         &mut self,
         owner: SourceOwner,

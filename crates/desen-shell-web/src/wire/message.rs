@@ -91,6 +91,7 @@ const INPUT_SELECT_ALL: u8 = 6;
 // It is rejected rather than fabricating input facts from window state.
 const INPUT_DROP: u8 = 13;
 const INPUT_ASSIST: u8 = 8;
+const INPUT_ASSIST_CURSOR: u8 = 14;
 const INPUT_BACK: u8 = 9;
 const INPUT_DEEP_LINK: u8 = 10;
 const INPUT_HISTORY_BACK: u8 = 11;
@@ -662,6 +663,10 @@ fn write_input(w: &mut Writer, kind: &InputKind) {
             w.list(&d.files, write_file);
             w.option(d.text.as_deref(), Writer::str);
         }
+        InputKind::AssistCursor(id) => {
+            w.u8(INPUT_ASSIST_CURSOR);
+            w.option(id.as_deref(), Writer::str);
+        }
         InputKind::Assist(a) => {
             w.u8(INPUT_ASSIST);
             w.str(&a.node);
@@ -734,6 +739,7 @@ fn read_input(r: &mut Reader<'_>) -> WireResult<InputKind> {
             text: r.option(Reader::string)?,
         }),
         INPUT_ASSIST => InputKind::Assist(AssistInput { node: r.string()?, action: read_assist_action(r)? }),
+        INPUT_ASSIST_CURSOR => InputKind::AssistCursor(r.option(Reader::string)?),
         INPUT_BACK => InputKind::Back,
         INPUT_DEEP_LINK => InputKind::DeepLink { url: r.string()? },
         INPUT_HISTORY_BACK => InputKind::HistoryBack { url: r.string()? },

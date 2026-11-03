@@ -31,3 +31,5 @@ pub mod url;
 pub mod metal;
 
 pub mod media;
+
+pub mod semantics;

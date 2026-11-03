@@ -319,3 +319,5 @@ fn store_requests_append_tag_and_preserve_snapshot_bytes() {
     };
     assert_eq!(decode_message(&encode_message(&message)), Ok(message));
 }
+
+mod accessibility;

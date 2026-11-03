@@ -262,13 +262,14 @@ fn the_first_frame_adds_every_node() {
             ("readonly", "false"),
             ("required", "false"),
             ("current", "false"),
+            ("orientation", "vertical"),
         ])
     );
-    assert_eq!(select.actions, ["activate"]);
+    assert_eq!(select.actions, ["activate", "focus", "scroll-into-view"]);
     assert_eq!((select.description.as_str(), select.value.as_deref(), select.protected), ("", None, false));
     assert!(select.relations.is_empty() && select.live.is_none());
-    assert!(find(&diff.add, "#2").actions.is_empty(), "a toolbar is not activated");
-    assert!(find(&diff.add, "#8").actions.is_empty());
+    assert_eq!(find(&diff.add, "#2").actions, ["scroll-into-view"], "a toolbar is not activated");
+    assert_eq!(find(&diff.add, "#8").actions, ["scroll-into-view"]);
     // Bounds are viewport bounds in window device px.
     let b = bounds(&engine, 5);
     let device = desen_frame::Rect::new(
@@ -294,7 +295,7 @@ fn a_changed_node_sends_one_update_and_a_quiet_frame_nothing() {
     assert_eq!(outline(&diff.update), [("#3", Some("#2"), 0, "button", "Add tool")]);
     let add = &diff.update[0];
     assert_eq!(add.states.first(), Some(&("pressed".to_string(), "true".to_string())));
-    assert_eq!(add.actions, ["activate"]);
+    assert_eq!(add.actions, ["activate", "focus", "scroll-into-view"]);
     assert!(add.bounds.width > 0.0);
     assert_eq!(next(&mut engine, 6.0), None);
     // A name change of a text inside the button is the button's update.
@@ -310,7 +311,7 @@ fn a_changed_node_sends_one_update_and_a_quiet_frame_nothing() {
     for node in &diff.update {
         assert!(node.states.contains(&("disabled".to_string(), "true".to_string())), "{node:#?}");
     }
-    assert_eq!(find(&diff.update, "#5").actions, ["activate"]);
+    assert_eq!(find(&diff.update, "#5").actions, ["activate", "scroll-into-view"]);
 }
 
 #[test]
@@ -568,15 +569,19 @@ fn names_come_from_the_first_source_that_gives_one() {
     let search = find(&diff.add, "#6");
     assert_eq!(
         (search.value.as_deref(), search.actions.as_slice()),
-        (Some(""), ["activate".to_string()].as_slice())
+        (Some(""), ["activate".to_string(), "focus".to_string(), "scroll-into-view".to_string()].as_slice())
     );
     assert_eq!(find(&diff.add, "#7").value.as_deref(), Some("Read me"));
-    assert!(find(&diff.add, "#7").actions.is_empty(), "an input that only displays is not focusable");
+    assert_eq!(
+        find(&diff.add, "#7").actions,
+        ["scroll-into-view"],
+        "an input that only displays is not focusable"
+    );
     let password = find(&diff.add, "#8");
     assert_eq!((password.value.as_deref(), password.protected), (None, true));
-    assert_eq!(find(&diff.add, "#9").actions, ["activate"], "focusable");
-    assert_eq!(find(&diff.add, "#10").actions, ["activate"], "clickable");
-    assert!(find(&diff.add, "#5").actions.is_empty());
+    assert_eq!(find(&diff.add, "#9").actions, ["activate", "focus", "scroll-into-view"], "focusable");
+    assert_eq!(find(&diff.add, "#10").actions, ["activate", "scroll-into-view"], "clickable");
+    assert_eq!(find(&diff.add, "#5").actions, ["scroll-into-view"]);
 }
 
 #[test]

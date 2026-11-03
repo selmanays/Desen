@@ -5,7 +5,7 @@
 // u32 fields are Numbers, byte strings are Uint8Array, enums are the spec's
 // kebab-case names, optional values are null.
 
-export const WIRE_VERSION = 6;
+export const WIRE_VERSION = 7;
 export const MAX_NESTING = 256;
 
 export const POINTER_PHASE = ['down', 'move', 'up', 'cancel', 'leave'];
@@ -54,7 +54,7 @@ export const HTTP_STREAM = ['sse', 'ndjson', 'websocket'];
 const MESSAGE = ['load', 'launch', 'input', 'environment', 'response', 'data', 'tick'];
 const INPUT = [
   'pointer', 'wheel', 'gesture', 'key', 'text', 'clipboard', 'select-all', null, 'assist', 'back',
-  'deep-link', 'history-back', 'swipe', 'drop',
+  'deep-link', 'history-back', 'swipe', 'drop', 'assist-cursor',
 ];
 const TEXT_EVENT = ['insert', 'delete', 'compose', 'compose-end', 'compose-cancel', 'replace', 'select'];
 const RESPONSE_PART = ['head', 'chunk', 'progress', 'end', 'error'];
@@ -625,6 +625,9 @@ function writeInput(w, input) {
       w.list(input.files, (f) => writeFile(w, f));
       w.option(input.text, (s) => w.str(s));
       break;
+    case 'assist-cursor':
+      w.option(input.node ?? null, (id) => w.str(id));
+      break;
     case 'assist':
       w.str(input.node);
       if (typeof input.action === 'string') {
@@ -713,6 +716,7 @@ function readInput(r) {
         files: r.list(() => readFile(r)),
         text: r.option(r.str),
       };
+    case 'assist-cursor': return { type, node: r.option(r.str) };
     case 'assist': {
       const node = r.str();
       const tag = r.u8();
@@ -930,6 +934,12 @@ export function decodeOutput(bytes) {
         schedule: { due: r.option(r.f64), vsync: r.bool() },
         diagnostics: r.list(() => readDiagnostic(r)),
       };
+      const semantics = r.option(() => readSemantics(r));
+      if (semantics !== null) out.semantics = semantics;
+      break;
+    case 'media':
+      out = { type, frame: r.option(() => ({ width: r.u32(), height: r.u32(),
+        damage: r.list(() => ({ x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32() })) })) };
       break;
     case 'media':
       out = { type, frame: r.option(() => ({ width: r.u32(), height: r.u32(),
@@ -975,6 +985,13 @@ export function encodeOutput(out) {
       w.option(out.schedule.due, w.f64);
       w.bool(out.schedule.vsync);
       w.list(out.diagnostics, (d) => writeDiagnostic(w, d));
+      w.option(out.semantics, (diff) => writeSemantics(w, diff));
+      break;
+    case 'media':
+      w.option(out.frame, (f) => {
+        w.varint(f.width); w.varint(f.height);
+        w.list(f.damage, (r) => { w.varint(r.x); w.varint(r.y); w.varint(r.width); w.varint(r.height); });
+      });
       break;
     case 'media':
       w.option(out.frame, (f) => {
@@ -1016,6 +1033,8 @@ function readSession(r) {
   const flags = r.u8();
   if (flags & ~0x0f) throw new WireError(`unknown text input flags ${flags}`);
   for (const [name, bit] of SESSION_FLAGS) s[name] = (flags & bit) !== 0;
+  const target = r.option(r.str);
+  if (target !== null) s.target = target;
   return s;
 }
 
@@ -1031,6 +1050,7 @@ function writeSession(w, s) {
   let flags = 0;
   for (const [name, bit] of SESSION_FLAGS) if (s[name]) flags |= bit;
   w.u8(flags);
+  w.option(s.target ?? null, (id) => w.str(id));
 }
 
 function readRequest(r) {
@@ -1324,4 +1344,40 @@ function writeMediaSource(w, source) {
   else if (source.kind === 'url') { w.u8(1); w.str(source.url); }
   else if (source.kind === 'content') { w.u8(2); w.str(source.name); w.str(source.mimeType); w.bytes(source.bytes); }
   else throw new Error(`unknown media source ${source.kind}`);
+}
+
+
+const SEMANTICS_POLITENESS = ['off', 'polite', 'assertive'];
+function readSemantics(r) {
+  return { add: r.list(() => readSemanticsNode(r)), update: r.list(() => readSemanticsNode(r)),
+    remove: r.list(r.str), focus: r.option(r.str),
+    announcements: r.list(() => ({ text: r.str(), politeness: r.code(SEMANTICS_POLITENESS) })) };
+}
+function writeSemantics(w, diff) {
+  w.list(diff.add, (node) => writeSemanticsNode(w, node));
+  w.list(diff.update, (node) => writeSemanticsNode(w, node));
+  w.list(diff.remove, (id) => w.str(id)); w.option(diff.focus, (id) => w.str(id));
+  w.list(diff.announcements, (notice) => { w.str(notice.text); w.code(SEMANTICS_POLITENESS, notice.politeness); });
+}
+function readSemanticsNode(r) {
+  const node = { id: r.str(), parent: r.option(r.str), index: r.u32(), role: r.str(), name: r.str(),
+    description: r.str(), value: r.option(r.str), states: r.list(() => [r.str(), r.str()]),
+    relations: r.list(() => [r.str(), r.list(r.str)]), actions: r.list(r.str), bounds: readRect(r),
+    live: r.option(() => ({ politeness: r.code(SEMANTICS_POLITENESS), atomic: r.bool(), busy: r.bool() })),
+    protected: r.bool(), customActions: r.list(() => ({ name: r.str(), label: r.str() })),
+    nameFromRelation: r.bool(), descriptionFromRelation: r.bool() };
+  if (node.protected) node.value = null;
+  return node;
+}
+function writeSemanticsNode(w, node) {
+  w.str(node.id); w.option(node.parent, (id) => w.str(id)); w.varint(node.index);
+  w.str(node.role); w.str(node.name); w.str(node.description);
+  w.option(node.protected ? null : node.value, (value) => w.str(value));
+  w.list(node.states, ([key, value]) => { w.str(key); w.str(value); });
+  w.list(node.relations, ([key, ids]) => { w.str(key); w.list(ids, (id) => w.str(id)); });
+  w.list(node.actions, (action) => w.str(action)); writeRect(w, node.bounds);
+  w.option(node.live, (live) => { w.code(SEMANTICS_POLITENESS, live.politeness); w.bool(live.atomic); w.bool(live.busy); });
+  w.bool(node.protected);
+  w.list(node.customActions ?? [], (action) => { w.str(action.name); w.str(action.label); });
+  w.bool(node.nameFromRelation ?? false); w.bool(node.descriptionFromRelation ?? false);
 }

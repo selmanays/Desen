@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-11-03 — Native selector ve gizli drag frame gerçek API ile sınanır
+
+Derlenen native bridge, public selector’ın gerçekten çalıştığını kanıtlamaz. NSAccessibilityElement üst sınıfının uygulamadığı legacy selector’a gitme; sunulan action listesini ve modern selector admission’ını aynı gerçek Core snapshot’ından üret. AppKit’te nil contents görüntüyü gizler, fakat sıfır NSDraggingItem frame setter’ı exception üretir. Çoklu dosyada gerçek preview rect’ini yalnız metadata olarak paylaş, görüntüyü tek item’da tut; hidden preview’da gerçek native view bounds ve nil contents kullan. Gerçek public program/OS stack, aynı test baytlı çift ve byte kabulü ayrı kaydedilir. [A8 doğrulaması](tests.md#3-kasım--a8-etkileşim-ve-erişilebilirlik-doğrulaması).
+
 ## 2026-11-03 — Decoder fixture’ını ve gerçek süreç sahibini ölç
 
 H.264 fixture’ı tek ve byte-uniform kırmızı kare sandım; gerçek tasarım100ms seek istiyordu ve kayıplı dosya beş ayrı100ms örnek taşıyordu. Ham iki browser reddi korunur. Doğru oracle gerçek authored seek’te bağımsız gerçek decoder’dır; bütün capture baytları ve2× smooth örneklemenin tam tamponu kesin eşit kalır. Ayrıca macOS `/bin/ps` setuid-root olduğu için effective UID0 olsa da real UID501 sahibidir. Süreç izleyici PID+real UID+başlangıç/parent bağını korur; effective UID/PGID/exec geçişini ayrıca kaydeder. Sistem okuyucusunu başka kullanıcı veya yeni yetki onayı sayma; reddedilmiş eski makbuzu yeniden yazma.
@@ -30,6 +34,10 @@ Python kodunu fonksiyon içine taşırken çok satırlı metnin içine eklenen d
 
 A4’ün mevcut8000 kontrolünde zorunlu `DESEN_HTTP_TEST_URL` ortamını vermedim; test request göndermeden reddedildi. Sonra özel Web helper’ının18 iç senaryosunu Node’un tek test dosyası sayısıyla karıştırıp başarılı koşuyu operator assertion’ında durdurdum. Önce testin gerçek giriş önkoşulu ve raporlayıcı protokolü okunur; product/assertion/süre değiştirilmez. [İlk ham ret ve düzeltme](../artifacts/claude-agent-token-handoff/codex-takeover/a4-closure-20261102/existing8000-setup-classification.json) ile [Web sayım değerlendirmesi](../artifacts/claude-agent-token-handoff/codex-takeover/a4-closure-20261102/web-http-evaluation.json) ayrıdır; tamamlanmış89 kontrol ve başarılı Web tekrar koşulmadı.
 
+
+## 2026-11-01 — Yeşil kapıyı özellik envanterinin yerine koyma
+
+Sekiz işin geliştirmesinin tamamlandığını, son kapılar ve genel kapsam matrisi üzerinden fazla geniş bildirdim. Özgün görev maddelerini gerçek üretici yollarıyla karşılaştırınca authored medya, paket fontu ve platform semantics köprülerinin hâlâ eksik olduğu görüldü. Bir adapter’ın veya Frame türünün tek başına bulunması, tasarımdan o adapter’a giden üreticinin varlığı değildir. Kapanışta her özgün madde gerçek kaynak → protokol → platform → gözlenen sonuç zinciriyle eşlenir; geçerli eski kapılar bu açıkların kanıtı diye kullanılmaz.
 
 ## 2026-11-01 — Web runtime giriş dosyasını servis geçişinden önce doğrula
 
@@ -315,6 +323,10 @@ Root, bir Down/Up artışını araç çağrısını görmeden hazırlık tap’i
 Root, tam kapıda ürün profilinde zaten çalışan14 App script testini ayrı zincire debug olarak yeniden ekledi. Yeni kaynak değişikliği veya hata yokken ikinci PageReview aynı uzun kabulü tekrarladı. `docs/tests.md` ve `scripts/check.sh` tam UI gezisini ürün profilinde, Core kapsamını ayrıca debug'da tanımlar. Gerekli ayrı App web ve gerçek macOS pencere kontrolünü koru; yinelenen koşuyu yeni kapsam diye sunma. Durdurulan tekrarın gerçek kısmi sonucu ve çıkışı saklanmalı, geçmiş release14/14 makbuzu profil ve kaynak piniyle ayrı bağlanmalı; test/assertion/ignore değişmemeli. Kaynak: M428 ve bağımsız gereklilik incelemesi.
 
 Kaynak sınırı çalışmasında aynı hata bağımsız App `debug --all-targets` koşusunda tekrarlandı: geniş review yaklaşık 35 dakika gereksiz yinelendi. Ek debug turu 13/14 ve `interrupted` sonucu korunarak durduruldu; kök kapının asıl release UI kapsamı kesilmedi. Bağımsız kanıt, tam web grubunun 143 testi, PNG üreten yollar ve gerçek demo akışı üzerinden doğrulanıyor; yarım tekrar başarılı tam koşu sayılmıyor.
+
+1 Kasım’da bilinen kalan üreticiler dururken optimizasyonsuz Core’un tamamını erken başlatarak aynı sıralama hatasını yaptım. Derleme bittikten sonra yalnız kendi tanı test child’ı kimlik/hash/argv ve log tanıtıcısıyla doğrulanıp durduruldu; exit−2 ve kısmi log korunur. Aynı sabit programla77 dar kontrol çalıştırıldı. Optimizasyonsuz profil dar davranış tanısı içindir; geniş tam koşu son normal kaynak kapısına bırakılır. Test/assertion/bütçe azaltılmaz; kesilen koşu PASS veya davranış RED’i sayılmaz. [Makbuz](../artifacts/claude-agent-token-handoff/codex-takeover/sdk053/completion-audit-20261101/Core10-full-diagnostic-deferral1/preflight.json).
+
+Core13’te geniş üç-modlu oracle da kalan üreticilerden önce optimizasyonsuz profilde başlatıldı. Yalnız kendi test child’ı doğrulanıp ertelendi; child exit kodu ayrıca kaydedilmediği için uydurulmaz. Dar kontroller tamamlandı, geniş matris son normal kapıda zorunlu kaldı. Ayrıca pahalı derlemeden önce canonical fixture CLI kontrolünü yap: gereksiz default `key` D3304 uyarısı, amaçlanan davranış RED’i değildir.
 
 ## 2026-10-21 — Ortak mesaj değişikliğinde platform testlerini de tara
 

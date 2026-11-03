@@ -11,6 +11,8 @@
 
 mod outgoing;
 
+mod semantics;
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_void};
@@ -50,6 +52,7 @@ type Id_ = *mut Object;
 
 /// The Rust side of one view.
 pub struct ViewState {
+    semantics: RefCell<desen_shell_apple::platform::semantics::Consumer>,
     /// The session, its clock and what waits for it.
     pub(super) driver: Driver,
     /// The display link, the timer and the buffers the layer shows.
@@ -115,6 +118,7 @@ impl ViewState {
         }
         ViewState {
             driver: Driver::new(session, clock),
+            semantics: RefCell::new(Default::default()),
             frames: Frames::new(),
             touches: RefCell::new(TouchTracker::new()),
             outgoing_drag: RefCell::new(outgoing::Outgoing::default()),
@@ -251,6 +255,7 @@ pub fn methods() -> Vec<Method> {
         method(c"dealloc", dealloc as Plain),
     ];
     methods.extend(text::methods());
+    methods.extend(semantics::methods());
     methods.extend(super::drop::methods());
     methods
 }
@@ -359,6 +364,7 @@ impl DesenView {
         // SAFETY: `offset` is the pointer-sized `desenState` ivar of our
         // class; the instance is live and nothing else has written it.
         unsafe { this.cast::<u8>().offset(offset).cast::<*mut ViewState>().write(boxed) };
+        semantics::install(this)?;
         outgoing::attach(this)?;
         Ok(view)
     }
@@ -419,6 +425,7 @@ impl DesenView {
     /// clients end. The state itself stays until `dealloc`.
     pub fn close(&self) {
         let Some(state) = state_of(self.as_object()) else { return };
+        semantics::close(state);
         state.driver.close(|mut session| {
             session.flush_storage();
             for problem in session.take_problems() {
@@ -684,6 +691,7 @@ pub(super) fn tick_now(state: &ViewState) {
     state.observed.ticked(&state.driver, &ticked);
     super::drop::observed(state, &ticked.inputs);
     report_diagnostics(&ticked.diagnostics);
+    semantics::tick(state, ticked.semantics, ticked.density, &ticked.requests);
     apply_requests(state, ticked.requests);
     paint_media(state);
     #[cfg(feature = "native-tests")]
@@ -1142,6 +1150,7 @@ extern "C" fn dealloc(this: Id_, _cmd: Sel) {
             if !state.is_null() {
                 slot.write(std::ptr::null_mut());
                 // The edit menu's callbacks find no view before the state goes.
+                semantics::close(&*state);
                 super::menu::forget_view(&*state);
                 super::drop::cancel(&*state);
                 (*state).outgoing_drag.borrow_mut().clear();

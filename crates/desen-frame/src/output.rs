@@ -388,6 +388,13 @@ pub struct Live {
     pub busy: bool,
 }
 
+/// A custom action keeps its invocation identity and its separately authored label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomAction {
+    pub name: String,
+    pub label: String,
+}
+
 /// A semantics node (spec 09 §5.9). States are pre-rendered as name/value
 /// text pairs so the shell never sees Desen values.
 #[derive(Debug, Clone, PartialEq)]
@@ -402,6 +409,10 @@ pub struct SemanticsNode {
     pub states: Vec<(String, String)>,
     pub relations: Vec<(String, Vec<String>)>,
     pub actions: Vec<String>,
+    pub custom_actions: Vec<CustomAction>,
+    /// True only when the corresponding A4 relation fallback actually won.
+    pub name_from_relation: bool,
+    pub description_from_relation: bool,
     /// Window device px.
     pub bounds: Rect,
     pub live: Option<Live>,

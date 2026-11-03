@@ -687,6 +687,7 @@ mod tests {
 
     fn session(phase: TextInputPhase, value: &str, selection: (u32, u32)) -> TextInputSession {
         TextInputSession {
+            target: None,
             phase,
             caret: Rect::new(10.0, 20.0, 1.0, 16.0),
             value: value.into(),

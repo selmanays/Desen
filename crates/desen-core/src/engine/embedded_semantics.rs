@@ -139,6 +139,9 @@ fn placement(
     })
 }
 impl Composition {
+    pub(super) fn native_focus(&self) -> Option<&String> {
+        self.focus.as_ref()
+    }
     pub(super) fn new(host: &Semantics) -> Self {
         Self {
             sent: host.native_nodes().into_iter().map(|n| (n.id.clone(), n)).collect(),
@@ -406,8 +409,7 @@ impl Composition {
 }
 
 /// Owned payloads in the native output cache and its pending transport queue.
-#[cfg(test)]
-fn node_heap_bytes(n: &SemanticsNode) -> usize {
+pub(crate) fn node_heap_bytes(n: &SemanticsNode) -> usize {
     use std::mem::size_of;
     n.id.capacity()
         + n.parent.as_ref().map_or(0, String::capacity)
@@ -428,6 +430,8 @@ fn node_heap_bytes(n: &SemanticsNode) -> usize {
             .sum::<usize>()
         + n.actions.capacity() * size_of::<String>()
         + n.actions.iter().map(String::capacity).sum::<usize>()
+        + n.custom_actions.capacity() * size_of::<desen_frame::CustomAction>()
+        + n.custom_actions.iter().map(|a| a.name.capacity() + a.label.capacity()).sum::<usize>()
 }
 #[cfg(test)]
 pub(crate) fn diff_heap_bytes(diff: &SemanticsDiff) -> usize {

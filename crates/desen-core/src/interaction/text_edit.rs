@@ -8,8 +8,8 @@
 //! Every operation returns an `EditOutcome` saying what the runtime must
 //! write, dispatch or request.
 //!
-//! The pipeline (I5) applies newlines, case, max-length and NFC; it does
-//! not apply `input.formatting.mask`.
+//! The pipeline (I5) applies newlines, case, mask, max-length and NFC.
+//! External design writes bypass formatting (I6).
 
 use desen_frame::{
     ClipboardCommand, DeleteDirection, DeleteUnit, KeyInput, KeyPhase, Os, Point, Rect, TextEvent,
@@ -204,6 +204,7 @@ pub enum InsertSource {
 pub struct TextInput {
     config: InputConfig,
     value: String,
+    mask: Option<super::text_mask::Mask>,
     anchor: usize,
     focus: usize,
     composition: Option<Composition>,
@@ -238,6 +239,7 @@ impl TextInput {
         TextInput {
             config,
             value: value.to_string(),
+            mask: None,
             anchor: 0,
             focus: 0,
             composition: None,
@@ -351,6 +353,63 @@ impl TextInput {
 
     fn touch_caret(&mut self, t: f64) {
         self.blink_start = t;
+    }
+
+    /// Adopt only the rule. Existing values and active preedit are not formatted.
+    pub(crate) fn set_mask(&mut self, mask: Option<&str>) {
+        if self.mask.as_ref().map(super::text_mask::Mask::source) != mask {
+            self.mask = mask.and_then(super::text_mask::Mask::parse);
+        }
+    }
+
+    fn active_mask(&self) -> Option<&super::text_mask::Mask> {
+        (self.config.kind == InputKind::Line).then_some(self.mask.as_ref()).flatten()
+    }
+
+    fn masked_edit(
+        &self,
+        start: usize,
+        end: usize,
+        inserted: &str,
+        seg: &impl Segmenter,
+    ) -> Option<(String, usize)> {
+        let mask = self.active_mask()?;
+        let mut joined = String::with_capacity(self.value.len() - (end - start) + inserted.len());
+        joined.push_str(&self.value[..start]);
+        joined.push_str(inserted);
+        let caret = joined.len();
+        joined.push_str(&self.value[end..]);
+        let (mut value, from, mut caret) = mask.format(&joined, start, caret, seg);
+        if let Some(max) = self.config.max_length {
+            let kept = grapheme_count(seg, &value[..from]) + grapheme_count(seg, &value[caret..]);
+            let allowed = (max as usize).saturating_sub(kept);
+            let end = from + grapheme_offset(seg, &value[from..caret], allowed);
+            value.replace_range(end..caret, "");
+            caret = end;
+        }
+        Some((value, caret))
+    }
+
+    fn adopt_edit(
+        &mut self,
+        before: State,
+        value: String,
+        caret: usize,
+        t: f64,
+        typing: bool,
+        seg: &impl Segmenter,
+    ) -> EditOutcome {
+        let caret = floor_grapheme(seg, &value, caret);
+        let value_changed = before.value != value;
+        let selection_changed = before.anchor != caret || before.focus != caret;
+        self.value = value;
+        self.anchor = caret;
+        self.focus = caret;
+        if value_changed {
+            self.record(before, t, typing);
+        }
+        self.touch_caret(t);
+        EditOutcome { value_changed, selection_changed, ..EditOutcome::default() }
     }
 
     /// Focus arrived. The first focus that is not a pointer press puts the
@@ -728,9 +787,27 @@ impl TextInput {
                 }
             }
         };
+        let (from, to) = if start == end {
+            self.active_mask().map_or((from, to), |mask| {
+                mask.deletion(
+                    &self.value,
+                    from,
+                    to,
+                    matches!(removal, Removal::Grapheme(true) | Removal::Word(true) | Removal::Line(true)),
+                    seg,
+                )
+            })
+        } else {
+            (from, to)
+        };
         let mut outcome = EditOutcome::used();
         if from < to {
             let before = self.state();
+            if let Some((value, caret)) = self.masked_edit(from, to, "", seg) {
+                let mut edited = self.adopt_edit(before, value, caret, t, true, seg);
+                edited.consumed = true;
+                return edited;
+            }
             self.value.replace_range(from..to, "");
             self.anchor = from;
             self.focus = from;
@@ -823,6 +900,19 @@ impl TextInput {
         u: &(impl Segmenter + CharData),
     ) -> EditOutcome {
         let mut inserted = self.format(text, u);
+        if let Some((value, caret)) = self.masked_edit(start, end, &inserted, u) {
+            let head = u.nfc(&value[..caret]);
+            let suffix = &value[caret..];
+            let normalized = u.nfc(&value);
+            let caret = if normalized.starts_with(&head) {
+                head.len()
+            } else if normalized.ends_with(suffix) {
+                normalized.len() - suffix.len()
+            } else {
+                normalized.len()
+            };
+            return self.adopt_edit(self.state(), normalized, caret, t, typing, u);
+        }
         if let Some(max) = self.config.max_length {
             let kept = grapheme_count(u, &self.value[..start]) + grapheme_count(u, &self.value[end..]);
             let allowed = (max as usize).saturating_sub(kept);
@@ -848,13 +938,7 @@ impl TextInput {
         } else {
             value.len()
         };
-        self.value = value;
-        let caret = floor_grapheme(u, &self.value, caret);
-        self.anchor = caret;
-        self.focus = caret;
-        self.record(before, t, typing);
-        self.touch_caret(t);
-        EditOutcome { value_changed: true, selection_changed: true, ..EditOutcome::default() }
+        self.adopt_edit(before, value, caret, t, typing, u)
     }
 
     /// Pipeline steps 1–2 (I5): newlines, then case. The caller applies
@@ -1017,13 +1101,17 @@ impl TextInput {
             ClipboardCommand::Cut => {
                 if let (Some(copy), true) = (selected, self.editing()) {
                     let before = self.state();
-                    self.value.replace_range(start..end, "");
-                    self.anchor = start;
-                    self.focus = start;
-                    self.record(before, t, false);
-                    self.touch_caret(t);
-                    outcome.value_changed = true;
-                    outcome.selection_changed = true;
+                    if let Some((value, caret)) = self.masked_edit(start, end, "", u) {
+                        outcome = merge(outcome, self.adopt_edit(before, value, caret, t, false, u));
+                    } else {
+                        self.value.replace_range(start..end, "");
+                        self.anchor = start;
+                        self.focus = start;
+                        self.record(before, t, false);
+                        self.touch_caret(t);
+                        outcome.value_changed = true;
+                        outcome.selection_changed = true;
+                    }
                     outcome.consumed = true;
                     outcome.copy = Some(copy);
                 }
@@ -1218,6 +1306,7 @@ impl TextInput {
         };
         let reset = std::mem::take(&mut self.reset_pending);
         TextInputSession {
+            target: None,
             phase,
             caret,
             value,
@@ -1354,6 +1443,7 @@ impl TextInput {
                 ]),
             ),
             ("value", text(&self.value)),
+            ("mask", optional(self.mask.as_ref(), |m| text(m.source()))),
             ("anchor", uint(self.anchor as u64)),
             ("focus", uint(self.focus as u64)),
             (
