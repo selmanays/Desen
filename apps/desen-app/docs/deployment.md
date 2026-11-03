@@ -10,6 +10,10 @@ Bu rehber App'in yerel servislerini, kalıcı verinin sınırını ve güvenli g
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../.desen/sdk/docs/records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 3 Kasım — A7 normal teslimi
+
+SDK0.8.0’a bağlı normal opt3/LTO/codegen1/panic-abort App backend0.6.0, CLI0.8.0 ve registry0.8.0 aynı8000 composite profile’a teslim edildi. Proxy ve Docs/Run/content süreçleri yeniden başlatılmadı. Kesin PID/start/UID/cwd/executable hash ve listener sahipliği, son kaynak/SDK/Wasm eşliği ve tam font notice HTTP MIME/hash kontrolü [upstream teslim makbuzunda](../../../artifacts/claude-agent-token-handoff/codex-takeover/a7-closure-20261103/activation/receipt.json) bağlıdır. Consumer72/binding29 ve kalıcı App/registry/distribution veri kökleri korunur; Save/Publish veya history elle yazılmadı. Normal başlatıcı tam `THIRD-PARTY-NOTICES.txt` dosyasını da kopyalar. Bu yerel teslim public deployment veya fiziksel insan kabulü değildir.
+
 ## 3 Kasım — A6 normal 0.7.0 çalışma programları
 
 SDK/CLI/registry0.7.0 ve bağımsız App backend0.6.0, mevcut8000 proxy’si üzerinden etkinleştirildi. [Normal derlemeler](../../../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/normal-runtime-2/receipt.json) son App/SDK kaynağıyla eş; [bileşik geçiş](../../../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/activation/receipt.json) yalnız App frontend/backend ve registry’nin mevcut8080/8081/8083 rollerini değiştirdi. Eski proxy, Docs/Run/content süreçleri ve portlar korundu. Gerçek HTTP’de14 runtime dosyası ile önceki paket/binding baytları eş, oturumsuz projeler401 ve install200’dür. Bu geçiş tasarım Save/Publish veya fiziksel insan kabulü değildir.

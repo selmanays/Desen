@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-11-03 — Decoder fixture’ını ve gerçek süreç sahibini ölç
+
+H.264 fixture’ı tek ve byte-uniform kırmızı kare sandım; gerçek tasarım100ms seek istiyordu ve kayıplı dosya beş ayrı100ms örnek taşıyordu. Ham iki browser reddi korunur. Doğru oracle gerçek authored seek’te bağımsız gerçek decoder’dır; bütün capture baytları ve2× smooth örneklemenin tam tamponu kesin eşit kalır. Ayrıca macOS `/bin/ps` setuid-root olduğu için effective UID0 olsa da real UID501 sahibidir. Süreç izleyici PID+real UID+başlangıç/parent bağını korur; effective UID/PGID/exec geçişini ayrıca kaydeder. Sistem okuyucusunu başka kullanıcı veya yeni yetki onayı sayma; reddedilmiş eski makbuzu yeniden yazma.
+
 ## 2026-11-03 — Renderer sözleşmesini ve geniş koşunun profilini önce doğrula
 
 A7 oracle’ında CPU’nun analitik coverage’ını Metal’in4×4 coverage’ıyla birebir eşit istedim; [09§3.6](language/09-engine-publish-security.md#36-determinizm) farklı renderer piksellerine izin veriyordu. Yanlış fixture reddi korunur; ürün sampler’ı veya tolerans/bütçe değiştirilmez. Her renderer kendi full referansıyla exact sınanır; gerçek Frame/resource ve boya zinciri ayrıca bağlanır. TextPart sayısı da sözleşme değildir; gerçek glyph sahipleri sınanır.

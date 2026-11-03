@@ -13,6 +13,7 @@ cargo build --offline --locked -p desen-cli -p desen-registry --release
 cargo build --offline --locked --manifest-path "$app/Cargo.toml" --release
 mkdir -p "$target_root/desen-app/web"
 cp crates/desen-shell-web/web/*.js crates/desen-shell-web/web/index.html "$target_root/desen-app/web/"
+cp crates/desen-shell-web/web/THIRD-PARTY-NOTICES.txt "$target_root/desen-app/web/"
 cp "$target_root/wasm32-unknown-unknown/release/desen_shell_web.wasm" "$target_root/desen-app/web/"
 python3 "$app/scripts/registry-token.py"
 python3 "$app/scripts/dev-config.py" "$@"

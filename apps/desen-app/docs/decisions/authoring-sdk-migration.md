@@ -6,7 +6,15 @@ scope: desen-app
 
 # AI için kaynak SDK bağlantısı
 
-App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.7.0’dır. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
+App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.8.0’dır. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
+
+## 3 Kasım — A7 için SDK 0.8.0
+
+Onaylı Noto coverage ve OpenMoji16 görünümü, gerçek Mono700, R7215 metin hata yalıtımı, authored image/media ve GPU üreticileri seçili kaynak `efe10e94` üzerinden kuruldu. Arşiv SHA-256 `b7b1476babf717cab6c31a4058dcc99bedd18df34797b4afdf96a4a0982d7f68`, 16,287,528 bayt; kurulu içerik `678b04050987f83419342ebe87c92570d42114f7de87054e3a8b88bdddfdb2a3`. Bütün1048 dosyanın hash/boyut/mod ve kaynak/alias bağı ile bootstrap verify geçti. Offline kilitte yalnız yerel Desen paketleri0.7.0→0.8.0 değişti;243 dış kayıt, eski kurulu SDK ve consumer72/binding29 korunur. App backend bağımsız0.6.0 kalır. [Kurulum makbuzu](../../artifacts/ai-design-migration/a7-closure-20261103/pin/receipt.json).
+
+Paket fontları yeni family UI’sı yaratmaz; var olan `sans`, `mono`, `emoji` seçimleri ve package font yolu korunur. Google Sans primary geometrisi değişmez; Unicode16 emoji görünümü kurucunun onayladığı OpenMoji’dir. Tam lisans/attribution dosyası native dağıtım ve immutable web namespace’inde taşınır; App’in normal `scripts/web.sh` hazırlığı da `THIRD-PARTY-NOTICES.txt` dosyasını kopyalar. Engine/Wasm kopyası veya consumer tasarımı ikinci source olarak düzenlenmez.
+
+Framework, gerçek native/Metal/Wasm ve gerçek Chrome video kontrolü ayrı upstream makbuzlara bağlıdır. Kurulumdan sonra kendi [App kapısı](../../artifacts/ai-design-migration/a7-closure-20261103/app-gate3/receipt.json) 474/0/12 ve tek213 UI ile geçti; gerçek CLI/backend child ve değişmez1279 kaynak bağı vardır. Normal üç program ve aynı8000 teslimi [güncel kayıttadır](../deployment.md#3-kasım--a7-normal-teslimi). Fiziksel insan kabulü verilmedi. Save/Publish/history veya A8 entegrasyonu yapılmadı.
 
 ## 3 Kasım — A6 için SDK 0.7.0
 
