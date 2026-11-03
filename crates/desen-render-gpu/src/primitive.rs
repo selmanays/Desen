@@ -443,6 +443,9 @@ pub fn prepare_primitive(
                     let g = glyphs
                         .get(&positioned.glyph)
                         .ok_or(PrimitiveError::MissingGlyph(positioned.glyph))?;
+                    if g.color_layers.as_ref().is_some_and(|layers| !layers.is_empty()) {
+                        continue;
+                    }
                     let geometry = matrix.mul(&Mat3::scale_translate(
                         1.0,
                         1.0,

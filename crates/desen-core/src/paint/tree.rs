@@ -162,6 +162,8 @@ pub struct TextStroke {
 pub struct Glyph {
     pub face: u32,
     pub glyph: u32,
+    /// L4 mirror supplied by actual shaping origin, not inferred from an ID.
+    pub mirrored: bool,
     /// Pen position in node-local px.
     pub x: f64,
     /// Vertical offset from the run's baseline, down.
@@ -194,8 +196,17 @@ pub struct TextRun<'a> {
     pub decorations: &'a [Decoration],
 }
 
+/// The requested root projection, distinct from a failed native admission.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FrozenText<'a> {
+    Retain,
+    Replace(&'a Text<'a>),
+    Failed,
+}
+
 /// A thing's laid-out text and its editing marks, in node-local px. For a
 /// scroller this is world px: it scrolls with the children (S2).
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Text<'a> {
     /// Clips everything below to this rectangle: the content box of a text
@@ -236,9 +247,11 @@ pub struct Node<'a> {
     pub fill_color: Option<Rgba8>,
     pub fill_gradient: Option<Gradient>,
     pub image: Option<Image>,
+    pub video: Option<Image>,
     pub fill_image: Option<Image>,
     pub frame: Option<super::FrameContent>,
     pub vector: Option<super::Vector>,
+    pub canvas: Option<std::rc::Rc<super::canvas::Drawing>>,
     pub(crate) boolean: Option<super::booleans::BooleanPaint>,
     pub(crate) boolean_suppressed: bool,
     pub(crate) svg: Option<super::svg::SourcePaint>,
@@ -275,9 +288,11 @@ impl<'a> Node<'a> {
             fill_color: None,
             fill_gradient: None,
             image: None,
+            video: None,
             fill_image: None,
             frame: None,
             vector: None,
+            canvas: None,
             boolean: None,
             boolean_suppressed: false,
             svg: None,
@@ -347,9 +362,11 @@ pub(crate) struct NodeData {
     pub fill_color: Option<Rgba8>,
     pub fill_gradient: Option<Gradient>,
     pub image: Option<u32>,
+    pub video: Option<u32>,
     pub fill_image: Option<u32>,
     pub frame: Option<u32>,
     pub vector: Option<super::Vector>,
+    pub canvas: Option<std::rc::Rc<super::canvas::Drawing>>,
     pub(crate) boolean: Option<super::booleans::BooleanPaint>,
     pub(crate) boolean_suppressed: bool,
     pub svg: Option<super::svg::SourcePaint>,
@@ -479,6 +496,7 @@ impl PaintTree {
             None => None,
         };
         let image = self.push_image(node.image)?;
+        let video = self.push_image(node.video)?;
         let fill_image = self.push_image(node.fill_image)?;
         let frame = match node.frame {
             Some(frame) => {
@@ -495,9 +513,11 @@ impl PaintTree {
             fill_color: node.fill_color,
             fill_gradient: node.fill_gradient.map(sanitize_gradient),
             image,
+            video,
             fill_image,
             frame,
             vector: node.vector,
+            canvas: node.canvas,
             boolean: node.boolean,
             boolean_suppressed: node.boolean_suppressed,
             svg: node.svg,
@@ -572,6 +592,7 @@ impl PaintTree {
                 run.glyphs.iter().map(|g| Glyph {
                     face: g.face,
                     glyph: g.glyph,
+                    mirrored: g.mirrored,
                     x: finite(g.x),
                     dy: finite(g.dy),
                 }),
@@ -817,7 +838,8 @@ impl PaintTree {
             .into_iter()
             .map(|(key, root)| {
                 let mut frozen = Self::new();
-                let result = frozen.append_branch(self, root, None, None, None, None).map(|_| frozen);
+                let result =
+                    frozen.append_branch(self, root, None, None, FrozenText::Retain, None).map(|_| frozen);
                 (key, result)
             })
             .collect()
@@ -840,6 +862,7 @@ impl PaintTree {
         &mut self,
         image: Option<Image>,
         fill: Option<Image>,
+        video: Option<Image>,
     ) -> Result<(), TreeError> {
         fn replace(
             images: &mut Vec<Image>,
@@ -859,6 +882,7 @@ impl PaintTree {
         let Some(root) = self.nodes.first_mut() else { return Err(TreeError::UnknownNode) };
         root.image = replace(&mut self.images, root.image, image)?;
         root.fill_image = replace(&mut self.images, root.fill_image, fill)?;
+        root.video = replace(&mut self.images, root.video, video)?;
         Ok(())
     }
     pub(crate) fn append_frozen(
@@ -866,7 +890,7 @@ impl PaintTree {
         source: &Self,
         parent: Option<NodeId>,
         visuals: Option<&super::VisualStyle>,
-        text: Option<&Text<'_>>,
+        text: FrozenText<'_>,
         controls: Option<&super::ControlPaint>,
     ) -> Result<Option<NodeId>, TreeError> {
         if source.nodes.is_empty() {
@@ -880,7 +904,7 @@ impl PaintTree {
         root: u32,
         parent: Option<NodeId>,
         visuals: Option<&super::VisualStyle>,
-        text_override: Option<&Text<'_>>,
+        text_override: FrozenText<'_>,
         controls: Option<&super::ControlPaint>,
     ) -> Result<NodeId, TreeError> {
         let mut stack = vec![(root, parent)];
@@ -931,6 +955,11 @@ impl PaintTree {
                 .map(|index| source.image(index).cloned().ok_or(TreeError::UnknownParent))
                 .transpose()?;
             node.image = self.push_image(image)?;
+            let video = original
+                .video
+                .map(|index| source.image(index).cloned().ok_or(TreeError::UnknownParent))
+                .transpose()?;
+            node.video = self.push_image(video)?;
             node.fill_image = self.push_image(fill_image)?;
             node.frame = match original.frame {
                 Some(index) => {
@@ -971,8 +1000,13 @@ impl PaintTree {
                 .iter()
                 .copied(),
             )?;
-            if index == root
-                && let Some(replacement) = text_override
+            if index == root && matches!(text_override, FrozenText::Failed) {
+                // A failed native text projection is not an absent override.
+                // Its glyphs and every text-owned mark must stay suppressed;
+                // the captured box, effects and valid children still append.
+                node.text = None;
+            } else if index == root
+                && let FrozenText::Replace(replacement) = text_override
             {
                 let mut text = self.push_text(replacement)?;
                 // Selection/caret marks are the last actual painted inert
@@ -1110,9 +1144,11 @@ impl PaintTree {
                 fill_color: _,
                 fill_gradient,
                 image: _,
+                video: _,
                 fill_image: _,
                 frame: _,
                 vector: _,
+                canvas: _,
                 boolean: _,
                 boolean_suppressed: _,
                 svg,
@@ -1157,9 +1193,15 @@ impl PaintTree {
     ) -> usize {
         self.nodes
             .iter()
-            .filter_map(|node| node.vector.as_ref())
-            .map(|vector| vector.heap_bytes(count, seen))
+            .filter_map(|node| node.canvas.as_ref())
+            .map(|drawing| super::canvas::Drawing::shared_heap(drawing, count, seen))
             .sum::<usize>()
+            + self
+                .nodes
+                .iter()
+                .filter_map(|node| node.vector.as_ref())
+                .map(|vector| vector.heap_bytes(count, seen))
+                .sum::<usize>()
             + self
                 .nodes
                 .iter()

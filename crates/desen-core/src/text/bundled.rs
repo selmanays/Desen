@@ -10,12 +10,18 @@ pub const SANS_UPRIGHT_BYTES: &[u8] = include_bytes!("../../fonts/google-sans.tt
 pub const SANS_ITALIC_BYTES: &[u8] = include_bytes!("../../fonts/google-sans-italic.ttf");
 /// Liberation Mono 1.04, regular.
 pub const MONO_REGULAR_BYTES: &[u8] = include_bytes!("../../fonts/liberation-mono.ttf");
+/// Unmodified OpenMoji16.0.0, COLR0/CPAL0; the complete Unicode16 RGI set.
+pub const EMOJI_BYTES: &[u8] = include_bytes!("../../fonts/OpenMoji-color-glyf_colr_0.ttf");
+
+/// Full font attribution/licenses, copied into native and browser deliveries.
+pub const FONT_NOTICES: &str = include_str!("../../fonts/THIRD-PARTY-NOTICES.txt");
 
 /// An engine font family (TX1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BundledFamily {
     Sans,
     Mono,
+    Emoji,
 }
 
 impl BundledFamily {
@@ -23,6 +29,7 @@ impl BundledFamily {
         match self {
             BundledFamily::Sans => "sans",
             BundledFamily::Mono => "mono",
+            BundledFamily::Emoji => "emoji",
         }
     }
 
@@ -30,36 +37,76 @@ impl BundledFamily {
         match name {
             "sans" => Some(BundledFamily::Sans),
             "mono" => Some(BundledFamily::Mono),
+            "emoji" => Some(BundledFamily::Emoji),
             _ => None,
         }
     }
 }
 
+/// An ordered immutable physical source within an authored bundled family.
+/// It has its own real weights/styles; it is never an authored font name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BundledComponent(pub u16);
+
 /// One face of BUNDLED_FONTS: a font file at a `wght` instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BundledFace {
     pub family: BundledFamily,
+    pub component: BundledComponent,
     pub weight: u16,
     pub italic: bool,
     pub bytes: &'static [u8],
 }
 
-const fn face(family: BundledFamily, weight: u16, italic: bool, bytes: &'static [u8]) -> BundledFace {
-    BundledFace { family, weight, italic, bytes }
+const fn face(
+    family: BundledFamily,
+    component: u16,
+    weight: u16,
+    italic: bool,
+    bytes: &'static [u8],
+) -> BundledFace {
+    BundledFace { family, component: BundledComponent(component), weight, italic, bytes }
 }
 
-/// The faces the engine carries. `mono` 700 is not bundled yet (see
-/// fonts/FONTS.md); TX2 then resolves `mono` 700 to 400.
-pub const BUNDLED_FONTS: [BundledFace; 9] = [
-    face(BundledFamily::Sans, 400, false, SANS_UPRIGHT_BYTES),
-    face(BundledFamily::Sans, 500, false, SANS_UPRIGHT_BYTES),
-    face(BundledFamily::Sans, 600, false, SANS_UPRIGHT_BYTES),
-    face(BundledFamily::Sans, 700, false, SANS_UPRIGHT_BYTES),
-    face(BundledFamily::Sans, 400, true, SANS_ITALIC_BYTES),
-    face(BundledFamily::Sans, 500, true, SANS_ITALIC_BYTES),
-    face(BundledFamily::Sans, 600, true, SANS_ITALIC_BYTES),
-    face(BundledFamily::Sans, 700, true, SANS_ITALIC_BYTES),
-    face(BundledFamily::Mono, 400, false, MONO_REGULAR_BYTES),
+/// Real engine faces in stable version order. The first global weight/style
+/// match remains primary; complementary sources supply missing graphemes.
+pub const BUNDLED_FONTS: [BundledFace; 36] = [
+    face(BundledFamily::Sans, 0, 400, false, SANS_UPRIGHT_BYTES),
+    face(BundledFamily::Sans, 0, 500, false, SANS_UPRIGHT_BYTES),
+    face(BundledFamily::Sans, 0, 600, false, SANS_UPRIGHT_BYTES),
+    face(BundledFamily::Sans, 0, 700, false, SANS_UPRIGHT_BYTES),
+    face(BundledFamily::Sans, 0, 400, true, SANS_ITALIC_BYTES),
+    face(BundledFamily::Sans, 0, 500, true, SANS_ITALIC_BYTES),
+    face(BundledFamily::Sans, 0, 600, true, SANS_ITALIC_BYTES),
+    face(BundledFamily::Sans, 0, 700, true, SANS_ITALIC_BYTES),
+    face(BundledFamily::Mono, 0, 400, false, MONO_REGULAR_BYTES),
+    face(BundledFamily::Emoji, 0, 400, false, EMOJI_BYTES),
+    face(BundledFamily::Sans, 1, 400, false, include_bytes!("../../fonts/NotoSans-Regular.ttf")),
+    face(BundledFamily::Sans, 1, 500, false, include_bytes!("../../fonts/NotoSans-Medium.ttf")),
+    face(BundledFamily::Sans, 1, 600, false, include_bytes!("../../fonts/NotoSans-SemiBold.ttf")),
+    face(BundledFamily::Sans, 1, 700, false, include_bytes!("../../fonts/NotoSans-Bold.ttf")),
+    face(BundledFamily::Sans, 1, 400, true, include_bytes!("../../fonts/NotoSans-Italic.ttf")),
+    face(BundledFamily::Sans, 1, 500, true, include_bytes!("../../fonts/NotoSans-MediumItalic.ttf")),
+    face(BundledFamily::Sans, 1, 600, true, include_bytes!("../../fonts/NotoSans-SemiBoldItalic.ttf")),
+    face(BundledFamily::Sans, 1, 700, true, include_bytes!("../../fonts/NotoSans-BoldItalic.ttf")),
+    face(BundledFamily::Mono, 1, 400, false, include_bytes!("../../fonts/NotoSansMono-Regular.ttf")),
+    face(BundledFamily::Mono, 1, 700, false, include_bytes!("../../fonts/NotoSansMono-Bold.ttf")),
+    face(BundledFamily::Sans, 2, 400, false, include_bytes!("../../fonts/NotoSansSymbols-Regular.ttf")),
+    face(BundledFamily::Sans, 2, 500, false, include_bytes!("../../fonts/NotoSansSymbols-Medium.ttf")),
+    face(BundledFamily::Sans, 2, 600, false, include_bytes!("../../fonts/NotoSansSymbols-SemiBold.ttf")),
+    face(BundledFamily::Sans, 2, 700, false, include_bytes!("../../fonts/NotoSansSymbols-Bold.ttf")),
+    face(BundledFamily::Sans, 3, 400, false, include_bytes!("../../fonts/NotoSansSymbols2-Regular.ttf")),
+    face(BundledFamily::Sans, 4, 400, false, include_bytes!("../../fonts/NotoSansCoptic-Regular.ttf")),
+    face(BundledFamily::Sans, 5, 400, false, include_bytes!("../../fonts/NotoSansMath-Regular.ttf")),
+    face(BundledFamily::Sans, 6, 400, false, include_bytes!("../../fonts/NotoSans-Regular.ttf")),
+    face(BundledFamily::Sans, 6, 500, false, include_bytes!("../../fonts/NotoSans-Medium.ttf")),
+    face(BundledFamily::Sans, 6, 600, false, include_bytes!("../../fonts/NotoSans-SemiBold.ttf")),
+    face(BundledFamily::Sans, 6, 700, false, include_bytes!("../../fonts/NotoSans-Bold.ttf")),
+    face(BundledFamily::Mono, 2, 400, false, include_bytes!("../../fonts/NotoSansSymbols-Regular.ttf")),
+    face(BundledFamily::Mono, 2, 700, false, include_bytes!("../../fonts/NotoSansSymbols-Bold.ttf")),
+    face(BundledFamily::Mono, 3, 400, false, include_bytes!("../../fonts/NotoSansSymbols2-Regular.ttf")),
+    face(BundledFamily::Mono, 4, 400, false, include_bytes!("../../fonts/NotoSansCoptic-Regular.ttf")),
+    face(BundledFamily::Mono, 5, 400, false, include_bytes!("../../fonts/NotoSansMath-Regular.ttf")),
 ];
 
 /// How the chosen face draws the requested style.
@@ -113,31 +160,36 @@ pub fn choose_face(upright: &[u16], italic: &[u16], weight: f64, want_italic: bo
 pub struct BundledFonts {
     faces: Vec<(BundledFace, Face)>,
     /// Synthetic oblique variants of upright faces without an italic face.
-    obliques: Vec<(BundledFamily, u16, Face)>,
+    obliques: Vec<(BundledFace, Face)>,
 }
 
 impl BundledFonts {
     pub fn load() -> Result<BundledFonts, FontError> {
-        let sans_upright = Font::from_static(SANS_UPRIGHT_BYTES)?;
-        let sans_italic = Font::from_static(SANS_ITALIC_BYTES)?;
-        let mono = Font::from_static(MONO_REGULAR_BYTES)?;
+        // Share parsed tables for actual identical static payload allocations.
+        // This address is an allocation cache key, never a serialized face id.
+        let mut parsed: std::collections::BTreeMap<(usize, usize), Font> = std::collections::BTreeMap::new();
         let mut faces = Vec::with_capacity(BUNDLED_FONTS.len());
         for bundled in BUNDLED_FONTS {
-            let font = match (bundled.family, bundled.italic) {
-                (BundledFamily::Sans, false) => sans_upright.clone(),
-                (BundledFamily::Sans, true) => sans_italic.clone(),
-                (BundledFamily::Mono, _) => mono.clone(),
+            let key = (bundled.bytes.as_ptr() as usize, bundled.bytes.len());
+            let font = match parsed.entry(key) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(Font::from_static(bundled.bytes)?).clone()
+                }
             };
             let face = Face::new(font, &[(Tag(*b"wght"), f64::from(bundled.weight))])?;
             faces.push((bundled, face));
         }
         let mut obliques = Vec::new();
         for (bundled, face) in &faces {
-            let has_italic = faces
-                .iter()
-                .any(|(b, _)| b.family == bundled.family && b.weight == bundled.weight && b.italic);
+            let has_italic = faces.iter().any(|(b, _)| {
+                b.family == bundled.family
+                    && b.component == bundled.component
+                    && b.weight == bundled.weight
+                    && b.italic
+            });
             if !bundled.italic && !has_italic {
-                obliques.push((bundled.family, bundled.weight, face.clone().with_synthetic_oblique()));
+                obliques.push((*bundled, face.clone().with_synthetic_oblique()));
             }
         }
         Ok(BundledFonts { faces, obliques })
@@ -170,8 +222,8 @@ impl BundledFonts {
             Style::SyntheticOblique => self
                 .obliques
                 .iter()
-                .find(|(f, w, _)| *f == family && *w == choice.weight)
-                .map(|(_, _, face)| face),
+                .find(|(b, _)| b.family == family && b.weight == choice.weight)
+                .map(|(_, face)| face),
         }
     }
 }

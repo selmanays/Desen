@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod host;
+pub mod media_admission;
 pub mod pixels;
 pub mod raster;
 pub mod update;

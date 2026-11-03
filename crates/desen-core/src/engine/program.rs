@@ -140,6 +140,10 @@ pub struct Effects {
 
 /// The running package's side of the engine.
 pub trait Program: Scene {
+    fn uses_media(&self) -> bool {
+        false
+    }
+    fn bind_media_frame_ids(&mut self, _ids: &crate::paint::FrameIds) {}
     fn begin_motion_frame(&mut self) {}
     fn motion_frame(&mut self, _geometry: &Geometry<'_>, _time: f64) -> bool {
         false
@@ -188,6 +192,12 @@ pub trait Program: Scene {
         &mut self,
         _owner: crate::runtime::library_live::SourceOwner,
     ) -> Vec<(u64, u64)> {
+        Vec::new()
+    }
+    fn retire_source_media(
+        &mut self,
+        _owner: crate::runtime::library_live::SourceOwner,
+    ) -> Vec<desen_frame::Request> {
         Vec::new()
     }
     fn source_modes(&mut self, _modes: crate::value::Record) {}

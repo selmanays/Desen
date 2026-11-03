@@ -33,3 +33,18 @@ desen-render-cpu.workspace = true
 [[test]]
 name = "native_image_repeat"
 required-features = ["native-tests"]
+
+[[test]]
+name = "native_media_admission"
+harness = false
+required-features = ["native-tests"]
+
+[[test]]
+name = "native_mpeg_audio_admission"
+harness = false
+required-features = ["native-tests"]
+
+[[test]]
+name = "native_flac_admission"
+harness = false
+required-features = ["native-tests"]

@@ -155,6 +155,11 @@ fn check_folder_mode(
         found.extend(crate::runtime::library::folder_diagnostics(&folder));
         found
     });
+    let font_diagnostics = if folder.diagnostics.iter().any(Diagnostic::is_error) {
+        Vec::new()
+    } else {
+        crate::text::package::PackageFonts::from_folder(&folder).err().unwrap_or_default()
+    };
     let package = folder.has_manifest.then_some(folder.package);
     let mut diagnostics = folder.diagnostics;
     if let Some(package) = &package
@@ -165,6 +170,7 @@ fn check_folder_mode(
         diagnostics.extend(check_prepared(package, &unparsed, false, None, &context, false).0.0.0);
     }
     diagnostics.extend(source_diagnostics);
+    diagnostics.extend(font_diagnostics);
     diagnostics.extend(unsupported);
     sort_and_dedup(&mut diagnostics);
     (package, diagnostics)

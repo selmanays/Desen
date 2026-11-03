@@ -462,6 +462,10 @@ pub(crate) struct VarStore {
 }
 
 impl VarStore {
+    pub(crate) fn retained_heap_bytes(&self) -> usize {
+        self.scalars.capacity() * std::mem::size_of::<f64>()
+    }
+
     pub(crate) fn new(table: &[u8], offset: usize, coords: &[i16]) -> Result<VarStore, FontError> {
         let malformed = || FontError::Malformed("item variation store");
         if u16_at(table, offset).ok_or_else(malformed)? != 1 {
@@ -563,6 +567,10 @@ pub(crate) struct Hvar {
 }
 
 impl Hvar {
+    pub(crate) fn retained_heap_bytes(&self) -> usize {
+        self.store.retained_heap_bytes()
+    }
+
     pub(crate) fn new(hvar: &[u8], coords: &[i16]) -> Result<Hvar, FontError> {
         let malformed = || FontError::Malformed("HVAR");
         if u16_at(hvar, 0).ok_or_else(malformed)? != 1 {

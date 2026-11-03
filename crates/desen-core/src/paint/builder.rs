@@ -76,6 +76,7 @@ pub struct FrameBuilder {
     prepared_projection: Option<Box<Layer>>,
     glyphs: GlyphCache,
     images: BTreeMap<Digest, (u64, u64)>,
+    media: BTreeMap<u64, ((u32, u32), u64)>,
     serial: u64,
     last_size: Option<Size>,
     records: Records,
@@ -117,6 +118,7 @@ impl FrameBuilder {
             prepared_projection: None,
             glyphs: GlyphCache::default(),
             images: BTreeMap::new(),
+            media: BTreeMap::new(),
             serial: 0,
             last_size: None,
             records: Records::default(),
@@ -336,6 +338,7 @@ impl FrameBuilder {
             previewing: false,
             glyphs: &mut self.glyphs,
             images: &mut self.images,
+            media: &mut self.media,
             stack: &mut self.stack,
             open: &mut self.open,
             steps: &mut self.steps,
@@ -364,6 +367,14 @@ impl FrameBuilder {
             }
         });
         self.images.retain(|_, (id, used)| {
+            if *used == self.serial {
+                true
+            } else {
+                removed.push(*id);
+                false
+            }
+        });
+        self.media.retain(|id, (_, used)| {
             if *used == self.serial {
                 true
             } else {
@@ -453,9 +464,11 @@ struct NodeSlots {
     fill: u64,
     gradient: u64,
     image: u64,
+    video: u64,
     vector: u64,
     boolean: Option<Box<crate::paint::booleans::Retained>>,
     svg: Option<Box<SvgSlots>>,
+    canvas: Option<Box<SvgSlots>>,
     fill_image: Option<Box<FillImageSlots>>,
     border: u64,
     caret: u64,
@@ -467,13 +480,24 @@ struct NodeSlots {
     decorations: Vec<u64>,
 }
 
+struct GlyphRun<'a> {
+    glyphs: &'a [super::Glyph],
+    size: f64,
+    baseline: f64,
+    paint: &'a Paint,
+    stroke: Option<&'a super::TextStroke>,
+    paint_origin: Point64,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum PartSlot {
     Fill,
     Gradient,
     Image,
+    Video,
     Vector,
     Svg(usize),
+    Canvas(usize),
     FillImage,
     FillInset,
     Border,
@@ -491,6 +515,7 @@ enum PartSlot {
 #[derive(Debug, Clone, Copy)]
 enum LayerSlot {
     Svg(usize),
+    Canvas(usize),
     Effect,
     Clip,
     TextClip,
@@ -507,8 +532,10 @@ impl NodeSlots {
             PartSlot::Fill => &mut self.fill,
             PartSlot::Gradient => &mut self.gradient,
             PartSlot::Image => &mut self.image,
+            PartSlot::Video => &mut self.video,
             PartSlot::Vector => &mut self.vector,
             PartSlot::Svg(i) => at(&mut self.svg.get_or_insert_with(Box::default).parts, i),
+            PartSlot::Canvas(i) => at(&mut self.canvas.get_or_insert_with(Box::default).parts, i),
             PartSlot::FillImage => &mut self.fill_image.get_or_insert_with(Box::default).image,
             PartSlot::FillInset => &mut self.fill_image.get_or_insert_with(Box::default).inset,
             PartSlot::Border => &mut self.border,
@@ -532,6 +559,13 @@ impl NodeSlots {
         let cell = match slot {
             LayerSlot::Svg(i) => {
                 let layers = &mut self.svg.get_or_insert_with(Box::default).layers;
+                if layers.len() <= i {
+                    layers.resize(i + 1, LayerIds::default());
+                }
+                &mut layers[i]
+            }
+            LayerSlot::Canvas(i) => {
+                let layers = &mut self.canvas.get_or_insert_with(Box::default).layers;
                 if layers.len() <= i {
                     layers.resize(i + 1, LayerIds::default());
                 }
@@ -702,6 +736,7 @@ struct Walk<'b> {
     previewing: bool,
     glyphs: &'b mut GlyphCache,
     images: &'b mut BTreeMap<Digest, (u64, u64)>,
+    media: &'b mut BTreeMap<u64, ((u32, u32), u64)>,
     stack: &'b mut Vec<Open>,
     open: &'b mut Vec<OpenNode>,
     steps: &'b mut Vec<Step>,
@@ -866,7 +901,9 @@ impl Walk<'_> {
             self.set_backdrop(shape, backdrop);
         }
         let has_inner = node.image.is_some()
+            || node.video.is_some()
             || node.vector.is_some()
+            || node.canvas.is_some()
             || node.svg.is_some()
             || node.text.is_some()
             || node.frame.is_some()
@@ -903,6 +940,9 @@ impl Walk<'_> {
         if let Some(image) = node.image.and_then(|index| tree.image(index)) {
             self.emit_image(node.key, image, origin, PartSlot::Image);
         }
+        if let Some(video) = node.video.and_then(|index| tree.image(index)) {
+            self.emit_image(node.key, video, origin, PartSlot::Video);
+        }
         if let Some(boolean) = &node.boolean {
             self.emit_boolean(node.key, boolean, origin);
         }
@@ -911,6 +951,14 @@ impl Walk<'_> {
         }
         if let Some(svg) = &node.svg {
             self.emit_svg(node.key, svg, origin);
+        }
+        if let Some(canvas) = &node.canvas {
+            if node.scroll.is_some() && clip {
+                self.open_segment(self.open.len().saturating_sub(1));
+                self.emit_canvas(node.key, canvas, Point64::default());
+            } else {
+                self.emit_canvas(node.key, canvas, origin);
+            }
         }
         if let Some(text) = &node.text {
             if node.scroll.is_some() && clip {
@@ -926,6 +974,47 @@ impl Walk<'_> {
         }
         self.steps.push(Step::Exit);
         self.steps.push(Step::Next(node.first_child));
+    }
+
+    fn emit_canvas(&mut self, key: u64, canvas: &super::canvas::Drawing, origin: Point64) {
+        for (index, shape) in canvas.shapes.iter().enumerate() {
+            if shape.opacity <= 0.0 {
+                continue;
+            }
+            let isolated = shape.opacity != 1.0;
+            if isolated {
+                let ids = self.layer_ids(key, LayerSlot::Canvas(index));
+                self.push_layer(ids, &IDENTITY, false);
+                if let Some(layer) = self.stack.last_mut() {
+                    layer.layer.opacity = f32_of(shape.opacity);
+                }
+            }
+            match &shape.kind {
+                Some(super::canvas::Kind::Path(vector)) => {
+                    self.emit_vector(key, vector, origin, PartSlot::Canvas(index))
+                }
+                Some(super::canvas::Kind::Picture(image)) => {
+                    self.emit_image(key, image, origin, PartSlot::Canvas(index))
+                }
+                Some(super::canvas::Kind::Label(label)) => self.emit_glyph_run(
+                    key,
+                    PartSlot::Canvas(index),
+                    GlyphRun {
+                        glyphs: &label.glyphs,
+                        size: label.size,
+                        baseline: label.baseline,
+                        paint: &label.paint,
+                        stroke: label.stroke.as_ref(),
+                        paint_origin: label.paint_origin.offset(origin),
+                    },
+                    origin,
+                ),
+                None => {}
+            }
+            if isolated {
+                self.pop_layer();
+            }
+        }
     }
 
     fn emit_vector(&mut self, key: u64, vector: &super::Vector, origin: Point64, slot: PartSlot) {
@@ -1141,21 +1230,35 @@ impl Walk<'_> {
         if !image.dest.has_area() || !image.source.has_area() {
             return;
         }
-        let resource = match self.images.get_mut(&image.pixels.key) {
-            Some((id, used)) => {
-                *used = self.serial;
+        let resource = match &image.content {
+            super::images::ImageContent::Pixels(pixels) => match self.images.get_mut(&pixels.key) {
+                Some((id, used)) => {
+                    *used = self.serial;
+                    *id
+                }
+                None => {
+                    let id = next(self.next_id);
+                    self.added.push(Resource::Image(frame::ImageResource {
+                        id,
+                        width: pixels.width,
+                        height: pixels.height,
+                        pixels: pixels.pixels.clone(),
+                    }));
+                    self.images.insert(pixels.key, (id, self.serial));
+                    id
+                }
+            },
+            super::images::ImageContent::Media { id, width, height } => {
+                let dimensions = (*width, *height);
+                if self.media.get(id).is_none_or(|(previous, _)| *previous != dimensions) {
+                    self.added.push(Resource::Media(frame::MediaResource {
+                        id: *id,
+                        width: *width,
+                        height: *height,
+                    }));
+                }
+                self.media.insert(*id, (dimensions, self.serial));
                 *id
-            }
-            None => {
-                let id = next(self.next_id);
-                self.added.push(Resource::Image(frame::ImageResource {
-                    id,
-                    width: image.pixels.width,
-                    height: image.pixels.height,
-                    pixels: image.pixels.pixels.clone(),
-                }));
-                self.images.insert(image.pixels.key, (id, self.serial));
-                id
             }
         };
         let dest = image.dest.offset(origin);
@@ -1734,11 +1837,27 @@ impl Walk<'_> {
     }
 
     fn emit_run(&mut self, key: u64, index: usize, run: &RunData, origin: Point64) {
-        let glyphs = self.tree.glyphs(run.glyphs);
-        if run.size <= 0.0 || glyphs.is_empty() {
+        self.emit_glyph_run(
+            key,
+            PartSlot::Run(index),
+            GlyphRun {
+                glyphs: self.tree.glyphs(run.glyphs),
+                size: run.size,
+                baseline: run.baseline,
+                paint: &run.paint,
+                stroke: run.stroke.as_ref(),
+                paint_origin: origin,
+            },
+            origin,
+        );
+    }
+
+    fn emit_glyph_run(&mut self, key: u64, slot: PartSlot, run: GlyphRun<'_>, origin: Point64) {
+        let GlyphRun { glyphs, size, baseline: baseline_y, paint, stroke, paint_origin } = run;
+        if size <= 0.0 || glyphs.is_empty() {
             return;
         }
-        let baseline = self.baseline(origin.y + run.baseline);
+        let baseline = self.baseline(origin.y + baseline_y);
         let mut positioned = Vec::with_capacity(glyphs.len());
         let mut local: Option<Aabb> = None;
         for g in glyphs {
@@ -1748,29 +1867,31 @@ impl Walk<'_> {
                 source: &mut *self.source,
                 added: &mut self.added,
             };
-            let (id, em) = self.glyphs.resolve(g.face, g.glyph, &mut at);
+            let (id, em) = self.glyphs.resolve(g.face, g.glyph, g.mirrored, &mut at);
             let x = origin.x + g.x;
             let y = baseline + g.dy;
             positioned.push(PositionedGlyph { glyph: id, x: f32_of(x), y: f32_of(y) });
             if let Some(em) = em {
-                let s = run.size;
+                let s = size;
                 let b = Aabb { x0: x + em.x0 * s, y0: y + em.y0 * s, x1: x + em.x1 * s, y1: y + em.y1 * s };
                 local = Some(Aabb::union_opt(local, b));
             }
         }
-        let stroke = run.stroke.as_ref().filter(|s| s.width > 0.0);
+        let stroke = stroke.filter(|s| s.width > 0.0);
         if let (Some(s), Some(b)) = (stroke, local) {
             // A centred stroke with miter joins (limit 4) reaches 2 × width out.
             local = Some(b.expand(2.0 * s.width));
         }
         let part = TextPart {
             glyphs: positioned,
-            size: f32_of(run.size),
-            paint: frame_paint(&run.paint, origin),
-            stroke: stroke
-                .map(|s| frame::TextStroke { paint: frame_paint(&s.paint, origin), width: f32_of(s.width) }),
+            size: f32_of(size),
+            paint: frame_paint(paint, paint_origin),
+            stroke: stroke.map(|s| frame::TextStroke {
+                paint: frame_paint(&s.paint, paint_origin),
+                width: f32_of(s.width),
+            }),
         };
-        let id = self.part_id(key, PartSlot::Run(index));
+        let id = self.part_id(key, slot);
         self.emit(id, PartKind::Text(part), local);
     }
 

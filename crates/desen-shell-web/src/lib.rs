@@ -12,6 +12,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod media_admission;
 pub mod pixels;
 pub mod raster;
 pub mod shell;

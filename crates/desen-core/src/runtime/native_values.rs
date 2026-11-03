@@ -56,6 +56,7 @@ struct NativeVector {
 pub(crate) struct NativeImages {
     images: BTreeMap<Leaf, NativeImage>,
     vectors: Vec<NativeVector>,
+    canvas: Vec<NativeImage>,
 }
 impl NativeImages {
     pub(crate) fn capture<'a>(
@@ -65,7 +66,31 @@ impl NativeImages {
     ) -> Option<Rc<Self>> {
         let mut images = BTreeMap::new();
         let mut vectors = Vec::new();
+        let mut canvas = Vec::new();
         for (leaf, source) in sources {
+            if leaf == crate::leaf!("content.canvas")
+                && let Value::List(shapes) = source
+            {
+                for shape in shapes.iter() {
+                    if let Value::Record(shape) = shape
+                        && matches!(shape.get("kind"),Some(Value::Symbol(kind)) if &**kind=="picture")
+                        && let Some(source) = shape.get("picture")
+                        && !source.is_none()
+                        && !canvas.iter().any(|seen: &NativeImage| seen.source == *source)
+                    {
+                        let resolved = match source {
+                            Value::Image(_) => catalog.snapshot(source, density),
+                            Value::Asset(asset)
+                                if asset.kind() == crate::value::AssetKind::Image && asset.is_bound() =>
+                            {
+                                catalog.snapshot(source, density)
+                            }
+                            _ => Err(crate::raster::DecodeError::Malformed),
+                        };
+                        canvas.push(NativeImage { source: source.clone(), resolved, lease: None });
+                    }
+                }
+            }
             if leaf == crate::leaf!("content.vector.source") && !source.is_none() {
                 vectors
                     .push(NativeVector { source: source.clone(), document: catalog.vector_document(source) });
@@ -77,7 +102,14 @@ impl NativeImages {
                 images.insert(leaf, NativeImage { source: source.clone(), resolved, lease });
             }
         }
-        (!images.is_empty() || !vectors.is_empty()).then(|| Rc::new(Self { images, vectors }))
+        (!images.is_empty() || !vectors.is_empty() || !canvas.is_empty())
+            .then(|| Rc::new(Self { images, vectors, canvas }))
+    }
+    fn canvas_picture(
+        &self,
+        source: &Value,
+    ) -> Option<Result<Option<crate::raster::Resolved>, crate::raster::DecodeError>> {
+        self.canvas.iter().find(|seen| seen.source == *source).map(|seen| seen.resolved.clone())
     }
     fn vector(&self, source: &Value) -> Option<EvalResult<Option<Rc<crate::paint::svg::Document>>>> {
         self.vectors.iter().find(|seen| seen.source == *source).map(|seen| seen.document.clone())
@@ -112,6 +144,8 @@ impl NativeImages {
             .map_or(0, |header| {
                 header
                     + count.map(images.images.len(), size_of::<Leaf>(), size_of::<NativeImage>())
+                    + images.canvas.capacity() * size_of::<NativeImage>()
+                    + images.canvas.iter().map(|image| image.source.bytes(seen, count)).sum::<usize>()
                     + images.vectors.capacity() * size_of::<NativeVector>()
                     + images
                         .vectors
@@ -140,10 +174,14 @@ pub struct NativeValues {
     values: BTreeMap<Leaf, EvalResult<Value>>,
     pub(crate) geometry: NativeGeometry,
     images: Option<Rc<NativeImages>>,
+    video: Option<(Value, (u64, u32, u32))>,
     #[cfg(test)]
     pub(crate) pulls: usize,
 }
 impl NativeValues {
+    pub(crate) fn video(&self, source: &Value) -> Option<(u64, u32, u32)> {
+        self.video.as_ref().filter(|(captured, _)| captured.same(source)).map(|(_, media)| *media)
+    }
     pub(crate) fn contains_inputs(&self, bindings: &[(Leaf, Option<Value>)]) -> bool {
         bindings.iter().all(|(leaf, _)| self.values.contains_key(leaf))
     }
@@ -160,6 +198,21 @@ impl NativeValues {
             .and_then(|assets| assets.vector(source))
             .or_else(|| endpoints.and_then(|assets| assets.vector(source)))
             .ok_or_else(|| EvalError::not_implemented("An uncaptured frozen SVG source"))?
+    }
+    pub(crate) fn canvas_picture(
+        &self,
+        source: &Value,
+        endpoints: Option<&NativeImages>,
+    ) -> EvalResult<Option<crate::raster::Resolved>> {
+        if source.is_none() {
+            return Ok(None);
+        }
+        self.images
+            .as_deref()
+            .and_then(|images| images.canvas_picture(source))
+            .or_else(|| endpoints.and_then(|images| images.canvas_picture(source)))
+            .ok_or_else(|| EvalError::not_implemented("An uncaptured frozen canvas picture"))?
+            .map_err(|_| EvalError::new("R7403", "The captured canvas picture could not be decoded."))
     }
     pub(crate) fn image_revision(&self) -> u64 {
         self.images.as_deref().map_or(0, NativeImages::revision)
@@ -217,6 +270,7 @@ impl NativeValues {
     ) -> usize {
         use std::mem::size_of;
         self.images.as_ref().map_or(0, |images| NativeImages::shared_heap(images, count, seen))
+            + self.video.as_ref().map_or(0, |(source, _)| source.bytes(seen, count))
             + count.map(self.values.len(), size_of::<Leaf>(), size_of::<EvalResult<Value>>())
             + self
                 .values
@@ -294,10 +348,15 @@ impl Runtime {
             values.iter().filter_map(|(leaf, value)| value.as_ref().ok().map(|value| (*leaf, value))),
             painted.density,
         );
+        let video = self.video(thing).and_then(|media| {
+            let source = values.get(&crate::leaf!("content.video.source"))?.as_ref().ok()?.clone();
+            Some((source, media))
+        });
         Some(Rc::new(NativeValues {
             values,
             geometry: painted,
             images,
+            video,
             #[cfg(test)]
             pulls,
         }))

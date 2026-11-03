@@ -20,6 +20,12 @@ use crate::value::{Record, Value};
 /// Nesting of action values and lvalues the interpreter follows.
 const MAX_DEPTH: u32 = 256;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteOrigin {
+    Authored,
+    Synchronization,
+}
+
 pub(crate) struct Run<'p> {
     pub site: Site,
     pub event: Option<&'p Payload>,
@@ -270,7 +276,7 @@ impl Run<'_> {
                 let value = self.eval(cx, g, locals, value)?;
                 let program = cx.w.program.clone();
                 let types = program.asset_types(cx.w.site_def(self.site));
-                self.write(cx, g, target, &mut |_, ty| match ty {
+                self.write(cx, g, target, WriteOrigin::Authored, &mut |_, ty| match ty {
                     Some(ty) => evaluate::convert(value.clone(), ty, &types),
                     None => Ok(value.clone()),
                 })
@@ -282,12 +288,14 @@ impl Run<'_> {
                     Some(at) => Some(self.eval(cx, g, locals, at)?),
                     None => None,
                 };
-                self.write(cx, g, target, &mut |current, _| add(current, value.clone(), at.as_ref()))
+                self.write(cx, g, target, WriteOrigin::Authored, &mut |current, _| {
+                    add(current, value.clone(), at.as_ref())
+                })
             }
             Node::Remove { value, target } => {
                 let target = self.lvalue(cx, g, locals, target)?;
                 let value = self.eval(cx, g, locals, value)?;
-                self.write(cx, g, target, &mut |current, _| remove(current, &value))
+                self.write(cx, g, target, WriteOrigin::Authored, &mut |current, _| remove(current, &value))
             }
             Node::Toggle { target, item } => {
                 let target = self.lvalue(cx, g, locals, target)?;
@@ -295,7 +303,9 @@ impl Run<'_> {
                     Some(item) => Some(self.eval(cx, g, locals, item)?),
                     None => None,
                 };
-                self.write(cx, g, target, &mut |current, _| toggle(current, item.as_ref()))
+                self.write(cx, g, target, WriteOrigin::Authored, &mut |current, _| {
+                    toggle(current, item.as_ref())
+                })
             }
             Node::Increment { target, by } => {
                 let target = self.lvalue(cx, g, locals, target)?;
@@ -303,7 +313,9 @@ impl Run<'_> {
                     Some(by) => Some(self.eval(cx, g, locals, by)?),
                     None => None,
                 };
-                self.write(cx, g, target, &mut |current, _| increment(current, by.as_ref()))
+                self.write(cx, g, target, WriteOrigin::Authored, &mut |current, _| {
+                    increment(current, by.as_ref())
+                })
             }
             Node::Emit { event, payload } => {
                 let crate::syntax::node::NameOrHole::Name(name) = event else {
@@ -587,7 +599,14 @@ impl Run<'_> {
 
     /// Writes through a target: `f` gets the current value at the target
     /// (`None` for a map key being created) and its declared type.
-    fn write(&self, cx: &mut Cx<'_>, g: &mut G, target: Target, f: &mut Rewrite<'_>) -> EvalResult<()> {
+    fn write(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        target: Target,
+        origin: WriteOrigin,
+        f: &mut Rewrite<'_>,
+    ) -> EvalResult<()> {
         let program = cx.w.program.clone();
         let root = cx.read(g, target.cell)?;
         let leaf_type = target.ty.as_ref().and_then(|ty| type_along(&program, ty, &target.steps));
@@ -615,6 +634,11 @@ impl Run<'_> {
                 cx.w.renames.push(Rename { seq, cell: target.cell, path: target.list_path(), from, to });
             }
         }
+        let observed = if origin == WriteOrigin::Authored {
+            super::media::authored_write(cx, g, &target, &root, &new)?
+        } else {
+            Vec::new()
+        };
         // The next commit counts the state cell again by what changed since
         // it was last counted (07 §16): the first write since then keeps the
         // value it replaced.
@@ -626,11 +650,14 @@ impl Run<'_> {
                 .get("value")
                 .cloned()
                 .ok_or_else(|| EvalError::new("R7006", "A data source has no value field."))?;
-            return super::sources::rewrite(cx, g, target.cell, value, source_rename);
+            super::sources::rewrite(cx, g, target.cell, value, source_rename)?;
+            super::media::accept_write(cx, observed);
+            return Ok(());
         }
         super::history::record(cx.w, g, target.cell, root.clone(), new.clone());
         cx.w.live.written.entry(target.cell).or_insert(root);
         g.write(target.cell, new);
+        super::media::accept_write(cx, observed);
         Ok(())
     }
 }
@@ -801,18 +828,47 @@ pub(crate) fn write_lvalue(
     lvalue: &Value,
     value: Value,
 ) -> EvalResult<bool> {
+    write_bound_lvalue(cx, g, site, lvalue, value, WriteOrigin::Authored)
+}
+
+/// A recorded external fact uses the same target/cast path without emitting
+/// a new authored-write intent into the feedback loop.
+pub(crate) fn synchronize_lvalue(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    site: Site,
+    lvalue: &Value,
+    value: Value,
+) -> EvalResult<bool> {
+    write_bound_lvalue(cx, g, site, lvalue, value, WriteOrigin::Synchronization)
+}
+
+fn write_bound_lvalue(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    site: Site,
+    lvalue: &Value,
+    value: Value,
+    origin: WriteOrigin,
+) -> EvalResult<bool> {
     let run = Run { site, event: None };
     let mut locals = Locals::new();
     let target = run.lvalue(cx, g, &mut locals, lvalue)?;
     let program = cx.w.program.clone();
     let before = cx.read(g, target.cell)?;
     let types = program.asset_types(cx.w.site_def(site));
-    run.write(cx, g, target.clone(), &mut |_, ty| match ty {
+    run.write(cx, g, target.clone(), origin, &mut |_, ty| match ty {
         Some(ty) => evaluate::convert(value.clone(), ty, &types),
         None => Ok(value.clone()),
     })?;
     let after = cx.read(g, target.cell)?;
     Ok(!before.same(&after))
+}
+
+/// The native resolved binding, including forwarded bind parameters and
+/// evaluated selectors. Consumers do not implement a second lvalue grammar.
+pub(crate) fn binding_target(cx: &mut Cx<'_>, g: &mut G, site: Site, value: &Value) -> EvalResult<Target> {
+    Run { site, event: None }.lvalue(cx, g, &mut Locals::new(), value)
 }
 
 /// The final state cell behind a two-way lvalue, including bind parameters.

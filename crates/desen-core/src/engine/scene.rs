@@ -126,6 +126,21 @@ pub trait Scene: AsScene {
         0
     }
 
+    fn video(&mut self, _owner: ThingId) -> Option<(u64, u32, u32)> {
+        None
+    }
+    fn has_video(&self, _owner: ThingId) -> bool {
+        false
+    }
+
+    fn canvas_picture(
+        &mut self,
+        source: &Value,
+        _density: f64,
+    ) -> Result<Option<crate::raster::Resolved>, crate::raster::DecodeError> {
+        if source.is_none() { Ok(None) } else { Err(crate::raster::DecodeError::Unsupported) }
+    }
+
     fn image(
         &mut self,
         _owner: ThingId,

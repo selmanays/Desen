@@ -78,6 +78,22 @@ export class WorkerEngine {
     return this.command({ type: 'send', message });
   }
 
+  media(id, lease, width, height, pixels) {
+    if (!(pixels instanceof Uint8Array)) throw Error('invalid media pixels');
+    if (!(pixels.buffer instanceof ArrayBuffer) || pixels.byteOffset !== 0 || pixels.byteLength !== pixels.buffer.byteLength) {
+      pixels = Uint8Array.from(pixels);
+    }
+    return this.command({ type: 'media-frame', resource: id, lease, width, height, pixels }, [pixels.buffer]);
+  }
+
+  admitMedia(snapshot) {
+    if (!(snapshot instanceof Uint8Array)) throw Error('invalid media metadata');
+    if (!(snapshot.buffer instanceof ArrayBuffer) || snapshot.byteOffset !== 0 || snapshot.byteLength !== snapshot.buffer.byteLength) {
+      snapshot = Uint8Array.from(snapshot);
+    }
+    return this.command({ type: 'media-admit', snapshot }, [snapshot.buffer]);
+  }
+
   tick(t) {
     return this.command({ type: 'tick', t });
   }

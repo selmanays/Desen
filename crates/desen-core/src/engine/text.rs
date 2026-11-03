@@ -1,13 +1,14 @@
 //! Resolved `content.text.*` and `input.type` leaves to the paragraph
 //! input model (schema/02 TX1–TX11, TX14; schema/03 I1).
 
+use crate::eval::{EvalError, EvalResult};
 use crate::layout::{Direction, Length};
 use crate::leaf;
 use crate::paint::Paint;
-use crate::text::BundledFamily;
 use crate::text::paragraph::{
     DecorationLine, Overflow, ParagraphKind, TextAlign, TextSpan, TextStyle, VerticalAlign, Wrapping,
 };
+use crate::text::{BundledFamily, FontRegistry, PackageFamilyId};
 use crate::value::{Record, Value};
 use desen_frame::Rgba8;
 use std::collections::BTreeMap;
@@ -34,21 +35,57 @@ fn number(value: &Value) -> Option<f64> {
     }
 }
 
-/// The text style of a thing whose effective `layout.direction` is
-/// `direction`. Values of the wrong kind take the schema default. Only the
-/// engine families are supported: a font other than `mono` shapes as
-/// `sans`, the first fallback of TX4.
-pub fn text_style(leaves: &mut dyn Leaves, direction: Direction) -> TextStyle {
-    let defaults = TextStyle::default();
-    let family = match symbol(&leaves.leaf(leaf!("content.text.font"))) {
-        Some("mono") => BundledFamily::Mono,
-        _ => BundledFamily::Sans,
+/// General native family resolution. Bound package assets use their defining
+/// identity, never the caller alias or a host/font spelling fallback.
+pub(super) fn resolve_font(
+    fonts: &FontRegistry,
+    value: &Value,
+) -> EvalResult<(BundledFamily, Option<PackageFamilyId>)> {
+    let engine = |name: &str| match name {
+        "sans" => Some(BundledFamily::Sans),
+        "mono" => Some(BundledFamily::Mono),
+        "emoji" => Some(BundledFamily::Emoji),
+        _ => None,
     };
+    match value {
+        Value::Asset(asset) => {
+            let (major, minor, patch) = super::load::ENGINE_VERSION;
+            let builtin = format!("desen@{major}.{minor}.{patch}");
+            if asset.kind() != crate::value::AssetKind::Font || !asset.is_bound() {
+                return Err(EvalError::new("R7006", "The native font must be an exact bound font asset."));
+            }
+            if asset.package() == Some(builtin.as_str()) {
+                return engine(asset.stem()).map(|family| (family, None)).ok_or_else(|| {
+                    EvalError::new("R7005", "The requested engine font family is unavailable.")
+                });
+            }
+            fonts.package_family(asset).map(|family| (BundledFamily::Sans, Some(family))).ok_or_else(|| {
+                EvalError::new("R7005", "The requested package font's verified bytes are unavailable.")
+            })
+        }
+        Value::Symbol(name) => engine(name)
+            .map(|family| (family, None))
+            .ok_or_else(|| EvalError::new("R7005", "An unbound package font cannot be rendered.")),
+        // Incorrect leaf kinds use the existing schema-default boundary. A
+        // checked authored font is always a bound AssetRef, never this arm.
+        _ => Ok((BundledFamily::Sans, None)),
+    }
+}
+
+/// Resolved layout and shape input for every actual native text owner.
+pub fn text_style(
+    leaves: &mut dyn Leaves,
+    direction: Direction,
+    fonts: &FontRegistry,
+) -> EvalResult<TextStyle> {
+    let defaults = TextStyle::default();
+    let (family, package_family) = resolve_font(fonts, &leaves.leaf(leaf!("content.text.font")))?;
     let max_lines = number(&leaves.leaf(leaf!("content.text.max-lines")))
         .map(|n| if n >= f64::from(u32::MAX) { u32::MAX } else { n.floor().max(1.0) as u32 });
     let style = TextStyle {
         secure: false,
         family,
+        package_family,
         weight: number(&leaves.leaf(leaf!("content.text.weight"))).unwrap_or(defaults.weight),
         italic: matches!(leaves.leaf(leaf!("content.text.italic")), Value::Boolean(true)),
         size: number(&leaves.leaf(leaf!("content.text.size"))).unwrap_or(defaults.size),
@@ -81,7 +118,7 @@ pub fn text_style(leaves: &mut dyn Leaves, direction: Direction) -> TextStyle {
         },
         direction,
     };
-    style.sanitized()
+    Ok(style.sanitized())
 }
 
 /// What a thing's text is: a text input's display text when `input.type`
@@ -105,7 +142,7 @@ fn decoration(value: &Value) -> Option<DecorationLine> {
 
 #[derive(Default)]
 struct RunFields {
-    family: Option<BundledFamily>,
+    family: Option<(BundledFamily, Option<PackageFamilyId>)>,
     weight: Option<f64>,
     italic: Option<bool>,
     size: Option<f64>,
@@ -116,7 +153,7 @@ struct RunFields {
 }
 
 impl RunFields {
-    fn read(run: &Record, styles: Option<&Record>) -> Self {
+    fn read(run: &Record, styles: Option<&Record>, fonts: &FontRegistry) -> EvalResult<Self> {
         let kind = run.get("kind").and_then(symbol);
         let named = kind.and_then(|kind| styles.and_then(|styles| styles.get(kind))).and_then(|v| match v {
             Value::Record(record) => Some(&**record),
@@ -127,11 +164,11 @@ impl RunFields {
                 .filter(|v| !matches!(v, Value::None))
                 .or_else(|| named.and_then(|r| r.get(key)).filter(|v| !matches!(v, Value::None)))
         };
-        Self {
+        Ok(Self {
             family: field("font")
-                .and_then(symbol)
-                .map(|s| if s == "mono" { BundledFamily::Mono } else { BundledFamily::Sans })
-                .or((kind == Some("code")).then_some(BundledFamily::Mono)),
+                .map(|value| resolve_font(fonts, value))
+                .transpose()?
+                .or((kind == Some("code")).then_some((BundledFamily::Mono, None))),
             weight: field("weight").and_then(number).or((kind == Some("bold")).then_some(700.0)),
             italic: field("italic")
                 .and_then(|v| match v {
@@ -148,13 +185,13 @@ impl RunFields {
                 Some("strikethrough") => Some(DecorationLine::Strikethrough),
                 _ => None,
             }),
-        }
+        })
     }
 }
 
 #[derive(Default)]
 struct RunStack {
-    family: BTreeMap<usize, BundledFamily>,
+    family: BTreeMap<usize, (BundledFamily, Option<PackageFamilyId>)>,
     weight: BTreeMap<usize, f64>,
     italic: BTreeMap<usize, bool>,
     size: BTreeMap<usize, f64>,
@@ -197,7 +234,8 @@ impl RunStack {
             start,
             end,
             style: TextStyle {
-                family: self.family.last_key_value().map_or(base.family, |(_, v)| *v),
+                family: self.family.last_key_value().map_or(base.family, |(_, v)| v.0),
+                package_family: self.family.last_key_value().map_or(base.package_family, |(_, v)| v.1),
                 weight: self.weight.last_key_value().map_or(base.weight, |(_, v)| *v),
                 italic: self.italic.last_key_value().map_or(base.italic, |(_, v)| *v),
                 size: self.size.last_key_value().map_or(base.size, |(_, v)| *v),
@@ -214,7 +252,12 @@ impl RunStack {
 
 /// Resolve overlapping runs with one ordered stack per field. Work follows
 /// authored boundaries rather than comparing every run with every grapheme.
-pub fn text_spans(leaves: &mut dyn Leaves, base: &TextStyle, text: &str) -> Vec<TextSpan> {
+pub fn text_spans(
+    leaves: &mut dyn Leaves,
+    base: &TextStyle,
+    text: &str,
+    fonts: &FontRegistry,
+) -> EvalResult<Vec<TextSpan>> {
     let runs = leaves.leaf(leaf!("content.text.runs"));
     let styles = leaves.leaf(leaf!("content.text.run-styles"));
     let styles = match &styles {
@@ -222,9 +265,9 @@ pub fn text_spans(leaves: &mut dyn Leaves, base: &TextStyle, text: &str) -> Vec<
         _ => None,
     };
     let base_decoration = decoration(&leaves.leaf(leaf!("content.text.decoration.line")));
-    let Value::List(runs) = runs else { return Vec::new() };
+    let Value::List(runs) = runs else { return Ok(Vec::new()) };
     if runs.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let count = crate::unicode::graphemes(text).count();
     let mut fields = Vec::new();
@@ -238,7 +281,7 @@ pub fn text_spans(leaves: &mut dyn Leaves, base: &TextStyle, text: &str) -> Vec<
             continue;
         }
         let i = fields.len();
-        fields.push(RunFields::read(run, styles));
+        fields.push(RunFields::read(run, styles, fonts)?);
         events.entry(start).or_default().push((i, true));
         events.entry(end).or_default().push((i, false));
     }
@@ -259,7 +302,7 @@ pub fn text_spans(leaves: &mut dyn Leaves, base: &TextStyle, text: &str) -> Vec<
     if previous < count {
         out.push(active.span(previous, count, base, base_decoration));
     }
-    out
+    Ok(out)
 }
 
 /// A mounted display, not another source or world. Its geometry is the
@@ -454,6 +497,7 @@ pub(super) fn resolve_native(
     direction: Direction,
     display: &CapturedText,
     content: crate::paint::Rect64,
+    fonts: &FontRegistry,
 ) -> crate::eval::EvalResult<ResolvedText> {
     let value = leaves.leaf(leaf!("content.text.value"));
     let kind = display.kind;
@@ -467,11 +511,16 @@ pub(super) fn resolve_native(
             _ => return Err(crate::eval::EvalError::new("R7006", "The frozen text input is not text.")),
         }
     };
-    let mut style = text_style(leaves, direction);
+    let mut style = text_style(leaves, direction, fonts)?;
     style.secure = display.secure;
-    let spans = text_spans(leaves, &style, &text);
+    let spans = text_spans(leaves, &style, &text, fonts)?;
     let paint = TextPaintStyle::read(leaves, display.placeholder);
     Ok(ResolvedText { text, style, spans, kind, paint, content })
+}
+
+/// A failed paragraph is reported without replacing authored source or glyphs.
+pub(super) fn shaping_failure(error: crate::text::FontError) -> crate::eval::EvalError {
+    crate::eval::EvalError::new("R7215", format!("Font shaping could not complete: {error}."))
 }
 
 #[cfg(test)]
@@ -493,7 +542,10 @@ mod tests {
     #[test]
     fn unset_leaves_give_the_schema_defaults() {
         let mut l = leaves(&[]);
-        assert_eq!(text_style(&mut l, Direction::Ltr), TextStyle::default());
+        assert_eq!(
+            text_style(&mut l, Direction::Ltr, &FontRegistry::bundled().unwrap()).unwrap(),
+            TextStyle::default()
+        );
         assert_eq!(paragraph_kind(&mut l), ParagraphKind::Text);
     }
 
@@ -513,12 +565,13 @@ mod tests {
             ("content.text.overflow", sym("middle-ellipsis")),
             ("input.type", sym("line")),
         ]);
-        let style = text_style(&mut l, Direction::Rtl);
+        let style = text_style(&mut l, Direction::Rtl, &FontRegistry::bundled().unwrap()).unwrap();
         assert_eq!(
             style,
             TextStyle {
                 secure: false,
                 family: BundledFamily::Mono,
+                package_family: None,
                 weight: 600.0,
                 italic: true,
                 size: 12.0,
@@ -544,7 +597,7 @@ mod tests {
             ("content.text.tracking", Value::Number(3.0)),
             ("content.text.font", Value::Text("mono".into())),
         ]);
-        let style = text_style(&mut l, Direction::Ltr);
+        let style = text_style(&mut l, Direction::Ltr, &FontRegistry::bundled().unwrap()).unwrap();
         assert_eq!((style.size, style.weight, style.max_lines), (0.0, 1000.0, Some(1)));
         assert_eq!(style.tracking, Length::px(3.0));
         assert_eq!(style.family, BundledFamily::Sans);

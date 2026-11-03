@@ -4533,3 +4533,302 @@ thing inner
         );
     }
 }
+
+// Append to engine/tests/library_live.rs: uses its existing loaded/native
+// launch/key/tick helpers, not a missing test-only module on BASE.
+fn media_owner_fixture(origins: &str, initially_allowed: bool) -> Engine {
+    let app = manifest("test/app", Some("app"), "");
+    let source = manifest("acme/widget", Some("inner"), "");
+    let host = format!(
+        r#"page app
+
+thing app
+  structure.screen: true
+  geometry.size.width: 400
+  geometry.size.height: 300
+  state.local: {{ $mounted = true, $system = {initially_allowed}, $url = "https://media.example.test/first.mp4" }}
+  interaction.keyboard.key("x"): set $mounted = false
+  interaction.keyboard.key("r"): set $system = false
+  interaction.keyboard.key("c"): set $url = "https://media.example.test/next.mp4"
+
+  thing portal
+    existence.mounted: $mounted
+    geometry.size.width: 80
+    geometry.size.height: 40
+    structure.package.source: "acme/widget@0.1.0"
+    structure.package.system: $system ? allow : deny
+    structure.package.parameters: {{ url: $url }}
+"#
+    );
+    let child = r#"page inner
+
+thing inner
+  structure.screen: true
+  geometry.size.width: 80
+  geometry.size.height: 40
+  structure.parameters: { $url: text = "https://media.example.test/first.mp4" }
+  content.video.source: $url
+  content.video.playing: false
+  content.video.time: 0ms
+  content.video.muted: true
+"#;
+    let entries = [
+        ("package.dsn", app.as_str()),
+        ("pages/app.dsn", host.as_str()),
+        ("embedded/acme/widget@0.1.0/package.dsn", source.as_str()),
+        ("embedded/acme/widget@0.1.0/pages/inner.dsn", child),
+    ]
+    .into_iter()
+    .map(|(path, source)| Entry { path: path.into(), bytes: source.as_bytes().to_vec() })
+    .collect();
+    let mut engine = Engine::new();
+    let Reply::Load(result) = engine.send(Message {
+        t: 1.0,
+        body: MessageBody::Load(Load {
+            archive: Archive::from_entries(entries).unwrap().to_bytes(),
+            hash: None,
+            bindings: Some(format!(r#"{{"desen":1,"package":"test/app","media":{origins}}}"#).into_bytes()),
+        }),
+    }) else {
+        panic!("load")
+    };
+    assert!(result.ok, "{:?}", result.diagnostics);
+    engine.send(launch(2.0, 400.0, 300.0));
+    engine
+}
+fn media_owner_open(engine: &mut Engine, at: f64) -> u64 {
+    let mut opens = Vec::new();
+    for offset in 0..3 {
+        for request in tick(engine, at + f64::from(offset)).requests {
+            if let desen_frame::Request::MediaOpen(open) = request {
+                opens.push(open.id);
+            }
+        }
+    }
+    assert_eq!(
+        opens.len(),
+        1,
+        "one actual embedded media-open must reach the shell, independently of system:allow"
+    );
+    opens[0]
+}
+fn media_owner_ready(engine: &mut Engine, id: u64, at: f64) {
+    engine.send(Message {
+        t: at,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request: id,
+            part: desen_frame::DataPart::Update {
+                value: desen_frame::ReplyValue::Record(vec![
+                    ("status".into(), desen_frame::ReplyValue::Text("ready".into())),
+                    ("duration".into(), desen_frame::ReplyValue::Number(500.0)),
+                    ("time".into(), desen_frame::ReplyValue::Number(0.0)),
+                    (
+                        "natural-size".into(),
+                        desen_frame::ReplyValue::Record(vec![
+                            ("width".into(), desen_frame::ReplyValue::Number(16.0)),
+                            ("height".into(), desen_frame::ReplyValue::Number(16.0)),
+                        ]),
+                    ),
+                ]),
+            },
+        }),
+    });
+}
+
+#[test]
+fn embedded_media_is_not_a_system_allow_capability_and_replies_keep_actual_resource_id() {
+    let mut engine = media_owner_fixture(r#"["https://media.example.test"]"#, false);
+    let id = media_owner_open(&mut engine, 3.0);
+    media_owner_ready(&mut engine, id, 6.0);
+    let mut resources = Vec::new();
+    for t in [6.0, 7.0, 8.0] {
+        if let Some(frame) = tick(&mut engine, t).frame {
+            resources.extend(frame.resources.add);
+        }
+    }
+    assert!(
+        resources.iter().any(|resource| matches!(resource,
+        desen_frame::Resource::Media(media) if media.id == id && media.width == 16 && media.height == 16)),
+        "the real shell reply must reach the child and its globally shared Frame resource"
+    );
+
+    let mut denied = media_owner_fixture("[]", false);
+    for t in [3.0, 4.0, 5.0] {
+        assert!(
+            !tick(&mut denied, t).requests.iter().any(|q| matches!(q, desen_frame::Request::MediaOpen(_))),
+            "the outer binding media origins must still deny the child URL"
+        );
+    }
+}
+
+#[test]
+fn embedded_media_source_replacement_and_unmount_close_the_actual_decoder_generation() {
+    let mut engine = media_owner_fixture(r#"["https://media.example.test"]"#, false);
+    let old = media_owner_open(&mut engine, 3.0);
+    engine.send(key(6.0, 100, "c", false));
+    let mut next = None;
+    let mut closed_old = false;
+    for t in [6.0, 7.0, 8.0] {
+        for request in tick(&mut engine, t).requests {
+            match request {
+                desen_frame::Request::MediaClose { id } => closed_old |= id == old,
+                desen_frame::Request::MediaOpen(open) => next = Some(open.id),
+                _ => {}
+            }
+        }
+    }
+    let next = next.expect("actual new media source opens");
+    assert_ne!(next, old);
+    assert!(closed_old);
+    media_owner_ready(&mut engine, old, 9.0);
+    assert!(
+        !tick(&mut engine, 9.0)
+            .frame
+            .iter()
+            .flat_map(|f| &f.resources.add)
+            .any(|r| matches!(r, desen_frame::Resource::Media(m) if m.id == old)),
+        "late old facts cannot re-admit its id"
+    );
+    engine.send(key(10.0, 101, "x", false));
+    let closed = [10.0, 11.0, 12.0]
+        .into_iter()
+        .flat_map(|t| tick(&mut engine, t).requests)
+        .any(|q| matches!(q, desen_frame::Request::MediaClose { id } if id == next));
+    assert!(closed, "source owner retirement must emit MediaClose, not only RequestCancel");
+}
+
+#[test]
+fn revoking_embedded_system_access_does_not_revoke_an_independent_media_route() {
+    let mut engine = media_owner_fixture(r#"["https://media.example.test"]"#, true);
+    let id = media_owner_open(&mut engine, 3.0);
+    engine.send(key(6.0, 100, "r", false));
+    for t in [6.0, 7.0, 8.0] {
+        assert!(!tick(&mut engine, t).requests.iter().any(|q| matches!(q,
+            desen_frame::Request::MediaClose { id: actual } | desen_frame::Request::RequestCancel { id: actual } if *actual == id)));
+    }
+    media_owner_ready(&mut engine, id, 9.0);
+    let admitted = [9.0, 10.0, 11.0]
+        .into_iter()
+        .filter_map(|t| tick(&mut engine, t).frame)
+        .flat_map(|frame| frame.resources.add)
+        .any(|r| matches!(r, desen_frame::Resource::Media(m) if m.id == id));
+    assert!(admitted, "the original media reply route must survive only a system permission change");
+}
+
+#[test]
+fn embedded_media_lends_the_actual_opaque_file_grant_without_recreating_its_identity() {
+    let app = manifest("test/app", Some("app"), "");
+    let source = manifest("acme/widget", Some("inner"), "");
+    let host = r#"page app
+
+thing app
+  structure.screen: true
+  geometry.size.width: 400
+  geometry.size.height: 300
+  state.local: { $open: handle<list<file>>?, $file: file? }
+  interaction.keyboard.key("f"): set $open = invoke system.file.open()
+  network.response($open): if event.status == success then set $file = event.result[0]
+
+  thing portal
+    existence.mounted: $file != none
+    geometry.size.width: 80
+    geometry.size.height: 40
+    structure.package.source: "acme/widget@0.1.0"
+    structure.package.parameters: { clip: $file }
+"#;
+    let child = r#"page inner
+
+thing inner
+  structure.screen: true
+  geometry.size.width: 80
+  geometry.size.height: 40
+  structure.parameters: { $clip: file? }
+  content.video.source: $clip
+  content.video.muted: true
+"#;
+    let mut engine = loaded(&[
+        ("package.dsn", &app),
+        ("pages/app.dsn", host),
+        ("embedded/acme/widget@0.1.0/package.dsn", &source),
+        ("embedded/acme/widget@0.1.0/pages/inner.dsn", child),
+    ]);
+    engine.send(Message {
+        t: 2.5,
+        body: MessageBody::Environment(desen_frame::EnvironmentUpdate {
+            shell: Some(desen_frame::ShellKind::Native),
+            ..Default::default()
+        }),
+    });
+    tick(&mut engine, 3.0);
+    engine.send(key(4.0, 100, "f", false));
+    let request = tick(&mut engine, 4.0)
+        .requests
+        .into_iter()
+        .find_map(|request| match request {
+            desen_frame::Request::FileOpen { id, .. } => Some(id),
+            _ => None,
+        })
+        .expect("the host actually requests its file grant");
+    let file = desen_frame::File {
+        reference: 5401,
+        name: "real-grant.bin".into(),
+        mime_type: "application/octet-stream".into(),
+        size: 90_000_000,
+        bytes: None,
+    };
+    engine.send(Message {
+        t: 5.0,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request,
+            part: desen_frame::DataPart::End {
+                value: desen_frame::ReplyValue::List(vec![desen_frame::ReplyValue::File(file.clone())]),
+            },
+        }),
+    });
+    let mut sources = Vec::new();
+    for t in [5.0, 6.0, 7.0] {
+        for request in tick(&mut engine, t).requests {
+            if let desen_frame::Request::MediaOpen(open) = request {
+                sources.push(open.source);
+            }
+        }
+    }
+    assert_eq!(
+        sources,
+        [desen_frame::MediaSource::File(file)],
+        "the real borrowed FileRef must retain its opaque grant/metadata; no fake id, zero bytes or parent recreation"
+    );
+}
+
+// Append after the previous embedded-media test helpers, old-public Engine API.
+#[test]
+fn embedded_media_terminal_fact_does_not_lose_its_actual_decoder_close() {
+    for terminal in [
+        desen_frame::DataPart::Error {
+            kind: desen_frame::DataErrorKind::Network,
+            message: "decoder failed".into(),
+        },
+        desen_frame::DataPart::End {
+            value: desen_frame::ReplyValue::Record(vec![
+                ("status".into(), desen_frame::ReplyValue::Text("ended".into())),
+                ("duration".into(), desen_frame::ReplyValue::Number(500.0)),
+            ]),
+        },
+    ] {
+        let mut engine = media_owner_fixture(r#"["https://media.example.test"]"#, false);
+        let id = media_owner_open(&mut engine, 3.0);
+        engine.send(Message {
+            t: 6.0,
+            body: MessageBody::Data(desen_frame::DataReply { request: id, part: terminal }),
+        });
+        tick(&mut engine, 6.0);
+        engine.send(key(7.0, 100, "c", false));
+        assert!(
+            [7.0, 8.0, 9.0]
+                .into_iter()
+                .flat_map(|t| tick(&mut engine, t).requests)
+                .any(|q| matches!(q, desen_frame::Request::MediaClose { id: closed } if closed == id)),
+            "Error/End facts do not terminate native decoder ownership; actual source replacement closes it"
+        );
+    }
+}

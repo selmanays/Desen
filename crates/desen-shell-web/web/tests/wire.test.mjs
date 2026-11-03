@@ -225,6 +225,8 @@ const OUTPUTS = {
     type: 'load', hash: filled(32, 0), ok: false, reason: 'check',
     diagnostics: [{ code: 'D2401', severity: 'error', message: 'type', subject: null }],
   },
+  'media-empty': { type: 'media', frame: null },
+  'media-frame': { type: 'media', frame: { width: 16, height: 12, damage: [{ x: 2, y: 3, width: 4, height: 5 }] } },
   'tick-empty': { type: 'tick', frame: null, requests: [], inputs: [], schedule: { due: null, vsync: false }, diagnostics: [] },
   'tick-full': {
     type: 'tick',

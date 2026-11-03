@@ -19,11 +19,42 @@ type Obj = *mut ffi::Object;
 const IVAR: &CStr = c"desenMediaGrant";
 const CHUNK: usize = 64 * 1024;
 static CLASS: OnceLock<Result<(ClassRef, isize), Error>> = OnceLock::new();
+pub(crate) struct ValidatedSource {
+    reader: GrantReader,
+    start: u64,
+    prefix: Vec<u8>,
+    size: u64,
+    mime: &'static str,
+}
+impl ValidatedSource {
+    pub(crate) fn new(size: u64, reader: GrantReader) -> Result<Self, Error> {
+        let admitted =
+            desen_shell::media_admission::inspect(size, |offset, bytes| reader.read_at(offset, bytes))
+                .map_err(|error| Error::Unavailable(error.0))?;
+        let length = admitted
+            .end
+            .checked_sub(admitted.start)
+            .filter(|_| admitted.end <= size)
+            .ok_or(Error::Unavailable("invalid admitted media window"))?;
+        let size = length
+            .checked_add(admitted.prefix.len() as u64)
+            .ok_or(Error::Unavailable("admitted media view overflow"))?;
+        Ok(Self {
+            reader,
+            start: admitted.start,
+            prefix: admitted.prefix,
+            size,
+            mime: admitted.format.mime_type(),
+        })
+    }
+}
 struct State {
     reader: GrantReader,
+    start: u64,
+    prefix: Vec<u8>,
     size: u64,
     mime: String,
-    name: String,
+    expected_url: String,
     lifetime: Arc<Lifetime>,
     failure: Mutex<Option<String>>,
 }
@@ -34,14 +65,8 @@ pub(crate) struct LocalAsset {
     state: Arc<State>,
 }
 impl LocalAsset {
-    pub(crate) fn new(
-        id: u64,
-        name: &str,
-        mime: &str,
-        size: u64,
-        reader: GrantReader,
-        lifetime: Arc<Lifetime>,
-    ) -> Result<Self, Error> {
+    pub(crate) fn new(id: u64, source: ValidatedSource, lifetime: Arc<Lifetime>) -> Result<Self, Error> {
+        let ValidatedSource { reader, start, prefix, size, mime } = source;
         if size > i64::MAX as u64 {
             return Err(Error::Unavailable("media length exceeds AVFoundation's signed range"));
         }
@@ -51,9 +76,11 @@ impl LocalAsset {
             .ok_or(Error::Nil("media grant delegate"))?;
         let state = Arc::new(State {
             reader,
+            start,
+            prefix,
             size,
             mime: mime.into(),
-            name: name.into(),
+            expected_url: format!("desen-media://grant/{id}"),
             lifetime,
             failure: Mutex::new(None),
         });
@@ -81,7 +108,7 @@ impl LocalAsset {
             .ok_or(Error::Nil("media grant URL components"))?;
             let scheme = NSString::new("desen-media")?;
             let host = NSString::new("grant")?;
-            let path = NSString::new(&format!("/{id}/{name}"))?;
+            let path = NSString::new(&format!("/{id}"))?;
             // SAFETY: these setters copy actual source metadata. The custom
             // URL is an internal capability locator, never a package asset.
             unsafe {
@@ -129,6 +156,13 @@ impl LocalAsset {
                 }
                 Err(error)
             }
+        }
+    }
+    pub(crate) fn cancel(&self) {
+        self.state.lifetime.closed.store(true, Ordering::Release);
+        // SAFETY: the owned asset is still live; cancellation does not release it.
+        unsafe {
+            send::<_, ()>(self.asset.as_ptr(), sel!(c"cancelLoading"), ());
         }
     }
     pub(crate) fn failure(&self) -> Option<String> {
@@ -214,15 +248,6 @@ fn uti(state: &State) -> Result<Option<Id<ffi::Object>>, Error> {
         // indirectly by the current autorelease pool while queried below.
         value = unsafe { send(class.as_object(), sel!(c"typeWithMIMEType:"), (mime.as_object(),)) };
     }
-    if value.is_null()
-        && let Some((_, extension)) = state.name.rsplit_once('.')
-    {
-        let extension = NSString::new(extension)?;
-        value =
-            // SAFETY: UTType typeWithFilenameExtension: accepts the live extension NSString and returns a +0 UTType
-            // object that remains live in this autorelease pool.
-            unsafe { send(class.as_object(), sel!(c"typeWithFilenameExtension:"), (extension.as_object(),)) };
-    }
     if value.is_null() {
         return Ok(None);
     }
@@ -239,6 +264,32 @@ fn serve(state: &State, request: Obj) -> Result<bool, Error> {
     if cancelled(state, request) {
         return Ok(false);
     }
+    // Never reinterpret another custom URL as this grant. AVFoundation's
+    // ForbidAll policy remains an independent guard for native URL schemes.
+    // SAFETY: request is the live SDK loading request; each nullable getter
+    // is checked before its receiver is used, and NSString retains its result.
+    let actual = unsafe {
+        let native: Obj = send(request, sel!(c"request"), ());
+        if native.is_null() {
+            return Err(Error::Unavailable("missing media resource request"));
+        }
+        let url: Obj = send(native, sel!(c"URL"), ());
+        if url.is_null() {
+            return Err(Error::Unavailable("missing media resource URL"));
+        }
+        super::super::foundation::NSString::retained(send::<_, Obj>(url, sel!(c"absoluteString"), ()))
+            .ok_or(Error::Unavailable("missing media resource URL text"))?
+            .to_string_lossy()
+    };
+    if actual != state.expected_url {
+        return Err(Error::Unavailable("foreign media resource URL"));
+    }
+    // The small canonical prefix is still owned by this actual source. Even
+    // metadata-only decoder queries must recheck the original grant lifetime.
+    state
+        .reader
+        .read_at(state.start, &mut [])
+        .map_err(|_| Error::Unavailable("media source grant changed or became unavailable"))?;
     // SAFETY: the live AVAssetResourceLoadingRequest implements contentInformationRequest with a nullable object
     // result; it is only messaged after the non-null check below.
     let info: Obj = unsafe { send(request, sel!(c"contentInformationRequest"), ()) };
@@ -292,10 +343,23 @@ fn serve(state: &State, request: Obj) -> Result<bool, Error> {
                 return Ok(false);
             }
             let wanted = (end - at).min(bytes.len() as u64) as usize;
-            let count = state
-                .reader
-                .read_at(at, &mut bytes[..wanted])
-                .map_err(|_| Error::Nil("media source grant changed or became unavailable"))?;
+            let prefix_len = state.prefix.len() as u64;
+            let count = if at < prefix_len {
+                let count = wanted.min((prefix_len - at) as usize);
+                bytes[..count].copy_from_slice(&state.prefix[at as usize..at as usize + count]);
+                count
+            } else {
+                state
+                    .reader
+                    .read_at(
+                        state
+                            .start
+                            .checked_add(at - prefix_len)
+                            .ok_or(Error::Unavailable("media source window overflow"))?,
+                        &mut bytes[..wanted],
+                    )
+                    .map_err(|_| Error::Nil("media source grant changed or became unavailable"))?
+            };
             if count == 0 {
                 return Err(Error::Nil("media source ended before its actual grant length"));
             }

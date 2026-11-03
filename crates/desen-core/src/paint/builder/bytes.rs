@@ -46,6 +46,7 @@ impl FrameBuilder {
             prepared_projection,
             glyphs,
             images,
+            media,
             serial: _,
             last_size: _,
             records,
@@ -90,6 +91,7 @@ impl FrameBuilder {
             })
             + glyphs.retained_heap_bytes(count)
             + count.map(images.len(), size_of::<Digest>(), size_of::<(u64, u64)>())
+            + count.map(media.len(), size_of::<u64>(), size_of::<((u32, u32), u64)>())
             + records.retained_heap_bytes()
             + spare.retained_heap_bytes()
             + stack.capacity() * size_of::<Open>()
@@ -107,9 +109,11 @@ impl FrameBuilder {
                 fill: _,
                 gradient: _,
                 image: _,
+                video: _,
                 vector: _,
                 boolean,
                 svg,
+                canvas,
                 fill_image,
                 border: _,
                 caret: _,
@@ -121,6 +125,11 @@ impl FrameBuilder {
                 decorations,
             } = slot;
             bytes += svg.as_ref().map_or(0, |slots| {
+                size_of::<super::SvgSlots>()
+                    + slots.layers.capacity() * size_of::<LayerIds>()
+                    + slots.parts.capacity() * size_of::<u64>()
+            });
+            bytes += canvas.as_ref().map_or(0, |slots| {
                 size_of::<super::SvgSlots>()
                     + slots.layers.capacity() * size_of::<LayerIds>()
                     + slots.parts.capacity() * size_of::<u64>()

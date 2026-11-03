@@ -680,6 +680,7 @@ fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
     }
     super::props::hold_binds(cx, g, r);
     super::images::prepare(cx, g, r);
+    super::media::prepare(cx, g, r);
     // The canvas runs no trigger and no lifecycle event (08 §9.1 item 3).
     let canvas = cx.w.canvas.is_some();
     for (layer, layer_def) in &layers {
@@ -714,6 +715,7 @@ fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
     }
     if !canvas {
         super::images::prepare(cx, g, r);
+        super::media::prepare(cx, g, r);
         dispatch::lifecycle(cx, g, r, "lifecycle.mount");
     }
     Some(r)
@@ -994,6 +996,7 @@ fn bury_watcher(cx: &mut Cx<'_>, g: &mut G, id: WatcherId) {
 fn strip_thing(cx: &mut Cx<'_>, g: &mut G, t: &mut ThingRec) {
     super::presentation::forget(cx, g, t.mount_seq);
     super::images::strip(cx, g, t.mount_seq);
+    super::media::strip(cx, g, t.mount_seq);
     let caches =
         t.leaves.values().chain(t.effective.values()).chain(t.lines.values()).chain(t.spreads.values());
     let holds = t.holds.values().map(|(id, _)| id);
@@ -1037,6 +1040,7 @@ fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
 /// Frees a taken and stripped thing: its cells (a screen root's own
 /// parameters belong to its copy), its persisted entries and its place.
 pub(crate) fn finish_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, t: ThingRec) {
+    super::media::finish(cx, t.mount_seq);
     cx.w.selections.remove(r);
     if let Some(&id) = t.readouts.get("manipulation.selected") {
         cx.remove_node(g, id);
@@ -1133,6 +1137,7 @@ pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: Thi
     cx.w.put_thing(r, rec);
     super::props::hold_binds(cx, g, r);
     super::images::prepare(cx, g, r);
+    super::media::prepare(cx, g, r);
 }
 
 /// Puts back a slot a rolled back transaction took out, with a new source

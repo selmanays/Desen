@@ -83,6 +83,7 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
             NodeKind::Selection { thing } => super::selection::selected(self, g, thing),
             NodeKind::WindowTextRange { thing, signal } => super::window_range::value(self, g, thing, signal),
             NodeKind::ImageInput { thing, leaf } => super::images::input(self, g, thing, leaf),
+            NodeKind::MediaInput { thing, source } => super::media::input(self, g, thing, source),
             NodeKind::Mounted { copy } => mounted(self, g, copy),
             NodeKind::Source { slot } => source(self, g, slot),
             NodeKind::Test { watcher } => test(self, g, watcher),
@@ -1477,4 +1478,68 @@ impl Range {
 pub(super) fn motion_value(cx: &mut Cx<'_>, thing: ThingRef, leaf: Leaf, value: Value) -> EvalResult<Value> {
     let info = leaf_info(cx, leaf);
     finish(cx, thing, LayerKind::Own, leaf, &info, value)
+}
+
+/// The common engine-side bind write.
+pub(crate) fn builtin_write(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: Leaf,
+    value: Value,
+) -> EvalResult<bool> {
+    write_bound(cx, g, thing, leaf, value, false)
+}
+
+/// Recorded physical facts share ordinary binding semantics, without being
+/// treated as fresh authored writes by their own media owner.
+pub(crate) fn synchronize_write(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: Leaf,
+    value: Value,
+) -> EvalResult<bool> {
+    write_bound(cx, g, thing, leaf, value, true)
+}
+
+fn write_bound(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    leaf: Leaf,
+    value: Value,
+    synchronize: bool,
+) -> EvalResult<bool> {
+    match super::props::winning_line(cx, g, thing, leaf) {
+        None => {
+            super::props::cancel_release(cx, thing, leaf);
+            match super::props::bind_cell(cx, g, thing, leaf) {
+                Some(cell) => Ok(super::transaction::write_kept(cx.w, g, cell, value)),
+                None => Ok(false),
+            }
+        }
+        Some((layer, line)) => {
+            let site = super::world::Site::Thing(thing, layer);
+            let two_way = super::actions::is_lvalue(
+                &super::scope::Scope { cx, g, site, event: None, tokens: Default::default() },
+                &line,
+            );
+            if two_way {
+                let prior = cx.w.history.via_input;
+                cx.w.history.via_input = leaf == crate::leaf!("input.value");
+                let result = if synchronize {
+                    super::actions::synchronize_lvalue(cx, g, site, &line, value)
+                } else {
+                    super::actions::write_lvalue(cx, g, site, &line, value)
+                };
+                cx.w.history.via_input = prior;
+                result
+            } else if leaf.is_edge() {
+                Ok(super::props::move_edge(cx, g, thing, leaf, value))
+            } else {
+                Ok(false)
+            }
+        }
+    }
 }

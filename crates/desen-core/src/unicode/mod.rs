@@ -31,9 +31,12 @@ pub use grapheme::{
 };
 pub use line::{BreakKind, LineBreakOpportunity, line_break_opportunities};
 pub use normalize::{is_nfc, nfc, nfd};
+pub(crate) use props::is_emoji_presentation;
 pub use props::{GeneralCategory, general_category, is_extended_pictographic};
 pub use script::{Script, script};
 pub use word::{
     WordSegment, Words, is_word_boundary, next_word_boundary, next_word_end, next_word_start,
     prev_word_boundary, prev_word_start, word_at, words,
 };
+
+pub(crate) mod bidi;

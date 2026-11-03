@@ -355,22 +355,23 @@ fn main() -> Result<(), String> {
                 .is_err(),
             "native file metadata cannot forge a held grant"
         );
-        client
-            .open(
-                MediaOpen {
-                    id: 105,
-                    kind: MediaKind::Audio,
-                    source: MediaSource::Content {
-                        name: "broken.wav".into(),
-                        mime_type: "audio/wav".into(),
-                        bytes: b"not a media file".to_vec(),
-                    },
-                    settings: settings(),
+        let rejected = client.open(
+            MediaOpen {
+                id: 105,
+                kind: MediaKind::Audio,
+                source: MediaSource::Content {
+                    name: "broken.wav".into(),
+                    mime_type: "audio/wav".into(),
+                    bytes: b"not a media file".to_vec(),
                 },
-                &files,
-            )
-            .map_err(|e| e.to_string())?;
-        wait(&mut client, |poll| poll.data.iter().any(|reply| status(reply) == Some("error")));
+                settings: settings(),
+            },
+            &files,
+        );
+        assert!(rejected.is_err(), "malformed bytes must be rejected before native decoder allocation");
+        assert!(client.native_objects(105).is_empty(), "rejected bytes must not allocate a native decoder");
+        assert!(client.observed(105).is_none(), "a rejected open has no live decoder observation");
+        assert!(client.poll().data.is_empty(), "the shell reports the open error; no decoder owns a reply");
         client.close_all();
         assert!(client.poll().data.is_empty());
         assert!(

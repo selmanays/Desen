@@ -31,6 +31,9 @@ pub struct Prepared {
     files: Vec<(String, Content)>,
     hash: Digest,
     assets: super::library_assets::Sources,
+    images: super::images::Catalog,
+    fonts: crate::text::package::PackageFonts,
+    _font_allocation: crate::base::memory::Allocation,
     embedded: super::library_sources::EmbeddedSources,
     document: bool,
     diagnostics: Vec<Diagnostic>,
@@ -62,6 +65,13 @@ impl Prepared {
         crate::diag::sort_and_dedup(&mut diagnostics);
         let context = crate::check::Context::from_folder(&folder);
         let assets = super::library_assets::Sources::from_folder(&folder)?;
+        let mut images = super::images::Catalog::from_folder(&folder);
+        let image_diagnostics = images.validate(&folder);
+        if image_diagnostics.iter().any(Diagnostic::is_error) {
+            return Err(image_diagnostics);
+        }
+        let fonts = crate::text::package::PackageFonts::from_folder(&folder)?;
+        let font_allocation = fonts.allocation(&images.allocation_memory());
         let embedded = super::library_sources::embedded_sources(&folder);
         let entries = source_archive_entries(&files)?;
         let archive = Archive::from_entries(entries).map_err(|error| {
@@ -75,6 +85,9 @@ impl Prepared {
             files,
             hash,
             assets,
+            images,
+            fonts,
+            _font_allocation: font_allocation,
             embedded,
             document: false,
             diagnostics,
@@ -118,6 +131,13 @@ impl Prepared {
         diagnostics.extend(super::library::source_diagnostics(&folder, ""));
         crate::diag::sort_and_dedup(&mut diagnostics);
         let assets = super::library_assets::Sources::from_document_folder(&folder)?;
+        let mut images = super::images::Catalog::from_folder(&folder);
+        let image_diagnostics = images.validate(&folder);
+        if image_diagnostics.iter().any(Diagnostic::is_error) {
+            return Err(image_diagnostics);
+        }
+        let fonts = crate::text::package::PackageFonts::from_folder(&folder)?;
+        let font_allocation = fonts.allocation(&images.allocation_memory());
         let embedded = super::library_sources::embedded_sources(&folder);
         let entries = source_archive_entries(&files)?;
         let archive = Archive::from_entries(entries).map_err(|error| {
@@ -134,6 +154,9 @@ impl Prepared {
             files,
             hash,
             assets,
+            images,
+            fonts,
+            _font_allocation: font_allocation,
             embedded,
             document: true,
             diagnostics,
@@ -273,9 +296,17 @@ impl Prepared {
             runtime.install_reload(reload)?;
         }
         runtime.configure_source_system(system);
+        runtime.set_images(self.images.fork_source());
         runtime.set_package_contents(&self.files);
+        let font_memory = runtime.allocation_memory();
         let running = crate::engine::running::Running::from_runtime(runtime);
         let mut engine = Engine::with_program(Box::new(running));
+        engine.set_package_fonts(&self.fonts, font_memory).map_err(|error| {
+            vec![Diagnostic::new(
+                "D6305",
+                format!("The source font registry could not be prepared: {error}."),
+            )]
+        })?;
         engine.set_embedded_depth(depth);
         engine.set_embedded_sources(self.embedded.clone());
         let mut source = SourceEngine { source: self.clone(), engine };

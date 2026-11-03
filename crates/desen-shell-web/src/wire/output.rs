@@ -42,6 +42,10 @@ pub enum Output {
     None,
     Load(LoadResult),
     Tick(TickReport),
+    /// Renderer-only repaint; no Core schedule or request stream.
+    Media {
+        frame: Option<FrameReport>,
+    },
     /// The shell could not decode the message; it never reached the core.
     Rejected(String),
 }
@@ -50,6 +54,7 @@ const OUTPUT_NONE: u8 = 0;
 const OUTPUT_LOAD: u8 = 1;
 const OUTPUT_TICK: u8 = 2;
 const OUTPUT_REJECTED: u8 = 3;
+const OUTPUT_MEDIA: u8 = 4;
 
 /// Encodes `output` into `buf`, reusing its allocation.
 pub fn encode_output_into(output: &Output, buf: Vec<u8>) -> Vec<u8> {
@@ -76,6 +81,10 @@ pub fn encode_output_into(output: &Output, buf: Vec<u8>) -> Vec<u8> {
             w.option(tick.schedule.due, Writer::f64);
             w.bool(tick.schedule.vsync);
             w.list(&tick.diagnostics, write_diagnostic);
+        }
+        Output::Media { frame } => {
+            w.u8(OUTPUT_MEDIA);
+            w.option(frame.as_ref(), write_frame_report);
         }
         Output::Rejected(reason) => {
             w.u8(OUTPUT_REJECTED);
@@ -113,6 +122,7 @@ pub fn decode_output(bytes: &[u8]) -> WireResult<Output> {
             schedule: Schedule { due: r.option(Reader::f64)?, vsync: r.bool()? },
             diagnostics: r.list(read_diagnostic)?,
         }),
+        OUTPUT_MEDIA => Output::Media { frame: r.option(read_frame_report)? },
         OUTPUT_REJECTED => Output::Rejected(r.string()?),
         tag => return Err(WireError::Tag { what: "output", tag }),
     };

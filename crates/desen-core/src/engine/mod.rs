@@ -14,6 +14,7 @@
 //! readouts back. [`semantics`] keeps the semantics tree the shell has and
 //! makes each frame's diff of it.
 
+mod canvas;
 pub mod cursor;
 pub mod draw;
 pub(crate) mod embedded_semantics;
@@ -267,7 +268,13 @@ impl Engine {
     }
 
     pub(crate) fn share_frame_ids(&mut self, ids: &crate::paint::FrameIds) -> bool {
-        self.pipeline.builder.share_ids(ids)
+        if !self.pipeline.builder.share_ids(ids) {
+            return false;
+        }
+        if self.program.uses_media() {
+            self.program.bind_media_frame_ids(ids);
+        }
+        true
     }
 
     pub(crate) fn set_window_context(
@@ -344,6 +351,19 @@ impl Engine {
         }
     }
 
+    pub(crate) fn set_package_fonts(
+        &mut self,
+        fonts: &crate::text::package::PackageFonts,
+        memory: crate::base::memory::Memory,
+    ) -> Result<(), crate::text::FontError> {
+        self.pipeline.install_package_fonts(fonts, memory)
+    }
+
+    /// Actual retained font allocations in this engine (not RSS or text cache).
+    pub fn font_memory_bounds(&self) -> (usize, usize) {
+        self.pipeline.measurer.as_ref().map_or((0, 0), crate::text::TextMeasurer::font_memory_bounds)
+    }
+
     pub(crate) fn set_embedded_sources(&mut self, sources: crate::runtime::library_sources::EmbeddedSources) {
         self.embedded_sources = sources;
     }
@@ -388,7 +408,15 @@ impl Engine {
     /// An engine that runs `program` instead of a loaded package: it takes
     /// `launch` without a `load`.
     pub fn with_program(program: Box<dyn Program>) -> Self {
-        Engine { phase: Phase::Loaded, program, ..Engine::new() }
+        let mut engine = Engine { phase: Phase::Loaded, program, ..Engine::new() };
+        engine.bind_media_frame_ids();
+        engine
+    }
+
+    fn bind_media_frame_ids(&mut self) {
+        if self.program.uses_media() {
+            self.program.bind_media_frame_ids(&self.pipeline.builder.ids());
+        }
     }
 
     /// An engine that draws `scene` without behavior (see
@@ -531,6 +559,19 @@ impl Engine {
         if found.iter().any(Diagnostic::is_error) {
             return failed(LoadError::new(document.hash, LoadFailure::Check, "it has check errors", found));
         }
+        document.fonts = match crate::text::package::PackageFonts::from_folder(&folder) {
+            Ok(fonts) => fonts,
+            Err(errors) => {
+                found.extend(errors);
+                crate::diag::sort_and_dedup(&mut found);
+                return failed(LoadError::new(
+                    document.hash,
+                    LoadFailure::Check,
+                    "its package fonts are invalid",
+                    found,
+                ));
+            }
+        };
         let context = crate::check::Context::from_folder(&folder);
         let mut running = match running::Running::with_dependencies(
             &document.package,
@@ -550,19 +591,31 @@ impl Engine {
                 return failed(LoadError::new(document.hash, LoadFailure::Engine, what, found));
             }
         };
+        running.set_images(std::mem::take(&mut document.images));
+        if let Err(error) = self.set_package_fonts(&document.fonts, running.runtime().allocation_memory()) {
+            return failed(LoadError::new(
+                document.hash,
+                LoadFailure::Engine,
+                "its verified font registry could not be prepared",
+                vec![Diagnostic::new("D6305", format!("The font registry could not be prepared: {error}."))],
+            ));
+        }
+        // The registry retains immutable family sources; no duplicate catalog
+        // remains in the loaded-document owner after successful adoption.
+        document.fonts = Default::default();
         let result = LoadResult {
             hash: document.hash,
             ok: true,
             reason: None,
             diagnostics: found.iter().map(load_diagnostic).collect(),
         };
-        running.set_images(std::mem::take(&mut document.images));
         running.runtime_mut().set_bindings(&document.package, load.bindings.as_deref());
         let contents =
             crate::runtime::library_sources::source_contents(&folder, std::mem::take(&mut document.files));
         running.runtime_mut().set_package_contents(&contents);
         self.embedded_sources = crate::runtime::library_sources::embedded_sources(&folder);
         self.program = Box::new(running);
+        self.bind_media_frame_ids();
         self.document = Some(document);
         self.phase = Phase::Loaded;
         result
@@ -710,7 +763,11 @@ impl Engine {
             .map(|site| site.thing);
         self.embedded.set_window_context(self.input.window.clone(), eligible);
         if !sites.is_empty() {
-            self.embedded.set_frame_ids(self.pipeline.builder.ids());
+            let ids = self.pipeline.builder.ids();
+            // Even a parent with no own video must allocate native requests
+            // from the same actual window domain before children can open.
+            self.program.bind_media_frame_ids(&ids);
+            self.embedded.set_frame_ids(ids);
         }
         if let Some(owner) = self.input.window.descendant()
             && !self.source_can_receive(owner)
@@ -792,6 +849,7 @@ impl Engine {
                     .into_iter()
                     .map(|(_, id)| Request::RequestCancel { id }),
             );
+            out.requests.extend(self.program.retire_source_media(owner));
         }
         for owner in self.embedded.take_revoked() {
             for (request, id) in self.program.retire_source_requests(owner) {
@@ -814,7 +872,7 @@ impl Engine {
                 }
                 continue;
             }
-            let child = crate::runtime::forwarded_system::system_id(&mut request).map(|id| *id);
+            let child = crate::runtime::forwarded_system::reply_id(&mut request).map(|id| *id);
             match self.program.forward_source_request(owner, request) {
                 Ok(Some(request)) => out.requests.push(request),
                 Ok(None) => {}
@@ -1243,6 +1301,7 @@ impl Engine {
         self.input.session_requests(&self.pipeline);
         self.window_session_requests(&mut out.requests);
         self.input.close_menu(&self.pipeline, &mut out.requests);
+        self.pipeline.report_font_failures(self.program.as_scene());
         // Reads during layout and paint report their failures too (07 §15).
         self.diagnostics.extend(self.program.take_diagnostics());
         if let Some(request) = self.cursor_request() {

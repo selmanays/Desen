@@ -185,6 +185,7 @@ impl Cx<'_> {
     /// Opens a savepoint over cell writes, queued emits and flags.
     pub fn savepoint(&mut self, g: &mut G) {
         g.savepoint();
+        let media = super::media::checkpoint(self);
         self.w.marks.push(Mark {
             effects: self.w.task.as_ref().map_or(0, |t| t.effects.len()),
             emits: self.w.emits.len(),
@@ -193,6 +194,7 @@ impl Cx<'_> {
             history: self.w.history.checkpoint(),
             requests: self.w.requests.checkpoint(),
             timers: self.w.timers.checkpoint(),
+            media,
         });
     }
 
@@ -216,6 +218,7 @@ impl Cx<'_> {
             super::history::rollback(self.w, mark.history);
             self.w.requests.rollback(g, mark.requests);
             self.w.timers.rollback(mark.timers);
+            super::media::rollback(self, mark.media);
         }
     }
 }

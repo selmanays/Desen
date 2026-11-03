@@ -119,14 +119,20 @@
         "crates/desen-render-cpu",
         "crates/desen-shell",
         "crates/desen-render-geometry",
-        "crates/desen-render-gpu"
+        "crates/desen-render-gpu",
+        "crates/desen-core/src/text",
+        "tools/font_notices.py"
       ],
       "checks": [
         "crates/desen-render-cpu/tests",
         "crates/desen-shell-web/web/tests",
         "crates/desen-render-cpu/tests/stroke_pixels.rs",
         "crates/desen-shell-apple/examples/gpu_oracle.rs",
-        "crates/desen-shell-apple/tests/native_media.rs"
+        "crates/desen-shell-apple/tests/native_media.rs",
+        "crates/desen-core/src/text/tests/bundled_contract.rs",
+        "crates/desen-shell-web/examples/a7_trace.rs",
+        "tools/performance/a7-wasm.mjs",
+        "crates/desen-shell-apple/tests/native_image_repeat.rs"
       ]
     },
     {

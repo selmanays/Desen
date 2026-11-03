@@ -423,6 +423,21 @@ pub(super) struct SceneLeaves<'s, 'g> {
 }
 
 impl Leaves for SceneLeaves<'_, '_> {
+    fn shaping_error(&mut self, error: crate::text::FontError) {
+        let error = super::text::shaping_failure(error);
+        self.scene.motion_error(error.code, &error.message);
+    }
+
+    fn canvas_picture(
+        &mut self,
+        source: &Value,
+        density: f64,
+    ) -> crate::eval::EvalResult<Option<crate::raster::Resolved>> {
+        self.scene.canvas_picture(source, density).map_err(|_| {
+            crate::eval::EvalError::new("R7403", "The actual canvas picture bytes could not be decoded.")
+        })
+    }
+
     fn vector_document(
         &mut self,
         source: &Value,
@@ -913,6 +928,19 @@ impl Pipeline {
         seen: &mut crate::base::hash::WordSet<usize>,
     ) -> usize {
         self.draws.iter().flatten().map(|read| read.retained_heap_bytes(count, seen)).sum()
+    }
+
+    pub(super) fn install_package_fonts(
+        &mut self,
+        fonts: &crate::text::package::PackageFonts,
+        memory: crate::base::memory::Memory,
+    ) -> Result<(), crate::text::FontError> {
+        let Some(measurer) = self.measurer.as_mut() else {
+            return Err(crate::text::FontError::Malformed("font registry is unavailable"));
+        };
+        measurer.install_package_fonts(fonts, memory)?;
+        self.invalidate();
+        Ok(())
     }
 
     pub fn new() -> Self {
@@ -1934,6 +1962,10 @@ impl Pipeline {
         let resolved_image =
             leaves.scene.image(thing.id, leaf!("content.image.source"), &image_source, image_density);
         let image_crop = crate::paint::images::crop(&leaves.leaf(leaf!("content.image.crop")));
+        if leaves.scene.has_video(thing.id) {
+            // Register readiness even before the decoder knows dimensions.
+            leaves.leaf(leaf!("content.video.source"));
+        }
         let kind = paragraph_kind(&mut leaves);
         let display = parent_shown.then(|| {
             if kind.is_input() {
@@ -1975,11 +2007,31 @@ impl Pipeline {
                 previous,
             );
         }
+        if parent_shown && let Some((_, width, height)) = leaves.scene.video(thing.id) {
+            let previous = self.tree.style(node).map(|style| &style.content);
+            style.content = leaves.scene.combine_content(
+                style.content,
+                layout::Content::Natural { width: f64::from(width), height: f64::from(height) },
+                previous,
+            );
+        }
         if parent_shown {
             match super::vector::intrinsic(&mut leaves) {
                 Ok(Some(vector)) => {
                     let previous = self.tree.style(node).map(|style| &style.content);
                     style.content = leaves.scene.combine_content(style.content, vector, previous);
+                }
+                Ok(None) => {}
+                Err(error) => leaves.scene.motion_error(error.code, &error.message),
+            }
+        }
+        if parent_shown {
+            let direction = style.direction.unwrap_or(inherited);
+            match super::canvas::intrinsic(&mut leaves, self.measurer.as_ref().map(|m| m.fonts()), direction)
+            {
+                Ok(Some(canvas)) => {
+                    let previous = self.tree.style(node).map(|style| &style.content);
+                    style.content = leaves.scene.combine_content(style.content, canvas, previous);
                 }
                 Ok(None) => {}
                 Err(error) => leaves.scene.motion_error(error.code, &error.message),
@@ -1998,33 +2050,46 @@ impl Pipeline {
         let mut facts = resolved.clone();
         facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
         let shown = if let Some((text, placeholder)) = display.filter(|_| shows_text && facts.shown) {
-            let mut text_style = text_style(&mut leaves, direction);
-            text_style.secure = !placeholder && facts.input.as_ref().is_some_and(|input| input.secure);
-            let spans = text_spans(&mut leaves, &text_style, &text);
-            let links = if kind.is_input() {
-                Vec::new()
-            } else {
-                super::links::read(
-                    &leaves.leaf(leaf!("content.text.runs")),
-                    crate::unicode::graphemes(&text).count(),
-                )
-            };
-            if links.is_empty() {
-                self.links.remove(&thing.id);
-            } else {
-                self.links.insert(thing.id, links);
-            }
             if let Some(measurer) = self.measurer.as_mut() {
-                let updated = measurer.set_spans(node, &text, &text_style, kind, &spans);
-                if updated {
-                    self.tree.invalidate_measurement(node);
+                let resolved = text_style(&mut leaves, direction, measurer.fonts()).and_then(|mut style| {
+                    style.secure = !placeholder && facts.input.as_ref().is_some_and(|input| input.secure);
+                    let spans = text_spans(&mut leaves, &style, &text, measurer.fonts())?;
+                    Ok((style, spans))
+                });
+                match resolved {
+                    Ok((text_style, spans)) => {
+                        let links = if kind.is_input() {
+                            Vec::new()
+                        } else {
+                            super::links::read(
+                                &leaves.leaf(leaf!("content.text.runs")),
+                                crate::unicode::graphemes(&text).count(),
+                            )
+                        };
+                        if links.is_empty() {
+                            self.links.remove(&thing.id);
+                        } else {
+                            self.links.insert(thing.id, links);
+                        }
+                        let updated = measurer.set_spans(node, &text, &text_style, kind, &spans);
+                        if updated {
+                            self.tree.invalidate_measurement(node);
+                        }
+                        flags.changed |= updated;
+                        Some(Shown { kind, placeholder })
+                    }
+                    Err(error) => {
+                        leaves.scene.motion_error(error.code, &error.message);
+                        measurer.remove(node);
+                        self.links.remove(&thing.id);
+                        None
+                    }
                 }
-                flags.changed |= updated;
+            } else {
+                None
             }
-            Some(Shown { kind, placeholder })
         } else {
             self.links.remove(&thing.id);
-            // What a full pass's retain would let go at its end.
             if let Some(measurer) = self.measurer.as_mut() {
                 measurer.remove(node);
             }
@@ -2594,6 +2659,7 @@ impl Pipeline {
             }
         }
         changed |= self.write_readouts(scene, view, &rows);
+        self.report_font_failures(scene);
         let pending = changed
             && scene.layout_changed(&Geometry::new(
                 &self.tree,
@@ -2604,6 +2670,17 @@ impl Pipeline {
             ));
         let visibility = self.update_visibility(scene, view, &rows);
         (changed, report.unsettled, pending || visibility || updates)
+    }
+
+    pub(super) fn report_font_failures(&self, scene: &mut dyn Scene) {
+        let Some(measurer) = self.measurer.as_ref() else { return };
+        let failures = measurer.take_failures();
+        for (node, error) in &failures.values {
+            if self.slots.get(*node as usize).and_then(|slot| slot.thing).is_some() {
+                let error = super::text::shaping_failure(error.clone());
+                scene.motion_error(error.code, &error.message);
+            }
+        }
     }
 
     fn update_visibility(&mut self, scene: &mut dyn Scene, view: &View, rows: &[usize]) -> bool {

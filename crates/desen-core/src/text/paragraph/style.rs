@@ -88,9 +88,10 @@ pub struct TextStyle {
     /// `input.secure-entry` (I8): one bullet per source grapheme, with
     /// caret offsets still referring to the real text. Placeholders are unmasked.
     pub secure: bool,
-    /// `content.text.font` (TX1). Package and dependency families are not
-    /// supported yet.
+    /// The engine family when `package_family` is absent (TX1).
     pub family: BundledFamily,
+    /// Actual immutable package family, local to the owning font registry.
+    pub package_family: Option<crate::text::PackageFamilyId>,
     /// `content.text.weight`, 1..1000 (TX2).
     pub weight: f64,
     /// `content.text.italic` (TX3).
@@ -119,6 +120,7 @@ impl Default for TextStyle {
         TextStyle {
             secure: false,
             family: BundledFamily::Sans,
+            package_family: None,
             weight: 400.0,
             italic: false,
             size: 14.0,

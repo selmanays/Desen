@@ -2,14 +2,12 @@
 //! Developer-only: no new product feature, C ABI or private counter export.
 
 use std::cell::RefCell;
-use std::error::Error;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 
 use desen_core::base::archive::{Archive, Entry};
 use desen_core::base::json::Json;
-use desen_core::base::sha256::{Sha256, to_hex};
 use desen_core::engine::{Engine, default_environment};
 use desen_core::value::Value;
 use desen_frame::{
@@ -18,7 +16,10 @@ use desen_frame::{
 };
 use desen_render_cpu::Renderer;
 use desen_shell_web::shell::{Core, Reply, Shell};
-use desen_shell_web::wire::{Output, WIRE_VERSION, decode_output, encode_message};
+use desen_shell_web::wire::{Output, WIRE_VERSION};
+#[path = "support/trace.rs"]
+mod trace;
+use trace::{Result, digest, object, settle, step};
 
 #[path = "../../desen-core/src/engine/tests/metrics/fixtures.rs"]
 mod fixtures;
@@ -31,84 +32,7 @@ impl Core for SharedCore {
     }
 }
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Design = fn(usize) -> Vec<(String, String)>;
-
-fn object<const N: usize>(fields: [(&str, Json); N]) -> Json {
-    Json::Object(fields.into_iter().map(|(name, value)| (name.to_string(), value)).collect())
-}
-
-fn digest(bytes: &[u8]) -> String {
-    let mut hash = Sha256::new();
-    hash.update(bytes);
-    to_hex(&hash.finish())
-}
-
-fn bytes_hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(DIGITS[usize::from(byte & 15)]));
-    }
-    text
-}
-
-fn step(shell: &mut Shell, steps: &mut Vec<Json>, stage: &str, message: Message) -> Result<Output> {
-    let input = encode_message(&message);
-    let encoded = shell.send_encoded(&input).to_vec();
-    let output = decode_output(&encoded)?;
-    match &output {
-        Output::Load(result) if !result.ok || !result.diagnostics.is_empty() => {
-            return Err(format!("load failed: {result:?}").into());
-        }
-        Output::Tick(tick) if !tick.diagnostics.is_empty() => {
-            return Err(format!("runtime diagnostics: {:?}", tick.diagnostics).into());
-        }
-        Output::Rejected(reason) => return Err(format!("wire rejected: {reason}").into()),
-        _ => {}
-    }
-    let size = shell.size();
-    let pixels = if size.width > 0 && size.height > 0 {
-        let expected = (size.width as usize)
-            .checked_mul(size.height as usize)
-            .and_then(|count| count.checked_mul(4))
-            .ok_or("pixel length overflow")?;
-        if shell.pixels().len() != expected {
-            return Err("native shell has no complete current pixel buffer".into());
-        }
-        object([
-            ("width", Json::Number(f64::from(size.width))),
-            ("height", Json::Number(f64::from(size.height))),
-            ("sha256", Json::String(digest(shell.pixels()))),
-        ])
-    } else {
-        Json::Null
-    };
-    steps.push(object([
-        ("stage", Json::String(stage.to_string())),
-        ("input", Json::String(bytes_hex(&input))),
-        ("output", Json::String(bytes_hex(&encoded))),
-        ("pixels", pixels),
-    ]));
-    Ok(output)
-}
-
-fn settle(shell: &mut Shell, steps: &mut Vec<Json>, stage: &str, t: &mut f64) -> Result<bool> {
-    let mut painted = false;
-    for _ in 0..16 {
-        *t += 16.0;
-        let output = step(shell, steps, stage, Message { t: *t, body: MessageBody::Tick })?;
-        let Output::Tick(output) = output else {
-            return Err("tick must answer with a tick".into());
-        };
-        if output.frame.is_none() {
-            return Ok(painted);
-        }
-        painted = true;
-    }
-    Err("the frames did not settle within 16 ticks".into())
-}
 
 fn press(t: f64, id: u64, phase: PointerPhase, x: f32, y: f32) -> Message {
     Message {

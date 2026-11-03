@@ -8,6 +8,37 @@ use super::reader::{element, i16_at, offset16, offset32, tag_at, u16_at, u32_at}
 use super::variation::VarStore;
 use super::{Font, FontError, GlyphId, Tag};
 
+pub(crate) fn lookup_skips(font: &Font, flags: u16, mark_set: u16, glyph: GlyphId) -> bool {
+    match glyph_class(font, glyph) {
+        GlyphClass::Base => flags & IGNORE_BASE_GLYPHS != 0,
+        GlyphClass::Ligature => flags & IGNORE_LIGATURES != 0,
+        GlyphClass::Mark => {
+            if flags & IGNORE_MARKS != 0 {
+                return true;
+            }
+            let Some(gdef) = &font.gdef else { return false };
+            let data = font.table_data(font.tables.gdef);
+            if flags & USE_MARK_FILTERING_SET != 0 {
+                let found = || {
+                    let sets = gdef.mark_sets?;
+                    if u16_at(data, sets)? != 1 || mark_set >= u16_at(data, sets + 2)? {
+                        return None;
+                    }
+                    let at = sets.checked_add(
+                        usize::try_from(u32_at(data, sets + 4 + usize::from(mark_set) * 4)?).ok()?,
+                    )?;
+                    coverage(data, at, glyph)
+                };
+                return found().is_none();
+            }
+            let attach_type = flags >> 8;
+            attach_type != 0
+                && gdef.mark_attach_classes.map_or(0, |at| class_of(data, at, glyph)) != attach_type
+        }
+        GlyphClass::Unclassified | GlyphClass::Component => false,
+    }
+}
+
 /// A `GDEF` glyph class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GlyphClass {
@@ -34,6 +65,7 @@ impl GlyphClass {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Gdef {
     glyph_classes: Option<usize>,
+    ligature_carets: Option<usize>,
     mark_attach_classes: Option<usize>,
     mark_sets: Option<usize>,
     pub(crate) var_store: Option<usize>,
@@ -47,10 +79,81 @@ pub(crate) fn parse_gdef(gdef: &[u8]) -> Result<Gdef, FontError> {
     let minor = u16_at(gdef, 2).ok_or_else(malformed)?;
     Ok(Gdef {
         glyph_classes: offset16(gdef, 4),
+        ligature_carets: offset16(gdef, 8),
         mark_attach_classes: offset16(gdef, 10),
         mark_sets: if minor >= 2 { offset16(gdef, 12) } else { None },
         var_store: if minor >= 3 { offset32(gdef, 14) } else { None },
     })
+}
+
+/// Actual GDEF caret coordinates in font units. Point-index values use the
+/// same varied outline as painting; only hinting Device deltas are omitted,
+/// consistently with the unhinted glyph positioning path.
+pub(crate) fn ligature_carets(
+    font: &Font,
+    glyph: GlyphId,
+    store: Option<&VarStore>,
+    mut point_x: impl FnMut(u16) -> Result<f64, FontError>,
+) -> Result<Option<Vec<f64>>, FontError> {
+    let bad = || FontError::Malformed("GDEF ligature caret");
+    let Some(list) = font.gdef.as_ref().and_then(|gdef| gdef.ligature_carets) else { return Ok(None) };
+    let data = font.table_data(font.tables.gdef);
+    let coverage_at = list.checked_add(usize::from(u16_at(data, list).ok_or_else(bad)?)).ok_or_else(bad)?;
+    let format = u16_at(data, coverage_at).ok_or_else(bad)?;
+    let count = usize::from(u16_at(data, coverage_at + 2).ok_or_else(bad)?);
+    let stride = match format {
+        1 => 2,
+        2 => 6,
+        _ => return Err(bad()),
+    };
+    let last = coverage_at
+        .checked_add(4)
+        .and_then(|at| count.checked_mul(stride).and_then(|n| at.checked_add(n)))
+        .ok_or_else(bad)?;
+    if last > data.len() {
+        return Err(bad());
+    }
+    let Some(index) = coverage(data, coverage_at, glyph) else { return Ok(None) };
+    let glyph_count = u16_at(data, list + 2).ok_or_else(bad)?;
+    if index >= glyph_count {
+        return Err(bad());
+    }
+    let lig = list
+        .checked_add(usize::from(u16_at(data, list + 4 + usize::from(index) * 2).ok_or_else(bad)?))
+        .ok_or_else(bad)?;
+    let count = usize::from(u16_at(data, lig).ok_or_else(bad)?);
+    let mut values = Vec::with_capacity(count);
+    for i in 0..count {
+        let at =
+            lig.checked_add(usize::from(u16_at(data, lig + 2 + i * 2).ok_or_else(bad)?)).ok_or_else(bad)?;
+        let value = match u16_at(data, at).ok_or_else(bad)? {
+            1 => f64::from(i16_at(data, at + 2).ok_or_else(bad)?),
+            2 => point_x(u16_at(data, at + 2).ok_or_else(bad)?)?,
+            3 => {
+                let mut value = f64::from(i16_at(data, at + 2).ok_or_else(bad)?);
+                let device = u16_at(data, at + 4).ok_or_else(bad)?;
+                if device != 0 {
+                    let device = at.checked_add(usize::from(device)).ok_or_else(bad)?;
+                    let first = u16_at(data, device).ok_or_else(bad)?;
+                    let second = u16_at(data, device + 2).ok_or_else(bad)?;
+                    match u16_at(data, device + 4).ok_or_else(bad)? {
+                        0x8000 => {
+                            value += store.and_then(|store| store.delta(data, first, second)).unwrap_or(0.0);
+                        }
+                        1..=3 => {} // Hinting is not applied to outlines or GPOS.
+                        _ => return Err(bad()),
+                    }
+                }
+                value
+            }
+            _ => return Err(bad()),
+        };
+        if !value.is_finite() {
+            return Err(bad());
+        }
+        values.push(value);
+    }
+    Ok(Some(values))
 }
 
 /// Coverage index of `glyph`, if covered.
@@ -177,6 +280,18 @@ struct ScriptLookups {
 }
 
 impl Gpos {
+    pub(crate) fn retained_heap_bytes(&self, count: crate::base::bytes::Count) -> usize {
+        use std::mem::size_of;
+        count.map(self.lookups.len(), size_of::<u16>(), size_of::<Lookup>())
+            + self
+                .lookups
+                .values()
+                .map(|lookup| lookup.subtables.capacity() * size_of::<(u16, usize)>())
+                .sum::<usize>()
+            + self.scripts.capacity() * size_of::<ScriptLookups>()
+            + self.scripts.iter().map(|script| script.lookups.capacity() * size_of::<u16>()).sum::<usize>()
+    }
+
     /// The lookups for `script`, falling back to `DFLT`, `dflt` and `latn`
     /// like other OpenType shapers.
     fn for_script(&self, script: Tag) -> Option<&ScriptLookups> {
@@ -202,9 +317,9 @@ const MAX_SUBTABLES_PER_SCRIPT: usize = 1 << 12;
 /// marks stay unattached instead of making shaping quadratic.
 const MAX_MARK_DISTANCE: usize = 64;
 
-pub(crate) fn parse_gpos(gpos: &[u8]) -> Result<Gpos, FontError> {
+pub(crate) fn parse_gpos(gpos: &[u8], coords: &[i16]) -> Result<Gpos, FontError> {
     let malformed = || FontError::Malformed("GPOS");
-    if u16_at(gpos, 0).ok_or_else(malformed)? != 1 {
+    if u16_at(gpos, 0).ok_or_else(malformed)? != 1 || !matches!(u16_at(gpos, 2), Some(0 | 1)) {
         return Err(FontError::Unsupported("GPOS version"));
     }
     let (Some(script_list), Some(features), Some(lookup_list)) =
@@ -215,7 +330,8 @@ pub(crate) fn parse_gpos(gpos: &[u8]) -> Result<Gpos, FontError> {
     let feature_count = u16_at(gpos, features).ok_or_else(malformed)?;
     let lookup_count = u16_at(gpos, lookup_list).ok_or_else(malformed)?;
     let script_count = usize::from(u16_at(gpos, script_list).ok_or_else(malformed)?);
-    let mut budget = MAX_SELECTION_READS;
+    let mut budget = MAX_SELECTION_READS as usize;
+    let alternates = super::feature_variations::select(gpos, coords, &mut budget)?;
     let mut spend = || {
         budget = budget.checked_sub(1).ok_or(FontError::Malformed("GPOS: too many feature lookups"))?;
         Ok::<(), FontError>(())
@@ -254,11 +370,13 @@ pub(crate) fn parse_gpos(gpos: &[u8]) -> Result<Gpos, FontError> {
             }
             let feature_record = features + 2 + usize::from(feature) * 6;
             let tag = Tag(tag_at(gpos, feature_record).ok_or_else(malformed)?);
-            if !FEATURES.contains(&tag) {
+            if feature != required && !FEATURES.contains(&tag) {
                 continue;
             }
-            let feature_table =
-                features + usize::from(u16_at(gpos, feature_record + 4).ok_or_else(malformed)?);
+            let feature_table = alternates
+                .get(&feature)
+                .copied()
+                .unwrap_or(features + usize::from(u16_at(gpos, feature_record + 4).ok_or_else(malformed)?));
             let lookup_indices = u16_at(gpos, feature_table + 2).ok_or_else(malformed)?;
             has_kern |= tag == Tag(*b"kern") && lookup_indices > 0;
             if !seen_tables.insert(feature_table) {
@@ -347,7 +465,101 @@ struct Value {
     x_advance: f64,
 }
 
+#[derive(Clone, Copy)]
+enum PositioningOperation {
+    Single,
+    Pair,
+    Mark(u16),
+    Ignored,
+}
+
+fn positioning_operation(kind: u16) -> PositioningOperation {
+    match kind {
+        LOOKUP_SINGLE => PositioningOperation::Single,
+        LOOKUP_PAIR => PositioningOperation::Pair,
+        LOOKUP_MARK_TO_BASE | LOOKUP_MARK_TO_MARK => PositioningOperation::Mark(kind),
+        // This is exactly the current producer's unsupported operation path.
+        // New executable kinds must enter this typed classifier, so their
+        // boundary behavior cannot silently retain the ignored certificate.
+        _ => PositioningOperation::Ignored,
+    }
+}
+
 impl Positioner<'_> {
+    /// Certifies independence of every contiguous cut in this actual run.
+    /// Marks and pair Value2 are conservative boundaries. Each remaining
+    /// lookup must produce exactly zero on this actual glyph sequence;
+    /// its last-pair omission then cannot change a retained glyph. Single
+    /// positioning is included in that check rather than assumed harmless.
+    pub(crate) fn independent_boundaries(&self, glyphs: &mut [PosGlyph], script: Tag) -> bool {
+        if glyphs.iter().any(|g| g.class == GlyphClass::Mark) {
+            return false;
+        }
+        let selected = self.font.gpos.as_ref().and_then(|gpos| Some((gpos, gpos.for_script(script)?)));
+        let clear = |glyphs: &mut [PosGlyph]| {
+            for glyph in glyphs {
+                glyph.advance = 0.0;
+                glyph.x_offset = 0.0;
+                glyph.y_offset = 0.0;
+                glyph.attach = None;
+            }
+        };
+        let unchanged = |glyphs: &[PosGlyph]| {
+            glyphs.iter().all(|glyph| {
+                glyph.advance == 0.0
+                    && glyph.x_offset == 0.0
+                    && glyph.y_offset == 0.0
+                    && glyph.attach.is_none()
+            })
+        };
+        if let Some((gpos, selected)) = selected {
+            for lookup in selected.lookups.iter().filter_map(|index| gpos.lookups.get(index)) {
+                let (mut has_single, mut has_pair) = (false, false);
+                for &(kind, subtable) in &lookup.subtables {
+                    match positioning_operation(kind) {
+                        PositioningOperation::Pair => {
+                            has_pair = true;
+                            let data = self.gpos();
+                            let Some(offset) = u16_at(data, subtable + 2) else { return false };
+                            let cover = subtable + usize::from(offset);
+                            if glyphs.iter().any(|g| coverage(data, cover, g.glyph).is_some())
+                                && u16_at(data, subtable + 6) != Some(0)
+                            {
+                                return false;
+                            }
+                        }
+                        PositioningOperation::Mark(_) => {
+                            // No actual glyph has the Mark class above;
+                            // mark_attach's first guard rejects every one.
+                        }
+                        PositioningOperation::Single => has_single = true,
+                        PositioningOperation::Ignored => {}
+                    }
+                }
+                // Extension lookups may contain mixed executable kinds.
+                // A successful zero pair can mask a nonzero single that a
+                // cut exposes. Do not change parsing or ordinary shaping;
+                // mixed Single/Pair lookups simply have no certificate.
+                if has_single && has_pair {
+                    return false;
+                }
+                clear(glyphs);
+                self.apply_lookup(lookup, glyphs);
+                if !unchanged(glyphs) {
+                    return false;
+                }
+            }
+        }
+        if !selected.is_some_and(|(_, script)| script.has_kern) {
+            clear(glyphs);
+            self.apply_kern_table(glyphs);
+            if !unchanged(glyphs) {
+                return false;
+            }
+        }
+        true
+    }
+
     fn gpos(&self) -> &[u8] {
         self.font.table_data(self.font.tables.gpos)
     }
@@ -375,42 +587,7 @@ impl Positioner<'_> {
     }
 
     fn skipped(&self, lookup: &Lookup, glyph: &PosGlyph) -> bool {
-        match glyph.class {
-            GlyphClass::Base => lookup.flag & IGNORE_BASE_GLYPHS != 0,
-            GlyphClass::Ligature => lookup.flag & IGNORE_LIGATURES != 0,
-            GlyphClass::Mark => {
-                if lookup.flag & IGNORE_MARKS != 0 {
-                    return true;
-                }
-                let Some(gdef) = &self.font.gdef else { return false };
-                if lookup.flag & USE_MARK_FILTERING_SET != 0 {
-                    return !gdef
-                        .mark_sets
-                        .is_some_and(|sets| self.in_mark_set(sets, lookup.mark_set, glyph.glyph));
-                }
-                let attach_type = lookup.flag >> 8;
-                if attach_type != 0 {
-                    let class =
-                        gdef.mark_attach_classes.map_or(0, |at| class_of(self.gdef(), at, glyph.glyph));
-                    return class != attach_type;
-                }
-                false
-            }
-            GlyphClass::Unclassified | GlyphClass::Component => false,
-        }
-    }
-
-    fn in_mark_set(&self, sets: usize, set: u16, glyph: GlyphId) -> bool {
-        let gdef = self.gdef();
-        let found = || {
-            if u16_at(gdef, sets)? != 1 || set >= u16_at(gdef, sets + 2)? {
-                return None;
-            }
-            let at =
-                sets.checked_add(usize::try_from(u32_at(gdef, sets + 4 + usize::from(set) * 4)?).ok()?)?;
-            coverage(gdef, at, glyph)
-        };
-        found().is_some()
+        lookup_skips(self.font, lookup.flag, lookup.mark_set, glyph.glyph)
     }
 
     fn next_unskipped(&self, lookup: &Lookup, glyphs: &[PosGlyph], from: usize) -> Option<usize> {
@@ -427,13 +604,13 @@ impl Positioner<'_> {
             }
             let mut next = i + 1;
             for &(kind, subtable) in &lookup.subtables {
-                let applied = match kind {
-                    LOOKUP_SINGLE => self.single(subtable, glyphs, i),
-                    LOOKUP_PAIR => self.pair(lookup, subtable, glyphs, i).map(|after| next = after),
-                    LOOKUP_MARK_TO_BASE | LOOKUP_MARK_TO_MARK => {
-                        self.mark_attach(lookup, kind, subtable, glyphs, i)
+                let applied = match positioning_operation(kind) {
+                    PositioningOperation::Single => self.single(subtable, glyphs, i),
+                    PositioningOperation::Pair => {
+                        self.pair(lookup, subtable, glyphs, i).map(|after| next = after)
                     }
-                    _ => None,
+                    PositioningOperation::Mark(kind) => self.mark_attach(lookup, kind, subtable, glyphs, i),
+                    PositioningOperation::Ignored => None,
                 };
                 if applied.is_some() {
                     break;

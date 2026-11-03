@@ -10,9 +10,9 @@
 
 use std::fmt;
 
-/// The version byte every encoded buffer starts with. Version 5 adds
-/// exact-input native drag admission to each InputResult.
-pub const WIRE_VERSION: u8 = 5;
+/// The version byte every encoded buffer starts with. Version 6 adds
+/// renderer-only media output while retaining the version 5 Tick/input layout.
+pub const WIRE_VERSION: u8 = 6;
 
 /// The deepest `ReplyValue` nesting the decoder accepts (spec 07 §16
 /// VALUE_NESTING).

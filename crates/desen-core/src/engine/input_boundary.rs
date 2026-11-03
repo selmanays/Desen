@@ -185,7 +185,7 @@ impl InputBoundary for HostBoundary<'_, '_> {
                 }
                 continue;
             }
-            let child = crate::runtime::forwarded_system::system_id(&mut request).map(|id| *id);
+            let child = crate::runtime::forwarded_system::reply_id(&mut request).map(|id| *id);
             let result = if self.program.identity(self.thing).is_some() {
                 self.program.forward_source_request(self.owner, request)
             } else {

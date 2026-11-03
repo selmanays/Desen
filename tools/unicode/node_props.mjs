@@ -10,6 +10,7 @@ if (unicode !== "16.0") {
 
 const PROPERTIES = {
   Extended_Pictographic: /^\p{Extended_Pictographic}$/u,
+  Emoji_Presentation: /^\p{Emoji_Presentation}$/u,
   Ideographic: /^\p{Ideographic}$/u,
   "Script=Hiragana": /^\p{Script=Hiragana}$/u,
   "Script=Bengali": /^\p{Script=Bengali}$/u,

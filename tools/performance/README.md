@@ -39,3 +39,25 @@ test and are not fabricated or exported through a new Wasm API. No timing
 threshold, private-state equivalence or physical browser/phone acceptance is
 implied. Keep final source/profile/toolchain/program/Wasm/input hashes and
 actual exits with each run. Existing output paths are never overwritten.
+
+## Focused A7 native / actual Wasm render trace
+
+`cargo run --offline --locked -p desen-shell-web --example a7_trace -- NEW_TRACE.json`
+uses the real authored Engine and CPU WebShell for the shared font/image scene
+and the decoder-boundary media identity/lifecycle scene. The fixture binds
+physical font outlines, two real COLRv0 drawings, actual PNG decode/Repeat parts,
+current and retired media IDs, the actual issued lease, and complete cleared
+pixels after replacement/unmount. It adds no product introspection or ABI.
+
+After the SAME final shipping Wasm is built, replay both actual streams with:
+
+```sh
+node tools/performance/a7-wasm.mjs FINAL.wasm NEW_TRACE.json NEW_RESULT.json
+```
+
+This requires exact CPU native/Wasm wire and complete pixels. RGBA input is an
+explicit decoder-boundary fixture; real AVFoundation codec acceptance is separate,
+and neither proves physical browser codec support. The Metal oracle uses the
+same authored font/image frames, exact retained/full checks for each renderer,
+actual painted regions/PNG pixels, and each renderer's COLR stroke/no-stroke
+equality. It does not require CPU/Metal antialias equality (09 §3.6).

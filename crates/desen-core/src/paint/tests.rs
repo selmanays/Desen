@@ -104,7 +104,7 @@ fn a_filled_box_is_one_rect_part_under_the_density_scaled_root() {
 
 #[test]
 fn a_thing_paints_fill_content_children_then_its_border() {
-    let glyphs = [Glyph { face: 0, glyph: 5, x: 4.0, dy: 0.0 }];
+    let glyphs = [Glyph { face: 0, glyph: 5, x: 4.0, mirrored: false, dy: 0.0 }];
     let runs = [TextRun {
         size: 10.0,
         baseline: 12.0,
@@ -281,7 +281,10 @@ fn a_transformed_thing_paints_in_its_own_local_space() {
 
 #[test]
 fn text_parts_carry_glyph_resources_and_editing_marks_in_order() {
-    let glyphs = [Glyph { face: 3, glyph: 7, x: 2.0, dy: 0.0 }, Glyph { face: 3, glyph: 8, x: 8.0, dy: 0.0 }];
+    let glyphs = [
+        Glyph { face: 3, glyph: 7, x: 2.0, mirrored: false, dy: 0.0 },
+        Glyph { face: 3, glyph: 8, x: 8.0, mirrored: false, dy: 0.0 },
+    ];
     let decorations = [Decoration { x: 2.0, width: 12.0, offset: 1.0, thickness: 1.0, color: RED }];
     let runs = [TextRun {
         size: 12.0,
@@ -624,7 +627,7 @@ fn rotation_non_uniform_scale_and_motion_turn_snapping_off() {
 
 #[test]
 fn baselines_snap_vertically_and_glyph_x_stays() {
-    let glyphs = [Glyph { face: 0, glyph: 1, x: 1.3, dy: 0.25 }];
+    let glyphs = [Glyph { face: 0, glyph: 1, x: 1.3, mirrored: false, dy: 0.25 }];
     let runs = [TextRun {
         size: 10.0,
         baseline: 10.3,
@@ -769,7 +772,7 @@ fn text_tree(tree: &mut PaintTree, glyph_ids: &[u32]) {
     let glyphs: Vec<Glyph> = glyph_ids
         .iter()
         .enumerate()
-        .map(|(i, &g)| Glyph { face: 1, glyph: g, x: i as f64 * 6.0, dy: 0.0 })
+        .map(|(i, &g)| Glyph { face: 1, glyph: g, x: i as f64 * 6.0, mirrored: false, dy: 0.0 })
         .collect();
     let runs = [TextRun {
         size: 10.0,
@@ -874,7 +877,7 @@ fn a_gradient_takes_the_inset_shadows_and_the_border() {
 
 #[test]
 fn decorations_move_with_their_snapped_baseline_and_strokes_ride_on_text() {
-    let glyphs = [Glyph { face: 0, glyph: 1, x: 0.0, dy: 0.0 }];
+    let glyphs = [Glyph { face: 0, glyph: 1, x: 0.0, mirrored: false, dy: 0.0 }];
     let decorations = [Decoration { x: 0.0, width: 10.0, offset: 1.5, thickness: 1.0, color: RED }];
     let runs = [TextRun {
         size: 10.0,
@@ -949,7 +952,10 @@ impl Random {
 fn random_tree(random: &mut Random, tree: &mut PaintTree) {
     tree.clear();
     let shadows = [Shadow { x: 1.0, y: 2.0, blur: 3.0, spread: -1.0, color: RED, inset: false }];
-    let glyphs = [Glyph { face: 0, glyph: 1, x: 0.0, dy: 0.0 }, Glyph { face: 1, glyph: 2, x: 5.0, dy: 1.0 }];
+    let glyphs = [
+        Glyph { face: 0, glyph: 1, x: 0.0, mirrored: false, dy: 0.0 },
+        Glyph { face: 1, glyph: 2, x: 5.0, mirrored: false, dy: 1.0 },
+    ];
     let runs = [TextRun {
         size: 12.0,
         baseline: 9.0,

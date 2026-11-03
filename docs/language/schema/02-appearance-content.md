@@ -315,9 +315,11 @@ Bold hiçbir zaman sentezlenmez.
 
 **TX4. Fallback ve renkli glyph'ler.**
 - Her grapheme cluster, cluster'daki her code point için glyph'i olan zincirdeki ilk font'la şekillenir: istenen family, sonra `sans`, sonra `emoji`. Yedek family'de TX2 ve TX3 aynen uygulanır.
+- Yerleşik family’nin sabit fiziksel coverage kaynakları engine version verisidir. Önce family’nin bütün face’lerinden seçilen global TX2/TX3 primary, sonra her coverage kaynağının kendi gerçek ağırlık/stillerine TX2/TX3 uygulanarak seçilen face denenir; tekrar eden face atlanır. Bu kaynakların tamamı sonraki family’den önce gelir. Coverage kaynağına olmayan weight etiketi verilmez; bold sentezlenmez.
 - Emoji sunumlu bir cluster önce `emoji`'yi dener. Emoji sunumu, U+FE0F içeren bir dizi ya da varsayılan sunumu emoji olan bir code point'tir.
 - Zincirdeki hiçbir font cluster'ı kapsamıyorsa istenen family'nin `.notdef` glyph'i çizilir.
 - `COLR` v0 glyph'leri kendi palet renkleriyle boyanır; palet indeksi `0xFFFF` olan katman text'in fill'ini kullanır. Stroke renkli glyph'lere uygulanmaz.
+- Şekillendirme başarısız olur veya font işleme güvenlik sınırına ulaşırsa R7215 raporlanır. Kaynak text korunur; başarısız paragraph/run ya da Canvas label eski veya kısmi glyph/metric yayımlamaz. Başka geçerli içerik çalışmayı sürdürür. Hata sessiz font ya da uydurma glyph ikamesiyle gizlenmez; yukarıdaki gerçek coverage fallback kuralı bundan ayrıdır.
 
 **TX5. Size, line height, tracking.**
 - `line-height: none` doğal satır yüksekliğidir: face'in `hhea` tablosundaki (ascender − descender + line gap) × `size` ÷ units per em. Bir m sayısı `m × size` verir. px biçimi yoktur: 16 boyutta 24 px, `24 / 16` yazılır.

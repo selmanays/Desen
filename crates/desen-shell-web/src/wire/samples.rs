@@ -463,6 +463,17 @@ pub fn outputs() -> Vec<(&'static str, Output)> {
                 }],
             }),
         ),
+        ("media-empty", Output::Media { frame: None }),
+        (
+            "media-frame",
+            Output::Media {
+                frame: Some(FrameReport {
+                    width: 16,
+                    height: 12,
+                    damage: vec![PixelRect { x: 2, y: 3, width: 4, height: 5 }],
+                }),
+            },
+        ),
         ("tick-empty", Output::Tick(TickReport::default())),
         (
             "tick-full",

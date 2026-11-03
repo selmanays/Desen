@@ -26,3 +26,5 @@ The full rule and move checklist are in [the placement standard](../docs/enginee
 Do not add empty folders, redundant wrappers, or second implementations just to
 match a tree. Installed SDK sources and their old lock inventories are immutable;
 `gen_schema.py` remains at its exported path for the current SDK interface.
+
+`font_notices.py` verifies immutable bundled font/license sources and generates the full native/browser `THIRD-PARTY-NOTICES.txt`; run it with `--check` for byte equality.

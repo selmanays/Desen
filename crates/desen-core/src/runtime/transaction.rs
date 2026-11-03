@@ -33,6 +33,7 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
         requests: cx.w.requests.checkpoint(),
         timers: cx.w.timers.checkpoint(),
         images: super::images::checkpoint(cx),
+        media: super::media::checkpoint(cx),
         ..Txn::default()
     });
 }
@@ -80,6 +81,7 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         super::requests::commit_live(cx.w, requests);
         super::sources::commit_live(cx, sources);
         super::images::commit(cx);
+        super::media::commit(cx);
         super::requests::commit(cx, g, txn.effects);
         super::navigation::commit(cx.w, txn.effects);
         commit(cx, g, txn);
@@ -219,6 +221,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     cx.w.requests.rollback(g, txn.requests);
     cx.w.timers.rollback(txn.timers);
     super::images::rollback(cx, txn.images);
+    super::media::rollback(cx, txn.media);
     cx.w.invalidate_lifecycle_cache();
     cx.w.dirty_parents.full = true;
 }
@@ -986,3 +989,7 @@ mod tests {
         assert_tally_is_exact(&mut h);
     }
 }
+
+#[cfg(test)]
+#[path = "transaction/media_tests.rs"]
+mod media_tests;

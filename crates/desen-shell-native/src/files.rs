@@ -214,6 +214,18 @@ impl GrantReader {
         Self { source: Source::Bytes(Arc::new(bytes)), offset: 0 }
     }
 
+    /// Takes an already host-owned regular file descriptor. It grants no
+    /// path or Core File reference and never materializes the full file.
+    pub fn from_open_file(file: fs::File) -> io::Result<(Self, u64)> {
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(io::Error::other("media source is not a regular file"));
+        }
+        let size = metadata.len();
+        let modified = metadata.modified()?;
+        Ok((Self { source: Source::Disk(Disk { file: Arc::new(file), size, modified }), offset: 0 }, size))
+    }
+
     /// A bounded positioned read of the same immutable source grant. The
     /// caller's cursor and other active decoder/upload cursors stay independent.
     pub fn read_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {

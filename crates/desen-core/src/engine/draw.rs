@@ -71,6 +71,7 @@ pub(super) struct DrawRead {
     native: Option<std::rc::Rc<crate::runtime::native_values::NativeValues>>,
     native_text: Option<std::rc::Rc<super::text::CapturedText>>,
     vector_geometry: Option<std::rc::Rc<crate::paint::vectors::Geometry>>,
+    canvas: Option<std::rc::Rc<super::canvas::Prepared>>,
     boolean_shape: Option<std::rc::Rc<crate::paint::booleans::Shape>>,
     /// The scene clock after the read, and the tracked leaves' handles.
     mark: Option<u64>,
@@ -101,6 +102,7 @@ impl DrawRead {
             native,
             native_text,
             vector_geometry,
+            canvas,
             boolean_shape,
             mark: _,
             resolved,
@@ -111,6 +113,7 @@ impl DrawRead {
             used: _,
         } = self;
         size_of::<Self>()
+            + canvas.as_ref().map_or(0, |canvas| super::canvas::Prepared::shared_heap(canvas, count, seen))
             + boolean_shape
                 .as_ref()
                 .map_or(0, |shape| crate::paint::booleans::Shape::shared_heap(shape, count, seen))
@@ -152,6 +155,7 @@ pub(super) fn assert_record_byte_bounds() {
         let read = Box::new(DrawRead {
             thing: 1,
             native: None,
+            canvas: None,
             boolean_shape: None,
             vector_geometry: Some(crate::paint::vectors::Geometry::read(
                 Rc::from(format!("M0 0 {}", "L1 1 ".repeat(len))),
@@ -197,6 +201,18 @@ struct PaintLeaves<'p, 's, 'g> {
 }
 
 impl Leaves for PaintLeaves<'_, '_, '_> {
+    fn shaping_error(&mut self, error: crate::text::FontError) {
+        self.scene.shaping_error(error);
+    }
+
+    fn canvas_picture(
+        &mut self,
+        source: &Value,
+        density: f64,
+    ) -> crate::eval::EvalResult<Option<crate::raster::Resolved>> {
+        self.scene.canvas_picture(source, density)
+    }
+
     fn text_selection_range(&mut self) -> Option<crate::text::selection::PaintRange> {
         self.scene.text_selection_range()
     }
@@ -742,6 +758,11 @@ impl Pipeline {
             for leaf in super::style::IMAGE_INPUTS {
                 leaves.consumes(leaf);
             }
+            if leaves.scene.scene.has_video(thing) {
+                for leaf in super::style::VIDEO_INPUTS {
+                    leaves.consumes(leaf);
+                }
+            }
             leaves.consumes(leaf!("geometry.position.z"));
         }
         let v = visuals(&mut leaves, rtl, frame.width, frame.height);
@@ -788,6 +809,15 @@ impl Pipeline {
             );
         }
 
+        if let Some(media) = leaves.scene.scene.video(thing) {
+            node.video = super::style::content_video(
+                &mut leaves,
+                media,
+                Rect64::new(content.x, content.y, content.width, content.height),
+                rtl,
+            );
+        }
+
         let vector = super::vector::read(
             &mut leaves,
             Rect64::new(content.x, content.y, content.width, content.height),
@@ -803,6 +833,22 @@ impl Pipeline {
             Err(error) => (None, Some(error)),
         };
 
+        let canvas = super::canvas::read(
+            &mut leaves,
+            self.measurer.as_ref().map(|m| m.fonts()),
+            entry.direction,
+            density,
+            Rect64::new(content.x, content.y, content.width, content.height),
+            last.as_ref().and_then(|read| read.canvas.as_ref()),
+        );
+        let (canvas, canvas_error) = match canvas {
+            Ok(Some(canvas)) => {
+                node.canvas = Some(canvas.drawing.clone());
+                (Some(canvas), None)
+            }
+            Ok(None) => (None, None),
+            Err(error) => (None, Some(error)),
+        };
         let boolean_shape =
             node.boolean.as_ref().and_then(|_| last.as_ref().and_then(|read| read.boolean_shape.clone()));
 
@@ -835,13 +881,23 @@ impl Pipeline {
             shown =
                 (kind.is_input() || !text.is_empty()).then_some(super::pipeline::Shown { kind, placeholder });
             if let Some(measurer) = self.measurer.as_mut() {
-                let mut style = super::text::text_style(&mut leaves, entry.direction);
-                style.secure =
-                    !placeholder && matches!(leaves.leaf(leaf!("input.secure-entry")), Value::Boolean(true));
-                let spans = super::text::text_spans(&mut leaves, &style, &text);
-                // Paint in the retained native content box. Covered layout
-                // and its observable readouts do not follow the new text.
-                measurer.set_spans(node_id, &text, &style, kind, &spans);
+                let resolved = super::text::text_style(&mut leaves, entry.direction, measurer.fonts())
+                    .and_then(|mut style| {
+                        style.secure = !placeholder
+                            && matches!(leaves.leaf(leaf!("input.secure-entry")), Value::Boolean(true));
+                        let spans = super::text::text_spans(&mut leaves, &style, &text, measurer.fonts())?;
+                        Ok((style, spans))
+                    });
+                match resolved {
+                    Ok((style, spans)) => {
+                        measurer.set_spans(node_id, &text, &style, kind, &spans);
+                    }
+                    Err(error) => {
+                        leaves.scene.scene.motion_error(error.code, &error.message);
+                        measurer.remove(node_id);
+                        shown = None;
+                    }
+                }
             }
         }
         let mut glyphs = Vec::new();
@@ -864,88 +920,94 @@ impl Pipeline {
             && let Some(paragraph) =
                 measurer.place(node_id, TextBox::new(Some(content.width), Some(content.height)))
         {
-            let text_style = super::text::TextPaintStyle::read(&mut leaves, shown.placeholder);
-            ink = text_style.ink;
-            selection_color = text_style.selection_color;
-            let origin = Point64::new(content.x, content.y);
-            let mine = editing.filter(|e| e.thing == thing);
-            let scroll = mine.map_or(Point64::default(), |e| e.scroll);
-            let caret_width = super::text::caret_width(&mut leaves);
-            let input = InputGeometry::new(paragraph, origin, scroll, caret_width);
-            text_origin = input.text_origin();
-            let paint = super::text::paint_glyphs(paragraph, text_origin, &text_style);
-            glyphs = paint.glyphs;
-            lines = paint.lines;
-            backgrounds = paint.backgrounds;
-            underlines = paint.decorations;
-            line_paints = paint.paints;
-            stroke = paint.stroke;
-            if shown.kind.is_input() || paragraph.clips() {
-                text_clip = Some(Rect64::new(content.x, content.y, content.width, content.height));
-            }
-            if let Some(e) = mine {
-                let (start, end) = e.selection;
-                paragraph.selection_rects(start, end, &mut selection);
-                for r in &mut selection {
-                    r.x += text_origin.x;
-                    r.y += text_origin.y;
+            if let Some(error) = paragraph.error() {
+                let error = super::text::shaping_failure(error.clone());
+                leaves.scene.scene.motion_error(error.code, &error.message);
+            } else {
+                let text_style = super::text::TextPaintStyle::read(&mut leaves, shown.placeholder);
+                ink = text_style.ink;
+                selection_color = text_style.selection_color;
+                let origin = Point64::new(content.x, content.y);
+                let mine = editing.filter(|e| e.thing == thing);
+                let scroll = mine.map_or(Point64::default(), |e| e.scroll);
+                let caret_width = super::text::caret_width(&mut leaves);
+                let input = InputGeometry::new(paragraph, origin, scroll, caret_width);
+                text_origin = input.text_origin();
+                let paint = super::text::paint_glyphs(paragraph, text_origin, &text_style);
+                glyphs = paint.glyphs;
+                lines = paint.lines;
+                backgrounds = paint.backgrounds;
+                underlines = paint.decorations;
+                line_paints = paint.paints;
+                stroke = paint.stroke;
+                if shown.kind.is_input() || paragraph.clips() {
+                    text_clip = Some(Rect64::new(content.x, content.y, content.width, content.height));
                 }
-                let rect = input.caret_bounds(e.caret, Affinity::Downstream);
-                self.live.caret = Some((thing, layout::Rect::new(rect.x, rect.y, rect.width, rect.height)));
-                if e.touch_handles {
-                    handle_carets = if start == end {
-                        [None, Some((true, rect))]
-                    } else {
-                        [
-                            Some((false, input.caret_bounds(start, Affinity::Downstream))),
-                            Some((true, input.caret_bounds(end, Affinity::Upstream))),
-                        ]
-                    };
-                }
-                if e.caret_lit && start == end && !e.selection_handle_drag {
-                    let caret_color = super::text::caret_color(&mut leaves);
-                    caret = Some(Highlight { rect, color: caret_color });
-                }
-                if let Some((start, end)) = e.preedit {
-                    paragraph.decorations(start, end, DecorationLine::Underline, &mut spans);
-                }
-            }
-            cursor_text = !shown.kind.is_input()
-                && !paragraph.text().is_empty()
-                && boolean(&leaves.leaf(leaf!("content.text.selection.enabled")));
-            if cursor_text && let Some(range) = leaves.text_selection_range() {
-                let start = paragraph.grapheme_offset(range.start as usize);
-                let end = paragraph.grapheme_offset(range.end as usize);
-                paragraph.selection_rects(start, end, &mut selection);
-                if range.handles.iter().any(|shown| *shown) {
-                    let a = input.caret_bounds(start, Affinity::Downstream);
-                    let b = input.caret_bounds(end, Affinity::Upstream);
-                    handle_carets =
-                        [range.handles[0].then_some((false, a)), range.handles[1].then_some((true, b))];
-                    // This is the actual displayed paragraph envelope, not an
-                    // authored content-box clip imposed on visible overflow.
-                    let mut left = content.x;
-                    let mut top = content.y;
-                    let mut right = content.x + content.width;
-                    let mut bottom = content.y + content.height;
-                    for line in paragraph.lines().filter(|line| line.visible) {
-                        left = left.min(text_origin.x + line.x);
-                        top = top.min(text_origin.y + line.top);
-                        right = right.max(text_origin.x + line.x + line.width);
-                        bottom = bottom.max(text_origin.y + line.top + line.height);
+                if let Some(e) = mine {
+                    let (start, end) = e.selection;
+                    paragraph.selection_rects(start, end, &mut selection);
+                    for r in &mut selection {
+                        r.x += text_origin.x;
+                        r.y += text_origin.y;
                     }
-                    for caret in [a, b] {
-                        left = left.min(caret.x);
-                        top = top.min(caret.y);
-                        right = right.max(caret.right());
-                        bottom = bottom.max(caret.bottom());
+                    let rect = input.caret_bounds(e.caret, Affinity::Downstream);
+                    self.live.caret =
+                        Some((thing, layout::Rect::new(rect.x, rect.y, rect.width, rect.height)));
+                    if e.touch_handles {
+                        handle_carets = if start == end {
+                            [None, Some((true, rect))]
+                        } else {
+                            [
+                                Some((false, input.caret_bounds(start, Affinity::Downstream))),
+                                Some((true, input.caret_bounds(end, Affinity::Upstream))),
+                            ]
+                        };
                     }
-                    handle_clip =
-                        Some(text_clip.unwrap_or(Rect64::new(left, top, right - left, bottom - top)));
+                    if e.caret_lit && start == end && !e.selection_handle_drag {
+                        let caret_color = super::text::caret_color(&mut leaves);
+                        caret = Some(Highlight { rect, color: caret_color });
+                    }
+                    if let Some((start, end)) = e.preedit {
+                        paragraph.decorations(start, end, DecorationLine::Underline, &mut spans);
+                    }
                 }
-                for rect in &mut selection {
-                    rect.x += text_origin.x;
-                    rect.y += text_origin.y;
+                cursor_text = !shown.kind.is_input()
+                    && !paragraph.text().is_empty()
+                    && boolean(&leaves.leaf(leaf!("content.text.selection.enabled")));
+                if cursor_text && let Some(range) = leaves.text_selection_range() {
+                    let start = paragraph.grapheme_offset(range.start as usize);
+                    let end = paragraph.grapheme_offset(range.end as usize);
+                    paragraph.selection_rects(start, end, &mut selection);
+                    if range.handles.iter().any(|shown| *shown) {
+                        let a = input.caret_bounds(start, Affinity::Downstream);
+                        let b = input.caret_bounds(end, Affinity::Upstream);
+                        handle_carets =
+                            [range.handles[0].then_some((false, a)), range.handles[1].then_some((true, b))];
+                        // This is the actual displayed paragraph envelope, not an
+                        // authored content-box clip imposed on visible overflow.
+                        let mut left = content.x;
+                        let mut top = content.y;
+                        let mut right = content.x + content.width;
+                        let mut bottom = content.y + content.height;
+                        for line in paragraph.lines().filter(|line| line.visible) {
+                            left = left.min(text_origin.x + line.x);
+                            top = top.min(text_origin.y + line.top);
+                            right = right.max(text_origin.x + line.x + line.width);
+                            bottom = bottom.max(text_origin.y + line.top + line.height);
+                        }
+                        for caret in [a, b] {
+                            left = left.min(caret.x);
+                            top = top.min(caret.y);
+                            right = right.max(caret.right());
+                            bottom = bottom.max(caret.bottom());
+                        }
+                        handle_clip =
+                            Some(text_clip.unwrap_or(Rect64::new(left, top, right - left, bottom - top)));
+                    }
+                    for rect in &mut selection {
+                        rect.x += text_origin.x;
+                        rect.y += text_origin.y;
+                    }
                 }
             }
         }
@@ -965,9 +1027,17 @@ impl Pipeline {
                 Value::Text(text) => Some(text.as_ref()),
                 _ => None,
             });
-            let style = super::text::text_style(&mut leaves, entry.direction);
-            if let Some(text) = text {
-                let _ = super::text::text_spans(&mut leaves, &style, text);
+            if let Some(measurer) = self.measurer.as_ref() {
+                let prepared = super::text::text_style(&mut leaves, entry.direction, measurer.fonts())
+                    .and_then(|style| match text {
+                        Some(text) => {
+                            super::text::text_spans(&mut leaves, &style, text, measurer.fonts()).map(|_| ())
+                        }
+                        None => Ok(()),
+                    });
+                if let Err(error) = prepared {
+                    leaves.scene.scene.motion_error(error.code, &error.message);
+                }
             }
             if shown.is_none() {
                 let _ = super::text::TextPaintStyle::read(&mut leaves, false);
@@ -989,6 +1059,9 @@ impl Pipeline {
         let passthrough = boolean(&leaves.leaf(leaf!("interaction.pointer.passthrough")));
         let PaintLeaves { record, missed, replay, native_bindings, .. } = leaves;
         let replayed = replay.is_some();
+        if let Some(error) = canvas_error {
+            scene.motion_error(error.code, &error.message);
+        }
         if let Some(error) = vector_error {
             scene.motion_error(error.code, &error.message);
         }
@@ -1007,6 +1080,7 @@ impl Pipeline {
                     last.resolved = scene.resolve_presented_reads(thing, &last.tracked);
                 }
                 last.vector_geometry = vector_geometry;
+                last.canvas = canvas;
                 last.boolean_shape = boolean_shape;
                 last.touched = false;
                 last.era = era;
@@ -1024,6 +1098,7 @@ impl Pipeline {
                     thing,
                     native: None,
                     native_text: None,
+                    canvas,
                     vector_geometry,
                     boolean_shape,
                     mark,

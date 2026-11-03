@@ -16,6 +16,7 @@
 //! layer's density scale takes it to device px.
 
 mod builder;
+pub mod canvas;
 pub(crate) use builder::DragPreview;
 mod damage;
 mod effects;
@@ -35,7 +36,7 @@ mod visual;
 pub use vectors::Vector;
 mod controls;
 pub(crate) use controls::{ControlPaint, ScrollbarPaint};
-pub(crate) use tree::NodeData;
+pub(crate) use tree::{FrozenText, NodeData};
 pub use visual::VisualStyle;
 
 pub use builder::{FrameBuilder, Window};

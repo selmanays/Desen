@@ -37,7 +37,7 @@ The test data lives in `crates/desen-core/src/unicode/testdata/`.
 | `WordBreakProperty.txt` | Word_Break | macOS ICU, as above. |
 | `DerivedCoreProperties.txt` | Indic_Conjunct_Break (only) | macOS ICU, as above, with Linker and Consonant kept only in the six 16.0 scripts (see below). |
 | `LineBreak.txt` | Line_Break | macOS ICU, as above, with the 17.0 class HH mapped back to BA (in 16.0 every HH code point was BA). |
-| `emoji-data.txt` | Extended_Pictographic (only) | Node 24 (ICU 77.1, Unicode 16.0) regular expression `\p{Extended_Pictographic}`, via `node_props.mjs`. Exact, including reserved code points. |
+| `emoji-data.txt` | Extended_Pictographic and Emoji_Presentation (only) | Node 24 (ICU 77.1, Unicode 16.0) regular expression `\p{Extended_Pictographic}`, via `node_props.mjs`. Exact, including reserved code points. |
 | `PropList.txt` | Ideographic (only) | Node 24 `\p{Ideographic}`. Exact. |
 | `Scripts.txt` | Script: Hiragana, Bengali, Devanagari, Gujarati, Malayalam, Oriya, Telugu; and Latin, Greek, Cyrillic, Common, Inherited for text itemization (only) | Node 24 `\p{Script=…}`. Exact. |
 | `UnicodeData.txt` | Simple_Uppercase_Mapping and Simple_Lowercase_Mapping (fields 12 and 13 only) | macOS ICU `u_toupper` and `u_tolower` via ctypes, for code points assigned in 16.0 and mapping to code points assigned in 16.0 (17.0 added U+A7D2, the capital of U+A7D3). Checked against Python 3.14 `str.upper`/`str.lower` (UCD 16.0.0) wherever those return one character: the simple and full mappings differ only in SpecialCasing.txt, whose unconditional entries map to several characters. `case.rs` tests them again against Rust's `char` case data (Unicode 16.0.0 in the pinned toolchain). |
@@ -119,3 +119,26 @@ it is available and regenerate.
   strings these were the only differences, apart from LB20a before a Hebrew
   letter, where the implementation now follows ICU (see `line.rs`). The
   cross-check validates the rules only: the classes on both sides are ICU's.
+
+
+## Unicode16 bidirectional input
+
+`gen_bidi.py --extract --output-root /absolute/empty/stage` reads only the
+already installed Node-linked ICU77.1 public C API. It requires actual ICU
+77.1.0.0, Unicode16.0.0.0 and Python unicodedata16.0.0, cross-checks every
+assigned Bidi_Class, and records the actual binary/header hashes and linkage.
+It neither downloads nor installs anything. Extraction writes into a new
+explicit stage and never overwrites existing evidence.
+
+The generated `data/Bidi16.json` includes the complete Bidi_Class ranges,
+canonical bracket pairs, mirror characters, Bidi_Mirrored and Bidi_Control.
+The runtime uses generated Rust constants and has no ICU or Node dependency.
+`python3 -B tools/unicode/gen_bidi.py --output-root . --check` deterministically
+checks `bidi_tables.rs` from this checked-in input without loading ICU. Omitting
+`--check` refreshes that generated source after an intentional input update.
+
+`IcuBidi16.jsonl` is a local differential corpus of all23class representative
+triples with both supplied paragraph bases and explicit isolate/override/
+bracket/supplementary/depth cases. It records UTF8 byte/scalar/UTF16 mappings.
+It is not the official full UAX9 BidiTest conformance suite and does not by
+itself prove font shaping, glyph mirroring, caret or line-fragment behavior.

@@ -605,6 +605,21 @@ impl Scene for Running {
         self.runtime.finish_image_paint(painted);
     }
 
+    fn video(&mut self, owner: ThingId) -> Option<(u64, u32, u32)> {
+        self.runtime.video(self.ref_of(owner)?)
+    }
+    fn has_video(&self, owner: ThingId) -> bool {
+        self.ref_of(owner).is_some_and(|thing| self.runtime.has_video(thing))
+    }
+
+    fn canvas_picture(
+        &mut self,
+        source: &Value,
+        density: f64,
+    ) -> Result<Option<crate::raster::Resolved>, crate::raster::DecodeError> {
+        self.runtime.canvas_picture(source, density)
+    }
+
     fn image(
         &mut self,
         owner: ThingId,
@@ -883,6 +898,12 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn uses_media(&self) -> bool {
+        self.runtime.uses_media()
+    }
+    fn bind_media_frame_ids(&mut self, ids: &crate::paint::FrameIds) {
+        self.runtime.bind_media_frame_ids(ids);
+    }
     fn begin_motion_frame(&mut self) {
         self.runtime.motion_begin_frame();
     }
@@ -928,6 +949,12 @@ impl Program for Running {
 
     fn reload_state(&self) -> Result<runtime::ReloadState, Vec<Diagnostic>> {
         self.runtime.reload_state()
+    }
+    fn retire_source_media(
+        &mut self,
+        owner: runtime::library_live::SourceOwner,
+    ) -> Vec<desen_frame::Request> {
+        self.runtime.retire_source_media(owner)
     }
     fn source_modes(&mut self, modes: crate::value::Record) {
         self.runtime.set_root_modes(modes);

@@ -12,9 +12,22 @@ struct Inputs<'a> {
     current: &'a BTreeMap<Leaf, Value>,
     consumed: BTreeSet<Leaf>,
     fault: Option<EvalError>,
+    shaping_errors: Vec<crate::text::FontError>,
     endpoints: Option<&'a crate::runtime::native_values::NativeImages>,
 }
 impl Leaves for Inputs<'_> {
+    fn shaping_error(&mut self, error: crate::text::FontError) {
+        self.shaping_errors.push(error);
+    }
+
+    fn canvas_picture(
+        &mut self,
+        source: &Value,
+        _density: f64,
+    ) -> EvalResult<Option<crate::raster::Resolved>> {
+        self.captured.canvas_picture(source, self.endpoints)
+    }
+
     fn vector_document(
         &mut self,
         source: &Value,
@@ -46,20 +59,28 @@ pub(super) struct Projected {
     pub transform_in_motion: bool,
     pub z: f64,
     pub vector: Option<crate::paint::Vector>,
+    pub canvas: Option<std::rc::Rc<crate::paint::canvas::Drawing>>,
     pub svg: Option<crate::paint::svg::SourcePaint>,
     pub boolean: Option<crate::paint::booleans::BooleanPaint>,
-    pub images: (Option<crate::paint::images::Image>, Option<crate::paint::images::Image>),
+    pub images: ImagePair,
     pub controls: crate::paint::ControlPaint,
+    pub shaping_errors: Vec<crate::text::FontError>,
 }
+pub(super) struct ProjectionResources<'a> {
+    pub(super) endpoints: Option<&'a crate::runtime::native_values::NativeImages>,
+    pub(super) previous_vector: Option<&'a crate::paint::Vector>,
+    pub(super) fonts: Option<&'a crate::text::FontRegistry>,
+}
+
 pub(super) fn project(
     captured: &NativeValues,
     current: &BTreeMap<Leaf, Value>,
     baseline: &crate::paint::NodeData,
     rtl: bool,
     targets: &[(Leaf, Value)],
-    endpoints: Option<&crate::runtime::native_values::NativeImages>,
-    previous_vector: Option<&crate::paint::Vector>,
+    resources: ProjectionResources<'_>,
 ) -> EvalResult<Projected> {
+    let ProjectionResources { endpoints, previous_vector, fonts } = resources;
     // These four are the normative M2 frame channel, not a visual-property
     // whitelist. All other fields go through the ordinary typed native owner.
     let coordinate = |leaf, old| -> EvalResult<f64> {
@@ -75,7 +96,14 @@ pub(super) fn project(
         coordinate(crate::leaf!("geometry.size.width"), baseline.rect.width)?.max(0.0),
         coordinate(crate::leaf!("geometry.size.height"), baseline.rect.height)?.max(0.0),
     );
-    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None, endpoints };
+    let mut inputs = Inputs {
+        captured,
+        current,
+        consumed: BTreeSet::new(),
+        fault: None,
+        shaping_errors: Vec::new(),
+        endpoints,
+    };
     let visuals = super::style::visuals(&mut inputs, rtl, frame.width, frame.height);
     let raw_transform = super::style::transform(&mut inputs);
     let matrix = crate::layout::resolve_transform(
@@ -91,6 +119,15 @@ pub(super) fn project(
         captured.geometry.content_for(frame),
         previous_vector.map(|vector| &vector.geometry),
     )?;
+    let canvas = super::canvas::read(
+        &mut inputs,
+        fonts,
+        if rtl { crate::layout::Direction::Rtl } else { crate::layout::Direction::Ltr },
+        captured.geometry.density,
+        captured.geometry.content_for(frame),
+        None,
+    )?
+    .map(|canvas| canvas.drawing.clone());
     let svg = vector.svg;
     let boolean = vector.boolean;
     let vector = vector.paint;
@@ -111,12 +148,15 @@ pub(super) fn project(
     let controls = crate::paint::ControlPaint { caret_width, caret_color, scrollbar };
     if targets.iter().any(|(leaf, _)| leaf.path().starts_with("content.text.")) {
         let text = inputs.leaf(crate::leaf!("content.text.value"));
+        let fonts =
+            fonts.ok_or_else(|| EvalError::new("R7011", "The frozen font registry is unavailable."))?;
         let style = super::text::text_style(
             &mut inputs,
             if rtl { crate::layout::Direction::Rtl } else { crate::layout::Direction::Ltr },
-        );
+            fonts,
+        )?;
         if let Value::Text(text) = text {
-            let _ = super::text::text_spans(&mut inputs, &style, &text);
+            let _ = super::text::text_spans(&mut inputs, &style, &text, fonts)?;
         }
         let _ = super::text::TextPaintStyle::read(&mut inputs, false);
     }
@@ -139,13 +179,19 @@ pub(super) fn project(
         z,
         images,
         controls,
+        shaping_errors: inputs.shaping_errors,
         vector,
+        canvas,
         svg,
         boolean,
     })
 }
 
-type ImagePair = (Option<crate::paint::images::Image>, Option<crate::paint::images::Image>);
+type ImagePair = (
+    Option<crate::paint::images::Image>,
+    Option<crate::paint::images::Image>,
+    Option<crate::paint::images::Image>,
+);
 fn image_channels(
     inputs: &mut Inputs<'_>,
     frame: Rect64,
@@ -165,7 +211,14 @@ fn image_channels(
         Some(image) => super::style::fill_image(inputs, &image, frame, rtl)?,
         None => None,
     };
-    Ok((image, fill_image))
+    for leaf in super::style::VIDEO_INPUTS {
+        inputs.consumes(leaf);
+    }
+    let source = inputs.leaf(crate::leaf!("content.video.source"));
+    let video = captured.video(&source).and_then(|media| {
+        super::style::content_video(inputs, media, captured.geometry.content_for(frame), rtl)
+    });
+    Ok((image, fill_image, video))
 }
 pub(super) fn refresh_images(
     captured: &NativeValues,
@@ -174,7 +227,14 @@ pub(super) fn refresh_images(
     rtl: bool,
     endpoints: Option<&crate::runtime::native_values::NativeImages>,
 ) -> EvalResult<ImagePair> {
-    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None, endpoints: None };
+    let mut inputs = Inputs {
+        captured,
+        current,
+        consumed: BTreeSet::new(),
+        fault: None,
+        shaping_errors: Vec::new(),
+        endpoints: None,
+    };
     let images = image_channels(&mut inputs, frame, rtl, endpoints)?;
     if let Some(error) = inputs.fault {
         return Err(error);
@@ -189,13 +249,22 @@ pub(super) fn text(
     frame: Rect64,
     rtl: bool,
     display: &super::text::CapturedText,
+    fonts: Option<&crate::text::FontRegistry>,
 ) -> EvalResult<super::text::ResolvedText> {
-    let mut inputs = Inputs { captured, current, consumed: BTreeSet::new(), fault: None, endpoints: None };
+    let mut inputs = Inputs {
+        captured,
+        current,
+        consumed: BTreeSet::new(),
+        fault: None,
+        shaping_errors: Vec::new(),
+        endpoints: None,
+    };
     let text = super::text::resolve_native(
         &mut inputs,
         if rtl { crate::layout::Direction::Rtl } else { crate::layout::Direction::Ltr },
         display,
         captured.geometry.content_for(frame),
+        fonts.ok_or_else(|| EvalError::new("R7011", "The frozen font registry is unavailable."))?,
     )?;
     if let Some(error) = inputs.fault {
         return Err(error);

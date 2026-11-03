@@ -34,6 +34,6 @@ for (const name of ['memory', 'desen_create', 'desen_load', 'desen_send', 'desen
 }
 for (const field of ['dependencies', 'optionalDependencies']) if (manifest[field] && Object.keys(manifest[field]).length) throw new Error('Desen must have no product dependencies');
 for (const name of await readdir(join(root, 'web'))) {
-  if (!/^[A-Za-z0-9_-]+\.js$/u.test(name) && !['index.html', 'desen_shell_web.wasm'].includes(name)) throw new Error(`unexpected web release file ${name}`);
+  if (!/^[A-Za-z0-9_-]+\.js$/u.test(name) && !['index.html', 'desen_shell_web.wasm', 'THIRD-PARTY-NOTICES.txt'].includes(name)) throw new Error(`unexpected web release file ${name}`);
 }
 console.log(`desen ${manifest.version}: native CLI adapter and web engine ready`);

@@ -350,6 +350,8 @@ pub fn assemble_signed(request: &Request, signing: Option<&Signing>) -> Result<(
     fs::write(&executable, shell).map_err(fail)?;
     set_executable(&executable).map_err(fail)?;
     fs::write(parts.resources.join("app.dsnpkg"), archive).map_err(fail)?;
+    fs::write(parts.resources.join("THIRD-PARTY-NOTICES.txt"), desen_core::text::bundled::FONT_NOTICES)
+        .map_err(fail)?;
     if let Some(bindings) = bindings {
         fs::write(parts.resources.join("bindings.json"), bindings).map_err(fail)?;
     }
@@ -994,6 +996,10 @@ mod tests {
         assert_eq!(fs::read(app.join("app.dsnpkg")).unwrap(), archive);
         assert_eq!(fs::read(app.join("bindings.json")).unwrap(), br#"{"desen":1,"package":"acme/notes"}"#);
         assert_eq!(fs::read(app.join("desen-shell-ios")).unwrap(), shell);
+        assert_eq!(
+            fs::read(app.join("THIRD-PARTY-NOTICES.txt")).unwrap(),
+            include_bytes!("../../../../crates/desen-core/fonts/THIRD-PARTY-NOTICES.txt")
+        );
         // A shell for another platform, one needing a newer system than the bundle declares, or no
         // executable at all, is refused before anything changes.
         for wrong in [

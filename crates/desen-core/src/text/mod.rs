@@ -19,6 +19,7 @@ pub mod face;
 pub mod font;
 pub mod input;
 pub mod measure;
+pub(crate) mod package;
 pub mod paragraph;
 pub mod registry;
 pub mod segment;
@@ -36,7 +37,7 @@ pub use paragraph::{
     Affinity, Caret, DecorationLine, DecorationSpan, GlyphLine, Hit, LineInfo, Overflow, Paragraph,
     ParagraphKind, TextAlign, TextBox, TextMetrics, TextSpan, TextStyle, VerticalAlign, Wrapping,
 };
-pub use registry::{FaceId, FontRegistry, RegisteredFace};
+pub use registry::{FaceId, FontRegistry, PackageFamilyId, RegisteredFace};
 pub use segment::EngineUnicode;
 pub use shape::{Cluster, ShapeOptions, ShapedGlyph, ShapedRun, advance, fallback_face, shape};
 

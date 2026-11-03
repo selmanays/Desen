@@ -10,12 +10,14 @@ fi
 python3 -B scripts/preflight.py
 python3 -B -m unittest discover -s scripts/tests
 python3 -B scripts/check-versions.py
+python3 -B tools/font_notices.py --check
 python3 tools/gen_schema.py --check
 python3 tools/gen_diagnostics.py --check
 python3 tools/unicode/gen_normalization.py --check
 python3 tools/gen_math_reference.py --check
 python3 -B tools/unicode/gen_tables.py --check
 python3 -B tools/unicode/gen_text_tables.py --check
+python3 -B tools/unicode/gen_bidi.py --output-root . --check
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --features desen-shell-macos/native-tests -- -D warnings
 # Keep debug core coverage, and run complete UI traversal in the product profile.
@@ -59,4 +61,6 @@ node --test crates/desen-shell-web/web/tests/approved-drag-reservation.test.mjs
 node --test crates/desen-shell-web/web/tests/outgoing-wire.test.mjs
 node crates/desen-shell-web/web/tests/touch.test.mjs
 node crates/desen-shell-web/web/tests/text-input.test.mjs
+node --test crates/desen-shell-web/web/tests/media-transport.test.mjs
+node --test crates/desen-shell-web/web/tests/worker-media.test.mjs
 echo "check: ok"

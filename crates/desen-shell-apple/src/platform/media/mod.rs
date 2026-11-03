@@ -69,27 +69,27 @@ pub struct Poll {
 }
 enum AssetOwner {
     Local(loader::LocalAsset),
-    Downloaded { asset: Id<ffi::Object>, path: PathBuf },
+    Downloaded { local: loader::LocalAsset, path: PathBuf },
 }
 impl AssetOwner {
     fn object(&self) -> Obj {
         match self {
             Self::Local(local) => local.asset.as_ptr(),
-            Self::Downloaded { asset, .. } => asset.as_ptr(),
+            Self::Downloaded { local, .. } => local.asset.as_ptr(),
         }
     }
     fn failure(&self) -> bool {
-        matches!(self,Self::Local(local)if local.failure().is_some())
+        match self {
+            Self::Local(local) | Self::Downloaded { local, .. } => local.failure().is_some(),
+        }
     }
 }
 impl Drop for AssetOwner {
     fn drop(&mut self) {
-        if let Self::Downloaded { asset, path } = self {
-            // SAFETY: native pending reads stop before this actual downloaded file
-            // owner deletes it. No permanent account/project data is involved.
-            unsafe {
-                send::<_, ()>(asset.as_ptr(), sel!(c"cancelLoading"), ());
-            }
+        if let Self::Downloaded { local, path } = self {
+            local.cancel();
+            // This is only the host-owned completed download. The reader keeps
+            // its descriptor until the cancelled delegate is detached/dropped.
             let _ = std::fs::remove_file(path);
         }
     }
@@ -136,18 +136,16 @@ impl Player {
         unsafe {
             send::<_, ()>(player.as_ptr(), sel!(c"setActionAtItemEnd:"), (1isize,));
         }
-        if matches!(&source, AssetOwner::Local(_)) {
-            // The SDK explicitly requires NO for client-supplied byte data;
-            // the default network buffering prediction cannot model this grant.
-            // SAFETY: the retained main-thread AVPlayer setter takes platform BOOL and returns void; disabling
-            // buffering prediction for a client byte grant matches this exact SDK property.
-            unsafe {
-                send::<_, ()>(
-                    player.as_ptr(),
-                    sel!(c"setAutomaticallyWaitsToMinimizeStalling:"),
-                    (to_bool(false),),
-                );
-            }
+        // The SDK explicitly requires NO for client-supplied byte data;
+        // the default network buffering prediction cannot model this grant.
+        // SAFETY: the retained main-thread AVPlayer setter takes platform BOOL and returns void; disabling
+        // buffering prediction for a client byte grant matches this exact SDK property.
+        unsafe {
+            send::<_, ()>(
+                player.as_ptr(),
+                sel!(c"setAutomaticallyWaitsToMinimizeStalling:"),
+                (to_bool(false),),
+            );
         }
         let events = events::Events::new(item.as_ptr(), lifetime)?;
         Ok(Self {
@@ -404,7 +402,7 @@ impl Drop for Entry {
     }
 }
 enum PreparedSource {
-    Local { name: String, mime: String, size: u64, reader: GrantReader },
+    Local(loader::ValidatedSource),
     Url(String),
 }
 pub struct PreparedMedia {
@@ -423,11 +421,11 @@ impl PreparedMedia {
                 let reader = files
                     .reader(&file)
                     .map_err(|_| Error::Unavailable("media file grant is unavailable or changed"))?;
-                PreparedSource::Local { name: file.name, mime: file.mime_type, size: file.size, reader }
+                PreparedSource::Local(loader::ValidatedSource::new(file.size, reader)?)
             }
-            MediaSource::Content { name, mime_type, bytes } => {
+            MediaSource::Content { name: _, mime_type: _, bytes } => {
                 let size = bytes.len() as u64;
-                PreparedSource::Local { name, mime: mime_type, size, reader: GrantReader::from_bytes(bytes) }
+                PreparedSource::Local(loader::ValidatedSource::new(size, GrantReader::from_bytes(bytes))?)
             }
             MediaSource::Url(url) => PreparedSource::Url(url),
         };
@@ -480,8 +478,8 @@ impl MediaClient {
             downloading: false,
         };
         match source {
-            PreparedSource::Local { name, mime, size, reader } => {
-                let local = loader::LocalAsset::new(id, &name, &mime, size, reader, lifetime)?;
+            PreparedSource::Local(source) => {
+                let local = loader::LocalAsset::new(id, source, lifetime)?;
                 entry.player = Some(Player::new(kind, AssetOwner::Local(local), entry.lifetime.clone())?);
             }
             PreparedSource::Url(url) => {
@@ -585,7 +583,7 @@ impl MediaClient {
             match reply.part {
                 DownloadPart::File(path) => {
                     entry.downloading = false;
-                    match downloaded(path)
+                    match downloaded(reply.request, path, entry.lifetime.clone())
                         .and_then(|source| Player::new(entry.kind, source, entry.lifetime.clone()))
                     {
                         Ok(player) => entry.player = Some(player),
@@ -709,28 +707,17 @@ fn asset_options() -> Result<Id<ffi::Object>, Error> {
     }
     Ok(dictionary)
 }
-fn downloaded(path: PathBuf) -> Result<AssetOwner, Error> {
+fn downloaded(id: u64, path: PathBuf, lifetime: Arc<Lifetime>) -> Result<AssetOwner, Error> {
     let result = (|| {
-        let text = path.to_str().ok_or(Error::Unavailable("downloaded media path encoding"))?;
-        let path = NSString::new(text)?;
-        let url_class = ClassRef::get(c"NSURL")?;
-        // SAFETY: NSURL fileURLWithPath: takes the live NSString of this actual downloaded file path and returns a +0
-        // URL alive in the current native pool through asset initialization.
-        let url: Obj = unsafe { send(url_class.as_object(), sel!(c"fileURLWithPath:"), (path.as_object(),)) };
-        if url.is_null() {
-            return Err(Error::Nil("downloaded media file URL"));
-        }
-        let class = ClassRef::get(c"AVURLAsset")?;
-        // SAFETY: AVURLAsset alloc returns the +1 receiver consumed by the matching URL/options initializer below.
-        let allocated: Obj = unsafe { send(class.as_object(), sel!(c"alloc"), ()) };
-        let options = asset_options()?;
-        // SAFETY: allocated is the matching AVURLAsset alloc receipt; live NSURL and retained options are the exact two
-        // object arguments, and Id adopts the returned +1 initialized asset.
-        unsafe { Id::from_owned(send(allocated, sel!(c"initWithURL:options:"), (url, options.as_ptr()))) }
-            .ok_or(Error::Nil("downloaded media asset"))
+        let file = std::fs::File::open(&path)
+            .map_err(|_| Error::Unavailable("downloaded media source unavailable"))?;
+        let (reader, size) = GrantReader::from_open_file(file)
+            .map_err(|_| Error::Unavailable("downloaded media source changed"))?;
+        let source = loader::ValidatedSource::new(size, reader)?;
+        loader::LocalAsset::new(id, source, lifetime)
     })();
     match result {
-        Ok(asset) => Ok(AssetOwner::Downloaded { asset, path }),
+        Ok(local) => Ok(AssetOwner::Downloaded { local, path }),
         Err(error) => {
             let _ = std::fs::remove_file(path);
             Err(error)
@@ -804,9 +791,8 @@ impl MediaClient {
         if let Some(composition) = &player.composition {
             objects.push(composition.native_object());
         }
-        if let AssetOwner::Local(local) = &player.source {
-            objects.push(local.native_delegate());
-        }
+        let (AssetOwner::Local(local) | AssetOwner::Downloaded { local, .. }) = &player.source;
+        objects.push(local.native_delegate());
         objects
     }
 }

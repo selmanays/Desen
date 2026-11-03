@@ -61,8 +61,9 @@ impl Face {
     /// The face at user-space axis values (for example `wght` 700); axes
     /// without a value take their default. Values for a static font are
     /// ignored.
-    pub fn new(font: Font, axis_values: &[(Tag, f64)]) -> Result<Face, FontError> {
+    pub fn new(mut font: Font, axis_values: &[(Tag, f64)]) -> Result<Face, FontError> {
         let coords = if font.axes().is_empty() { Vec::new() } else { font.normalized_coords(axis_values) };
+        font.select_layout_instance(&coords)?;
         let varied = coords.iter().any(|&c| c != 0);
         let hvar = match font.tables.hvar {
             Some(range) if varied => Some(Hvar::new(font.table_data(Some(range)), &coords)?),
@@ -83,6 +84,17 @@ impl Face {
     pub fn with_synthetic_oblique(mut self) -> Face {
         self.synthetic_oblique = true;
         self
+    }
+
+    pub(crate) fn retained_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        self.font.retained_heap_bytes(count, seen)
+            + self.coords.capacity() * std::mem::size_of::<i16>()
+            + self.hvar.as_ref().map_or(0, Hvar::retained_heap_bytes)
+            + self.gdef_store.as_ref().map_or(0, VarStore::retained_heap_bytes)
     }
 
     pub fn font(&self) -> &Font {
@@ -153,6 +165,19 @@ impl Face {
         }
     }
 
+    pub(crate) fn same_instance(&self, other: &Self) -> bool {
+        self.synthetic_oblique == other.synthetic_oblique
+            && self.coords == other.coords
+            && self.font.same_source(&other.font)
+    }
+
+    /// Interior caret positions at the actual face instance, in px.
+    pub(crate) fn ligature_carets(&self, glyph: GlyphId, size: f64) -> Result<Option<Vec<f64>>, FontError> {
+        self.font.ligature_carets(glyph, &self.coords, self.gdef_store()).map(|positions| {
+            positions.map(|positions| positions.into_iter().map(|x| x * size / self.units_per_em()).collect())
+        })
+    }
+
     pub(crate) fn gdef_store(&self) -> Option<&VarStore> {
         self.gdef_store.as_ref()
     }
@@ -165,6 +190,26 @@ impl Face {
 
     /// The glyph outline as path commands in em units with y growing
     /// downward (spec 09 §3.2 item 8), the synthetic oblique applied.
+    /// Actual COLR v0 layers, in painter order; foreground stays dynamic.
+    pub fn color_layers(&self, glyph: GlyphId) -> Result<Option<Vec<desen_frame::ColorLayer>>, FontError> {
+        let Some(layers) = self.font.colors.as_ref().and_then(|c| c.layers(glyph)) else { return Ok(None) };
+        layers
+            .map(|(glyph, color)| {
+                self.outline(glyph).map(|commands| desen_frame::ColorLayer { commands, color })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
+    /// The complete native outline, including every actual COLR layer.
+    /// Both paragraph admission and the resource source use this decoder.
+    pub(crate) fn glyph_outline(&self, glyph: GlyphId) -> Result<crate::paint::GlyphOutline, FontError> {
+        if let Some(layers) = self.color_layers(glyph)? {
+            return Ok(crate::paint::GlyphOutline { commands: Vec::new(), color_layers: Some(layers) });
+        }
+        Ok(crate::paint::GlyphOutline { commands: self.outline(glyph)?, color_layers: None })
+    }
+
     pub fn outline(&self, glyph: GlyphId) -> Result<Vec<Command>, FontError> {
         let outline = self.raw_outline(glyph)?;
         let shear = if self.synthetic_oblique { SYNTHETIC_OBLIQUE_SHEAR } else { 0.0 };

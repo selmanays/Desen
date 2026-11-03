@@ -7,6 +7,8 @@
 //! 1000 units per em, so at 1000 px a px is a font unit.
 
 mod builder;
+mod bundled_contract;
+mod font_layout;
 pub(super) mod raster;
 
 use std::sync::OnceLock;
@@ -49,9 +51,13 @@ fn bundled_faces_load_with_their_instances() {
     let faces: Vec<_> = fonts().faces().collect();
     assert_eq!(faces.len(), BUNDLED_FONTS.len());
     for (bundled, face) in &faces {
-        assert!(face.font().glyph_count() > 600, "{bundled:?}");
-        match bundled.family {
-            BundledFamily::Sans => {
+        if bundled.component.0 == 0 {
+            assert!(face.font().glyph_count() > 600, "{bundled:?}");
+        } else {
+            assert!(face.font().glyph_count() > 0, "a coverage source has real glyphs: {bundled:?}");
+        }
+        match (bundled.family, bundled.component.0) {
+            (BundledFamily::Sans, 0) => {
                 assert_eq!(face.font().axes().len(), 3);
                 let wght = face.font().axes().iter().position(|a| a.tag == Tag(*b"wght")).unwrap();
                 // fvar: wght 400..700, avar remaps 500 and 600.
@@ -64,14 +70,14 @@ fn bundled_faces_load_with_their_instances() {
                 assert_eq!(face.coords()[wght], expected, "{bundled:?}");
                 assert_eq!(face.coords().iter().filter(|&&c| c != 0).count(), usize::from(expected != 0));
             }
-            BundledFamily::Mono => assert!(face.font().axes().is_empty()),
+            _ => assert!(face.font().axes().is_empty()),
         }
     }
     assert!(!sans(400.0).is_synthetic_oblique());
     assert!(!sans_italic(700.0).is_synthetic_oblique());
     assert!(fonts().select(BundledFamily::Mono, 400.0, true).unwrap().is_synthetic_oblique());
-    // TX2: mono has only 400, so a bold request falls back to it.
-    assert!(std::ptr::eq(fonts().select(BundledFamily::Mono, 700.0, false).unwrap(), mono()));
+    // Both required Mono weights are actual distinct font faces.
+    assert!(!std::ptr::eq(fonts().select(BundledFamily::Mono, 700.0, false).unwrap(), mono()));
     assert!(std::ptr::eq(sans(450.0), sans(500.0)));
     assert!(std::ptr::eq(sans(300.0), sans(400.0)));
     assert!(std::ptr::eq(sans(900.0), sans(700.0)));
@@ -81,6 +87,22 @@ fn bundled_faces_load_with_their_instances() {
 fn cmap_maps_ascii_and_turkish_letters() {
     let turkish = "çğıİöşüÇĞÖŞÜ";
     for (bundled, face) in fonts().faces() {
+        if bundled.family == BundledFamily::Emoji {
+            // Exact unmodified approved OpenMoji16.0.0 cmap.
+            assert_eq!(face.glyph_index('😀'), Some(GlyphId(2117)));
+            assert_eq!(face.glyph_index('\u{200D}'), Some(GlyphId(26)));
+            assert_eq!(face.glyph_index('\u{FE0F}'), Some(GlyphId(25)));
+            assert_eq!(face.glyph_index('\u{1FAE8}'), Some(GlyphId(3635)));
+            assert_eq!(face.glyph_index('\u{1FAE9}'), Some(GlyphId(3636)));
+            assert_eq!(face.glyph_index('\u{10FFFD}'), None);
+            continue;
+        }
+        // The existing Latin primaries and LGC coverage keep all original
+        // Latin assertions. Symbol/Coptic/Math-only sources are exercised by
+        // the complete native BUNDLED_FONTS block contract, not Latin glyphs.
+        if bundled.component.0 > 1 {
+            continue;
+        }
         for c in (0x20u8..0x7F).map(char::from).chain(turkish.chars()) {
             assert!(face.glyph_index(c).is_some(), "{bundled:?} does not map {c:?}");
         }

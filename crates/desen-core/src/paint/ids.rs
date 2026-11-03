@@ -13,6 +13,10 @@ impl Default for FrameIds {
 }
 
 impl FrameIds {
+    #[cfg(test)]
+    pub(crate) fn oracle_cursor(&self) -> u64 {
+        self.0.get()
+    }
     pub(crate) fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
@@ -20,6 +24,25 @@ impl FrameIds {
         let id = self.0.get();
         self.0.set(id.saturating_add(1));
         id
+    }
+
+    pub(crate) fn continue_after(&self, id: u64) {
+        self.0.set(self.0.get().max(id.saturating_add(1)));
+    }
+
+    pub(crate) fn shared_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        count
+            .shared(
+                Rc::as_ptr(&self.0) as usize,
+                Rc::strong_count(&self.0),
+                2 * std::mem::size_of::<usize>() + std::mem::size_of::<Cell<u64>>(),
+                seen,
+            )
+            .unwrap_or(0)
     }
 }
 

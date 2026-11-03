@@ -19,6 +19,21 @@ use crate::value::Value;
 
 /// Reads a thing's resolved leaves.
 pub trait Leaves {
+    /// A failed label is local to that label, while its owner reports the fault.
+    fn shaping_error(&mut self, _error: crate::text::FontError) {}
+
+    fn canvas_picture(
+        &mut self,
+        source: &Value,
+        _density: f64,
+    ) -> crate::eval::EvalResult<Option<crate::raster::Resolved>> {
+        if source.is_none() {
+            Ok(None)
+        } else {
+            Err(crate::eval::EvalError::not_implemented("Native canvas image ownership"))
+        }
+    }
+
     fn vector_document(
         &mut self,
         source: &Value,
@@ -465,6 +480,8 @@ pub(crate) const IMAGE_INPUTS: [Leaf; 8] = [
     leaf!("appearance.fill.image.fit"),
     leaf!("appearance.fill.image.alignment"),
 ];
+pub(crate) const VIDEO_INPUTS: [Leaf; 3] =
+    [leaf!("content.video.source"), leaf!("content.video.fit"), leaf!("content.video.alignment")];
 fn image_alignment(leaves: &mut dyn Leaves, leaf: Leaf, rtl: bool) -> [f64; 2] {
     let value = leaves.leaf(leaf);
     let alignment = symbol(&value).and_then(align).unwrap_or(Align::Center);
@@ -515,6 +532,22 @@ pub(crate) fn content_image(
     };
     image.place(content, crop, fit, alignment, sampling)
 }
+pub(crate) fn content_video(
+    leaves: &mut dyn Leaves,
+    media: (u64, u32, u32),
+    content: crate::paint::Rect64,
+    rtl: bool,
+) -> Option<crate::paint::images::Image> {
+    let fit = match symbol(&leaves.leaf(leaf!("content.video.fit"))) {
+        Some("cover") => crate::paint::images::Fit::Cover,
+        Some("stretch") => crate::paint::images::Fit::Stretch,
+        Some("natural") => crate::paint::images::Fit::Natural,
+        _ => crate::paint::images::Fit::Contain,
+    };
+    let alignment = image_alignment(leaves, leaf!("content.video.alignment"), rtl);
+    crate::paint::images::Image::media(media.0, media.1, media.2, content, fit, alignment)
+}
+
 pub(crate) fn fill_image(
     leaves: &mut dyn Leaves,
     image: &crate::raster::Resolved,

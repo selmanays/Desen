@@ -5,6 +5,8 @@ export class Engine {
   constructor(instance) {
     this.x = instance.exports;
     this.handle = this.x.desen_create();
+    this.mediaLeases = new Map();
+    this.nextMediaLease = 1n;
   }
 
   bytesAt(ptr, len) {
@@ -18,10 +20,23 @@ export class Engine {
   }
 
   output(len) {
-    return decodeOutput(this.bytesAt(this.x.desen_output_ptr(this.handle), len));
+    const output = decodeOutput(this.bytesAt(this.x.desen_output_ptr(this.handle), len));
+    if (output.type === 'tick') {
+      for (const request of output.requests) {
+        if (request.type === 'media-open' || request.type === 'media-update') {
+          const lease = this.nextMediaLease++;
+          this.mediaLeases.set(BigInt(request.id), lease);
+          request.mediaLease = lease;
+        } else if (request.type === 'media-close' || request.type === 'request-cancel') {
+          this.mediaLeases.delete(BigInt(request.id));
+        }
+      }
+    }
+    return output;
   }
 
   send(message) {
+    if (message.type === 'load') this.mediaLeases.clear();
     const bytes = encodeMessage(message);
     return this.output(this.x.desen_send(this.handle, this.write(bytes), bytes.length));
   }
@@ -32,6 +47,7 @@ export class Engine {
    * the hash the archive must have, it is the wire's load message.
    */
   load(t, archive, bindings = null, hash = null) {
+    this.mediaLeases.clear();
     if (bindings !== null || hash !== null) return this.send({ t, type: 'load', archive, hash, bindings });
     return this.output(this.x.desen_load(this.handle, t, this.write(archive), archive.length));
   }
@@ -49,6 +65,32 @@ export class Engine {
 
   tick(t) {
     return this.output(this.x.desen_tick(this.handle, t));
+  }
+
+  // A renderer-only admission. These bytes never enter encodeMessage/Core.
+  media(id, lease, width, height, pixels) {
+    id = BigInt(id);
+    if (id < 0n || id > 0xffffffffffffffffn) throw Error('invalid media resource identity');
+    if (typeof lease !== 'bigint' || this.mediaLeases.get(id) !== lease) return { type: 'media', frame: null };
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0
+        || width > 0xffffffff || height > 0xffffffff || width * height * 4 > 2 ** 30
+        || !(pixels instanceof Uint8Array) || pixels.length !== width * height * 4) {
+      throw Error('invalid media pixel buffer');
+    }
+    if (typeof this.x.desen_media !== 'function') throw Error('media renderer ABI is unavailable');
+    const ptr = this.write(pixels);
+    const len = this.x.desen_media(this.handle, Number(id & 0xffffffffn), Number(id >> 32n),
+      width, height, ptr, pixels.length);
+    return this.output(len);
+  }
+
+  admitMedia(snapshot) {
+    if (!(snapshot instanceof Uint8Array) || snapshot.length > 16 * 1024 * 1024 + 65536 * 12 + 16
+        || typeof this.x.desen_media_admit !== 'function') throw Error('media admission ABI unavailable');
+    const ptr = this.write(snapshot);
+    const len = this.x.desen_media_admit(this.handle, ptr, snapshot.length);
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(
+      this.bytesAt(this.x.desen_output_ptr(this.handle), len)));
   }
 
   pixels(width, height) {

@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 default = []
-native-tests = []
+native-tests = ["desen-shell-apple/native-tests"]
 app-tests = ["native-tests"]
 
 [dependencies]

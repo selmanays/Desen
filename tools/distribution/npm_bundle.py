@@ -35,7 +35,7 @@ def bundle(releases, package, targets):
         files = {}
         with tarfile.open(archive, "r:gz") as tar:
             for item in tar:
-                if not item.isfile() or item.name in files or not re.fullmatch(r"bin/desen|release\.(json|txt)|web/(index\.html|desen_shell_web\.wasm|[A-Za-z0-9_-]+\.js)", item.name):
+                if not item.isfile() or item.name in files or not re.fullmatch(r"bin/desen|release\.(json|txt)|web/(index\.html|desen_shell_web\.wasm|THIRD-PARTY-NOTICES\.txt|[A-Za-z0-9_-]+\.js)", item.name):
                     raise ValueError("unsafe native release archive")
                 files[item.name] = tar.extractfile(item).read()
         metadata = json.loads(files["release.json"])

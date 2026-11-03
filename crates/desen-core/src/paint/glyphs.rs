@@ -18,6 +18,8 @@ pub struct GlyphOutline {
 
 /// Where outlines come from: the core's fonts (`crate::text`). Paint asks
 /// once per glyph while the glyph stays in use.
+/// Native text admits its complete actually drawn paragraph through the
+/// same checked face decoder before entering this resource-only boundary.
 pub trait GlyphSource {
     /// An unknown face or glyph gives an empty outline.
     fn outline(&mut self, face: u32, glyph: u32) -> GlyphOutline;
@@ -33,7 +35,7 @@ struct Entry {
 
 #[derive(Debug, Default)]
 pub(crate) struct GlyphCache {
-    entries: BTreeMap<(u32, u32), Entry>,
+    entries: BTreeMap<(u32, u32, bool), Entry>,
 }
 
 pub(crate) struct Use<'a> {
@@ -46,12 +48,21 @@ pub(crate) struct Use<'a> {
 impl GlyphCache {
     /// The resource id of a glyph used in frame `serial`; a new glyph gets an
     /// id and its outline goes to `added`.
-    pub fn resolve(&mut self, face: u32, glyph: u32, at: &mut Use<'_>) -> (u64, Option<Aabb>) {
-        if let Some(entry) = self.entries.get_mut(&(face, glyph)) {
+    pub fn resolve(
+        &mut self,
+        face: u32,
+        glyph: u32,
+        mirrored: bool,
+        at: &mut Use<'_>,
+    ) -> (u64, Option<Aabb>) {
+        if let Some(entry) = self.entries.get_mut(&(face, glyph, mirrored)) {
             entry.used = at.serial;
             return (entry.id, entry.em);
         }
-        let outline = at.source.outline(face, glyph);
+        let mut outline = at.source.outline(face, glyph);
+        if mirrored {
+            mirror_outline(&mut outline);
+        }
         let id = super::builder::next(at.next_id);
         let mut em = bounds(&outline.commands);
         for layer in outline.color_layers.iter().flatten() {
@@ -64,7 +75,7 @@ impl GlyphCache {
             commands: outline.commands,
             color_layers: outline.color_layers,
         }));
-        self.entries.insert((face, glyph), Entry { id, used: at.serial, em });
+        self.entries.insert((face, glyph, mirrored), Entry { id, used: at.serial, em });
         (id, em)
     }
 
@@ -110,6 +121,43 @@ pub(super) fn bounds(commands: &[Command]) -> Option<Aabb> {
 #[cfg(test)]
 impl GlyphCache {
     pub(crate) fn retained_heap_bytes(&self, count: crate::base::bytes::Count) -> usize {
-        count.map(self.entries.len(), std::mem::size_of::<(u32, u32)>(), std::mem::size_of::<Entry>())
+        count.map(self.entries.len(), std::mem::size_of::<(u32, u32, bool)>(), std::mem::size_of::<Entry>())
+    }
+}
+
+/// Actual-outline fallback when Unicode supplies no character counterpart.
+/// Preserve colour order/foreground markers and every non-x coordinate.
+fn mirror_outline(outline: &mut GlyphOutline) {
+    let mut all = bounds(&outline.commands);
+    for layer in outline.color_layers.iter().flatten() {
+        if let Some(rect) = bounds(&layer.commands) {
+            all = Some(Aabb::union_opt(all, rect));
+        }
+    }
+    let Some(rect) = all else { return };
+    let axis = (rect.x0 + rect.x1) as f32;
+    let reflect = |point: &mut Point| {
+        point.x = axis - point.x;
+    };
+    let commands = |values: &mut [Command]| {
+        for value in values {
+            match value {
+                Command::Move(p) | Command::Line(p) => reflect(p),
+                Command::Quad(c, p) | Command::Conic(c, p, _) => {
+                    reflect(c);
+                    reflect(p);
+                }
+                Command::Cubic(a, b, p) => {
+                    reflect(a);
+                    reflect(b);
+                    reflect(p);
+                }
+                Command::Close => {}
+            }
+        }
+    };
+    commands(&mut outline.commands);
+    for layer in outline.color_layers.iter_mut().flatten() {
+        commands(&mut layer.commands);
     }
 }

@@ -290,6 +290,7 @@ pub(super) static REGISTRY: &[CodeInfo] = &[
     CodeInfo { code: "R7212", severity: Severity::Warning, stage: Stage::Runtime, meaning: "The overlay layer limit was reached; `open` was ignored." },
     CodeInfo { code: "R7213", severity: Severity::Error, stage: Stage::Runtime, meaning: "The embedding depth limit was exceeded; the embedded package shows nothing." },
     CodeInfo { code: "R7214", severity: Severity::Error, stage: Stage::Runtime, meaning: "A thing would be deeper than THING_DEPTH in its thing tree; it was not mounted." },
+    CodeInfo { code: "R7215", severity: Severity::Error, stage: Stage::Runtime, meaning: "Text shaping failed or exceeded its bounded font-processing limits; the source text is preserved and the failed text output is not published." },
     CodeInfo { code: "R7301", severity: Severity::Error, stage: Stage::Runtime, meaning: "A contract value did not match its type in either direction (kind `shape`)." },
     CodeInfo { code: "R7302", severity: Severity::Error, stage: Stage::Runtime, meaning: "A contract member has no binding at runtime (kind `unbound`)." },
     CodeInfo { code: "R7303", severity: Severity::Error, stage: Stage::Runtime, meaning: "A response or chunk exceeded the size limit, or a JSON body needs the bytes of a `file` the core does not hold (kind `network`)." },

@@ -48,10 +48,14 @@ def build(binary, web, output, release, target):
     engine = compatibility.removeprefix("desen-engine ")
     if version(engine) != engine:
         raise ValueError("native engine compatibility version must be canonical")
-    payload = {"bin/desen": binary_bytes}
+    notices = regular(Path(__file__).resolve().parents[2] / "crates/desen-core/fonts/THIRD-PARTY-NOTICES.txt")
+    payload = {"bin/desen": binary_bytes, "web/THIRD-PARTY-NOTICES.txt": notices}
     for path in sorted(web.iterdir()):
-        if path.name in {"index.html", "desen_shell_web.wasm"} or re.fullmatch(r"[A-Za-z0-9_-]+\.js", path.name):
-            payload[f"web/{path.name}"] = regular(path)
+        if path.name in {"index.html", "desen_shell_web.wasm", "THIRD-PARTY-NOTICES.txt"} or re.fullmatch(r"[A-Za-z0-9_-]+\.js", path.name):
+            data = regular(path)
+            if path.name == "THIRD-PARTY-NOTICES.txt" and data != notices:
+                raise ValueError("browser font notices differ from the native source")
+            payload[f"web/{path.name}"] = data
         else:
             raise ValueError(f"unexpected web release file {path.name}")
     for name in ["index.html", "desen.js", "engine.js", "worker-engine.js", "worker.js", "desen_shell_web.wasm"]:

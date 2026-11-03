@@ -37,6 +37,7 @@ struct Kept {
 #[derive(Debug, Clone)]
 pub(crate) struct ShapeCache {
     budget: usize,
+    font_owner: Option<Rc<crate::text::registry::FontOwnership>>,
     /// The bytes of the kept entries.
     bytes: usize,
     lookups: u64,
@@ -50,12 +51,25 @@ impl ShapeCache {
     #[cfg(test)]
     pub(crate) fn oracle_evict(&mut self) {
         let budget = self.budget;
+        let owner = self.font_owner.clone();
         *self = Self::new(budget);
+        self.font_owner = owner;
     }
 
     /// A cache that keeps at most `budget` bytes of shaped text.
     pub fn new(budget: usize) -> ShapeCache {
-        ShapeCache { budget, bytes: 0, lookups: 0, kept: BTreeMap::new(), by_use: BTreeMap::new() }
+        ShapeCache {
+            budget,
+            font_owner: None,
+            bytes: 0,
+            lookups: 0,
+            kept: BTreeMap::new(),
+            by_use: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn retain_fonts(&mut self, owner: Rc<crate::text::registry::FontOwnership>) {
+        self.font_owner = Some(owner);
     }
 
     /// The paragraph [`Paragraph::new`] builds from the same input, from
@@ -82,7 +96,11 @@ impl ShapeCache {
         let style = style.effective(kind);
         let shaped =
             self.shaped(fonts, text, (ShapeStyle::of(&style), shape_ranges(spans, ShapeStyle::of(&style))));
-        Paragraph::with_shaped(shaped, style, kind, spans)
+        let mut paragraph = Paragraph::with_shaped(shaped, style, kind, spans);
+        if let Some(owner) = &self.font_owner {
+            paragraph.retain_fonts(Rc::clone(owner));
+        }
+        paragraph
     }
 
     /// `text` shaped in `style`: the kept entry, or a new one.
@@ -97,6 +115,10 @@ impl ShapeCache {
             return Rc::clone(&kept.shaped);
         }
         let shaped = Rc::new(shape_text_spans(fonts, Rc::clone(text), &style.0, &style.1));
+        // Failed shaping is never admitted to the reusable shape cache.
+        if shaped.error.is_some() {
+            return shaped;
+        }
         // Both indexes own the style ranges; include their buffers in the budget.
         let bytes = shaped.bytes() + 2 * style.1.len() * size_of::<ShapeRange>();
         if bytes <= self.budget / LARGEST_SHARE {
@@ -197,7 +219,7 @@ mod tests {
         check(&cache);
         // One entry per text and shaping style: the kinds and the leaves
         // shaping does not read share it.
-        let shaping_styles = 3;
+        let shaping_styles = 4;
         assert_eq!(cache.by_use.len(), texts.len() * shaping_styles);
         assert_eq!(cache.lookups, 2 * (texts.len() * styles.len() * kinds.len()) as u64);
     }
@@ -214,7 +236,6 @@ mod tests {
             TextStyle { alignment: TextAlign::End, ..style },
             TextStyle { tracking: Length { px: 1.0, percent: 0.0 }, ..style },
             TextStyle { wrapping: Wrapping::Off, overflow: Overflow::Clip, max_lines: Some(2), ..style },
-            TextStyle { direction: Direction::Rtl, ..style },
         ];
         for other in same {
             let p = cache.paragraph(&fonts, &"Label".into(), &other, ParagraphKind::Text);
@@ -223,6 +244,7 @@ mod tests {
         let input = cache.paragraph(&fonts, &label, &style, ParagraphKind::LineInput);
         assert!(Rc::ptr_eq(&first, &shaped(&input)));
         let apart = [
+            TextStyle { direction: Direction::Rtl, ..style },
             TextStyle { size: 12.5, ..style },
             TextStyle { weight: 600.0, ..style },
             TextStyle { italic: true, ..style },

@@ -1275,6 +1275,9 @@ impl Renderer {
                 let Some(glyph) = glyphs.get(&g.glyph) else {
                     continue;
                 };
+                if glyph.resource.color_layers.as_ref().is_some_and(|layers| !layers.is_empty()) {
+                    continue;
+                }
                 let geometry = m.mul(&Mat3::scale_translate(1.0, 1.0, f64::from(g.x), f64::from(g.y)));
                 if !glyph.resource.commands.is_empty() {
                     self.paint_stroke(&glyph.resource.commands, &stroke, (&geometry, size), m, dst, clip);

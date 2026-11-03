@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const supported = new Set(['aarch64-apple-darwin', 'x86_64-apple-darwin']);
-const webFile = /^web\/(?:[A-Za-z0-9_-]+\.js|index\.html|desen_shell_web\.wasm)$/u;
+const webFile = /^web\/(?:[A-Za-z0-9_-]+\.js|index\.html|desen_shell_web\.wasm|THIRD-PARTY-NOTICES\.txt)$/u;
 
 export function releaseVersion(version) {
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/u.exec(version);

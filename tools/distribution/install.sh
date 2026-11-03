@@ -124,7 +124,7 @@ download "$server/releases/$version/$name" "$temporary/release.tar.gz" 104857600
 tar -tzf "$temporary/release.tar.gz" > "$temporary/paths" || fail 'invalid release archive'
 LC_ALL=C awk '
   { if (seen[$0]++) exit 1; }
-  /^(bin\/desen|release\.json|release\.txt|web\/(index\.html|desen_shell_web\.wasm|[A-Za-z0-9_-]+\.js))$/ { next }
+  /^(bin\/desen|release\.json|release\.txt|web\/(index\.html|desen_shell_web\.wasm|THIRD-PARTY-NOTICES\.txt|[A-Za-z0-9_-]+\.js))$/ { next }
   { exit 1 }' "$temporary/paths" || fail 'archive contains unsafe or unexpected paths'
 tar -tvzf "$temporary/release.tar.gz" > "$temporary/types" || fail 'invalid release archive'
 LC_ALL=C awk 'substr($0, 1, 1) != "-" { exit 1 }' "$temporary/types" || fail 'archive contains links or non-regular files'

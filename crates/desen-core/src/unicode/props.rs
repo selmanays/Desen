@@ -260,6 +260,11 @@ pub fn is_extended_pictographic(c: char) -> bool {
     contains(tables::EXTENDED_PICTOGRAPHIC, c)
 }
 
+/// Unicode16 Emoji_Presentation; font coverage is a separate native fact.
+pub(crate) fn is_emoji_presentation(c: char) -> bool {
+    contains(tables::EMOJI_PRESENTATION, c)
+}
+
 pub(super) fn grapheme_break(c: char) -> GraphemeBreak {
     find(tables::GRAPHEME_BREAK, c).copied().unwrap_or(GraphemeBreak::Other)
 }

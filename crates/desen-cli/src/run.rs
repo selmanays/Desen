@@ -618,7 +618,10 @@ fn runtime_assets(root: &Path) -> Result<BTreeMap<String, Asset>, String> {
             continue;
         };
         if !name.starts_with('.')
-            && (name == "index.html" || name.ends_with(".js") || name == "desen_shell_web.wasm")
+            && (name == "index.html"
+                || name.ends_with(".js")
+                || name == "desen_shell_web.wasm"
+                || name == "THIRD-PARTY-NOTICES.txt")
         {
             let bytes = read_regular(&entry.path()).map_err(|e| format!("installed web runtime: {e}"))?;
             assets.insert(format!("/{name}"), Asset::new(bytes));
@@ -725,13 +728,19 @@ impl Runtime {
             else {
                 return Ok(Response::error(404));
             };
-            if version != self.asset_version || !(name.ends_with(".js") || name == "desen_shell_web.wasm") {
+            if version != self.asset_version
+                || !(name.ends_with(".js")
+                    || name == "desen_shell_web.wasm"
+                    || name == "THIRD-PARTY-NOTICES.txt")
+            {
                 return Ok(Response::error(404));
             }
             return Ok(match self.assets.get(&format!("/{name}")) {
                 Some(asset) => Response::immutable_asset(
                     if name.ends_with(".wasm") {
                         "application/wasm"
+                    } else if name == "THIRD-PARTY-NOTICES.txt" {
+                        "text/plain; charset=utf-8"
                     } else {
                         "text/javascript; charset=utf-8"
                     },
@@ -767,6 +776,8 @@ impl Runtime {
                 Some(asset) => Response::asset(
                     if path.ends_with(".wasm") {
                         "application/wasm"
+                    } else if path == "/THIRD-PARTY-NOTICES.txt" {
+                        "text/plain; charset=utf-8"
                     } else {
                         "text/javascript; charset=utf-8"
                     },

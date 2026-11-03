@@ -5,9 +5,12 @@
 //! a malformed font yields a [`FontError`], never a panic.
 
 mod cmap;
+mod color;
+mod feature_variations;
 mod glyf;
 mod layout;
 pub(crate) mod reader;
+mod substitution;
 mod variation;
 
 use std::fmt;
@@ -59,6 +62,8 @@ pub enum FontError {
     /// A table is truncated or inconsistent; the text names the table.
     Malformed(&'static str),
     GlyphOutOfRange(GlyphId),
+    /// A bounded font operation exhausted its work or nesting allowance.
+    Limit(&'static str),
 }
 
 impl fmt::Display for FontError {
@@ -68,6 +73,7 @@ impl fmt::Display for FontError {
             FontError::MissingTable(tag) => write!(f, "missing required table '{tag}'"),
             FontError::Malformed(what) => write!(f, "malformed font: {what}"),
             FontError::GlyphOutOfRange(glyph) => write!(f, "glyph {} is out of range", glyph.0),
+            FontError::Limit(what) => write!(f, "font operation limit: {what}"),
         }
     }
 }
@@ -105,6 +111,7 @@ pub(crate) struct Tables {
     pub(crate) kern: Option<TableRange>,
     pub(crate) gdef: Option<TableRange>,
     pub(crate) gpos: Option<TableRange>,
+    pub(crate) gsub: Option<TableRange>,
     pub(crate) gvar: Option<TableRange>,
     pub(crate) hvar: Option<TableRange>,
     pub(crate) mvar: Option<TableRange>,
@@ -160,6 +167,8 @@ pub struct Font {
     pub(crate) variations: Variations,
     pub(crate) gdef: Option<layout::Gdef>,
     pub(crate) gpos: Option<layout::Gpos>,
+    pub(crate) gsub: Option<substitution::Gsub>,
+    pub(crate) colors: Option<color::ColorGlyphs>,
 }
 
 impl fmt::Debug for Font {
@@ -204,6 +213,7 @@ impl Font {
             kern: find(b"kern"),
             gdef: find(b"GDEF"),
             gpos: find(b"GPOS"),
+            gsub: find(b"GSUB"),
             gvar: find(b"gvar"),
             hvar: find(b"HVAR"),
             mvar: find(b"MVAR"),
@@ -286,7 +296,16 @@ impl Font {
         }
 
         let gdef = tables.gdef.map(|r| layout::parse_gdef(slice(r))).transpose()?;
-        let gpos = tables.gpos.map(|r| layout::parse_gpos(slice(r))).transpose()?;
+        let default_coords = vec![0; variations.axes.len()];
+        let gpos = tables.gpos.map(|r| layout::parse_gpos(slice(r), &default_coords)).transpose()?;
+        let gsub =
+            tables.gsub.map(|r| substitution::parse(slice(r), num_glyphs, &default_coords)).transpose()?;
+        let colors = match (find(b"COLR"), find(b"CPAL")) {
+            (Some(colr), Some(cpal)) => {
+                Some(color::ColorGlyphs::parse(slice(colr), slice(cpal), num_glyphs)?)
+            }
+            _ => None, // OpenType: ignore COLR without its palette table.
+        };
 
         Ok(Font {
             data,
@@ -300,7 +319,23 @@ impl Font {
             variations,
             gdef,
             gpos,
+            gsub,
+            colors,
         })
+    }
+
+    /// The Face owns these programs; selecting an instance never mutates a
+    /// sibling Face or the shared immutable font bytes.
+    pub(crate) fn select_layout_instance(&mut self, coords: &[i16]) -> Result<(), FontError> {
+        let gpos = self.table_data(self.tables.gpos);
+        if feature_variations::present(gpos) {
+            self.gpos = Some(layout::parse_gpos(gpos, coords)?);
+        }
+        let gsub = self.table_data(self.tables.gsub);
+        if feature_variations::present(gsub) {
+            self.gsub = Some(substitution::parse(gsub, self.num_glyphs, coords)?);
+        }
+        Ok(())
     }
 
     pub(crate) fn table_data(&self, range: Option<TableRange>) -> &[u8] {
@@ -308,6 +343,61 @@ impl Font {
             Some(range) => self.data.bytes().get(range.start..range.end).unwrap_or(&[]),
             None => &[],
         }
+    }
+
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        self.data.bytes() == other.data.bytes()
+    }
+
+    pub(crate) fn ligature_carets(
+        &self,
+        glyph: GlyphId,
+        coords: &[i16],
+        store: Option<&VarStore>,
+    ) -> Result<Option<Vec<f64>>, FontError> {
+        let mut outline = None;
+        layout::ligature_carets(self, glyph, store, |point| {
+            if outline.is_none() {
+                outline = Some(self.raw_outline(glyph, coords)?);
+            }
+            outline
+                .as_ref()
+                .and_then(|outline| outline.points.get(usize::from(point)))
+                .map(|point| point.x)
+                .ok_or(FontError::Malformed("GDEF ligature point"))
+        })
+    }
+
+    pub(crate) fn table_version(&self, tag: Tag) -> Option<u16> {
+        let range = self.table_list.iter().find(|(wanted, _)| *wanted == tag)?.1;
+        reader::u16_at(self.table_data(Some(range)), 0)
+    }
+
+    pub(crate) fn retained_heap_bytes(
+        &self,
+        count: crate::base::bytes::Count,
+        seen: &mut crate::base::hash::WordSet<usize>,
+    ) -> usize {
+        use std::mem::size_of;
+        let bytes = match &self.data {
+            FontData::Static(_) => 0,
+            FontData::Shared(bytes) => count
+                .shared(
+                    bytes.as_ptr() as usize,
+                    Arc::strong_count(bytes),
+                    crate::base::bytes::text(bytes.len()),
+                    seen,
+                )
+                .unwrap_or(0),
+        };
+        bytes
+            + self.table_list.capacity() * size_of::<(Tag, TableRange)>()
+            + self.variations.axes.capacity() * size_of::<Axis>()
+            + self.variations.avar.capacity() * size_of::<Vec<(i16, i16)>>()
+            + self.variations.avar.iter().map(|map| map.capacity() * size_of::<(i16, i16)>()).sum::<usize>()
+            + self.gpos.as_ref().map_or(0, |gpos| gpos.retained_heap_bytes(count))
+            + self.gsub.as_ref().map_or(0, |gsub| gsub.retained_heap_bytes(count, seen))
+            + self.colors.as_ref().map_or(0, |colors| colors.retained_heap_bytes())
     }
 
     /// Whether the font has a table with this tag.

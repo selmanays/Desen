@@ -15,7 +15,8 @@ cargo build --release -p desen-shell-web --target wasm32-unknown-unknown
 target=$(rustc -vV | sed -n 's/^host: //p')
 web=target/cli-build/web
 mkdir -p "$web"
-cp crates/desen-shell-web/web/*.js crates/desen-shell-web/web/index.html "$web/"
+python3 -B tools/font_notices.py --check
+cp crates/desen-shell-web/web/*.js crates/desen-shell-web/web/index.html crates/desen-shell-web/web/THIRD-PARTY-NOTICES.txt "$web/"
 cp "$built/wasm32-unknown-unknown/release/desen_shell_web.wasm" "$web/"
 python3 tools/distribution/release.py --binary "$built/release/desen" --web "$web" \
   --output "$output" --version "$version" --target "$target"

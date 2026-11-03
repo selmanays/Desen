@@ -9,8 +9,9 @@ use std::rc::Rc;
 
 use crate::text::bundled::BundledFamily;
 use crate::text::font::{GlyphId, Tag};
-use crate::text::registry::{FaceId, FontRegistry};
+use crate::text::registry::{FaceId, FaceLease, FontRegistry};
 use crate::text::shape::{ShapeOptions, shape};
+use crate::unicode::bidi::{self, Bidi};
 use crate::unicode::{BreakKind, GeneralCategory, general_category, graphemes, line_break_opportunities};
 
 use super::script::script_tags;
@@ -27,6 +28,8 @@ pub(super) const TERMINATOR: u8 = 4;
 /// No face of the chain covers the grapheme: it is drawn as one `.notdef`
 /// of the requested family (TX4).
 pub(super) const NOTDEF: u8 = 8;
+/// Unicode Bidi_Control: participates in resolution, never a drawn glyph.
+pub(super) const CONTROL: u8 = 16;
 
 /// A face a paragraph uses, with its metrics at a styled range's size.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +52,7 @@ pub(super) struct UsedFace {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct GlyphPiece {
     pub glyph: u16,
+    pub mirrored: bool,
     pub dx: f64,
     pub dy: f64,
 }
@@ -93,7 +97,9 @@ pub(super) struct Piece {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct ShapeStyle {
     secure: bool,
+    rtl: bool,
     family: BundledFamily,
+    package_family: Option<crate::text::PackageFamilyId>,
     italic: bool,
     weight: u64,
     size: u64,
@@ -104,7 +110,9 @@ impl ShapeStyle {
     pub fn of(style: &TextStyle) -> ShapeStyle {
         ShapeStyle {
             secure: style.secure,
+            rtl: style.direction == crate::layout::Direction::Rtl,
             family: style.family,
+            package_family: style.package_family,
             italic: style.italic,
             weight: style.weight.to_bits(),
             size: style.size.to_bits(),
@@ -156,11 +164,17 @@ pub(super) fn shape_ranges(spans: &[TextSpan], base: ShapeStyle) -> Vec<ShapeRan
 /// read. Paragraphs of the same text and shaping style can share one.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Shaped {
+    pub error: Option<super::super::font::FontError>,
+    pub secure: bool,
     pub text: Rc<str>,
+    pub bidi: Bidi,
+    pub visible_end: Vec<usize>,
     /// `faces[0]` is the requested family's face: it draws `.notdef`, sets
     /// the metrics of lines without drawn graphemes and gives decorations
     /// their metrics.
     pub faces: Vec<UsedFace>,
+    pub face_leases: Vec<Option<FaceLease>>,
+    pub ligatures: Vec<super::fragments::LigatureSpan>,
     pub graphemes: Vec<Grapheme>,
     pub glyphs: Vec<GlyphPiece>,
     /// "…" (U+2026) in the paragraph's style (TX10).
@@ -187,7 +201,11 @@ impl Shaped {
     pub fn bytes(&self) -> usize {
         size_of::<Shaped>()
             + self.text.len()
+            + self.bidi.bytes()
+            + self.visible_end.capacity() * size_of::<usize>()
             + self.faces.capacity() * size_of::<UsedFace>()
+            + self.face_leases.capacity() * size_of::<Option<FaceLease>>()
+            + self.ligatures.capacity() * size_of::<super::fragments::LigatureSpan>()
             + self.graphemes.capacity() * size_of::<Grapheme>()
             + (self.glyphs.capacity()
                 + self.ellipsis.glyphs.capacity()
@@ -268,10 +286,10 @@ fn used_face(fonts: &FontRegistry, id: FaceId, style: &ShapeStyle) -> UsedFace {
 }
 
 struct Faces<'a> {
+    error: Option<super::super::font::FontError>,
     fonts: &'a FontRegistry,
     style: &'a ShapeStyle,
-    /// TX4's chain: the requested family's face, then `sans` (the `emoji`
-    /// family is not bundled yet).
+    /// TX4's chain: requested family, then `sans`, then `emoji`.
     chain: Vec<FaceId>,
     used: Vec<UsedFace>,
     indices: BTreeMap<(FaceId, ShapeStyle), usize>,
@@ -292,8 +310,17 @@ impl Faces<'_> {
     /// TX4: the first face of the chain whose `cmap` maps every code point
     /// of `cluster`, or `None` when none does.
     fn covering(&mut self, cluster: &str) -> Option<usize> {
-        let id =
-            self.chain.iter().copied().find(|&id| self.fonts.face(id).is_some_and(|f| f.covers(cluster)))?;
+        // Presentation is Unicode16 data, independent of this font's older
+        // repertoire. A missing actual mapping still follows the normal chain.
+        let emoji_first =
+            cluster.contains('\u{FE0F}') || cluster.chars().any(crate::unicode::is_emoji_presentation);
+        let emoji = emoji_first
+            .then(|| self.fonts.select(BundledFamily::Emoji, self.style.weight(), self.style.italic))
+            .flatten()
+            .filter(|&id| self.fonts.face(id).is_some_and(|face| face.covers(cluster)));
+        let id = emoji.or_else(|| {
+            self.chain.iter().copied().find(|&id| self.fonts.face(id).is_some_and(|f| f.covers(cluster)))
+        })?;
         Some(self.index_of(id))
     }
 }
@@ -306,9 +333,17 @@ fn shape_piece(faces: &mut Faces<'_>, text: &str) -> Piece {
         return piece;
     };
     let run = shape(face, faces.style.size(), text, &ShapeOptions::default());
+    if faces.error.is_none() {
+        faces.error = run.error.clone();
+    }
     let mut pen = 0.0;
     for g in &run.glyphs {
-        piece.glyphs.push(GlyphPiece { glyph: g.glyph.0, dx: pen + g.x_offset, dy: g.y_offset });
+        piece.glyphs.push(GlyphPiece {
+            glyph: g.glyph.0,
+            mirrored: false,
+            dx: pen + g.x_offset,
+            dy: g.y_offset,
+        });
         pen += g.advance;
     }
     piece.advance = run.advance;
@@ -323,13 +358,24 @@ pub(super) fn shape_text(fonts: &FontRegistry, text: Rc<str>, style: &ShapeStyle
 }
 
 fn face_chain(fonts: &FontRegistry, style: &ShapeStyle) -> Vec<FaceId> {
-    let mut chain = Vec::with_capacity(2);
-    for id in [
-        fonts.select(style.family, style.weight(), style.italic),
-        fonts.select(BundledFamily::Sans, style.weight(), style.italic),
-    ]
-    .into_iter()
-    .flatten()
+    let mut chain = Vec::with_capacity(3);
+    let selected = match style.package_family {
+        Some(family) => fonts.select_package(family, style.weight(), style.italic),
+        None => fonts.select(style.family, style.weight(), style.italic),
+    };
+    // A missing registry family is not permission to silently substitute sans.
+    if style.package_family.is_some() && selected.is_none() {
+        return chain;
+    }
+    let requested = if style.package_family.is_some() {
+        selected.into_iter().collect()
+    } else {
+        fonts.coverage_candidates(style.family, style.weight(), style.italic)
+    };
+    for id in requested
+        .into_iter()
+        .chain(fonts.coverage_candidates(BundledFamily::Sans, style.weight(), style.italic))
+        .chain(fonts.coverage_candidates(BundledFamily::Emoji, style.weight(), style.italic))
     {
         if !chain.contains(&id) {
             chain.push(id);
@@ -357,13 +403,16 @@ pub(super) fn shape_text_spans(
             .map(|range| ShapeRange { style: ShapeStyle { secure: false, ..range.style }, ..range.clone() })
             .collect();
         let mut shaped = shape_text_spans(fonts, display, &style, &ranges);
-        for (grapheme, (start, end)) in shaped.graphemes.iter_mut().zip(offsets) {
+        for (grapheme, (start, end)) in shaped.graphemes.iter_mut().zip(offsets.iter().copied()) {
             grapheme.start = start;
             grapheme.end = end;
         }
+        shaped.bidi.remap_bullets(&offsets);
+        shaped.secure = true;
         shaped.text = text;
         return shaped;
     }
+    let bidi = Bidi::new(&text, style.rtl);
     let mut styles = vec![*style];
     let mut style_indices = BTreeMap::from([(*style, 0)]);
     for range in ranges {
@@ -375,7 +424,7 @@ pub(super) fn shape_text_spans(
     }
     let chain = face_chain(fonts, style);
     let primary = chain.first().copied().unwrap_or(FaceId(u32::MAX));
-    let mut faces = Faces { fonts, style, chain, used: Vec::new(), indices: BTreeMap::new() };
+    let mut faces = Faces { fonts, style, chain, used: Vec::new(), indices: BTreeMap::new(), error: None };
     faces.index_of(primary);
 
     let mut clusters: Vec<Grapheme> = Vec::new();
@@ -391,10 +440,17 @@ pub(super) fn shape_text_spans(
         let primary = faces.chain.first().copied().unwrap_or(FaceId(u32::MAX));
         let primary_index = faces.index_of(primary);
         let mut flags = classify(cluster);
-        let face = if flags & TERMINATOR != 0 {
+        if cluster.chars().all(bidi::is_control) {
+            flags |= CONTROL;
+        }
+        let face = if flags & (TERMINATOR | CONTROL) != 0 {
             primary_index
         } else {
-            faces.covering(cluster).unwrap_or_else(|| {
+            let display: String = cluster
+                .char_indices()
+                .map(|(at, ch)| if bidi.level_at(start + at) & 1 != 0 { bidi::mirror(ch) } else { ch })
+                .collect();
+            faces.covering(&display).unwrap_or_else(|| {
                 flags |= NOTDEF;
                 primary_index
             })
@@ -413,18 +469,22 @@ pub(super) fn shape_text_spans(
 
     let tags = script_tags(&text, &clusters);
     let mut glyphs: Vec<GlyphPiece> = Vec::with_capacity(text.len());
+    let mut ligatures = Vec::new();
     let mut starts: Vec<usize> = Vec::new();
+    let mut ends = Vec::new();
+    let mut mirror_sources = Vec::new();
+    let mut run_text = String::new();
     let mut first = 0;
     while first < clusters.len() {
         let Some(head) = clusters.get(first).copied() else { break };
         let tag = tags.get(first).copied().unwrap_or(Tag(*b"latn"));
-        if head.has(TERMINATOR | NOTDEF) {
+        if head.has(TERMINATOR | NOTDEF | CONTROL) {
             let size = styles.get(head.style).map_or(style.size(), ShapeStyle::size);
             let notdef = head.has(NOTDEF).then(|| notdef_advance(fonts, faces.used.get(head.face), size));
             if let Some(g) = clusters.get_mut(first) {
                 g.glyph_start = glyphs.len();
                 if let Some(advance) = notdef {
-                    glyphs.push(GlyphPiece { glyph: 0, dx: 0.0, dy: 0.0 });
+                    glyphs.push(GlyphPiece { glyph: 0, mirrored: false, dx: 0.0, dy: 0.0 });
                     g.advance = advance;
                 }
                 g.glyph_end = glyphs.len();
@@ -435,25 +495,68 @@ pub(super) fn shape_text_spans(
         let mut last = first + 1;
         while let Some(next) = clusters.get(last) {
             let same_tag = tags.get(last).is_some_and(|t| *t == tag);
-            if next.has(TERMINATOR | NOTDEF)
+            if next.has(TERMINATOR | NOTDEF | CONTROL)
                 || next.face != head.face
                 || next.style != head.style
+                || bidi.level_at(next.start) != bidi.level_at(head.start)
                 || !same_tag
             {
                 break;
             }
             last += 1;
         }
-        let run_start = head.start;
-        let run_end = clusters.get(last - 1).map_or(run_start, |g| g.end);
-        starts.clear();
-        starts.extend(clusters.get(first..last).unwrap_or_default().iter().map(|g| g.start - run_start));
         let face = faces.used.get(head.face).and_then(|f| fonts.face(f.id));
-        let run_text = text.get(run_start..run_end).unwrap_or_default();
+        run_text.clear();
+        ends.clear();
+        starts.clear();
+        mirror_sources.clear();
+        for g in &clusters[first..last] {
+            starts.push(run_text.len());
+            for (at, ch) in text[g.start..g.end].char_indices() {
+                let odd = bidi.level_at(g.start + at) & 1 != 0;
+                if odd && bidi::needs_mirror_glyph(ch) {
+                    mirror_sources.push(run_text.len());
+                }
+                run_text.push(if odd { bidi::mirror(ch) } else { ch });
+            }
+            ends.push(run_text.len());
+        }
         if let Some(face) = face {
             let size = styles.get(head.style).map_or(style.size(), ShapeStyle::size);
-            let run = shape(face, size, run_text, &ShapeOptions { script: tag, clusters: &starts });
-            assign_glyphs(&run, run_start, clusters.get_mut(first..last).unwrap_or_default(), &mut glyphs);
+            let run = shape(face, size, &run_text, &ShapeOptions { script: tag, clusters: &starts });
+            if faces.error.is_none() {
+                faces.error = run.error.clone();
+            }
+            // Glyphs keep their merged source owner; real components keep
+            // distinct GDEF/measured editing intervals in run.clusters.
+            for (i, cluster) in run.clusters.iter().enumerate() {
+                if cluster.glyph_start == cluster.glyph_end {
+                    continue;
+                }
+                let end = run
+                    .clusters
+                    .iter()
+                    .skip(i + 1)
+                    .find(|next| next.glyph_start != next.glyph_end)
+                    .map_or(run_text.len(), |next| next.start);
+                let a = ends.partition_point(|&end| end <= cluster.start);
+                let b = ends.partition_point(|&boundary| boundary <= end);
+                if b > a + 1 {
+                    ligatures.push(super::fragments::LigatureSpan {
+                        first: first + a,
+                        last: first + b,
+                        script: tag,
+                    });
+                }
+            }
+            assign_glyphs(
+                &run,
+                &ends,
+                &mirror_sources,
+                bidi.level_at(head.start) & 1 != 0,
+                clusters.get_mut(first..last).unwrap_or_default(),
+                &mut glyphs,
+            );
         }
         first = last;
     }
@@ -470,8 +573,23 @@ pub(super) fn shape_text_spans(
     }
     let (pen, fit_end) = pens(&clusters);
     let next_word_break = word_breaks(&text, &clusters);
+    let mut visible_end = Vec::with_capacity(clusters.len() + 1);
+    let mut visible = 0;
+    visible_end.push(visible);
+    for (i, g) in clusters.iter().enumerate() {
+        if !g.has(CONTROL) {
+            visible = i + 1;
+        }
+        visible_end.push(visible);
+    }
     Shaped {
+        error: faces.error,
+        secure: false,
         text,
+        bidi,
+        visible_end,
+        face_leases: faces.used.iter().map(|face| fonts.face_lease(face.id)).collect(),
+        ligatures,
         faces: faces.used,
         graphemes: clusters,
         glyphs,
@@ -498,7 +616,7 @@ fn pens(graphemes: &[Grapheme]) -> (Vec<f64>, Vec<usize>) {
         sum += g.advance;
         pen.push(sum);
         // A terminator does not hang: the paragraph after it starts fresh.
-        if !g.has(HANG) {
+        if !g.has(HANG | CONTROL) {
             last = i + 1;
         }
         fit_end.push(last);
@@ -544,9 +662,11 @@ fn notdef_advance(fonts: &FontRegistry, face: Option<&UsedFace>, size: f64) -> f
 /// Hands a shaped run's glyphs to the graphemes they belong to. Glyphs come
 /// in logical order and each names the byte offset of its cluster, which is
 /// a grapheme start.
-fn assign_glyphs(
+pub(super) fn assign_glyphs(
     run: &crate::text::shape::ShapedRun,
-    run_start: usize,
+    ends: &[usize],
+    mirror_sources: &[usize],
+    rtl: bool,
     graphemes: &mut [Grapheme],
     glyphs: &mut Vec<GlyphPiece>,
 ) {
@@ -558,8 +678,8 @@ fn assign_glyphs(
         g.glyph_end = glyphs.len();
     }
     for shaped in &run.glyphs {
-        let at = run_start + shaped.cluster;
-        while graphemes.get(index).is_some_and(|g| g.end <= at) && index + 1 < graphemes.len() {
+        let at = shaped.cluster;
+        while ends.get(index).is_some_and(|&end| end <= at) && index + 1 < graphemes.len() {
             index += 1;
             grapheme_pen = pen;
             if let Some(g) = graphemes.get_mut(index) {
@@ -569,14 +689,35 @@ fn assign_glyphs(
         }
         glyphs.push(GlyphPiece {
             glyph: shaped.glyph.0,
+            mirrored: mirror_sources.binary_search(&shaped.source).is_ok(),
             dx: pen - grapheme_pen + shaped.x_offset,
             dy: shaped.y_offset,
         });
         if let Some(g) = graphemes.get_mut(index) {
             g.glyph_end = glyphs.len();
-            g.advance += shaped.advance;
         }
         pen += shaped.advance;
+    }
+    // Glyph ownership and editing geometry are distinct for a ligature.
+    // Only its first component paints the glyph; every real grapheme owns
+    // its measured GDEF/component interval.
+    let mut first = 0;
+    while first < run.clusters.len() {
+        let mut last = first + 1;
+        while last < run.clusters.len() && run.clusters[last].glyph_start == run.clusters[last].glyph_end {
+            last += 1;
+        }
+        for (part, cluster) in run.clusters[first..last].iter().enumerate() {
+            // GDEF coordinates are physical and increasing. RTL traverses
+            // them from the glyph's right edge. Measured fallback weights
+            // already belong to logical components and are not reversed.
+            let measured = if rtl && cluster.physical_carets { last - part - 1 } else { first + part };
+            let index = ends.partition_point(|&end| end <= cluster.start);
+            if let Some(g) = graphemes.get_mut(index) {
+                g.advance += run.clusters[measured].advance;
+            }
+        }
+        first = last;
     }
     // Graphemes after the last glyph (none in practice) stay empty.
     for g in graphemes.iter_mut().skip(index + 1) {

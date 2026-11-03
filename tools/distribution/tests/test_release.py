@@ -86,6 +86,17 @@ cp "$TEST_SERVER/$path" "$destination"
                 archive.addfile(entry, io.BytesIO(data) if entry.isfile() else None)
         self.checksum()
 
+    def test_runtime_archive_carries_the_exact_full_font_notices(self):
+        notice = (ROOT / "crates/desen-core/fonts/THIRD-PARTY-NOTICES.txt").read_bytes()
+        with tarfile.open(self.archive, "r:gz") as archive:
+            self.assertIn("web/THIRD-PARTY-NOTICES.txt", archive.getnames())
+            self.assertEqual(archive.extractfile("web/THIRD-PARTY-NOTICES.txt").read(), notice)
+            metadata = json.loads(archive.extractfile("release.json").read())
+            self.assertEqual(metadata["files"]["web/THIRD-PARTY-NOTICES.txt"], hashlib.sha256(notice).hexdigest())
+        installed = self.install("--version", VERSION)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual((self.prefix / "lib/desen" / VERSION / TARGET / "web/THIRD-PARTY-NOTICES.txt").read_bytes(), notice)
+
     def test_release_is_reproducible_immutable_and_has_runtime_hashes(self):
         before = self.archive.read_bytes()
         self.assertEqual(RELEASE.build(self.binary, self.web, self.output, VERSION, TARGET).read_bytes(), before)

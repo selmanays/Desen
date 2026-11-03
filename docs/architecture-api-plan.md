@@ -15,7 +15,7 @@ Kurucu işleri tek tek seçiyor. Aşağıdaki tablo önceki öncelik sırasını
 | Önceki öncelik | İş | Yaklaşık tamamlanma | Kalan ana kapanış |
 | --- | --- | --- | --- |
 | 1 | A6 — Büyük tasarımlarda performans | Tamamlandı (3 Kasım) | Tembel maddeleşme, tam üç-mod eşliği, native frontier ve lifecycle; SDK0.7.0, tam framework/App ve aynı8000 teslimi [kapalıdır](tests.md#3-kasım--a6-seçili-kaynak-doğrulaması). Evrensel O(1) veya fiziksel insan kabulü iddiası yoktur. |
-| 2 | A7 — Görüntü, medya ve GPU çizimi | %80–85 | Font konumlandırma, hatanın tüketen metinde yalıtılması, güncel GPU/medya doğrulaması. |
+| 2 | A7 — Görüntü, medya ve GPU çizimi | Kurucu onayıyla yürütülüyor (3 Kasım) | Gerçek font hata yalıtımı, eksik font/Unicode16 kapsamı ve native medya dar kontrolleri geçti. Son Core/Metal/framework/SDK/App teslimi bekler. |
 | 3 | A8 — Etkileşim ve erişilebilirlik | %85–90 | Gerçek platformlar arası sürükleme, touch ve erişilebilirlik kapanışları. |
 | 4 | A1 — Ortak değer kurucu | Tamamlandı (2 Kasım) | Native API, seçili kaynak SDK0.6.0 ve App kabulü kapalı; [kayıt](authoring-api-tests.md#2-kasım--a1-kapanışı). Diğer işlerin bekleyen üreticileri bu teslimde yoktur. |
 | 5 | A3 — Birleştirme ve güvenli kayıt | Tamamlandı (2 Kasım) | Özgün geliştirme ve otomatik kabul kapalı; [güncel kanıt](authoring-api-tests.md#2-kasım--a3-kapanışının-app-bağlantısı). Ortak son teslim ve insan kabulü ayrıdır. |
@@ -35,7 +35,7 @@ A3 kurucunun açık talimatıyla tek başına yürütüldü ve kapandı: mevcut 
 
 **A5 de kurucunun ayrı onayıyla kapandı.** Dependency pin/alias/vendor kimliği, lexical type/asset sahipliği, embedded yalıtım ve parameters/environment/modes/data/statuses, parent input/focus/frame/Core semantics ve source hot reload mevcut0.6.0 üreticileri üzerinde doğrulandı. [130 Core ve3 gerçek App preview kontrolü](tests.md#2-kasım--a5-kütüphane-ve-embedded-kapanışı) yeni kod/test/SDK gerektirmedi. A1–A5 kapalıdır; A6/A7/A8 ve onların ortak son teslimi açıktır.
 
-**A6 da kurucunun ayrı onayıyla kapandı.** Tembel kaynak hücreleri, tam source/future/state/çıktı üç-mod oracle’ı, gerçek yerel boyut prefix’i, görünür/değişen frontier ve lifecycle hedef/sıra cache’i SDK0.7.0’a teslim edildi. Son framework, gerçek native/Wasm ölçümü, kendi App kapısı213 UI ve aynı8000 normal program bağları [test kaydındadır](tests.md#3-kasım--a6-seçili-kaynak-doğrulaması). A1–A6 kapalıdır:6/8. Sıradaki öneri A7’dir; A7/A8’in bekleyen üreticileri bu teslimde yoktur ve kurucu onayı gelmeden başlanmaz.
+**A6 da kurucunun ayrı onayıyla kapandı.** Tembel kaynak hücreleri, tam source/future/state/çıktı üç-mod oracle’ı, gerçek yerel boyut prefix’i, görünür/değişen frontier ve lifecycle hedef/sıra cache’i SDK0.7.0’a teslim edildi. Son framework, gerçek native/Wasm ölçümü, kendi App kapısı213 UI ve aynı8000 normal program bağları [test kaydındadır](tests.md#3-kasım--a6-seçili-kaynak-doğrulaması). A1–A6 kapalıdır:6/8. A7 kurucunun yeni onayıyla yürütülüyor; font/medya kaydı [buradadır](tests.md#3-kasım--a7-metin-font-ve-medya-doğrulaması). A7 henüz kapanmadı; A8’e kurucu onayı gelmeden başlanmaz.
 
 ## Dört onaylı aşama
 

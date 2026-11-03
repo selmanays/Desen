@@ -69,14 +69,20 @@ self.onmessage = async ({ data }) => {
       case 'send':
         output = engine.send(data.message);
         break;
+      case 'media-frame':
+        output = engine.media(data.resource, data.lease, data.width, data.height, data.pixels);
+        break;
+      case 'media-admit':
+        output = engine.admitMedia(data.snapshot);
+        break;
       case 'tick':
         output = engine.tick(data.t);
         break;
     }
     const transfer = [];
-    if (output?.type === 'tick' && output.frame) {
+    if ((output?.type === 'tick' || output?.type === 'media') && output.frame) {
       if (presentation) {
-        if (output.requests.some((request) => request.type === 'drag-prepare')) {
+        if (output.type === 'tick' && output.requests.some((request) => request.type === 'drag-prepare')) {
           // Preparation is one completed real window/capture use. Publish its
           // lease after this same frame, not before its offscreen upload.
           present(output.frame);

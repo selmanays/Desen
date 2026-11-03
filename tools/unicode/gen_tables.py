@@ -142,6 +142,8 @@ def render():
     ext = parse("emoji-data.txt", prop="Extended_Pictographic")
     lines.append("/// Extended_Pictographic=Yes.")
     set_table(lines, "EXTENDED_PICTOGRAPHIC", ext, {"Extended_Pictographic"})
+    presentation = parse("emoji-data.txt", prop="Emoji_Presentation")
+    set_table(lines, "EMOJI_PRESENTATION", presentation, {"Emoji_Presentation"})
     ea = parse("EastAsianWidth.txt")
     lines.append("/// East_Asian_Width F, W or H: UAX #14's `$EastAsian`.")
     set_table(lines, "EAST_ASIAN", ea, {"F", "W", "H"})

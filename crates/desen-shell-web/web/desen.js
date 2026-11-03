@@ -10,6 +10,9 @@ import { FileSaver } from './file-save.js';
 import { StoreAdapter, archiveOwner } from './store.js';
 import { BrowserNavigation } from './navigation.js';
 import { OutgoingDrag } from './outgoing-drag.js';
+import { MediaLifecycle } from './media.js';
+import { MediaFrames } from './media-frames.js';
+import { admitMediaBlob } from './media-admission.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 import { checkRelease, loadArchives } from './release.js';
 
@@ -229,6 +232,16 @@ export class WebShell {
       respond: (request, part) => this.post({ type: 'response', request, part }),
     });
     this.fileSaver = new FileSaver({ ...network, respond: (request, part) => this.data(request, part) });
+    this.mediaFrames = new MediaFrames({ engine,
+      deliver: (output) => this.handleOutput(output),
+      ordered: (work) => this.pendingAsync > 0 ? this.outbox.then(work) : work() });
+    this.media = new MediaLifecycle({ ...network, files: this.files,
+      mediaFrame: (id, source, capture) => this.mediaFrames.present(id, source, capture),
+      admitSource: (blob, guard) => admitMediaBlob(this.engine, blob, guard),
+      respond: (request, part, current) => this.mediaData(request, part, current) });
+    const resetMedia = () => { this.media.reset(); this.mediaFrames.reset(); };
+    this.engine.closed?.then(resetMedia, resetMedia);
+    window.addEventListener?.('pagehide', resetMedia);
     this.pendingAsync = 0;
     this.outbox = Promise.resolve();
     this.gestureScale = 1;
@@ -442,10 +455,15 @@ export class WebShell {
       case 'tick':
         if (out.frame) this.present(out.frame, pixelRatio);
         for (const request of out.requests) this.request(request);
+        if (out.frame) this.media.refresh();
         for (const { id, consumed, textInput, nativeDragReady } of out.inputs) this.settleInput(Number(id), consumed, textInput, nativeDragReady);
         this.panel.add('runtime', out.diagnostics);
         this.schedule = out.schedule;
         this.planTick();
+        break;
+      case 'media':
+        // Renderer-only output must not replace Core's scheduling state.
+        if (out.frame) this.present(out.frame, this.presentedPixelRatio);
         break;
       case 'rejected':
         this.panel.note(`message rejected: ${out.reason}`);
@@ -459,6 +477,7 @@ export class WebShell {
   present(frame, pixelRatio = window.devicePixelRatio || 1) {
     const { width, height } = frame;
     if (width === 0 || height === 0) return;
+    this.presentedPixelRatio = pixelRatio;
     if (!this.presented) {
       this.presented = true;
       performance.mark?.('desen:first-frame');
@@ -547,10 +566,13 @@ export class WebShell {
         this.saveFile(q);
         break;
       case 'media-open':
+        this.media.open(q);
+        break;
       case 'media-update':
-        this.data(q.id, { type: 'error', kind: 'unsupported', message: 'this shell has no media lifecycle adapter' });
+        this.media.update(q);
         break;
       case 'media-close':
+        this.media.close(q.id);
         break;
       case 'image-fetch':
         this.fetchImage(q);
@@ -580,12 +602,20 @@ export class WebShell {
       case 'request-cancel':
         this.outgoingDrag.cancel(q.id);
         this.fileSaver.cancel(q.id);
+        this.media.cancel(q.id);
         break;
       // The browser cannot open its edit menu on request (spec 09 §5.10).
       case 'edit-menu':
       case 'edit-menu-close':
         break;
     }
+  }
+
+  mediaData(request, part, current) {
+    if (!current()) return;
+    if (this.pendingAsync > 0) {
+      this.postAsync(() => current() ? { type: 'data', request, part } : null);
+    } else this.data(request, part);
   }
 
   data(request, part) {

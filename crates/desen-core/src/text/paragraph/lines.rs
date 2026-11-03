@@ -22,6 +22,8 @@ pub(super) struct Ellipsis {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LineBox {
     pub start: usize,
+    pub visual_start: usize,
+    pub visual_end: usize,
     pub end: usize,
     pub content: usize,
     pub fit: usize,
@@ -51,6 +53,8 @@ impl LineBox {
     fn new(start: usize, end: usize, content: usize, fit: usize, width: f64) -> LineBox {
         LineBox {
             start,
+            visual_start: 0,
+            visual_end: 0,
             end,
             content,
             fit,
@@ -69,7 +73,7 @@ impl LineBox {
 /// A paragraph's layout for one box. `xs[g]` is grapheme `g`'s left edge;
 /// `rs[g]` the caret after it on its line (tracking and justification
 /// included); hidden graphemes are replaced by an ellipsis.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
 pub(super) struct LineState {
     pub laid_out: bool,
     pub frame: TextBox,
@@ -79,9 +83,97 @@ pub(super) struct LineState {
     pub xs: Vec<f64>,
     pub rs: Vec<f64>,
     pub hidden: Vec<bool>,
+    pub visual: Vec<usize>,
+    pub levels: Vec<u8>,
+    pub advances: Vec<f64>,
+    pub fragment_ranges: Vec<Option<std::ops::Range<usize>>>,
+    pub fragment_glyphs: Vec<super::shaping::GlyphPiece>,
+    pub glyph_owner_ends: Vec<usize>,
+    memory: crate::base::memory::Memory,
+    allocation: crate::base::memory::Allocation,
+}
+
+impl Default for LineState {
+    fn default() -> Self {
+        let memory = crate::base::memory::Memory::default();
+        let allocation = memory.own(0);
+        Self {
+            laid_out: false,
+            frame: TextBox::default(),
+            lines: Vec::new(),
+            visible: 0,
+            truncated: false,
+            xs: Vec::new(),
+            rs: Vec::new(),
+            hidden: Vec::new(),
+            visual: Vec::new(),
+            levels: Vec::new(),
+            advances: Vec::new(),
+            fragment_ranges: Vec::new(),
+            fragment_glyphs: Vec::new(),
+            glyph_owner_ends: Vec::new(),
+            memory,
+            allocation,
+        }
+    }
+}
+impl Clone for LineState {
+    fn clone(&self) -> Self {
+        let mut cloned = Self {
+            laid_out: self.laid_out,
+            frame: self.frame,
+            lines: self.lines.clone(),
+            visible: self.visible,
+            truncated: self.truncated,
+            xs: self.xs.clone(),
+            rs: self.rs.clone(),
+            hidden: self.hidden.clone(),
+            visual: self.visual.clone(),
+            levels: self.levels.clone(),
+            advances: self.advances.clone(),
+            fragment_ranges: self.fragment_ranges.clone(),
+            fragment_glyphs: self.fragment_glyphs.clone(),
+            glyph_owner_ends: self.glyph_owner_ends.clone(),
+            memory: self.memory.clone(),
+            allocation: self.memory.own(0),
+        };
+        cloned.weigh();
+        cloned
+    }
+}
+impl LineState {
+    pub(super) fn allocation_memory(&self) -> crate::base::memory::Memory {
+        self.memory.clone()
+    }
+    pub(super) fn bind_memory(&mut self, memory: crate::base::memory::Memory) {
+        if self.memory.same_owner(&memory) {
+            return;
+        }
+        // Transfer the same live buffers; do not fabricate a doubled peak
+        // by owning their capacity twice while replacing the token.
+        self.allocation.resize(0);
+        self.memory = memory;
+        self.allocation = self.memory.own(self.buffer_bytes());
+    }
+    fn buffer_bytes(&self) -> usize {
+        use std::mem::size_of;
+        self.lines.capacity() * size_of::<LineBox>()
+            + (self.xs.capacity() + self.rs.capacity() + self.advances.capacity()) * size_of::<f64>()
+            + self.hidden.capacity() * size_of::<bool>()
+            + (self.visual.capacity() + self.glyph_owner_ends.capacity()) * size_of::<usize>()
+            + self.levels.capacity() * size_of::<u8>()
+            + self.fragment_ranges.capacity() * size_of::<Option<std::ops::Range<usize>>>()
+            + self.fragment_glyphs.capacity() * size_of::<super::shaping::GlyphPiece>()
+    }
+    fn weigh(&mut self) {
+        self.allocation.resize(self.buffer_bytes());
+    }
 }
 
 pub(super) fn layout(p: &Paragraph, frame: TextBox, state: &mut LineState) {
+    if let Some(owner) = &p.font_owner {
+        state.bind_memory(owner.allocation_memory());
+    }
     state.laid_out = true;
     state.frame = frame;
     state.lines.clear();
@@ -105,7 +197,27 @@ pub(super) fn layout(p: &Paragraph, frame: TextBox, state: &mut LineState) {
     if p.kind == ParagraphKind::Text {
         truncate(p, frame, state);
     }
+    if let Err(error) = super::fragments::prepare(p, state) {
+        let _ = p.fragment_fault.set(error);
+        state.lines.clear();
+        state.visible = 0;
+        state.weigh();
+        return;
+    }
+    if p.error().is_some() {
+        state.lines.clear();
+        state.visible = 0;
+        state.weigh();
+        return;
+    }
     place(p, frame, state);
+    if let Err(error) = reorder(p, state) {
+        let _ = p.fragment_fault.set(error);
+        state.lines.clear();
+        state.visible = 0;
+        state.weigh();
+        return;
+    }
 
     let mut y = 0.0;
     for line in &mut state.lines {
@@ -125,6 +237,7 @@ pub(super) fn layout(p: &Paragraph, frame: TextBox, state: &mut LineState) {
     for line in &mut state.lines {
         line.top += offset;
     }
+    state.weigh();
 }
 
 /// Breaks one hard paragraph `start..end` (content before `content`) into
@@ -381,7 +494,7 @@ fn place(p: &Paragraph, frame: TextBox, state: &mut LineState) {
         }
         (TextAlign::Center, _) => Side::Center,
     };
-    let LineState { lines, xs, rs, hidden, .. } = state;
+    let LineState { lines, xs, rs, hidden, advances, .. } = state;
     let mut set = |g: usize, x: f64, r: f64| {
         if let (Some(xg), Some(rg)) = (xs.get_mut(g), rs.get_mut(g)) {
             *xg = x;
@@ -421,8 +534,8 @@ fn place(p: &Paragraph, frame: TextBox, state: &mut LineState) {
         let mut x = line.x;
         for g in line.start..at {
             let left = x;
-            x += p.shaped.graphemes.get(g).map_or(0.0, |gr| gr.advance);
-            if g + 1 < at || has_ellipsis {
+            x += advances.get(g).copied().unwrap_or(0.0);
+            if p.shaped.visible_end[at] > g + 1 || has_ellipsis {
                 x += p.tracking_at(g);
             }
             if justify > 0.0 && p.is_gap(g) && g + 1 < line.fit {
@@ -434,7 +547,7 @@ fn place(p: &Paragraph, frame: TextBox, state: &mut LineState) {
             e.x = x;
             x += p.ellipsis(line.start, e.at).advance;
             if resume < line.content {
-                x += p.tracking_at(e.at.saturating_sub(1));
+                x += p.tracking_at(p.shaped.visible_end[e.at].saturating_sub(1));
             }
             for g in at..resume.min(line.end) {
                 set(g, e.x, e.x);
@@ -448,11 +561,140 @@ fn place(p: &Paragraph, frame: TextBox, state: &mut LineState) {
                 continue;
             }
             let left = x;
-            x += p.shaped.graphemes.get(g).map_or(0.0, |gr| gr.advance);
-            if g + 1 < line.content {
+            x += advances.get(g).copied().unwrap_or(0.0);
+            if p.shaped.visible_end[line.content] > g + 1 {
                 x += p.tracking_at(g);
             }
             set(g, left, x);
         }
     }
+}
+
+/// Resolve synthetic ellipses at their actual source positions. Hidden
+/// source glyphs remain the paragraph's bidi context, as they were before
+/// truncation; adding a neutral token must not invent base-level direction.
+/// All tokens share one pass, not one full paragraph resolution per line.
+fn ellipsis_context_levels(p: &Paragraph, lines: &[LineBox]) -> Vec<Option<u8>> {
+    use crate::unicode::bidi::Bidi;
+    use std::borrow::Cow;
+    if lines.iter().all(|line| line.ellipsis.is_none()) {
+        return Vec::new();
+    }
+    // Secure display offsets refer to neutral bullets; never classify the
+    // retained source value merely to place a synthetic display token.
+    let display =
+        if p.shaped.secure { Cow::Owned("•".repeat(p.grapheme_count())) } else { Cow::Borrowed(p.text()) };
+    let mut projected = String::with_capacity(display.len());
+    let mut points = Vec::with_capacity(lines.len());
+    let mut from = 0;
+    for line in lines {
+        if let Some(e) = line.ellipsis {
+            let at = if p.shaped.secure { e.at * '•'.len_utf8() } else { p.byte_offset(e.at) };
+            projected.push_str(&display[from..at]);
+            points.push(Some(projected.len()));
+            projected.push('…');
+            from = at;
+        } else {
+            points.push(None);
+        }
+    }
+    projected.push_str(&display[from..]);
+    let bidi = Bidi::new(&projected, p.style.direction == Direction::Rtl);
+    points.into_iter().map(|at| at.map(|at| bidi.level_at(at))).collect()
+}
+
+/// Reposition actual measured cells after fitting/truncation. X9 controls
+/// are omitted; isolate controls remain in L2 until the zero-width paint.
+fn reorder(p: &Paragraph, state: &mut LineState) -> Result<(), crate::text::FontError> {
+    use crate::unicode::bidi;
+    let base = u8::from(p.style.direction == Direction::Rtl);
+    state.visual.clear();
+    state.levels.clear();
+    state.levels.resize(p.grapheme_count(), base);
+    let ellipsis_levels = ellipsis_context_levels(p, &state.lines);
+    for (line_index, line) in state.lines.iter_mut().enumerate() {
+        let byte_start = p.byte_offset(line.start);
+        let byte_end = p.byte_offset(line.end);
+        let (first, levels) = p.shaped.bidi.line_levels(byte_start..byte_end);
+        let mut cells = Vec::new();
+        let mut widths = Vec::new();
+        let mut cell_levels = Vec::new();
+        for g in line.start..line.end {
+            let byte = p.byte_offset(g);
+            let scalar = p.shaped.bidi.starts.partition_point(|&start| start <= byte).saturating_sub(1);
+            let level = scalar.checked_sub(first).and_then(|i| levels.get(i)).copied().unwrap_or(base);
+            state.levels[g] = level;
+            if let Some(e) = line.ellipsis.filter(|e| e.at == g) {
+                cells.push(None);
+                widths.push(
+                    p.ellipsis(line.start, e.at).advance
+                        + if e.resume < line.content {
+                            p.tracking_at(p.shaped.visible_end[e.at].saturating_sub(1))
+                        } else {
+                            0.0
+                        },
+                );
+                cell_levels.push(
+                    ellipsis_levels
+                        .get(line_index)
+                        .copied()
+                        .flatten()
+                        .ok_or(crate::text::FontError::Malformed("actual ellipsis bidi context"))?,
+                );
+            }
+            if state.hidden[g] || p.shaped.bidi.removed_at(byte) {
+                continue;
+            }
+            cells.push(Some(g));
+            widths.push(state.rs[g] - state.xs[g]);
+            cell_levels.push(level);
+        }
+        // An ellipsis at the empty end has no source grapheme slot.
+        if let Some(e) = line.ellipsis.filter(|e| e.at >= line.end) {
+            cells.push(None);
+            widths.push(p.ellipsis(line.start, e.at).advance);
+            cell_levels.push(
+                ellipsis_levels
+                    .get(line_index)
+                    .copied()
+                    .flatten()
+                    .ok_or(crate::text::FontError::Malformed("actual ellipsis bidi context"))?,
+            );
+        }
+        let order = bidi::reorder(&cell_levels);
+        let leading_hang: f64 = order
+            .iter()
+            .take_while(|&&at| cells[at].is_some_and(|g| g >= line.fit))
+            .map(|&at| widths[at])
+            .sum();
+        let mut x = line.x - leading_hang;
+        line.visual_start = state.visual.len();
+        for at in order {
+            if let Some(g) = cells[at] {
+                state.xs[g] = x;
+                state.rs[g] = x + widths[at];
+                state.visual.push(g);
+            } else if let Some(e) = line.ellipsis.as_mut() {
+                e.x = x;
+            }
+            x += widths[at];
+        }
+        line.visual_end = state.visual.len();
+        if let Some(e) = line.ellipsis {
+            for g in e.at..e.resume.min(line.end) {
+                state.xs[g] = e.x;
+                state.rs[g] = e.x;
+            }
+        }
+        let mut next = x;
+        for g in (line.start..line.end).rev() {
+            if p.shaped.bidi.removed_at(p.byte_offset(g)) {
+                state.xs[g] = next;
+                state.rs[g] = next;
+            } else {
+                next = if state.levels[g] & 1 == 0 { state.xs[g] } else { state.rs[g] };
+            }
+        }
+    }
+    Ok(())
 }

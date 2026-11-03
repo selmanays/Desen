@@ -354,8 +354,11 @@ def main():
         icu_src, icu, "incb", props["incb"], prop_field="InCB")
     node_src = f"Node regular expressions (ICU {node['icu']}, Unicode {node['unicode']})"
     write_binary(
-        os.path.join(DATA, "emoji-data.txt"), "emoji-data.txt (Extended_Pictographic only)",
-        node_src, icu.version, [("Extended_Pictographic", node["Extended_Pictographic"])])
+        os.path.join(DATA, "emoji-data.txt"), "emoji-data.txt (Extended_Pictographic and Emoji_Presentation only)",
+        node_src, icu.version, [
+            ("Extended_Pictographic", node["Extended_Pictographic"]),
+            ("Emoji_Presentation", node["Emoji_Presentation"]),
+        ])
     write_binary(
         os.path.join(DATA, "PropList.txt"), "PropList.txt (Ideographic only)",
         node_src, icu.version, [("Ideographic", node["Ideographic"])])

@@ -13,7 +13,7 @@
 //! shaping style (a remounted row's label, a repeated button title) reuses
 //! the shaping of its earlier paragraph.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -61,7 +61,7 @@ struct Entry {
     spans: Vec<TextSpan>,
     kind: ParagraphKind,
     /// Shaped on first use.
-    paragraph: OnceCell<Paragraph>,
+    paragraph: OnceCell<Result<Paragraph, super::FontError>>,
     /// Recent measurements.
     heights: Vec<Height>,
 }
@@ -79,11 +79,44 @@ impl Entry {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
+pub(crate) struct ShapingFailures {
+    pub(crate) values: Vec<(NodeId, super::FontError)>,
+    memory: crate::base::memory::Memory,
+    allocation: crate::base::memory::Allocation,
+}
+impl ShapingFailures {
+    fn new(memory: crate::base::memory::Memory) -> Self {
+        let allocation = memory.own(0);
+        Self { values: Vec::new(), memory, allocation }
+    }
+    fn weigh(&mut self) {
+        self.allocation.resize(self.values.capacity() * std::mem::size_of::<(NodeId, super::FontError)>());
+    }
+}
+
+#[derive(Debug)]
 pub struct TextMeasurer {
     fonts: FontRegistry,
+    font_owner: Rc<crate::text::registry::FontOwnership>,
+    failures: RefCell<ShapingFailures>,
     nodes: BTreeMap<NodeId, Entry>,
     cache: ShapeCache,
+}
+
+impl Clone for TextMeasurer {
+    fn clone(&self) -> Self {
+        let mut failures = ShapingFailures::new(self.font_owner.allocation_memory());
+        failures.values = self.failures.borrow().values.clone();
+        failures.weigh();
+        Self {
+            fonts: self.fonts.clone(),
+            font_owner: Rc::clone(&self.font_owner),
+            failures: RefCell::new(failures),
+            nodes: self.nodes.clone(),
+            cache: self.cache.clone(),
+        }
+    }
 }
 
 impl TextMeasurer {
@@ -97,13 +130,54 @@ impl TextMeasurer {
     }
 
     pub fn new(fonts: FontRegistry) -> TextMeasurer {
-        TextMeasurer { fonts, nodes: BTreeMap::new(), cache: ShapeCache::new(SHAPE_CACHE_BYTES) }
+        let memory = crate::base::memory::Memory::default();
+        let font_owner = crate::text::registry::FontOwnership::new(&fonts, memory.clone());
+        let mut cache = ShapeCache::new(SHAPE_CACHE_BYTES);
+        cache.retain_fonts(Rc::clone(&font_owner));
+        TextMeasurer {
+            fonts,
+            font_owner,
+            failures: RefCell::new(ShapingFailures::new(memory)),
+            nodes: BTreeMap::new(),
+            cache,
+        }
     }
 
     /// The faces paragraphs shape with; `&FontRegistry` is the paint
     /// `GlyphSource`.
     pub fn fonts(&self) -> &FontRegistry {
         &self.fonts
+    }
+
+    /// Prepare before adopting: an invalid registry never replaces the old source.
+    pub(crate) fn install_package_fonts(
+        &mut self,
+        fonts: &super::package::PackageFonts,
+        memory: crate::base::memory::Memory,
+    ) -> Result<(), super::FontError> {
+        let mut registry = self.fonts.clone();
+        registry.install_packages(fonts)?;
+        let font_owner = crate::text::registry::FontOwnership::new(&registry, memory.clone());
+        self.fonts = registry;
+        self.font_owner = font_owner;
+        // New actual source cut: derived caches/entries re-admit on its
+        // owner. Frozen paragraphs outside this measurer keep the old owner.
+        self.cache = ShapeCache::new(SHAPE_CACHE_BYTES);
+        self.cache.retain_fonts(Rc::clone(&self.font_owner));
+        for entry in self.nodes.values_mut() {
+            let _ = entry.paragraph.take();
+            entry.heights.clear();
+        }
+        let failures = self.failures.get_mut();
+        failures.memory = memory.clone();
+        failures.allocation =
+            memory.own(failures.values.capacity() * std::mem::size_of::<(NodeId, super::FontError)>());
+        Ok(())
+    }
+
+    /// Retained parsed-font ownership bounds, separate from shape-cache bytes.
+    pub fn font_memory_bounds(&self) -> (usize, usize) {
+        self.font_owner.bounds()
     }
 
     /// The actual displayed input and secure shaping fact, before unmount.
@@ -136,12 +210,13 @@ impl TextMeasurer {
             if layout_spans(&entry.spans, &entry.style, kind) == layout_spans(spans, style, kind) {
                 entry.spans.clear();
                 entry.spans.extend_from_slice(spans);
-                if let Some(paragraph) = entry.paragraph.get_mut() {
+                if let Some(Ok(paragraph)) = entry.paragraph.get_mut() {
                     paragraph.update_spans(spans);
                 }
                 return false;
             }
         }
+        self.forget_failure(node);
         let entry = Entry {
             text: Rc::clone(text),
             style: *style,
@@ -156,17 +231,19 @@ impl TextMeasurer {
 
     /// Forgets a node; returns whether it had text.
     pub fn remove(&mut self, node: NodeId) -> bool {
+        self.forget_failure(node);
         self.nodes.remove(&node).is_some()
     }
 
     /// Keeps only the nodes `keep` accepts.
     pub fn retain(&mut self, mut keep: impl FnMut(NodeId) -> bool) {
         self.nodes.retain(|&node, _| keep(node));
+        self.failures.get_mut().values.retain(|(node, _)| self.nodes.contains_key(node));
     }
 
     /// Whether a node's paragraph has been shaped since its text was set.
     pub fn is_shaped(&self, node: NodeId) -> bool {
-        self.nodes.get(&node).is_some_and(|e| e.paragraph.get().is_some())
+        self.nodes.get(&node).is_some_and(|e| matches!(e.paragraph.get(), Some(Ok(_))))
     }
 
     /// A node's paragraph, shaped now when it was not yet. It is laid out
@@ -174,7 +251,7 @@ impl TextMeasurer {
     /// box.
     pub fn paragraph(&self, node: NodeId) -> Option<&Paragraph> {
         let entry = self.nodes.get(&node)?;
-        Some(entry.paragraph.get_or_init(|| entry.build(&self.fonts)))
+        entry.paragraph.get_or_init(|| self.admit_paragraph(node, entry.build(&self.fonts))).as_ref().ok()
     }
 
     /// A node's paragraph, shaped, and its measurements.
@@ -183,34 +260,111 @@ impl TextMeasurer {
         if entry.paragraph.get().is_none() {
             let paragraph =
                 self.cache.paragraph_spans(&self.fonts, &entry.text, &entry.style, entry.kind, &entry.spans);
-            entry.paragraph = OnceCell::from(paragraph);
+            let result = match paragraph.error().cloned() {
+                Some(error) => {
+                    let failures = self.failures.get_mut();
+                    failures.values.push((node, error.clone()));
+                    failures.weigh();
+                    entry.heights = Vec::new();
+                    Err(error)
+                }
+                None => Ok(paragraph),
+            };
+            entry.paragraph = OnceCell::from(result);
         }
-        Some((entry.paragraph.get_mut()?, &mut entry.heights))
+        Some((entry.paragraph.get_mut()?.as_mut().ok()?, &mut entry.heights))
+    }
+
+    fn admit_paragraph(&self, node: NodeId, mut paragraph: Paragraph) -> Result<Paragraph, super::FontError> {
+        paragraph.retain_fonts(Rc::clone(&self.font_owner));
+        match paragraph.error().cloned() {
+            Some(error) => {
+                let mut failures = self.failures.borrow_mut();
+                failures.values.push((node, error.clone()));
+                failures.weigh();
+                Err(error)
+            }
+            None => Ok(paragraph),
+        }
+    }
+
+    fn forget_failure(&mut self, node: NodeId) {
+        self.failures.get_mut().values.retain(|(pending, _)| *pending != node);
+    }
+
+    /// Move the sparse actual-consumption reports together with their capacity
+    /// owner. No callback runs while the queue's RefCell is borrowed.
+    pub(crate) fn take_failures(&self) -> ShapingFailures {
+        let mut failures = self.failures.borrow_mut();
+        let empty = ShapingFailures::new(failures.memory.clone());
+        std::mem::replace(&mut *failures, empty)
     }
 
     /// Lays a node's paragraph out in its final content box (for a text
     /// input, the box it scrolls in) and returns it for paint and queries.
     pub fn place(&mut self, node: NodeId, frame: TextBox) -> Option<&Paragraph> {
-        let (paragraph, _) = self.shaped(node)?;
-        paragraph.layout(frame);
-        Some(paragraph)
+        let error = {
+            let (paragraph, _) = self.shaped(node)?;
+            paragraph.admit(frame).err()
+        };
+        if let Some(error) = error {
+            self.reject_layout(node, error);
+            return None;
+        }
+        self.forget_failure(node);
+        self.nodes.get(&node)?.paragraph.get()?.as_ref().ok()
+    }
+
+    fn reject_layout(&mut self, node: NodeId, error: super::FontError) {
+        self.forget_failure(node);
+        if let Some(entry) = self.nodes.get_mut(&node) {
+            // Keep the valid immutable whole shape and the failed box fact.
+            // A different box must retry, including frozen/ghost placement.
+            entry.heights.clear();
+        }
+        let failures = self.failures.get_mut();
+        failures.values.push((node, error));
+        failures.weigh();
     }
 
     /// The fit height and first baseline at `width`.
     fn measure(&mut self, node: NodeId, width: f64) -> (f64, Option<f64>) {
-        let Some((paragraph, heights)) = self.shaped(node) else { return (0.0, None) };
-        let key = width.to_bits();
-        if let Some(&(_, height, baseline)) = heights.iter().find(|(k, _, _)| *k == key) {
-            return (height, baseline);
+        let result = {
+            let Some((paragraph, heights)) = self.shaped(node) else { return (0.0, None) };
+            let key = width.to_bits();
+            if paragraph.error().is_some() {
+                paragraph.layout(TextBox::new(Some(width), None));
+            }
+            if paragraph.error().is_none()
+                && let Some(&(_, height, baseline)) = heights.iter().find(|(k, _, _)| *k == key)
+            {
+                Ok((height, baseline))
+            } else {
+                paragraph.layout(TextBox::new(Some(width), None));
+                match paragraph.error().cloned() {
+                    Some(error) => Err(error),
+                    None => {
+                        let height = paragraph.visible_height();
+                        let baseline = paragraph.first_baseline();
+                        if heights.len() >= REMEMBERED_WIDTHS {
+                            heights.remove(0);
+                        }
+                        heights.push((key, height, baseline));
+                        Ok((height, baseline))
+                    }
+                }
+            }
+        };
+        match result {
+            Ok(value) => {
+                self.forget_failure(node);
+                value
+            }
+            Err(error) => {
+                self.reject_layout(node, error);
+                (0.0, None)
+            }
         }
-        paragraph.layout(TextBox::new(Some(width), None));
-        let height = paragraph.visible_height();
-        let baseline = paragraph.first_baseline();
-        if heights.len() >= REMEMBERED_WIDTHS {
-            heights.remove(0);
-        }
-        heights.push((key, height, baseline));
-        (height, baseline)
     }
 }
 
@@ -427,24 +581,27 @@ mod tests {
     #[test]
     fn a_paragraph_shaped_on_use_is_the_one_built_up_front() {
         let fonts = FontRegistry::bundled().unwrap();
-        let mut m = measurer();
+        let mut m = TextMeasurer::new(fonts.clone());
         let frames = [TextBox::new(Some(60.0), Some(30.0)), TextBox::new(Some(400.0), None)];
         for (index, (text, style, kind)) in inputs().into_iter().enumerate() {
             let node = index as NodeId;
             m.set(node, &text.into(), &style, kind);
             let mut expected = Paragraph::new(&fonts, text, &style, kind);
+            // Compare the same native ownership and actual placement phase.
+            expected.retain_fonts(Rc::clone(&m.font_owner));
             // Measured at one width, then placed in its box.
             let height = m.height_for_width(node, 60.0);
             expected.layout(TextBox::new(Some(60.0), None));
             assert_eq!(height, expected.visible_height());
             for frame in frames {
-                expected.layout(frame);
+                expected.admit(frame).unwrap();
                 let placed = m.place(node, frame).unwrap();
                 assert_eq!(format!("{placed:?}"), format!("{expected:?}"), "{text:?} {style:?} {kind:?}");
             }
             // Asked for before any use: laid out in an unbounded box.
             m.set(node, &format!("{text}.").into(), &style, kind);
-            let fresh = Paragraph::new(&fonts, &format!("{text}."), &style, kind);
+            let mut fresh = Paragraph::new(&fonts, &format!("{text}."), &style, kind);
+            fresh.retain_fonts(Rc::clone(&m.font_owner));
             assert_eq!(format!("{:?}", m.paragraph(node).unwrap()), format!("{fresh:?}"));
         }
     }

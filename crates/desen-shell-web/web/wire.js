@@ -5,7 +5,7 @@
 // u32 fields are Numbers, byte strings are Uint8Array, enums are the spec's
 // kebab-case names, optional values are null.
 
-export const WIRE_VERSION = 5;
+export const WIRE_VERSION = 6;
 export const MAX_NESTING = 256;
 
 export const POINTER_PHASE = ['down', 'move', 'up', 'cancel', 'leave'];
@@ -59,7 +59,7 @@ const INPUT = [
 const TEXT_EVENT = ['insert', 'delete', 'compose', 'compose-end', 'compose-cancel', 'replace', 'select'];
 const RESPONSE_PART = ['head', 'chunk', 'progress', 'end', 'error'];
 const DATA_PART = ['update', 'end', 'error', 'cancelled'];
-const OUTPUT = ['none', 'load', 'tick', 'rejected'];
+const OUTPUT = ['none', 'load', 'tick', 'rejected', 'media'];
 const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
@@ -931,6 +931,10 @@ export function decodeOutput(bytes) {
         diagnostics: r.list(() => readDiagnostic(r)),
       };
       break;
+    case 'media':
+      out = { type, frame: r.option(() => ({ width: r.u32(), height: r.u32(),
+        damage: r.list(() => ({ x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32() })) })) };
+      break;
     case 'rejected':
       out = { type, reason: r.str() };
       break;
@@ -971,6 +975,12 @@ export function encodeOutput(out) {
       w.option(out.schedule.due, w.f64);
       w.bool(out.schedule.vsync);
       w.list(out.diagnostics, (d) => writeDiagnostic(w, d));
+      break;
+    case 'media':
+      w.option(out.frame, (f) => {
+        w.varint(f.width); w.varint(f.height);
+        w.list(f.damage, (r) => { w.varint(r.x); w.varint(r.y); w.varint(r.width); w.varint(r.height); });
+      });
       break;
     case 'rejected':
       w.str(out.reason);

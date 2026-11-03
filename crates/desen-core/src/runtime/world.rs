@@ -516,6 +516,10 @@ pub(crate) enum NodeKind {
         thing: ThingRef,
         leaf: Leaf,
     },
+    MediaInput {
+        thing: ThingRef,
+        source: Leaf,
+    },
     Effective {
         thing: ThingRef,
         leaf: Leaf,
@@ -632,6 +636,7 @@ pub(crate) struct Mark {
     pub history: super::history::Checkpoint,
     pub requests: super::requests::Checkpoint,
     pub timers: usize,
+    pub media: usize,
 }
 
 /// An open transaction (07 §4): what rolling it back as a whole restores
@@ -639,6 +644,7 @@ pub(crate) struct Mark {
 #[derive(Debug, Default)]
 pub(crate) struct Txn {
     pub images: super::images::Checkpoint,
+    pub media: usize,
     /// The shell result being committed in a data transaction.
     pub data: Option<u64>,
     pub source_data: Option<NodeId>,
@@ -963,6 +969,7 @@ pub(crate) struct World {
     pub history: super::history::Histories,
     pub requests: super::requests::Requests,
     pub images: super::images::Catalog,
+    pub media: Option<Box<super::media::Media>>,
     pub selections: super::selection::Scopes,
     pub diagnostics: Vec<Diagnostic>,
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
@@ -1205,6 +1212,9 @@ impl World {
             + self.program_bytes()
             + g.sole_bytes()
             + self.images.allocation_bounds().0
+            + self.media.as_ref().map_or(0, |media| {
+                media.heap_bytes(Count::Least, &mut crate::base::hash::WordSet::default())
+            })
             + self.selections.owned_bytes(Count::Least);
         if held > room {
             room += self.thing_bytes(Count::Least);
@@ -1326,6 +1336,7 @@ impl World {
             history,
             requests,
             images,
+            media,
             selections,
             diagnostics,
             reported,
@@ -1565,6 +1576,7 @@ impl World {
         part("history", history.heap_bytes(seen));
         part("requests", requests.heap_bytes());
         part("image resources", images.allocation_bounds().1);
+        part("media resources", media.as_ref().map_or(0, |media| media.heap_bytes(Count::Most, seen)));
         part("selection scopes", selections.heap_bytes(seen));
         part("drawings", drawings.held());
         let replaced_held = replaced.iter().map(|value| value.heap_bytes(seen)).sum::<usize>();
@@ -1627,6 +1639,7 @@ impl World {
             "history" => let_go(&mut self.history, super::history::Histories::default()),
             "requests" => let_go(&mut self.requests, super::requests::Requests::default()),
             "image resources" => let_go(&mut self.images, super::images::Catalog::default()),
+            "media resources" => let_go(&mut self.media, None),
             "selection scopes" => let_go(&mut self.selections, super::selection::Scopes::default()),
             "drawings" => let_go(&mut self.drawings, super::canvas::Drawings::default()),
             "replaced" => let_go(&mut self.replaced, Vec::new()),

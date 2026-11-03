@@ -52,6 +52,7 @@ pub(crate) struct Delivery {
 #[derive(Debug, Default)]
 pub(crate) struct Requests {
     next_id: u64,
+    frame_ids: Option<crate::paint::FrameIds>,
     handles: BTreeMap<u64, Handle>,
     files: BTreeMap<u64, WeakFileRef>,
     active: BTreeSet<u64>,
@@ -63,6 +64,7 @@ pub(crate) struct Requests {
     pub adapter: Option<Adapter>,
     pub system_allowed: Option<bool>,
     pub forwarded: super::forwarded_system::Forwarded,
+    pub forwarded_media: Option<Box<super::forwarded_system::Forwarded>>,
     pub sources: super::sources::Sources,
     clipboard: Option<ClipboardEntry>,
     pending_copies: Vec<ClipboardEntry>,
@@ -110,6 +112,14 @@ impl Requests {
     }
     pub(crate) fn continue_after(&mut self, cursor: u64) {
         self.next_id = self.next_id.max(cursor);
+        if let Some(ids) = &self.frame_ids {
+            ids.continue_after(self.next_id);
+        }
+    }
+
+    pub(crate) fn share_frame_ids(&mut self, ids: &crate::paint::FrameIds) {
+        ids.continue_after(self.next_id);
+        self.frame_ids = Some(ids.clone());
     }
 
     /// Source options can lend actual immutable File values, never a map
@@ -147,6 +157,13 @@ impl Requests {
             }
             _ => {}
         }
+    }
+
+    pub(crate) fn owns_file(&self, file: &FileRef) -> bool {
+        file.shell_reference()
+            .and_then(|id| self.files.get(&id))
+            .and_then(WeakFileRef::upgrade)
+            .is_some_and(|held| FileRef::ptr_eq(&held, file))
     }
 
     pub(crate) fn close_drag_offer(&mut self, id: u64) {
@@ -253,7 +270,7 @@ impl Requests {
     }
 
     pub(crate) fn allocate_id(&mut self) -> u64 {
-        self.next_id += 1;
+        self.next_id = self.frame_ids.as_ref().map_or_else(|| self.next_id + 1, |ids| ids.next());
         self.next_id
     }
 
@@ -271,6 +288,7 @@ impl Requests {
         use std::mem::size_of;
         let Requests {
             next_id: _,
+            frame_ids: _,
             handles,
             files,
             active,
@@ -282,6 +300,7 @@ impl Requests {
             adapter: _,
             system_allowed: _,
             forwarded,
+            forwarded_media,
             sources,
             clipboard: _,
             pending_copies,
@@ -330,6 +349,9 @@ impl Requests {
             + authorization.heap_bytes(&mut seen)
             + sources.heap_bytes()
             + forwarded.heap_bytes()
+            + forwarded_media
+                .as_ref()
+                .map_or(0, |media| size_of::<super::forwarded_system::Forwarded>() + media.heap_bytes())
             + retained_http
             + handles
                 .values()
@@ -728,8 +750,7 @@ pub(crate) fn invoke(
         denial = Some("The embedded package denies system requests.");
     }
     let open = cx.w.requests.active.len();
-    cx.w.requests.next_id += 1;
-    let id = cx.w.requests.next_id;
+    let id = cx.w.requests.allocate_id();
     let reference = HandleRef::new(id, result_type, cx.w.requests.released.clone());
     let cell = g.cell(fields(id, "pending", Value::None, Value::None));
     let updates_progress = matches!(&request, Some(Request::FileSave { url: Some(_), .. }))
@@ -910,8 +931,7 @@ fn cancelled_fields(reference: &HandleRef, before: &Value, types: &crate::compil
 }
 
 pub(crate) fn timer_handle(cx: &mut Cx<'_>, g: &mut G, repeating: bool) -> HandleRef {
-    cx.w.requests.next_id += 1;
-    let id = cx.w.requests.next_id;
+    let id = cx.w.requests.allocate_id();
     let reference = HandleRef::new(id, Type::None, cx.w.requests.released.clone());
     let cell = g.cell(fields(id, if repeating { "streaming" } else { "pending" }, Value::None, Value::None));
     cx.w.requests.handles.insert(
@@ -1161,6 +1181,9 @@ fn reply_value(
 /// Applies a shell reply in the caller's data task. Download progress is
 /// live; a terminal result delivers once and ignores subsequent replies.
 pub(crate) fn data(cx: &mut Cx<'_>, g: &mut G, reply: &DataReply) {
+    if super::media::response(cx, g, reply) {
+        return;
+    }
     let Some(handle) = cx.w.requests.handles.get(&reply.request) else { return };
     let (reference, cell, sent, updates_progress) =
         (handle.reference.clone(), handle.cell, handle.sent, handle.updates_progress);
@@ -1953,6 +1976,7 @@ impl Requests {
         }
         record([
             ("next", uint(self.next_id)),
+            ("frame_cursor", optional(self.frame_ids.as_ref(), |i| uint(i.oracle_cursor()))),
             (
                 "handles",
                 sequence(self.handles.iter().map(|(&id, h)| {
@@ -2026,6 +2050,7 @@ impl Requests {
             ("invoked", sequence(self.invoked.iter().map(|&id| uint(id)))),
             ("authorization", self.authorization.oracle_snapshot()),
             ("forwarded", self.forwarded.oracle_snapshot(o)),
+            ("forwarded_media", optional(self.forwarded_media.as_ref(), |media| media.oracle_snapshot(o))),
             ("sources", self.sources.oracle_snapshot(o)),
             ("samples", optional(self.samples.as_ref(), |s| s.oracle_snapshot(o))),
         ])

@@ -84,6 +84,7 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
             }
             NodeKind::Held { thing, leaf } => super::props::release(cx, g, thing, leaf),
             NodeKind::ImageInput { thing, leaf } => super::images::changed(cx, thing, leaf),
+            NodeKind::MediaInput { thing, source } => super::media::changed(cx, thing, source),
             _ => {}
         }
     }
@@ -93,6 +94,7 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
     }
     cx.w.requests.sources.pending()
         || super::images::pending(cx)
+        || super::media::pending(cx)
         || !cx.w.pending_navigation.is_empty()
         || cx.w.slots.iter().flatten().any(|s| s.dirty)
         || cx.w.copies.iter().flatten().any(|c| c.dirty)
@@ -137,6 +139,7 @@ pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
     super::sources::maintain(cx, g);
     super::dispatch::visibility_changed(cx, g);
     super::images::maintain(cx, g);
+    super::media::maintain(cx, g);
     super::dispatch::drain(cx, g);
     transaction::close(cx, g);
 }
@@ -163,6 +166,7 @@ pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
 fn end_one(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     transaction::close(cx, g);
     settle(cx, g);
+    super::media::activation(cx);
     loop {
         super::sources::bind_task(cx.w);
         if !super::sources::loads_ready(cx.w) || !start_follow_up(cx) {

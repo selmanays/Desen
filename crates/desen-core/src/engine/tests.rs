@@ -13,6 +13,8 @@ use desen_frame::{
 
 use super::scene::{Geometry, Scene, SceneThing, Space, ThingId};
 use super::*;
+
+mod package_fonts;
 use desen_frame::{TextEvent, TextInputPhase, TextRange};
 
 use crate::runtime::BindSource;
@@ -2657,3 +2659,12 @@ mod vector_svg;
 mod lifecycle_update;
 
 mod action_timers;
+
+mod authored_media;
+
+mod canvas_shapes;
+
+mod color_fonts;
+
+mod font_failures;
+mod font_outline_faults;

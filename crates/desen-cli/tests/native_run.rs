@@ -50,6 +50,11 @@ impl Fixture {
         fs::write(source.join("package.dsn"), MANIFEST).unwrap();
         fs::write(source.join("pages/home.dsn"), HOME).unwrap();
         fs::write(web.join("index.html"), INDEX).unwrap();
+        fs::write(
+            web.join("THIRD-PARTY-NOTICES.txt"),
+            include_bytes!("../../desen-core/fonts/THIRD-PARTY-NOTICES.txt"),
+        )
+        .unwrap();
         fs::write(web.join("desen_shell_web.wasm"), [0, 97, 115, 109, 1, 0, 0, 0]).unwrap();
         for name in SCRIPTS {
             fs::write(web.join(name), format!("// installed {name}\n")).unwrap();
@@ -116,7 +121,29 @@ impl Running {
         let public_origin = command
             .get_args()
             .any(|arg| arg.to_str().is_some_and(|arg| arg == "--origin" || arg.starts_with("--origin=")));
+        let proof = std::env::var_os("DESEN_PROOF_CLI_CHILD").map(|_| {
+            let path = PathBuf::from(command.get_program()).canonicalize().unwrap();
+            let digest = sha256(&fs::read(&path).unwrap())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            (path, digest)
+        });
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        if let Some((path, digest)) = proof {
+            let witness = Json::Object(
+                [
+                    ("program".into(), Json::String(path.to_str().unwrap().into())),
+                    ("sha256".into(), Json::String(digest)),
+                    ("pid".into(), Json::Number(f64::from(child.id()))),
+                    ("parent_pid".into(), Json::Number(f64::from(std::process::id()))),
+                ]
+                .into(),
+            );
+            std::io::stderr()
+                .write_all(format!("DESEN_CLI_CHILD {}\n", witness.to_text()).as_bytes())
+                .unwrap();
+        }
         let (sender, receiver) = mpsc::channel();
         let stdout = child.stdout.take().unwrap();
         let stdout_thread = thread::spawn(move || {
@@ -248,6 +275,31 @@ fn runtime_path(options: &Json) -> &str {
         Some(Json::String(path)) => path,
         value => panic!("the installed runtime needs its own content-versioned URL: {value:?}"),
     }
+}
+
+#[test]
+fn native_run_serves_exact_font_notices_in_its_immutable_runtime_namespace() {
+    let f = Fixture::new();
+    let expected = fs::read(f.web.join("THIRD-PARTY-NOTICES.txt")).unwrap();
+    let running = f.start();
+    let page = running.get("/");
+    let options = start_options(&page);
+    let prefix = runtime_path(&options);
+    let url = format!("{prefix}THIRD-PARTY-NOTICES.txt");
+    let reply = running.get(&url);
+    assert_eq!(reply.status, 200, "a compiled runtime must deliver its font licenses");
+    assert_eq!(reply.bytes, expected);
+    assert_eq!(reply.headers["content-type"], "text/plain; charset=utf-8");
+    assert_eq!(reply.headers["cache-control"], "public, max-age=31536000, immutable");
+    let unchanged = running.exchange("GET", &url, &[("If-None-Match", &reply.headers["etag"])]);
+    assert_eq!(unchanged.status, 304);
+    assert!(unchanged.bytes.is_empty());
+    fs::write(f.web.join("THIRD-PARTY-NOTICES.txt"), b"changed notice").unwrap();
+    assert_eq!(running.get(&url).bytes, expected, "a running namespace keeps its immutable source cut");
+    let reopened = f.start();
+    let new_page = reopened.get("/");
+    let new_options = start_options(&new_page);
+    assert_ne!(runtime_path(&new_options), prefix, "font notice bytes participate in runtime identity");
 }
 
 #[test]

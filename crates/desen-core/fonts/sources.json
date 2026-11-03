@@ -1,0 +1,235 @@
+{
+  "engine_minor": "0.8.0",
+  "font_bytes_modified": false,
+  "fonts_and_full_licenses": [
+    {
+      "file": "COPYING.Liberation1.txt",
+      "bytes": 17987,
+      "sha256": "ab15fd526bd8dd18a9e77ebc139656bf4d33e97fc7238cd11bf60e2b9b8666c6",
+      "source": "See original upstream license text and FONTS.md"
+    },
+    {
+      "file": "LICENSE.GoogleSans.OFL.txt",
+      "bytes": 4397,
+      "sha256": "831b6e041705873c3e6efb18c4c96202bc41c8be42a456d3d26c47abf14816d0",
+      "source": "https://raw.githubusercontent.com/googlefonts/googlesans/main/OFL.txt"
+    },
+    {
+      "file": "LICENSE.Liberation1.txt",
+      "bytes": 4012,
+      "sha256": "c40dd6adebad817defd68c7edad151d9c13d2ac3b4e1790ce2b727b024438b6d",
+      "source": "See original upstream license text and FONTS.md"
+    },
+    {
+      "file": "LICENSE.NotoSans.OFL.txt",
+      "bytes": 4396,
+      "sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a",
+      "source": "See original upstream license text and FONTS.md"
+    },
+    {
+      "file": "LICENSE.NotoSansCoptic.OFL.txt",
+      "bytes": 4382,
+      "sha256": "322570ceef6e9935b2422470682e42481903eb444fc416455c32c2c3c888c78c",
+      "source": "See original upstream license text and FONTS.md"
+    },
+    {
+      "file": "LICENSE.NotoSansMath.OFL.txt",
+      "bytes": 4380,
+      "sha256": "c9c63b8ed6cf76b2ce0c58b241acfc1195c2c928334c989c7047cbdac58773d9",
+      "source": "See original upstream license text and FONTS.md"
+    },
+    {
+      "file": "LICENSE.NotoSansMono.OFL.txt",
+      "bytes": 4396,
+      "sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a",
+      "source": "See original upstream license text and FONTS.md"
+    },
+    {
+      "file": "LICENSE.NotoSansSymbols.OFL.txt",
+      "bytes": 4383,
+      "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0",
+      "source": "See original upstream license text and FONTS.md"
+    },
+    {
+      "file": "LICENSE.NotoSansSymbols2.OFL.txt",
+      "bytes": 4383,
+      "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0",
+      "source": "See original upstream license text and FONTS.md"
+    },
+    {
+      "file": "LICENSE.OpenMoji.txt",
+      "bytes": 20137,
+      "sha256": "5e436ff8ffbb77d8607220e9bce20c8915d860010feeb6c1ebef5a85688e9b39",
+      "source": "https://raw.githubusercontent.com/hfg-gmuend/openmoji/16.0.0/LICENSE.txt"
+    },
+    {
+      "file": "NotoSans-Bold.ttf",
+      "bytes": 838072,
+      "sha256": "3a08a47daa00cade516425c15c57615aef2fd418ec9811a7b9f465088f92cc05",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip"
+    },
+    {
+      "file": "NotoSans-BoldItalic.ttf",
+      "bytes": 853344,
+      "sha256": "2e34b41a4b9c234b1be7dff6d06cba18811ecb694b41350873edf0ec16a0f0fa",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip"
+    },
+    {
+      "file": "NotoSans-Italic.ttf",
+      "bytes": 845312,
+      "sha256": "126522ae1bb9cd92120287fc47dfc74ef981e73931d93e52c565fb7e09b2d74a",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip"
+    },
+    {
+      "file": "NotoSans-Medium.ttf",
+      "bytes": 824408,
+      "sha256": "1d1570dd66d70cbcd56646c55580c3cc453c7abc505534230c165f93b55ad394",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip"
+    },
+    {
+      "file": "NotoSans-MediumItalic.ttf",
+      "bytes": 838056,
+      "sha256": "b49c370b3809895db3d35e235c1f4d521dc85605b2aacfccb3c62a81290886e9",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip"
+    },
+    {
+      "file": "NotoSans-Regular.ttf",
+      "bytes": 825628,
+      "sha256": "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip"
+    },
+    {
+      "file": "NotoSans-SemiBold.ttf",
+      "bytes": 830444,
+      "sha256": "bfcab863fec70318e9af8ead5266176a5231a77e693dacfc10f572754f9463a6",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip"
+    },
+    {
+      "file": "NotoSans-SemiBoldItalic.ttf",
+      "bytes": 843368,
+      "sha256": "b06c11c6808966131714624ec2aaf5767b596fd6c4b709245cdab391aaf96d8f",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip"
+    },
+    {
+      "file": "NotoSansCoptic-Regular.ttf",
+      "bytes": 31368,
+      "sha256": "37712bf2c7e2d0b9597769663a7b7db97a7845a34ae1bff85d8285a45a4771c0",
+      "source": "https://github.com/notofonts/coptic/releases/tag/NotoSansCoptic-v2.004"
+    },
+    {
+      "file": "NotoSansMath-Regular.ttf",
+      "bytes": 657440,
+      "sha256": "b127e84699212b6b2ef50aff58e0ebebeec04ffe6db1b9eb9e209c8c3d97b4aa",
+      "source": "https://github.com/notofonts/math/releases/download/NotoSansMath-v3.000/NotoSansMath-v3.000.zip"
+    },
+    {
+      "file": "NotoSansMono-Bold.ttf",
+      "bytes": 387484,
+      "sha256": "1100772b2f79c102402a1011df5e2226517d0f40ac553a25fb12fdbad8c11b85",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSansMono-v2.014/NotoSansMono-v2.014.zip"
+    },
+    {
+      "file": "NotoSansMono-Regular.ttf",
+      "bytes": 388660,
+      "sha256": "87f8ce0522a6c99b743ee5fc75b4073cfdd575639119672828b7b9944b65b4f4",
+      "source": "https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSansMono-v2.014/NotoSansMono-v2.014.zip"
+    },
+    {
+      "file": "NotoSansSymbols-Bold.ttf",
+      "bytes": 146136,
+      "sha256": "e1e81b03028777dcf556dc22c18cb34c8e8cecdca66a494d7a0dae02f7f491df",
+      "source": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols-v2.003"
+    },
+    {
+      "file": "NotoSansSymbols-Medium.ttf",
+      "bytes": 145512,
+      "sha256": "89cdcb8f8d1d478a204a0fff1d9570768ecfc6256eac98088f178830d693dc19",
+      "source": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols-v2.003"
+    },
+    {
+      "file": "NotoSansSymbols-Regular.ttf",
+      "bytes": 145508,
+      "sha256": "6eea9cb4cd39269ea9f95ba5c2735f80ae74049dfc9e1a7c932a5cfc8f0c3030",
+      "source": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols-v2.003"
+    },
+    {
+      "file": "NotoSansSymbols-SemiBold.ttf",
+      "bytes": 146220,
+      "sha256": "ba7f7e3902f55ea4832c29984e08766b26e2883ff4ef6ef92c55ecac1dad33dc",
+      "source": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols-v2.003"
+    },
+    {
+      "file": "NotoSansSymbols2-Regular.ttf",
+      "bytes": 671568,
+      "sha256": "c4a0a80f0041ce4be81e2478faad22776d23edb98ae3f0d19bd37044820ecf9d",
+      "source": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols2-v2.008"
+    },
+    {
+      "file": "OpenMoji-color-glyf_colr_0.ttf",
+      "bytes": 2588304,
+      "sha256": "34ecd53936abe2df5e0773ec4dc402ad627e3157e503c382940d82a942e40a8e",
+      "source": "https://raw.githubusercontent.com/hfg-gmuend/openmoji/16.0.0/font/OpenMoji-color-glyf_colr_0/OpenMoji-color-glyf_colr_0.ttf"
+    },
+    {
+      "file": "google-sans-italic.ttf",
+      "bytes": 5143776,
+      "sha256": "a1db7d526878b2d75d3aa4f3f387039ea8102d534de26261282c4efcaf93547a",
+      "source": "Unmodified local GoogleSans-Italic-VariableFont_GRAD,opsz,wght.ttf; Google Sans12.001"
+    },
+    {
+      "file": "google-sans.ttf",
+      "bytes": 4845504,
+      "sha256": "d3224ef61c2411ce6d2eb2b1caca78e4bd48f7371b01b73d246bb2373033fba9",
+      "source": "Unmodified local GoogleSans-VariableFont_GRAD,opsz,wght.ttf; Google Sans12.001"
+    },
+    {
+      "file": "liberation-mono.ttf",
+      "bytes": 108168,
+      "sha256": "3e396ddd3d1c7d3dca1fb16dd64802b32f295f856ac10c0c1f2ab1c738196045",
+      "source": "Unmodified makepad-widgets1.0.0 resources/LiberationMono-Regular.ttf; Liberation1.04"
+    }
+  ],
+  "upstream_sources": [
+    {
+      "tag": "NotoSansSymbols2-v2.008",
+      "commit": "25b00f0d3f40873a005287514ba2a48558655314",
+      "published_at": "2023-10-13T11:08:22Z",
+      "url": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols2-v2.008",
+      "assets": [
+        {
+          "name": "NotoSansSymbols2-v2.008.zip",
+          "bytes": 2331441,
+          "url": "https://github.com/notofonts/symbols/releases/download/NotoSansSymbols2-v2.008/NotoSansSymbols2-v2.008.zip"
+        }
+      ]
+    },
+    {
+      "tag": "NotoSansSymbols-v2.003",
+      "commit": "b61fa7f86fb7d4163ee11d46d0977393f98d4f7a",
+      "published_at": "2023-06-27T13:24:27Z",
+      "url": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols-v2.003",
+      "assets": [
+        {
+          "name": "NotoSansSymbols-v2.003.zip",
+          "bytes": 6607022,
+          "url": "https://github.com/notofonts/symbols/releases/download/NotoSansSymbols-v2.003/NotoSansSymbols-v2.003.zip"
+        }
+      ]
+    },
+    {
+      "tag": "NotoSansCoptic-v2.004",
+      "commit": "36a03fda4e7ffd10d8085ae7a7e6c3a1f2b0b021",
+      "published_at": "2023-09-25T11:27:20Z",
+      "url": "https://github.com/notofonts/coptic/releases/tag/NotoSansCoptic-v2.004",
+      "assets": [
+        {
+          "name": "NotoSansCoptic-v2.004.zip",
+          "bytes": 200787,
+          "url": "https://github.com/notofonts/coptic/releases/download/NotoSansCoptic-v2.004/NotoSansCoptic-v2.004.zip"
+        }
+      ]
+    }
+  ],
+  "unicode_test_source": "https://www.unicode.org/Public/emoji/16.0/emoji-test.txt",
+  "unicode_test_sha256": "24f0c534e86cf142e2496953e8f0e46a3e702392911eddcd29c6cced85139697"
+}

@@ -26,6 +26,7 @@ pub struct LoadedDocument {
     pub hash: Digest,
     pub package: Package,
     pub images: crate::runtime::images::Catalog,
+    pub(crate) fonts: crate::text::package::PackageFonts,
     /// Parse warnings, if any; a parse error fails the load instead.
     pub diagnostics: Vec<Diagnostic>,
     /// The archive's entries by path (09 §7.1), which the running package
@@ -141,7 +142,15 @@ pub fn load_document(load: &Load) -> Result<LoadedDocument, LoadError> {
     if diagnostics.iter().any(Diagnostic::is_error) {
         return fail(LoadFailure::Check, DOES_NOT_PARSE, diagnostics);
     }
-    Ok(LoadedDocument { hash, package, images, diagnostics, files, folder: Some(folder) })
+    Ok(LoadedDocument {
+        hash,
+        package,
+        images,
+        fonts: Default::default(),
+        diagnostics,
+        files,
+        folder: Some(folder),
+    })
 }
 
 const DOES_NOT_PARSE: &str = "some of its files do not parse";

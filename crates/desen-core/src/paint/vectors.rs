@@ -18,15 +18,35 @@ pub(crate) enum PathCommand {
 }
 #[derive(Debug, PartialEq)]
 pub(crate) struct Geometry {
-    source: Rc<str>,
+    source: Option<Rc<str>>,
     pub commands: Vec<PathCommand>,
     pub bounds: Option<Rect64>,
     pub valid: bool,
 }
 impl Geometry {
+    pub(crate) fn from_commands(mut commands: Vec<PathCommand>) -> Rc<Self> {
+        let point = |point: Point64| point.x.is_finite() && point.y.is_finite();
+        let valid = commands.iter().all(|command| match *command {
+            PathCommand::Move(p) | PathCommand::Line(p) => point(p),
+            PathCommand::Quad(c, p) => point(c) && point(p),
+            PathCommand::Conic(c, p, w) => point(c) && point(p) && w.is_finite() && w > 0.0,
+            PathCommand::Cubic(c, d, p) => point(c) && point(d) && point(p),
+            PathCommand::Arc { from, values, .. } => point(from) && values.iter().all(|v| v.is_finite()),
+            PathCommand::Close => true,
+        });
+        let bounds = valid.then(|| bounds(&commands)).flatten();
+        if !valid {
+            commands.clear();
+        }
+        Rc::new(Self { source: None, commands, bounds, valid })
+    }
+
     pub(crate) fn read(source: Rc<str>, previous: Option<&Rc<Self>>) -> Rc<Self> {
         if let Some(previous) = previous
-            && (Rc::ptr_eq(&previous.source, &source) || previous.source == source)
+            && previous
+                .source
+                .as_ref()
+                .is_some_and(|previous| Rc::ptr_eq(previous, &source) || *previous == source)
         {
             return previous.clone();
         }
@@ -122,13 +142,13 @@ impl Geometry {
         if !valid {
             commands.clear();
         }
-        Rc::new(Self { source, commands, bounds, valid })
+        Rc::new(Self { source: Some(source), commands, bounds, valid })
     }
     pub(crate) fn owned_bytes(&self) -> usize {
         2 * std::mem::size_of::<usize>()
             + std::mem::size_of::<Self>()
             + self.commands.capacity() * std::mem::size_of::<PathCommand>()
-            + crate::base::bytes::text(self.source.len())
+            + self.source.as_ref().map_or(0, |source| crate::base::bytes::text(source.len()))
     }
     #[cfg(test)]
     pub(crate) fn shared_heap(
@@ -145,7 +165,9 @@ impl Geometry {
         ) else {
             return 0;
         };
-        header + value.commands.capacity() * size_of::<PathCommand>() + count.text(&value.source, seen)
+        header
+            + value.commands.capacity() * size_of::<PathCommand>()
+            + value.source.as_ref().map_or(0, |source| count.text(source, seen))
     }
 }
 #[derive(Debug, Clone, PartialEq)]

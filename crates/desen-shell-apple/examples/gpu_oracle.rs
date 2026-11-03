@@ -92,6 +92,7 @@ fn main() -> Result<(), String> {
     primitive_gradient_oracle()?;
     primitive_path_oracle()?;
     primitive_conic_oracle()?;
+    authored_font_image_oracle()?;
     primitive_stroke_oracle()?;
     primitive_text_oracle()?;
     primitive_shadow_border_oracle()?;
@@ -1645,6 +1646,164 @@ fn primitive_conic_oracle() -> Result<(), String> {
         primitive_pixel(&actual, 5, 5, [255, 0, 0, 255])?;
         primitive_pixel(&actual, 0, 0, [0; 4])?;
         primitive_pixel(&actual, 11, 11, [0; 4])?;
+    }
+    Ok(())
+}
+
+#[cfg(target_vendor = "apple")]
+#[path = "../../desen-shell/tests/fixtures/a7_render.rs"]
+mod authored_a7;
+
+#[cfg(target_vendor = "apple")]
+fn authored_font_image_oracle() -> Result<(), String> {
+    use desen_frame::*;
+    use desen_shell_apple::platform::metal::MetalRenderer;
+    use std::collections::{BTreeMap, BTreeSet};
+    fn same(label: &str, a: &[u8], b: &[u8]) -> Result<(), String> {
+        if a.len() != b.len() {
+            return Err(format!("{label}: byte counts {} != {}", a.len(), b.len()));
+        }
+        if let Some(at) = a.iter().zip(b).position(|(x, y)| x != y) {
+            return Err(format!("{label}: byte{at} actual{} expected{}", a[at], b[at]));
+        }
+        Ok(())
+    }
+    fn no_color_stroke(layer: &mut Layer, colors: &BTreeSet<u64>, empty: &BTreeSet<u64>) -> BTreeSet<u64> {
+        let mut covered = BTreeSet::new();
+        for part in &mut layer.parts {
+            match &mut part.kind {
+                PartKind::Text(text)
+                    if text.stroke.is_some()
+                        && text.glyphs.iter().any(|g| colors.contains(&g.glyph))
+                        && text
+                            .glyphs
+                            .iter()
+                            .all(|g| colors.contains(&g.glyph) || empty.contains(&g.glyph)) =>
+                {
+                    covered.extend(
+                        text.glyphs.iter().filter_map(|g| colors.contains(&g.glyph).then_some(g.glyph)),
+                    );
+                    text.stroke = None;
+                }
+                PartKind::Layer(child) => covered.extend(no_color_stroke(child, colors, empty)),
+                _ => {}
+            }
+        }
+        covered
+    }
+    let frames = authored_a7::frames()?;
+    let mut pool = BTreeMap::<u64, Resource>::new();
+    let mut cpu = desen_render_cpu::Renderer::new();
+    let mut gpu = MetalRenderer::new().map_err(|e| format!("authored Metal init: {e:?}"))?;
+    let mut retained = vec![0; authored_a7::WIDTH as usize * authored_a7::HEIGHT as usize * 4];
+    let mut previous = None;
+    for (index, frame) in frames.iter().enumerate() {
+        for resource in &frame.resources.add {
+            pool.insert(resource.id(), resource.clone());
+        }
+        let report =
+            cpu.render(frame, &mut retained).map_err(|e| format!("authored CPU frame{index}: {e:?}"))?;
+        if !report.skipped.is_empty() {
+            return Err(format!("authored CPU skipped: {report:?}"));
+        }
+        let actual = gpu.render(frame).map_err(|e| format!("authored Metal frame{index}: {e:?}"))?;
+        let mut full = frame.clone();
+        full.resources.add = pool.values().cloned().collect();
+        full.damage = vec![Rect::new(0.0, 0.0, authored_a7::WIDTH as f32, authored_a7::HEIGHT as f32)];
+        let mut expected = vec![0; retained.len()];
+        let report = desen_render_cpu::Renderer::new()
+            .render(&full, &mut expected)
+            .map_err(|e| format!("authored full CPU: {e:?}"))?;
+        if !report.skipped.is_empty() {
+            return Err(format!("authored full CPU skipped: {report:?}"));
+        }
+        let fresh = MetalRenderer::new()
+            .map_err(|e| format!("authored fresh Metal init: {e:?}"))?
+            .render(&full)
+            .map_err(|e| format!("authored fresh Metal frame: {e:?}"))?;
+        same(&format!("CPU retained/full frame{index}"), &retained, &expected)?;
+        same(&format!("Metal retained/full frame{index}"), &actual, &fresh)?;
+        // 09 §3.6 permits different antialiasing between renderer implementations.
+        // Both implementations still have an exact independent retained/full oracle.
+        if index == 0 {
+            for (name, pixels) in [("CPU", &expected), ("Metal", &actual)] {
+                for (label, x0, y0, x1, y1) in [
+                    ("primary", 8, 8, 248, 44),
+                    ("coverage", 8, 48, 248, 88),
+                    ("mono", 8, 94, 248, 134),
+                    ("package Canvas", 8, 150, 248, 202),
+                    ("Unicode16 COLR", 262, 8, 352, 94),
+                ] {
+                    let ink = (y0..y1).any(|y| {
+                        (x0..x1).any(|x| {
+                            let at = (y * authored_a7::WIDTH as usize + x) * 4;
+                            pixels[at..at + 4] != [255, 255, 255, 255]
+                        })
+                    });
+                    if !ink {
+                        return Err(format!("{name} actual authored {label} painted no pixels"));
+                    }
+                }
+                for y in 116..188 {
+                    for x in 264..348 {
+                        let at = (y * authored_a7::WIDTH as usize + x) * 4;
+                        let color = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]][(x - 264) % 3];
+                        if pixels[at..at + 4] != color {
+                            return Err(format!("{name} actual authored PNG tile pixel{x},{y} differs"));
+                        }
+                    }
+                }
+            }
+        }
+        if previous.as_ref() == Some(&actual) {
+            return Err(format!("authored key did not change pixels frame{index}"));
+        }
+        previous = Some(actual.clone());
+        if index == 0 {
+            let colors = pool
+                .iter()
+                .filter_map(|(&id, r)| match r {
+                    Resource::Glyph(g)
+                        if g.color_layers
+                            .as_ref()
+                            .is_some_and(|layers| layers.iter().any(|layer| !layer.commands.is_empty())) =>
+                    {
+                        Some(id)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let empty = pool
+                .iter()
+                .filter_map(|(&id, r)| match r {
+                    Resource::Glyph(g) if g.color_layers.is_none() && g.commands.is_empty() => Some(id),
+                    _ => None,
+                })
+                .collect();
+            let mut plain = full.clone();
+            let covered = no_color_stroke(&mut plain.root, &colors, &empty);
+            if covered != colors {
+                return Err(format!(
+                    "actual COLR stroke owners {covered:?} differ from real color glyphs {colors:?}"
+                ));
+            }
+            let mut plain_cpu = vec![0; expected.len()];
+            let report = desen_render_cpu::Renderer::new()
+                .render(&plain, &mut plain_cpu)
+                .map_err(|e| format!("COLR stroke CPU: {e:?}"))?;
+            if !report.skipped.is_empty() {
+                return Err(format!("COLR stroke CPU skipped: {report:?}"));
+            }
+            let plain_gpu = MetalRenderer::new()
+                .map_err(|e| format!("COLR stroke Metal init: {e:?}"))?
+                .render(&plain)
+                .map_err(|e| format!("COLR stroke Metal: {e:?}"))?;
+            same("actual COLR ignores authored stroke on CPU", &plain_cpu, &expected)?;
+            same("actual COLR ignores authored stroke on Metal", &plain_gpu, &actual)?;
+        }
+        for id in &frame.resources.remove {
+            pool.remove(id);
+        }
     }
     Ok(())
 }

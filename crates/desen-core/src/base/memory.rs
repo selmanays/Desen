@@ -11,6 +11,11 @@ struct Usage {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Memory(Rc<Usage>);
 impl Memory {
+    /// Allocation-ledger identity only, never semantic/oracle equality.
+    pub(crate) fn same_owner(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Exact buffer capacities plus the existing lower container bounds.
     /// Optional caches use this bound, never the upper count.
     pub(crate) fn current(&self) -> usize {
@@ -44,6 +49,9 @@ pub(crate) struct Allocation {
     most: usize,
 }
 impl Allocation {
+    pub(crate) fn bounds(&self) -> (usize, usize) {
+        (self.least, self.most)
+    }
     pub(crate) fn resize(&mut self, bytes: usize) {
         self.resize_bounds(bytes, bytes);
     }

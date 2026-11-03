@@ -89,6 +89,7 @@ pub mod library_instance;
 pub mod library_live;
 pub(crate) mod library_program;
 pub(crate) mod library_sources;
+mod media;
 pub use samples::{SampleInvocation, SourceNotification, SourceRequest};
 
 /// The existing native embedding/canvas depth bound (07 §16).
@@ -575,6 +576,49 @@ impl Runtime {
         mut request: desen_frame::Request,
     ) -> Result<Option<desen_frame::Request>, desen_frame::DataPart> {
         use desen_frame::Request;
+        // Authored media is independent of structure.package.system. The
+        // child already proved its FileRef against its actual weak ledger;
+        // every enclosing world reapplies its effective remote-origin rule.
+        match &request {
+            Request::MediaOpen(open) => {
+                if let desen_frame::MediaSource::Url(url) = &open.source
+                    && !(crate::binding::image_url(url)
+                        && self.w.requests.adapter.as_ref().is_some_and(|adapter| adapter.allows_image(url)))
+                {
+                    return Err(forwarded_system::denied("The media origin is not allowed by the parent."));
+                }
+                let media = self.w.requests.forwarded_media.get_or_insert_with(Box::default);
+                if media.reply(open.id, false).is_some() {
+                    return Err(forwarded_system::denied("The media resource identity is already active."));
+                }
+                // FrameIds is shared with the actual composed window. A
+                // fresh transport id would detach pixels from their resource.
+                media.insert(open.id, owner, open.id);
+                return Ok(Some(request));
+            }
+            Request::MediaUpdate { id, .. } => {
+                if self
+                    .w
+                    .requests
+                    .forwarded_media
+                    .as_ref()
+                    .and_then(|media| media.parent(owner, *id))
+                    .is_none()
+                {
+                    return Err(forwarded_system::denied("The source does not own this media resource."));
+                }
+                return Ok(Some(request));
+            }
+            Request::MediaClose { id } => {
+                let closed =
+                    self.w.requests.forwarded_media.as_mut().and_then(|media| media.cancel(owner, *id));
+                if self.w.requests.forwarded_media.as_ref().is_some_and(|media| media.is_empty()) {
+                    self.w.requests.forwarded_media = None;
+                }
+                return Ok(closed.map(|_| request));
+            }
+            _ => {}
+        }
         if self.w.requests.system_allowed == Some(false) {
             return Err(forwarded_system::denied("The parent package denies embedded system requests."));
         }
@@ -608,17 +652,46 @@ impl Runtime {
         parent: u64,
         terminal: bool,
     ) -> Option<forwarded_system::ForwardRoute> {
-        self.w.requests.forwarded.reply(parent, terminal)
+        // End/Error terminates a fact reply, not the decoder resource.
+        // Keep its owner until MediaClose/retirement; subsequent close and
+        // stale facts must still follow this resource's original generation.
+        let route = self.w.requests.forwarded_media.as_mut().and_then(|media| media.reply(parent, false));
+        if self.w.requests.forwarded_media.as_ref().is_some_and(|media| media.is_empty()) {
+            self.w.requests.forwarded_media = None;
+        }
+        route.or_else(|| self.w.requests.forwarded.reply(parent, terminal))
     }
     pub(crate) fn cancel_source_request(
         &mut self,
         owner: library_live::SourceOwner,
         child: u64,
     ) -> Option<desen_frame::Request> {
-        self.w.requests.forwarded.cancel(owner, child).map(|id| desen_frame::Request::RequestCancel { id })
+        let media = self.w.requests.forwarded_media.as_mut().and_then(|media| media.cancel(owner, child));
+        if self.w.requests.forwarded_media.as_ref().is_some_and(|media| media.is_empty()) {
+            self.w.requests.forwarded_media = None;
+        }
+        media.map(|id| desen_frame::Request::MediaClose { id }).or_else(|| {
+            self.w
+                .requests
+                .forwarded
+                .cancel(owner, child)
+                .map(|id| desen_frame::Request::RequestCancel { id })
+        })
     }
     pub(crate) fn retire_source_requests(&mut self, owner: library_live::SourceOwner) -> Vec<(u64, u64)> {
         self.w.requests.forwarded.retire(owner)
+    }
+
+    pub(crate) fn retire_source_media(
+        &mut self,
+        owner: library_live::SourceOwner,
+    ) -> Vec<desen_frame::Request> {
+        let retired =
+            self.w.requests.forwarded_media.as_mut().map(|media| media.retire(owner)).unwrap_or_default();
+        if self.w.requests.forwarded_media.as_ref().is_some_and(|media| media.is_empty()) {
+            self.w.requests.forwarded_media = None;
+        }
+        retired.into_iter().map(|(_, id)| desen_frame::Request::MediaClose { id }).collect()
     }
 
     pub(crate) fn take_source_notifications(&mut self) -> Vec<SourceNotification> {
@@ -762,6 +835,7 @@ impl Runtime {
             history: history::Histories::default(),
             requests: requests::Requests::default(),
             images: images::Catalog::default(),
+            media: None,
             selections: Default::default(),
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
@@ -865,9 +939,32 @@ impl Runtime {
     }
 
     /// Installs the package's actual image owner before launch.
+    pub(crate) fn uses_media(&self) -> bool {
+        self.w.canvas.is_none() && media::uses(&self.w.program)
+    }
+
+    pub(crate) fn bind_media_frame_ids(&mut self, ids: &crate::paint::FrameIds) {
+        self.w.media.get_or_insert_with(Default::default).bind_ids(ids);
+        self.w.requests.share_frame_ids(ids);
+    }
+
     pub(crate) fn set_images(&mut self, images: images::Catalog) {
         self.w.images = images;
     }
+    pub(crate) fn canvas_picture(
+        &mut self,
+        source: &Value,
+        density: f64,
+    ) -> Result<Option<crate::raster::Resolved>, crate::raster::DecodeError> {
+        match source {
+            Value::None | Value::Image(_) => self.w.images.snapshot(source, density),
+            Value::Asset(asset) if asset.kind() == crate::value::AssetKind::Image && asset.is_bound() => {
+                self.w.images.snapshot(source, density)
+            }
+            _ => Err(crate::raster::DecodeError::Malformed),
+        }
+    }
+
     pub(crate) fn resolve_image(
         &mut self,
         owner: u64,
@@ -878,7 +975,15 @@ impl Runtime {
         self.w.images.resolve(owner, leaf, source, density)
     }
     pub(crate) fn image_revision(&self) -> u64 {
-        self.w.images.image_revision()
+        self.w.images.image_revision().wrapping_add(self.w.media.as_ref().map_or(0, |media| media.revision()))
+    }
+    pub(crate) fn video(&self, thing: ThingRef) -> Option<(u64, u32, u32)> {
+        self.w.media.as_ref()?.video(self.w.thing(thing)?.mount_seq)
+    }
+    pub(crate) fn has_video(&self, thing: ThingRef) -> bool {
+        self.w
+            .thing(thing)
+            .is_some_and(|thing| self.w.media.as_ref().is_some_and(|media| media.has_video(thing.mount_seq)))
     }
     pub(crate) fn take_image_requests(&mut self) -> Vec<desen_frame::Request> {
         self.w.images.take_image_requests()
@@ -1587,8 +1692,9 @@ impl Runtime {
             .thing(thing)
             .and_then(|t| self.w.program.def(t.def))
             .is_some_and(|def| def.leaves.slot(leaf).is_none());
-        let resource =
-            self.w.thing(thing).is_some_and(|t| !self.w.images.read_nodes(t.mount_seq, leaf).is_empty());
+        let resource = self.w.thing(thing).is_some_and(|t| {
+            !self.w.images.read_nodes(t.mount_seq, leaf).is_empty() || media::paint_node(t, leaf).is_some()
+        });
         if fixed {
             let mut cx = Self::cx(&mut self.w, host);
             (props::leaf_info(&mut cx, leaf).default.clone(), leaf.is_bind() || resource)
@@ -1867,33 +1973,7 @@ impl Runtime {
     ) -> EvalResult<bool> {
         let mut cx = Self::cx(&mut self.w, host);
         let g = &mut self.g;
-        match props::winning_line(&mut cx, g, thing, leaf) {
-            None => {
-                props::cancel_release(&mut cx, thing, leaf);
-                match props::bind_cell(&mut cx, g, thing, leaf) {
-                    Some(cell) => Ok(transaction::write_kept(cx.w, g, cell, value)),
-                    None => Ok(false),
-                }
-            }
-            Some((layer, line)) => {
-                let site = Site::Thing(thing, layer);
-                let two_way = actions::is_lvalue(
-                    &scope::Scope { cx: &mut cx, g, site, event: None, tokens: Default::default() },
-                    &line,
-                );
-                if two_way {
-                    let prior = cx.w.history.via_input;
-                    cx.w.history.via_input = leaf == crate::leaf!("input.value");
-                    let result = actions::write_lvalue(&mut cx, g, site, &line, value);
-                    cx.w.history.via_input = prior;
-                    result
-                } else if leaf.is_edge() {
-                    Ok(props::move_edge(&mut cx, g, thing, leaf, value))
-                } else {
-                    Ok(false)
-                }
-            }
-        }
+        props::builtin_write(&mut cx, g, thing, leaf, value)
     }
 
     /// Whether every leaf of `thing` read so far would read the same again:
@@ -1935,6 +2015,8 @@ impl Runtime {
             t.leaves.read()
                 && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark))
                 && self.w.images.owner_reads(t.mount_seq).all(|id| self.g.unchanged_since(id, mark))
+                && media::paint_node(t, crate::leaf!("content.video.source"))
+                    .is_none_or(|id| self.g.unchanged_since(id, mark))
                 && t.readouts.get("manipulation.selected").is_none_or(|&id| self.g.unchanged_since(id, mark))
         })
     }
@@ -1957,6 +2039,7 @@ impl Runtime {
             #[cfg(test)]
             READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
             if self.w.images.read_nodes(t.mount_seq, leaf).iter().any(|&id| !self.g.unchanged_since(id, mark))
+                || media::paint_node(t, leaf).is_some_and(|id| !self.g.unchanged_since(id, mark))
             {
                 return false;
             }
@@ -2010,6 +2093,7 @@ impl Runtime {
             #[cfg(test)]
             READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
             nodes.extend_from_slice(self.w.images.read_nodes(t.mount_seq, leaf));
+            nodes.extend(media::paint_node(t, leaf));
             if leaf == crate::leaf!("content.text.selection.enabled") {
                 nodes.extend(
                     [window_range::PATH, window_range::SIGNAL]
@@ -2135,6 +2219,7 @@ impl Runtime {
                 || (presented && presentation::has_node(&self.w, thing, *leaf))
                 || leaf.is_bind()
                 || !self.w.images.read_nodes(t.mount_seq, *leaf).is_empty()
+                || media::paint_node(t, *leaf).is_some()
                 || def.leaves.slot(*leaf).is_some_and(|slot| {
                     !fixed
                         .and_then(|leaves| leaves.get(slot))

@@ -8,7 +8,7 @@
 
 #![forbid(unsafe_code)]
 
-use desen_frame::{Load, Message, MessageBody, Size};
+use desen_frame::{ImageResource, Load, Message, MessageBody, Size};
 use desen_shell::host::{FrameReport, Host, HostOutput};
 
 use crate::pixels::{PixelRect, present_rect, unpremultiply};
@@ -79,10 +79,32 @@ impl Shell {
         self.send(Message { t, body: MessageBody::Tick })
     }
 
+    /// Decoder-owned pixels repaint the retained scene. This never sends a
+    /// message to Core and therefore neither advances time nor consumes its
+    /// schedule, requests, inputs or semantics diff.
+    pub fn media(&mut self, image: ImageResource) -> &[u8] {
+        let size = Size { width: image.width, height: image.height };
+        let valid = image.width != 0
+            && image.height != 0
+            && desen_shell::pixels::buffer_len(size) == Some(image.pixels.len())
+            && self.host.accepts_media(image.id);
+        let frame = valid.then(|| self.host.media(image)).flatten();
+        if let Some(frame) = &frame {
+            self.present(frame);
+        }
+        self.encode(&Output::Media { frame })
+    }
+
     /// The release check's answer to `request` about `bytes`, as JSON
     /// text ([`crate::update`]); it is the output until the next call.
     pub fn update(&mut self, request: &[u8], bytes: &[u8]) -> &[u8] {
         self.output = crate::update::call(request, bytes);
+        &self.output
+    }
+
+    /// A shell-owned metadata admission. It never calls Host/Core.
+    pub fn admit_media(&mut self, snapshot: &[u8]) -> &[u8] {
+        self.output = crate::media_admission::inspect(snapshot);
         &self.output
     }
 

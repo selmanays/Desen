@@ -15,11 +15,12 @@
 //! Text offsets are UTF-8 byte offsets into the text. An offset inside a
 //! grapheme snaps to the grapheme's start.
 //!
-//! Lines are laid out left to right in logical order: bidi reordering
-//! (UAX #9) is not implemented, so the direction only decides what `start`
-//! and `end` mean.
+//! Logical UTF8 offsets remain stable. Unicode16 UAX9 resolves the whole
+//! paragraph before shaping; each physical line reorders measured grapheme
+//! cells, sharing their geometry with paint, caret, hit and selection.
 
 mod cache;
+mod fragments;
 mod lines;
 #[cfg(test)]
 mod render_tests;
@@ -39,7 +40,7 @@ use crate::paint::{Glyph, Point64, Rect64};
 
 use super::registry::FontRegistry;
 use lines::{LineBox, LineState};
-use shaping::{GAP, HANG, ShapeStyle, Shaped, TERMINATOR};
+use shaping::{CONTROL, GAP, HANG, ShapeStyle, Shaped, TERMINATOR};
 
 /// How far a width may exceed the available width and still fit: layout
 /// adds and removes padding, which can move a width by a few ulps.
@@ -174,6 +175,12 @@ pub struct Paragraph {
     /// The text shaped in the style; a `ShapeCache` shares it between the
     /// paragraphs of one text and shaping style.
     shaped: Rc<Shaped>,
+    fragment_fault: std::cell::OnceCell<super::font::FontError>,
+    /// Checked only at actual native placement; intrinsic layout does not
+    /// consume outlines. The fact belongs to the current immutable box.
+    projection_admitted: bool,
+    fragment_measurement: std::cell::RefCell<Option<Box<fragments::Measurement>>>,
+    font_owner: Option<Rc<crate::text::registry::FontOwnership>>,
     max_content: f64,
     min_content: f64,
     state: LineState,
@@ -214,14 +221,25 @@ impl Paragraph {
             style,
             kind,
             shaped,
+            fragment_fault: std::cell::OnceCell::new(),
+            projection_admitted: false,
+            fragment_measurement: std::cell::RefCell::new(None),
+            font_owner: None,
             max_content: 0.0,
             min_content: 0.0,
             state: LineState::default(),
         };
+        if paragraph.error().is_some() {
+            return paragraph;
+        }
         let mut pen = 0.0;
         paragraph.tracking_pen.push(pen);
         for g in 0..paragraph.grapheme_count() {
-            let tracking = paragraph.span_at(g).map_or(style.tracking_px(), |s| s.style.tracking_px());
+            let tracking = if paragraph.has_flag(g, CONTROL) {
+                0.0
+            } else {
+                paragraph.span_at(g).map_or(style.tracking_px(), |s| s.style.tracking_px())
+            };
             paragraph.tracking.push(tracking);
             pen += tracking;
             paragraph.tracking_pen.push(pen);
@@ -231,6 +249,16 @@ impl Paragraph {
         paragraph.min_content = paragraph.compute_min_content().min(paragraph.max_content);
         paragraph.layout(TextBox::default());
         paragraph
+    }
+
+    pub(crate) fn retain_fonts(&mut self, owner: Rc<crate::text::registry::FontOwnership>) {
+        self.state.bind_memory(owner.allocation_memory());
+        self.font_owner = Some(owner);
+    }
+
+    /// A bounded shaping fault. Hosts report it and do not paint the partial paragraph.
+    pub fn error(&self) -> Option<&super::font::FontError> {
+        self.fragment_fault.get().or(self.shaped.error.as_ref())
     }
 
     pub fn text(&self) -> &str {
@@ -265,6 +293,7 @@ impl Paragraph {
     }
 
     fn ellipsis(&self, start: usize, at: usize) -> &shaping::Piece {
+        let at = self.shaped.visible_end.get(at).copied().unwrap_or(at);
         if at > start { self.shaped.ellipsis_at(at - 1) } else { &self.shaped.ellipsis }
     }
 
@@ -307,8 +336,24 @@ impl Paragraph {
         if e <= a {
             return 0.0;
         }
-        self.pen_at(e) - self.pen_at(a) + self.tracking_pen.get(e - 1).copied().unwrap_or(0.0)
-            - self.tracking_pen.get(a).copied().unwrap_or(0.0)
+        let visible = self.shaped.visible_end.get(e).copied().unwrap_or(e);
+        let tracking = if visible > a {
+            self.tracking_pen.get(visible - 1).copied().unwrap_or(0.0)
+                - self.tracking_pen.get(a).copied().unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let delta = match self
+            .shaped
+            .fragment_width_delta(a..e, self.fragment_measurement.borrow_mut().as_deref_mut())
+        {
+            Ok(delta) => delta,
+            Err(error) => {
+                let _ = self.fragment_fault.set(error);
+                return f64::INFINITY;
+            }
+        };
+        self.pen_at(e) - self.pen_at(a) + tracking + delta
     }
 
     /// The width of `a..b` for fitting: hanging spaces at its end excluded.
@@ -390,13 +435,46 @@ impl Paragraph {
     /// Lays the paragraph out in `frame`; nothing happens when it is the
     /// box of the current layout.
     pub fn layout(&mut self, frame: TextBox) {
+        // Whole-source shaping faults are permanent for this Shaped value;
+        // a failed actual fragment belongs only to the box that reached it.
+        if self.shaped.error.is_some() {
+            return;
+        }
         let frame = TextBox::new(frame.width, frame.height);
         if self.state.laid_out && self.state.frame == frame {
             return;
         }
+        self.projection_admitted = false;
+        let _ = self.fragment_fault.take();
         let mut state = std::mem::take(&mut self.state);
+        let memory = self
+            .font_owner
+            .as_ref()
+            .map_or_else(|| state.allocation_memory(), |owner| owner.allocation_memory());
+        *self.fragment_measurement.get_mut() = (!self.shaped.ligatures.is_empty())
+            .then(|| Box::new(fragments::Measurement::new(memory, self.shaped.ligatures.len())));
         lines::layout(self, frame, &mut state);
+        // Decomposition is layout-local. It never enters the whole-source
+        // shape cache, a retained Paragraph clone or the next actual box.
+        let _ = self.fragment_measurement.get_mut().take();
         self.state = state;
+    }
+
+    /// Admits the actual final native projection, separately from intrinsic
+    /// measurement. The constructor's same-box layout cannot skip this check.
+    pub(crate) fn admit(&mut self, frame: TextBox) -> Result<(), super::font::FontError> {
+        self.layout(frame);
+        if let Some(error) = self.error() {
+            return Err(error.clone());
+        }
+        if !self.projection_admitted {
+            if let Err(error) = self.validate_drawn_outlines() {
+                let _ = self.fragment_fault.set(error.clone());
+                return Err(error);
+            }
+            self.projection_admitted = true;
+        }
+        Ok(())
     }
 
     /// The box of the current layout.
@@ -547,31 +625,40 @@ impl Paragraph {
         self.state.frame.width.filter(|_| wraps)
     }
 
-    /// The caret x at boundary `b` on `line`.
-    fn caret_x(&self, line: &LineBox, b: usize) -> f64 {
-        if b <= line.start || line.start >= line.end {
-            return self
-                .state
-                .xs
-                .get(line.start)
-                .copied()
-                .filter(|_| line.start < line.end)
-                .unwrap_or(line.x);
+    fn leading(&self, g: usize, fallback: f64) -> f64 {
+        if self.state.levels.get(g).copied().unwrap_or(0) & 1 == 0 {
+            self.state.xs.get(g).copied().unwrap_or(fallback)
+        } else {
+            self.state.rs.get(g).copied().unwrap_or(fallback)
         }
-        let b = b.min(line.end);
-        let x = self.state.rs.get(b - 1).copied().unwrap_or(line.x);
-        match self.right_edge() {
-            // Carets in trailing spaces that hang stop at the box edge.
-            Some(edge) if b > line.fit => {
-                let fit_x = if line.fit > line.start {
-                    self.state.rs.get(line.fit - 1).copied().unwrap_or(line.x)
-                } else {
-                    line.x
-                };
-                x.min(edge.max(fit_x))
+    }
+
+    fn trailing(&self, g: usize, fallback: f64) -> f64 {
+        if self.state.levels.get(g).copied().unwrap_or(0) & 1 == 0 {
+            self.state.rs.get(g).copied().unwrap_or(fallback)
+        } else {
+            self.state.xs.get(g).copied().unwrap_or(fallback)
+        }
+    }
+
+    fn caret_edge(&self, line: &LineBox, b: usize, affinity: Affinity) -> f64 {
+        if line.start >= line.end {
+            return line.x;
+        }
+        let b = b.clamp(line.start, line.end);
+        let x = if affinity == Affinity::Downstream && b < line.end || b == line.start {
+            self.leading(b, line.x)
+        } else {
+            self.trailing(b - 1, line.x)
+        };
+        if let Some(edge) = self.right_edge().filter(|_| b > line.fit) {
+            if self.style.direction == crate::layout::Direction::Ltr {
+                let fit = if line.fit > line.start { self.trailing(line.fit - 1, line.x) } else { line.x };
+                return x.min(edge.max(fit));
             }
-            _ => x,
+            return x.max(0.0);
         }
+        x
     }
 
     /// The caret for `offset`.
@@ -579,9 +666,12 @@ impl Paragraph {
         let b = self.boundary(offset);
         let index = self.line_index(b, affinity);
         match self.state.lines.get(index) {
-            Some(line) => {
-                Caret { x: self.caret_x(line, b), top: line.top, height: line.height(), line: index }
-            }
+            Some(line) => Caret {
+                x: self.caret_edge(line, b, affinity),
+                top: line.top,
+                height: line.height(),
+                line: index,
+            },
             None => Caret::default(),
         }
     }
@@ -592,25 +682,45 @@ impl Paragraph {
         let Some(l) = self.state.lines.get(index) else {
             return Hit { offset: 0, affinity: Affinity::Downstream };
         };
-        let hit = |g: usize, affinity| Hit { offset: self.byte_offset(g), affinity };
-        let mut g = l.start;
-        while g < l.content {
-            if let Some(e) = l.ellipsis.filter(|e| e.at == g) {
-                if x < e.x + self.ellipsis(l.start, e.at).advance / 2.0 {
-                    return hit(g, Affinity::Downstream);
-                }
-                g = e.resume.max(g + 1);
+        let mut best = Hit { offset: self.byte_offset(l.start), affinity: Affinity::Downstream };
+        let mut distance = f64::INFINITY;
+        let mut best_contains = false;
+        let mut consider = |at: usize, affinity, position: f64, contains: bool| {
+            let own = (position - x).abs();
+            // Opposite-direction cells can share an edge with different
+            // logical carets. At equal distance prefer the actual cell
+            // under the pointer; otherwise preserve the existing tie order.
+            if own < distance || own == distance && (contains || !best_contains) {
+                distance = own;
+                best_contains = contains;
+                best = Hit { offset: self.byte_offset(at), affinity };
+            }
+        };
+        for &g in &self.state.visual[l.visual_start..l.visual_end] {
+            if g >= l.content || self.has_flag(g, CONTROL | TERMINATOR) {
                 continue;
             }
-            let left = self.state.xs.get(g).copied().unwrap_or(l.x);
-            let right = self.state.rs.get(g).copied().unwrap_or(left);
-            if x < (left + right) / 2.0 {
-                return hit(g, Affinity::Downstream);
-            }
-            g += 1;
+            let after = g + 1;
+            let trailing = self.trailing(g, l.x);
+            let affinity = if l.soft && after == l.end
+                || after < l.end && (self.leading(after, trailing) - trailing).abs() > FIT_EPSILON
+            {
+                Affinity::Upstream
+            } else {
+                Affinity::Downstream
+            };
+            let leading = self.leading(g, l.x);
+            let contains = x >= leading.min(trailing) && x <= leading.max(trailing);
+            consider(g, Affinity::Downstream, leading, contains);
+            consider(after, affinity, trailing, contains);
         }
-        let affinity = if l.soft && l.content == l.end { Affinity::Upstream } else { Affinity::Downstream };
-        hit(l.content, affinity)
+        if let Some(e) = l.ellipsis {
+            let right = e.x + self.ellipsis(l.start, e.at).advance;
+            let contains = x >= e.x.min(right) && x <= e.x.max(right);
+            consider(e.at, Affinity::Downstream, e.x, contains);
+            consider(e.resume, Affinity::Downstream, right, contains);
+        }
+        best
     }
 
     /// The caret position nearest a point: the drawn line under `y`, or the
@@ -631,21 +741,41 @@ impl Paragraph {
             return;
         }
         for line in self.state.lines.iter().take(self.drawn_lines()) {
-            let (s, e) = (a.max(line.start), b.min(line.end));
-            if s >= e {
+            let (first, last) = (a.max(line.start), b.min(line.end));
+            self.visual_rects(line, first, last, true, out);
+        }
+    }
+
+    fn visual_rects(&self, line: &LineBox, start: usize, end: usize, breaks: bool, out: &mut Vec<Rect64>) {
+        let mut current: Option<Rect64> = None;
+        for &g in &self.state.visual[line.visual_start..line.visual_end] {
+            if g < start || g >= end || self.state.hidden[g] || self.has_flag(g, CONTROL) {
                 continue;
             }
-            let x0 = self.caret_x(line, s);
-            let mut x1 = self.caret_x(line, e.min(line.content));
-            if e > line.content {
-                x1 = self.caret_x(line, e);
-                if line.hard && e == line.end {
-                    x1 += self.shaped.space;
+            let left = self.state.xs[g];
+            let mut right = self.state.rs[g];
+            if self.has_flag(g, TERMINATOR) {
+                if !breaks {
+                    continue;
                 }
+                right = left + self.shaped.space;
             }
-            if x1 > x0 {
-                out.push(Rect64::new(x0, line.top, x1 - x0, line.height()));
+            if right <= left {
+                continue;
             }
+            if let Some(rect) = current.as_mut()
+                && (rect.x + rect.width - left).abs() <= FIT_EPSILON
+            {
+                rect.width = right - rect.x;
+            } else {
+                if let Some(rect) = current.take() {
+                    out.push(rect);
+                }
+                current = Some(Rect64::new(left, line.top, right - left, line.height()));
+            }
+        }
+        if let Some(rect) = current {
+            out.push(rect);
         }
     }
 
@@ -653,24 +783,7 @@ impl Paragraph {
     /// terminators and text hidden by truncation (TX6, TX12).
     pub fn range_rects(&self, start: usize, end: usize, out: &mut Vec<Rect64>) {
         for line in self.state.lines.iter().take(self.drawn_lines()) {
-            let mut g = start.max(line.start);
-            let end = end.min(line.content);
-            while g < end {
-                while g < end && self.state.hidden.get(g).copied().unwrap_or(false) {
-                    g += 1;
-                }
-                let first = g;
-                while g < end && !self.state.hidden.get(g).copied().unwrap_or(false) {
-                    g += 1;
-                }
-                if first < g {
-                    let x = self.caret_x(line, first);
-                    let width = self.caret_x(line, g) - x;
-                    if width > 0.0 {
-                        out.push(Rect64::new(x, line.top, width, line.height()));
-                    }
-                }
-            }
+            self.visual_rects(line, start.max(line.start), end.min(line.content), false, out);
         }
     }
 
@@ -722,49 +835,108 @@ impl Paragraph {
         kind: DecorationLine,
         out: &mut Vec<DecorationSpan>,
     ) {
-        let mut first = start;
-        while first < end {
-            if self.state.hidden.get(first).copied().unwrap_or(false) {
-                first += 1;
+        for &g in &self.state.visual[line.visual_start..line.visual_end] {
+            if g < start || g >= end || self.state.hidden[g] || self.has_flag(g, CONTROL | TERMINATOR) {
                 continue;
             }
-            let face_index = self.shaped.graphemes.get(first).map_or(0, |g| g.face);
-            let mut last = first + 1;
-            while last < end
-                && !self.state.hidden.get(last).copied().unwrap_or(false)
-                && self.shaped.graphemes.get(last).is_some_and(|g| g.face == face_index)
+            let Some(gr) = self.shaped.graphemes.get(g) else { continue };
+            let Some(face) = self.shaped.faces.get(gr.face) else { continue };
+            let (offset, thickness) = match kind {
+                DecorationLine::Underline => face.underline,
+                DecorationLine::Strikethrough => face.strikeout,
+                DecorationLine::Overline => (-face.ascent + 0.0, face.underline.1),
+            };
+            let (x, right) = (self.state.xs[g], self.state.rs[g]);
+            if right <= x {
+                continue;
+            }
+            if let Some(last) = out.last_mut()
+                && last.line == index
+                && last.offset == offset
+                && last.thickness == thickness
+                && (last.x + last.width - x).abs() <= FIT_EPSILON
             {
-                last += 1;
+                last.width = right - last.x;
+            } else {
+                out.push(DecorationSpan {
+                    line: index,
+                    x,
+                    width: right - x,
+                    baseline: line.baseline(),
+                    offset,
+                    thickness,
+                });
             }
-            if let Some(face) = self.shaped.faces.get(face_index) {
-                let (offset, thickness) = match kind {
-                    DecorationLine::Underline => face.underline,
-                    DecorationLine::Strikethrough => face.strikeout,
-                    DecorationLine::Overline => (-face.ascent + 0.0, face.underline.1),
-                };
-                let x0 = self.caret_x(line, first);
-                let x1 = self.caret_x(line, last);
-                if x1 > x0 {
-                    out.push(DecorationSpan {
-                        line: index,
-                        x: x0,
-                        width: x1 - x0,
-                        baseline: line.baseline(),
-                        offset,
-                        thickness,
-                    });
-                }
-            }
-            first = last;
         }
     }
 
     // --- glyphs -------------------------------------------------------------
 
+    /// Exact same whole-source/actual-fragment piece owner as paint.
+    fn glyph_pieces(&self, g: usize) -> &[shaping::GlyphPiece] {
+        match self.state.fragment_ranges.get(g).and_then(Option::as_ref) {
+            Some(range) => self.state.fragment_glyphs.get(range.clone()).unwrap_or_default(),
+            None => self
+                .shaped
+                .graphemes
+                .get(g)
+                .and_then(|gr| self.shaped.glyphs.get(gr.glyph_start..gr.glyph_end))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The bounded real draw decoder runs once per distinct face/glyph in
+    /// this native projection, before any partial paragraph can be painted.
+    /// Leases preserve the exact immutable face even for frozen relayout.
+    fn validate_drawn_outlines(&self) -> Result<(), super::font::FontError> {
+        let mut checked = crate::base::hash::WordSet::default();
+        let mut check = |face: usize, pieces: &[shaping::GlyphPiece]| -> Result<(), super::font::FontError> {
+            if pieces.is_empty() || self.shaped.faces.get(face).is_none_or(|f| f.size <= 0.0) {
+                return Ok(());
+            }
+            let lease = self
+                .shaped
+                .face_leases
+                .get(face)
+                .and_then(Option::as_ref)
+                .ok_or(super::font::FontError::Malformed("retained native glyph face"))?;
+            for piece in pieces {
+                let key = (u64::from(self.shaped.faces[face].id.0) << 16) | u64::from(piece.glyph);
+                if checked.insert(key) {
+                    lease.face().glyph_outline(super::GlyphId(piece.glyph))?;
+                }
+            }
+            Ok(())
+        };
+        for line in self.state.lines.iter().take(self.drawn_lines()) {
+            let mut ellipsis_done = false;
+            for g in line.start..line.end {
+                if let Some(e) = line.ellipsis.filter(|e| e.at == g) {
+                    let piece = self.ellipsis(line.start, e.at);
+                    check(piece.face, &piece.glyphs)?;
+                    ellipsis_done = true;
+                }
+                if self.state.hidden.get(g).copied().unwrap_or(false) {
+                    continue;
+                }
+                let Some(grapheme) = self.shaped.graphemes.get(g) else { continue };
+                check(grapheme.face, self.glyph_pieces(g))?;
+            }
+            if let Some(e) = line.ellipsis.filter(|_| !ellipsis_done) {
+                let piece = self.ellipsis(line.start, e.at);
+                check(piece.face, &piece.glyphs)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Appends the drawn lines' glyphs, moved by `origin` (the content box
     /// in the painted node's px), to `glyphs`, and their style ranges to
     /// `lines`. Nothing is drawn for a range at size 0.
     pub fn write_glyphs(&self, origin: Point64, glyphs: &mut Vec<Glyph>, lines: &mut Vec<GlyphLine>) {
+        if self.error().is_some() {
+            return;
+        }
         for (index, line) in self.state.lines.iter().enumerate().take(self.drawn_lines()) {
             let mut ellipsis_done = false;
             for g in line.start..line.end {
@@ -781,13 +953,24 @@ impl Paragraph {
                     continue;
                 }
                 let face = self.shaped.faces.get(gr.face).map_or(u32::MAX, |f| f.id.0);
-                let x = self.state.xs.get(g).copied().unwrap_or(0.0);
+                let owner_end = self.state.glyph_owner_ends.get(g).copied().unwrap_or(g + 1).min(line.end);
+                let x = self
+                    .state
+                    .xs
+                    .get(g..owner_end)
+                    .unwrap_or_default()
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, f64::min);
+                let x = if x.is_finite() { x } else { self.state.xs.get(g).copied().unwrap_or(0.0) };
                 let right = self.state.rs.get(g).copied().unwrap_or(x);
                 let first = glyphs.len();
-                for piece in self.shaped.glyphs.get(gr.glyph_start..gr.glyph_end).unwrap_or_default() {
+                let pieces = self.glyph_pieces(g);
+                for piece in pieces {
                     glyphs.push(Glyph {
                         face,
                         glyph: u32::from(piece.glyph),
+                        mirrored: piece.mirrored,
                         x: origin.x + x + piece.dx,
                         dy: piece.dy,
                     });
@@ -853,6 +1036,7 @@ impl Paragraph {
             glyphs.push(Glyph {
                 face,
                 glyph: u32::from(piece.glyph),
+                mirrored: piece.mirrored,
                 x: origin.x + e.x + piece.dx,
                 dy: piece.dy,
             });

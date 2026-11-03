@@ -49,7 +49,6 @@ impl Forwarded {
         }
         children
     }
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.by_parent.is_empty()
     }
@@ -78,6 +77,16 @@ pub(crate) fn system_id(request: &mut Request) -> Option<&mut u64> {
         _ => None,
     }
 }
+/// Reply identification only. Media is not a system-allow capability and
+/// must not enter system_id's remapping path: its id is the real Frame id.
+pub(crate) fn reply_id(request: &mut Request) -> Option<&mut u64> {
+    match request {
+        Request::MediaOpen(open) => Some(&mut open.id),
+        Request::MediaUpdate { id, .. } | Request::MediaClose { id } => Some(id),
+        _ => system_id(request),
+    }
+}
+
 pub(crate) fn denied(message: &str) -> DataPart {
     DataPart::Error { kind: desen_frame::DataErrorKind::Denied, message: message.into() }
 }

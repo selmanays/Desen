@@ -29,7 +29,7 @@ impl Metadata {
         Self { key: pixels.key, width: pixels.width, height: pixels.height }
     }
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Variant {
     density: u8,
     file: FileRef,
@@ -124,6 +124,28 @@ impl Catalog {
     pub fn from_folder(folder: &Folder) -> Self {
         let mut catalog = Self::default();
         catalog.collect(folder);
+        Self::prepare_source(catalog, false)
+    }
+    /// A fresh independent cache/ledger with the exact immutable source files.
+    pub(crate) fn fork_source(&self) -> Self {
+        let vectors = self
+            .vectors
+            .iter()
+            .map(|(package, namespace)| {
+                (
+                    package.clone(),
+                    namespace
+                        .iter()
+                        .map(|(name, asset)| {
+                            (name.clone(), VectorAsset { file: asset.file.clone(), parsed: None })
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        Self::prepare_source(Self { assets: self.assets.clone(), vectors, ..Self::default() }, true)
+    }
+    fn prepare_source(mut catalog: Self, shared_payloads: bool) -> Self {
         for namespace in catalog.assets.values_mut() {
             for variants in namespace.values_mut() {
                 variants.sort_by_key(|v| v.density);
@@ -154,7 +176,8 @@ impl Catalog {
         let mut seen = crate::base::hash::WordSet::default();
         for variants in catalog.assets.values().flat_map(|namespace| namespace.values()) {
             for variant in variants {
-                if let Some(bytes) = variant.file.bytes()
+                if !shared_payloads
+                    && let Some(bytes) = variant.file.bytes()
                     && buffers.insert((bytes.as_ptr() as usize, bytes.len()))
                 {
                     catalog.asset_table_bytes[0] += bytes.len();
@@ -179,7 +202,8 @@ impl Catalog {
                 for (name, asset) in namespace {
                     catalog.asset_table_bytes[i] += name.capacity();
                     if i == 0 {
-                        if let Some(bytes) = asset.file.bytes()
+                        if !shared_payloads
+                            && let Some(bytes) = asset.file.bytes()
                             && buffers.insert((bytes.as_ptr() as usize, bytes.len()))
                         {
                             catalog.asset_table_bytes[0] += bytes.len();

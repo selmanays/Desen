@@ -180,6 +180,50 @@ pub unsafe extern "C" fn desen_tick(handle: *mut Shell, t: f64) -> usize {
     }
 }
 
+/// Repaints an admitted media resource with premultiplied RGBA8 pixels.
+/// This is a shell/renderer call, not a Core message. `id_lo` and `id_hi`
+/// carry one u64 without JavaScript f64 precision loss. The pixel buffer is
+/// consumed exactly once even for a rejected/removed resource.
+///
+/// # Safety
+/// `handle` is live; `ptr` and `len` satisfy [`desen_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desen_media(
+    handle: *mut Shell,
+    id_lo: u32,
+    id_hi: u32,
+    width: u32,
+    height: u32,
+    ptr: *mut u8,
+    len: usize,
+) -> usize {
+    // SAFETY: the caller passes a buffer from desen_alloc exactly once.
+    let pixels = Vec::from(unsafe { take_buffer(ptr, len) });
+    let image =
+        desen_frame::ImageResource { id: u64::from(id_lo) | (u64::from(id_hi) << 32), width, height, pixels };
+    // SAFETY: the caller passes a live exclusively borrowed handle.
+    match unsafe { instance(handle) } {
+        Some(shell) => shell.media(image).len(),
+        None => 0,
+    }
+}
+
+/// Validates one bounded DSM1 metadata snapshot before platform decoding.
+/// The result is JSON, not a Core message or renderer output.
+///
+/// # Safety
+/// `handle` is live; `ptr` and `len` satisfy [`desen_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desen_media_admit(handle: *mut Shell, ptr: *mut u8, len: usize) -> usize {
+    // SAFETY: the caller passes one exact desen_alloc receipt, consumed once.
+    let bytes = unsafe { take_buffer(ptr, len) };
+    // SAFETY: the caller passes a live exclusively borrowed instance handle.
+    match unsafe { instance(handle) } {
+        Some(shell) => shell.admit_media(&bytes).len(),
+        None => 0,
+    }
+}
+
 /// The last output's bytes.
 ///
 /// # Safety

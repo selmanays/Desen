@@ -33,6 +33,7 @@ pub(super) struct Ghost {
     native: Option<std::rc::Rc<crate::runtime::native_values::NativeValues>>,
     visuals: Option<crate::paint::VisualStyle>,
     controls: Option<crate::paint::ControlPaint>,
+    shaping_errors: Vec<crate::text::FontError>,
     pub(super) text_input: Option<std::rc::Rc<super::text::CapturedText>>,
 }
 #[derive(Debug, Default)]
@@ -105,7 +106,11 @@ impl Ghost {
             elapsed >= self.plan.duration
         }
     }
-    fn sample(&mut self, now: f64) -> EvalResult<(bool, Option<f64>)> {
+    fn sample(
+        &mut self,
+        now: f64,
+        fonts: Option<&crate::text::FontRegistry>,
+    ) -> EvalResult<(bool, Option<f64>)> {
         let revision = (
             self.native.as_deref().map_or(0, |native| native.image_revision()),
             self.plan.images.as_deref().map_or(0, |images| images.revision()),
@@ -136,7 +141,7 @@ impl Ghost {
                     self.plan.images.as_deref(),
                 )?;
                 paint
-                    .set_frozen_images(images.0, images.1)
+                    .set_frozen_images(images.0, images.1, images.2)
                     .map_err(|_| EvalError::new("R7005", "Updating the frozen image slots failed."))?;
             }
             self.sampled = Some((now, revision, false, due));
@@ -179,7 +184,7 @@ impl Ghost {
                     self.plan.images.as_deref(),
                 )?;
                 paint
-                    .set_frozen_images(images.0, images.1)
+                    .set_frozen_images(images.0, images.1, images.2)
                     .map_err(|_| EvalError::new("R7005", "Updating the frozen image slots failed."))?;
             }
             // No authored target is being projected. Retain the actual
@@ -219,12 +224,17 @@ impl Ghost {
                 baseline,
                 self.entry.direction == layout::Direction::Rtl,
                 &self.plan.targets,
-                self.plan.images.as_deref(),
-                paint.frozen_root().and_then(|root| root.vector.as_ref()),
+                super::frozen::ProjectionResources {
+                    endpoints: self.plan.images.as_deref(),
+                    previous_vector: paint.frozen_root().and_then(|root| root.vector.as_ref()),
+                    fonts,
+                },
             )?;
+            self.shaping_errors.extend(projected.shaping_errors);
             paint.edit_frozen_root(|root| {
                 root.rect = projected.frame;
                 root.vector = projected.vector;
+                root.canvas = projected.canvas;
                 root.svg = projected.svg;
                 root.boolean = projected.boolean.map(|mut next| {
                     next.shape = root.boolean.as_ref().and_then(|old| old.shape.clone());
@@ -234,7 +244,7 @@ impl Ghost {
                 root.transform_in_motion |= projected.transform_in_motion;
             });
             paint
-                .set_frozen_images(projected.images.0, projected.images.1)
+                .set_frozen_images(projected.images.0, projected.images.1, projected.images.2)
                 .map_err(|_| EvalError::new("R7005", "Updating the frozen native image slots failed."))?;
             self.entry.z = projected.z;
             self.visuals = Some(projected.visuals);
@@ -327,11 +337,12 @@ impl Pipeline {
             .map(|ghost| ghost.entry.thing)
             .collect();
         for thing in ready {
-            let projection = self
-                .ghosts
-                .entries
-                .get_mut(&thing)
-                .and_then(|ghost| ghost.sample(now).ok().map(|_| (ghost.entry.node, ghost.entry.z)));
+            let projection = self.ghosts.entries.get_mut(&thing).and_then(|ghost| {
+                ghost
+                    .sample(now, self.measurer.as_ref().map(|measurer| measurer.fonts()))
+                    .ok()
+                    .map(|_| (ghost.entry.node, ghost.entry.z))
+            });
             if let Some((node, z)) = projection {
                 self.project_ghost_z(node, thing, z);
             }
@@ -462,7 +473,7 @@ impl Pipeline {
                         let Some(now) = self.ghosts.time else {
                             continue;
                         };
-                        match ghost.sample(now) {
+                        match ghost.sample(now, self.measurer.as_ref().map(|measurer| measurer.fonts())) {
                             Ok(_) => {
                                 let values = ghost
                                     .current
@@ -564,17 +575,28 @@ impl Pipeline {
                 let baseline = paint.frozen_root();
                 if let Some(baseline) = baseline {
                     let current = from.iter().cloned().collect();
-                    if let Err(error) = super::frozen::project(
+                    match super::frozen::project(
                         native,
                         &current,
                         baseline,
                         entry.direction == layout::Direction::Rtl,
                         &plan.targets,
-                        plan.images.as_deref(),
-                        paint.frozen_root().and_then(|root| root.vector.as_ref()),
+                        super::frozen::ProjectionResources {
+                            endpoints: plan.images.as_deref(),
+                            previous_vector: paint.frozen_root().and_then(|root| root.vector.as_ref()),
+                            fonts: self.measurer.as_ref().map(|measurer| measurer.fonts()),
+                        },
                     ) {
-                        scene.motion_error(error.code, &error.message);
-                        continue;
+                        Ok(projected) => {
+                            for error in projected.shaping_errors {
+                                let error = super::text::shaping_failure(error);
+                                scene.motion_error(error.code, &error.message);
+                            }
+                        }
+                        Err(error) => {
+                            scene.motion_error(error.code, &error.message);
+                            continue;
+                        }
                     }
                 }
             }
@@ -613,6 +635,7 @@ impl Pipeline {
                     native,
                     visuals: None,
                     controls: None,
+                    shaping_errors: Vec::new(),
                     text_input,
                     from,
                     start: self.ghosts.time,
@@ -675,7 +698,7 @@ impl Pipeline {
                 && live.contains_key(&mount)
                 && let Some(now) = self.ghosts.time
             {
-                match ghost.sample(now) {
+                match ghost.sample(now, self.measurer.as_ref().map(|measurer| measurer.fonts())) {
                     Ok(_) => {
                         let from = ghost.current.iter().map(|(&leaf, value)| (leaf, value.clone())).collect();
                         scene.restore_exit(&self.geometry(), mount, from, &ghost.plan);
@@ -717,7 +740,7 @@ impl Pipeline {
         now: f64,
     ) -> Option<PaintId> {
         let ghost = self.ghosts.entries.get_mut(&thing)?;
-        let result = ghost.sample(now);
+        let result = ghost.sample(now, self.measurer.as_ref().map(|measurer| measurer.fonts()));
         match result {
             Ok((false, None)) => {}
             Ok(_) => {}
@@ -727,7 +750,12 @@ impl Pipeline {
                 return None;
             }
         }
+        for error in ghost.shaping_errors.drain(..) {
+            let error = super::text::shaping_failure(error);
+            scene.motion_error(error.code, &error.message);
+        }
         let paint = ghost.paint.as_mut()?;
+        let mut text_projection_failed = false;
         let text_projection = if let Some(display) =
             ghost.text_input.as_deref().filter(|display| display.wanted(&ghost.plan.targets))
         {
@@ -739,6 +767,7 @@ impl Pipeline {
                 frame,
                 ghost.entry.direction == layout::Direction::Rtl,
                 display,
+                self.measurer.as_ref().map(|measurer| measurer.fonts()),
             ) {
                 Ok(value) => value,
                 Err(error) => {
@@ -763,11 +792,14 @@ impl Pipeline {
                     Some(resolved.content.width),
                     Some(resolved.content.height),
                 ),
-            )?;
-            let origin = crate::paint::Point64::new(resolved.content.x, resolved.content.y);
-            let glyphs = super::text::paint_glyphs(paragraph, origin, &resolved.paint);
-            let clip = (resolved.kind.is_input() || paragraph.clips()).then_some(resolved.content);
-            Some((glyphs, clip, resolved.paint.selection_color))
+            );
+            text_projection_failed = paragraph.is_none();
+            paragraph.map(|paragraph| {
+                let origin = crate::paint::Point64::new(resolved.content.x, resolved.content.y);
+                let glyphs = super::text::paint_glyphs(paragraph, origin, &resolved.paint);
+                let clip = (resolved.kind.is_input() || paragraph.clips()).then_some(resolved.content);
+                (glyphs, clip, resolved.paint.selection_color)
+            })
         } else {
             None
         };
@@ -793,7 +825,11 @@ impl Pipeline {
             paint,
             parent,
             ghost.visuals.as_ref(),
-            text.as_ref(),
+            if text_projection_failed {
+                crate::paint::FrozenText::Failed
+            } else {
+                text.as_ref().map_or(crate::paint::FrozenText::Retain, crate::paint::FrozenText::Replace)
+            },
             ghost.controls.as_ref(),
         );
         paint.edit_frozen_root(|root| {
@@ -842,6 +878,7 @@ impl Ghosts {
                         .map_or(0, |value| super::text::CapturedText::shared_heap(value, count, seen));
             bytes += ghost.plan.heap_bytes(count, seen)
                 + ghost.from.capacity() * size_of::<(Leaf, Value)>()
+                + ghost.shaping_errors.capacity() * size_of::<crate::text::FontError>()
                 + match &ghost.style.flow {
                     layout::Flow::Grid { columns, rows, .. } => {
                         (columns.capacity() + rows.capacity()) * size_of::<layout::Track>()

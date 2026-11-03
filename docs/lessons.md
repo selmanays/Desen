@@ -12,6 +12,12 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-11-03 — Renderer sözleşmesini ve geniş koşunun profilini önce doğrula
+
+A7 oracle’ında CPU’nun analitik coverage’ını Metal’in4×4 coverage’ıyla birebir eşit istedim; [09§3.6](language/09-engine-publish-security.md#36-determinizm) farklı renderer piksellerine izin veriyordu. Yanlış fixture reddi korunur; ürün sampler’ı veya tolerans/bütçe değiştirilmez. Her renderer kendi full referansıyla exact sınanır; gerçek Frame/resource ve boya zinciri ayrıca bağlanır. TextPart sayısı da sözleşme değildir; gerçek glyph sahipleri sınanır.
+
+Aynı işte tam Core’u yanlışlıkla optimizasyonsuz dar-tanı profiliyle başlattım.88 kontrol0fail sonrasında yalnız kimliği/hash/cwd doğrulanmış kendi test programımı kestim; derleyici kesilmedi. Kesilmiş koşu tam PASS/FAIL veya RED sayılmaz; normal sahip profili son kapıda zorunludur. [Kesilme kaydı](../artifacts/claude-agent-token-handoff/codex-takeover/a7-closure-20261103/core-suite-font-current1/interruption-result.json) ve ham log değişmez. Komutun gerçek parser’ı da çağrıdan önce okunur: installer testi eksik `--version` ile reddedildi, ürün arayüzü doğruydu.
+
 ## 2026-11-03 — Kapanış metninin girintisini de doğrula
 
 Python kodunu fonksiyon içine taşırken çok satırlı metnin içine eklenen dört boşluk Markdown başlıklarını kod bloğuna çevirdi. AST doğrulaması ve byte eş CLI geri okuması doğru belge anlamını tek başına kanıtlamaz. Üretilen bölümün gerçek başlık/link kontrolünü de yap; bağımlı operatörü yalnız önceki komutun başarılı çıkışından sonra başlat. İlk bakım reddi ve eski makbuzlar korunur.
