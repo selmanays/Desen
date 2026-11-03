@@ -286,6 +286,21 @@ fn a_post_press_file_snapshot_keeps_the_actual_grant_when_source_state_changes()
     );
     assert_eq!(offers[0].files[0].size, 3);
     assert_eq!(offers[0].effect, desen_frame::DragEffect::Copy);
+    // Refusing optional platform transport must leave this same local gesture
+    // and its immutable file payload alive. This is an existing-path depth
+    // control, not a newly failing Core regression.
+    engine.send(Message {
+        t: 30.5,
+        body: MessageBody::Data(desen_frame::DataReply {
+            request: offers[0].id,
+            part: desen_frame::DataPart::Error {
+                kind: desen_frame::DataErrorKind::Unsupported,
+                message: "the host cannot export files to another application".into(),
+            },
+        }),
+    });
+    let refused = tick(&mut engine, 31.0)?;
+    assert!(refused.diagnostics.is_empty(), "{:?}", refused.diagnostics);
     dnd_pointer(&mut engine, 32.0, 54, PointerPhase::Up, 120.0, 20.0, false)?;
     let Some(Value::File(dropped)) = engine.state(APP, "value") else {
         return Err("the real local drop File capability".into());

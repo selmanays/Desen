@@ -227,7 +227,7 @@ export class WebShell {
     this.engine.closed?.then(() => this.semantics.reset(), () => this.semantics.reset());
     window.addEventListener?.('pagehide', () => this.semantics.reset());
     this.files = new Map();
-    this.outgoingDrag = new OutgoingDrag({ files: this.files, respond: (id, part) => this.data(id, part) });
+    this.outgoingDrag = new OutgoingDrag({ respond: (id, part) => this.data(id, part) });
     const resetDrag = () => { this.outgoingDrag.reset(false); this.resetNativeDrag(); };
     this.engine.closed?.then(resetDrag, resetDrag);
     window.addEventListener?.('pagehide', resetDrag);

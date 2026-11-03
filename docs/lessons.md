@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-11-03 — Trusted browser olayı gerçek OS dosya aktarımı değildir
+
+CDP’nin trusted drag olayını macOS native pano kabulüne fazla yaklaştırdım. Chromium InputHandler, CDP mouse yolunda internal drag controller ile native panoyu atlayabilir. Gerçek fareyle iki dosyada0 alınması bu farkı ortaya çıkardı; CUA’daki2File sonuçları native OS GREEN diye kullanılmaz. Kaynak → gerçek native pano → alıcı byte’ı ayrı izlenir. Native source Files doğru olsa bile browser’ın desteklemediği transport geçmez; temporary FileSystem kopyasıyla bu sınırı kapatmış sayma. Raw retleri koru, desteklenmeyen platform için kurucuya açık kapsam kararı getir. [Ham sınır ve soru](founder-questions.md#2026-11-03--webin-gerçek-macos-dosya-dışa-aktarım-sınırı).
+
 ## 2026-11-03 — Native selector ve gizli drag frame gerçek API ile sınanır
 
 Derlenen native bridge, public selector’ın gerçekten çalıştığını kanıtlamaz. NSAccessibilityElement üst sınıfının uygulamadığı legacy selector’a gitme; sunulan action listesini ve modern selector admission’ını aynı gerçek Core snapshot’ından üret. AppKit’te nil contents görüntüyü gizler, fakat sıfır NSDraggingItem frame setter’ı exception üretir. Çoklu dosyada gerçek preview rect’ini yalnız metadata olarak paylaş, görüntüyü tek item’da tut; hidden preview’da gerçek native view bounds ve nil contents kullan. Gerçek public program/OS stack, aynı test baytlı çift ve byte kabulü ayrı kaydedilir. [A8 doğrulaması](tests.md#3-kasım--a8-etkileşim-ve-erişilebilirlik-doğrulaması).

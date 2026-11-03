@@ -23,9 +23,7 @@ const pointer = { isTrusted: true, pointerId: 3, pointerType: 'mouse', clientX: 
 const press = shell.pointer(pointer, 'down', 'primary');
 const file = new File([new Uint8Array([0, 127, 255])], 'actual.bin', { type: 'application/octet-stream' });
 shell.files.set(17n, file);
-const offer = { type: 'drag-offer', id: 41n, input: BigInt(press), pointer: 3n, effect: 'copy', text: null,
-  files: [{ name: file.name, mimeType: file.type, size: 3n, source: { type: 'file',
-    file: { reference: 17n, name: file.name, mimeType: file.type, size: 3n, bytes: null } } }],
+const offer = { type: 'drag-offer', id: 41n, input: BigInt(press), pointer: 3n, effect: 'copy', text: 'actual text payload', files: [],
   imageRequired: true, image: { width: 1, height: 1, hotspot: { x: 3, y: 4 }, pixels: new Uint8Array([0, 0, 255, 153]) } };
 strictEqual(shell.prepareOutgoingDrag(offer), true);
 const added = [], data = [], preview = [];
@@ -36,7 +34,8 @@ strictEqual(shell.outgoingDrag.start({ isTrusted: false, dataTransfer: transfer,
 strictEqual(added.length, 0);
 strictEqual(shell.outgoingDrag.start({ isTrusted: true, dataTransfer: transfer, preventDefault() { prevented++; } },
   () => shell.prepareOutgoingDrag(offer)), true);
-strictEqual(added[0], file, 'same actual browser grant, not a fabricated file');
+deepStrictEqual(added, [], 'text drag never fabricates a file');
+strictEqual(data[0][1], 'actual text payload');
 strictEqual(transfer.effectAllowed, 'copy');
 strictEqual(images, 1);
 strictEqual(preview.length, 1);
@@ -52,7 +51,8 @@ strictEqual(shell.prepareOutgoingDrag({ ...offer, id: 42n, input: BigInt(press2)
 strictEqual(messages.at(-1).part.type, 'error');
 strictEqual(messages.at(-1).part.kind, 'unsupported');
 strictEqual(shell.prepareOutgoingDrag({ ...offer, id: 43n, input: BigInt(press2), files: [
-  { ...offer.files[0], source: { type: 'file', file: { ...offer.files[0].source.file, reference: 999n } } },
+  { name: file.name, mimeType: file.type, size: 3n, source: { type: 'file',
+    file: { reference: 999n, name: file.name, mimeType: file.type, size: 3n, bytes: null } } },
 ] }), false);
 strictEqual(messages.at(-1).part.kind, 'unsupported');
 strictEqual(shell.prepareOutgoingDrag({ ...offer, id: 44n, input: BigInt(press2) }), true);
@@ -73,7 +73,7 @@ strictEqual(
   'a stale old-core offer must not retire the new core request sequence',
 );
 shell.outgoingDrag.cancel(1n);
-console.log('outgoing drag host preparation/trusted ledger: ok (native browser eligibility still pending)');
+console.log('outgoing text drag host preparation/trusted ledger: ok (host controls only)');
 
 
 // Deterministic event/transport binding controls. These event descriptors are

@@ -127,61 +127,40 @@ test('known mutation, real cancel and replacement epoch cannot consume the old p
 });
 
 
-// A backing store is an asynchronous platform capability, never a native
-// callback extension. The live Chrome probe separately verifies its Files.
+// File codec/incoming grants are independent of the Web host's explicit
+// unsupported outbound-file policy; no temporary backing store is allocated.
 import { File } from 'node:buffer';
-import { OutgoingDrag } from '../outgoing-drag.js';
 globalThis.File = File;
 const byteOffer = () => ({ ...prepared(), text: null, files: [{ name: 'actual.txt',
   mimeType: 'text/plain', size: 3n, source: { type: 'bytes', bytes: Uint8Array.of(0, 65, 255) } }] });
-function backingOwner() {
-  const pending = [], replies = [], releases = [];
-  const backing = { stage(descriptor) { return new Promise((resolve) => pending.push({ descriptor, resolve })); },
-    reset() { releases.push('reset'); } };
-  const owner = new OutgoingDrag({ files: new Map(), respond: (...reply) => replies.push(reply), backing,
-    image: () => ({ element: { remove() {} }, x: 0, y: 0, mount() {} }) });
-  owner.pointer({ isTrusted: true }, { phase: 'down', button: 'primary', pointerType: 'mouse', pointer: 3n }, 1n);
-  return { owner, pending, replies, releases, finish() {
-    const actual = new File([Uint8Array.of(0, 65, 255)], 'actual.txt', { type: 'text/plain' });
-    pending[0].resolve({ file: actual, release: (handed) => releases.push(handed) }); return actual;
-  } };
-}
-function byteNative() { const files = []; return { isTrusted: true, prevented: false, files,
-  preventDefault() { this.prevented = true; }, dataTransfer: { dropEffect: 'copy',
-    items: { add(file) { files.push(file); return {}; }, clear() {} }, clearData() {},
-    setData() {}, setDragImage() {} } }; }
 
-test('byte file preparation completes before the one synchronous native callback', async () => {
-  const s = backingOwner(); s.owner.prepare(byteOffer(), 2);
-  strictEqual(s.pending.length, 1, 'actual bytes must be staged through the platform backing owner');
-  strictEqual(s.owner.prepared.files, null, 'no recreated unbacked File can be published');
-  const actual = s.finish(); await settle();
-  const start = byteNative(); strictEqual(s.owner.startReserved(start, { x: 70, y: 40 }), true);
-  strictEqual(start.files[0], actual, 'the actual backed File is used without a new File wrapper');
-  strictEqual(s.owner.end(byteNative()), true); deepStrictEqual(s.releases, [true]);
+test('byte-only export is refused without any browser filesystem allocation', async () => {
+  const s = await ready();
+  strictEqual(s.shell.prepareOutgoingDrag({ ...byteOffer(), id: 42n }), false);
+  strictEqual(s.shell.outgoingDrag.prepared, null);
+  const start = native(s.shell);
+  strictEqual(s.shell.onOutgoingDrag(start), false);
+  deepStrictEqual(start.writes, []);
 });
 
-test('late byte preparation cannot revive a rejected callback, cancel, mutation or old Core', async () => {
-  for (const retirement of ['early-callback', 'cancel', 'mutation', 'reset', 'replacement']) {
-    const s = backingOwner(); s.owner.prepare(byteOffer(), 2);
-    strictEqual(s.pending.length, 1, 'BASE never asks for platform byte custody');
-    if (retirement === 'early-callback') {
-      const start = byteNative(); strictEqual(s.owner.startReserved(start, { x: 70, y: 40 }), false);
-      strictEqual(start.prevented, true); deepStrictEqual(start.files, []);
-    } else if (retirement === 'cancel') s.owner.cancel(41n);
-    else if (retirement === 'mutation') s.owner.refusePrepared('actual source mutation');
-    else if (retirement === 'reset') s.owner.reset();
-    else s.owner.pointer({ isTrusted: true }, { phase: 'down', button: 'primary', pointerType: 'mouse', pointer: 3n }, 2n);
-    s.finish(); await settle();
-    strictEqual(s.owner.prepared, null, retirement);
-    deepStrictEqual(s.releases.filter((entry) => entry !== 'reset'), [false], retirement);
-    const late = byteNative(); strictEqual(s.owner.startReserved(late, { x: 70, y: 40 }), false);
-    deepStrictEqual(late.files, [], 'late promise never writes into any native callback');
+test('refused file export cannot revive after cancel, mutation, reset or replacement', async () => {
+  for (const retirement of ['cancel', 'mutation', 'reset', 'replacement']) {
+    const s = await ready();
+    strictEqual(s.shell.prepareOutgoingDrag({ ...byteOffer(), id: 42n }), false);
+    if (retirement === 'cancel') s.shell.outgoingDrag.cancel(41n);
+    else if (retirement === 'mutation') s.shell.outgoingDrag.refusePrepared('actual source mutation');
+    else if (retirement === 'reset') s.shell.outgoingDrag.reset();
+    else s.shell.outgoingDrag.pointer({ isTrusted: true },
+      { phase: 'down', button: 'primary', pointerType: 'mouse', pointer: 3n }, 2n);
+    await settle();
+    strictEqual(s.shell.outgoingDrag.prepared, null);
+    const late = native(s.shell);
+    strictEqual(s.shell.onOutgoingDrag(late), false);
+    deepStrictEqual(late.writes, []);
   }
 });
 
-
-test('engine close and pagehide release byte backing without replying to a closed Core', async () => {
+test('engine close and pagehide retire the prepared image without replying to a closed Core', async () => {
   for (const reason of ['engine', 'pagehide']) {
     let close;
     const callbacks = [], sent = [];
@@ -192,29 +171,62 @@ test('engine close and pagehide release byte backing without replying to a close
       canvas: { getContext: () => null }, panel: { note() {}, contains: () => false } });
     window.addEventListener = add;
     let released = 0;
-    shell.outgoingDrag.backing = { reset() { released++; } };
-    shell.outgoingDrag.image = () => ({ element: { remove() {} }, x: 0, y: 0, mount() {} });
+    shell.outgoingDrag.image = () => ({ element: { remove() { released++; } }, x: 0, y: 0, mount() {} });
     shell.launched = true;
     shell.outgoingDrag.pointer({ isTrusted: true }, { phase: 'down', button: 'primary', pointerType: 'mouse', pointer: 3n }, 1n);
     shell.outgoingDrag.prepare(prepared(), 2);
     if (reason === 'engine') close(); else for (const callback of callbacks) callback();
     await settle();
-    strictEqual(released, 1, 'package teardown owns the actual temporary file store');
+    strictEqual(released, 1, 'package teardown owns its actual prepared image');
     strictEqual(shell.outgoingDrag.prepared, null);
     deepStrictEqual(sent, [], 'closed Core does not receive a new cancellation request');
   }
 });
 
 
-test('canonical filename metadata retains the original decomposed browser File grant', () => {
-  const s = backingOwner();
+test('refusing a canonical outbound filename preserves the original incoming File grant', async () => {
+  const s = await ready();
   const actual = new File([Uint8Array.of(0, 65, 255)], 'cafe\u0301.txt', { type: 'text/plain' });
-  s.owner.files.set(77n, actual);
+  s.shell.files.set(77n, actual);
   const name = actual.name.normalize('NFC');
   const file = { name, mimeType: actual.type, size: 3n, source: { type: 'file',
     file: { reference: 77n, name, mimeType: actual.type, size: 3n, bytes: null } } };
-  strictEqual(s.owner.prepare({ ...byteOffer(), files: [file] }, 2), true,
-    'Core canonical NFC metadata must resolve the same actual browser grant');
-  const start = byteNative(); strictEqual(s.owner.startReserved(start, { x: 70, y: 40 }), true);
-  strictEqual(start.files[0], actual, 'normalizing metadata must not replace the platform File');
+  strictEqual(s.shell.prepareOutgoingDrag({ ...byteOffer(), files: [file] }), false);
+  strictEqual(s.shell.files.get(77n), actual, 'rejecting export does not revoke incoming custody');
+});
+
+test('the normal Web shell refuses file export before allocation or native publication', () => {
+  for (const content of ['grant', 'bytes', 'mixed']) {
+    const replies = [], allocations = [];
+    const shell = new WebShell({ engine: { send(message) { replies.push(message); return { type: 'none' }; } },
+      canvas: { getContext: () => null }, panel: { note() {}, contains: () => false } });
+    shell.launched = true; shell.environment = { density: 4 }; shell.zoom = 2; shell.pixelRatio = 2;
+    shell.outgoingDrag.image = () => {
+      allocations.push('image');
+      return { element: { remove() {} }, x: 0, y: 0, mount() {} };
+    };
+    const actual = new File([Uint8Array.of(0, 65, 255)], 'actual.txt', { type: 'text/plain' });
+    shell.files.set(77n, actual);
+    shell.outgoingDrag.pointer({ isTrusted: true },
+      { phase: 'down', button: 'primary', pointerType: 'mouse', pointer: 3n }, 1n);
+    const offer = byteOffer();
+    if (content !== 'bytes') offer.files[0].source = { type: 'file', file: {
+      reference: 77n, name: actual.name, mimeType: actual.type, size: 3n, bytes: null } };
+    if (content === 'mixed') offer.text = 'must not silently replace the files';
+    strictEqual(shell.prepareOutgoingDrag(offer), false, content);
+    const reply = replies.at(-1);
+    strictEqual(reply.type, 'data'); strictEqual(reply.request, 41n);
+    strictEqual(reply.part.type, 'error'); strictEqual(reply.part.kind, 'unsupported');
+    strictEqual(reply.part.message.includes('native Desen app'), true);
+    deepStrictEqual(allocations, [], 'rejected file exports allocate neither preview nor temporary copies');
+    strictEqual(shell.files.get(77n), actual, 'incoming grants remain usable');
+    strictEqual(shell.outgoingDrag.prepared, null);
+    shell.dirty = false; // the fake engine has no pending source tick
+    const start = native(shell);
+    strictEqual(shell.onOutgoingDrag(start), false);
+    deepStrictEqual(start.writes, [], 'no file, partial text, preview or native start is published');
+    const text = { ...prepared(), id: 42n };
+    strictEqual(shell.prepareOutgoingDrag(text), true, 'the same press can still offer actual text');
+    strictEqual(shell.onOutgoingDrag(native(shell)), true);
+  }
 });

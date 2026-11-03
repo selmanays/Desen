@@ -14,6 +14,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-11-03 — Web’in gerçek macOS dosya dışa aktarım sınırı
+
+**Gözlem.** Düzeltilmiş Core, iki gerçek FileOpen grant’ini aynı browser File nesneleri olarak teklif etti. Buna rağmen kurucunun gerçek fare bırakmasında alıcı0 dosya gördü; kaynakta dropped=true yalnız platform effect makbuzudur, içerik teslimini kanıtlamaz. [Ham ret](../artifacts/claude-agent-token-handoff/codex-takeover/a8-closure-20261103/browser-cua-files-final-2/receipt.json) değişmezdir. Native macOS uygulamasının gerçek iki dosya/bütün byte aktarımı ayrı geçti.
+
+**Kaynak ayrımı.** Chromium CDP mouse yolu native macOS panosunu atlayıp doğrudan DragTargetDrop kullanabilir; trusted=true ve CUA iç aktarımı2 dosya sonucu OS kabulü sayılmaz. Güncel [macOS pasteboard writer](https://github.com/chromium/chromium/blob/main/content/app_shim_remote_cocoa/web_drag_source_mac.mm#L112) filename/filesystem-file listesini sunmaz; tek binary/download metadata ayrı yoldur. Çalışan binary’nin exact kaynak revision eşliği iddia edilmez; canlı0 sonucu bu sınırla örtüşür.
+
+**Kurucu kararı: onaylandı, uygulanıyor.** Kurucu “Evet, bu platform sınırını uygula” dedi. Web dışına dosya sürükleme açık `unsupported` ile bütünüyle reddedilir; text+file teklifi sessiz metin fallback’i yapmaz. Dosya alma, Engine içi dosya sürükleme ve native uygulamanın gerçek çoklu dosya aktarımı korunur. Browser temporary backing denemesi kaldırılır; bu kopyanın OS aktarımını sağladığı önceki yorumu yanlıştı. Son framework/SDK/App teslimi bitmeden A8 kapanmaz. Yeni extension/native bridge veya indirme/kurulum yetkisi çıkarılmaz.
+
 ## 2026-11-01 — Sekiz işin ürün geliştirme hedefi
 
 **Soru.** Kurucu sekiz işin sonunda Desen ile üretim için gerçek ürün geliştirebileceğimiz altyapıya ulaşılıp ulaşılmayacağını sordu.
