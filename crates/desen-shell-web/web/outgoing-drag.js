@@ -111,8 +111,8 @@ export class OutgoingDrag {
       const grant = file.source.file;
       const actual = this.files.get(grant.reference);
       if (!actual || grant.name !== file.name || grant.mimeType !== file.mimeType
-          || BigInt(grant.size) !== size || actual.name !== file.name
-          || (actual.type || 'application/octet-stream') !== file.mimeType || BigInt(actual.size) !== size) {
+          || BigInt(grant.size) !== size || actual.name.normalize('NFC') !== file.name
+          || (actual.type || 'application/octet-stream').normalize('NFC') !== file.mimeType || BigInt(actual.size) !== size) {
         throw Error('native drag file reference is not the matching actual browser grant');
       }
       return actual;

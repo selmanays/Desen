@@ -204,3 +204,17 @@ test('engine close and pagehide release byte backing without replying to a close
     deepStrictEqual(sent, [], 'closed Core does not receive a new cancellation request');
   }
 });
+
+
+test('canonical filename metadata retains the original decomposed browser File grant', () => {
+  const s = backingOwner();
+  const actual = new File([Uint8Array.of(0, 65, 255)], 'cafe\u0301.txt', { type: 'text/plain' });
+  s.owner.files.set(77n, actual);
+  const name = actual.name.normalize('NFC');
+  const file = { name, mimeType: actual.type, size: 3n, source: { type: 'file',
+    file: { reference: 77n, name, mimeType: actual.type, size: 3n, bytes: null } } };
+  strictEqual(s.owner.prepare({ ...byteOffer(), files: [file] }, 2), true,
+    'Core canonical NFC metadata must resolve the same actual browser grant');
+  const start = byteNative(); strictEqual(s.owner.startReserved(start, { x: 70, y: 40 }), true);
+  strictEqual(start.files[0], actual, 'normalizing metadata must not replace the platform File');
+});
