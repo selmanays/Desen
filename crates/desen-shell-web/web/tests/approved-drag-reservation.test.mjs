@@ -125,3 +125,82 @@ test('known mutation, real cancel and replacement epoch cannot consume the old p
     deepStrictEqual(begin.writes, [], 'no stale or late Promise can write to a finished native callback');
   }
 });
+
+
+// A backing store is an asynchronous platform capability, never a native
+// callback extension. The live Chrome probe separately verifies its Files.
+import { File } from 'node:buffer';
+import { OutgoingDrag } from '../outgoing-drag.js';
+globalThis.File = File;
+const byteOffer = () => ({ ...prepared(), text: null, files: [{ name: 'actual.txt',
+  mimeType: 'text/plain', size: 3n, source: { type: 'bytes', bytes: Uint8Array.of(0, 65, 255) } }] });
+function backingOwner() {
+  const pending = [], replies = [], releases = [];
+  const backing = { stage(descriptor) { return new Promise((resolve) => pending.push({ descriptor, resolve })); },
+    reset() { releases.push('reset'); } };
+  const owner = new OutgoingDrag({ files: new Map(), respond: (...reply) => replies.push(reply), backing,
+    image: () => ({ element: { remove() {} }, x: 0, y: 0, mount() {} }) });
+  owner.pointer({ isTrusted: true }, { phase: 'down', button: 'primary', pointerType: 'mouse', pointer: 3n }, 1n);
+  return { owner, pending, replies, releases, finish() {
+    const actual = new File([Uint8Array.of(0, 65, 255)], 'actual.txt', { type: 'text/plain' });
+    pending[0].resolve({ file: actual, release: (handed) => releases.push(handed) }); return actual;
+  } };
+}
+function byteNative() { const files = []; return { isTrusted: true, prevented: false, files,
+  preventDefault() { this.prevented = true; }, dataTransfer: { dropEffect: 'copy',
+    items: { add(file) { files.push(file); return {}; }, clear() {} }, clearData() {},
+    setData() {}, setDragImage() {} } }; }
+
+test('byte file preparation completes before the one synchronous native callback', async () => {
+  const s = backingOwner(); s.owner.prepare(byteOffer(), 2);
+  strictEqual(s.pending.length, 1, 'actual bytes must be staged through the platform backing owner');
+  strictEqual(s.owner.prepared.files, null, 'no recreated unbacked File can be published');
+  const actual = s.finish(); await settle();
+  const start = byteNative(); strictEqual(s.owner.startReserved(start, { x: 70, y: 40 }), true);
+  strictEqual(start.files[0], actual, 'the actual backed File is used without a new File wrapper');
+  strictEqual(s.owner.end(byteNative()), true); deepStrictEqual(s.releases, [true]);
+});
+
+test('late byte preparation cannot revive a rejected callback, cancel, mutation or old Core', async () => {
+  for (const retirement of ['early-callback', 'cancel', 'mutation', 'reset', 'replacement']) {
+    const s = backingOwner(); s.owner.prepare(byteOffer(), 2);
+    strictEqual(s.pending.length, 1, 'BASE never asks for platform byte custody');
+    if (retirement === 'early-callback') {
+      const start = byteNative(); strictEqual(s.owner.startReserved(start, { x: 70, y: 40 }), false);
+      strictEqual(start.prevented, true); deepStrictEqual(start.files, []);
+    } else if (retirement === 'cancel') s.owner.cancel(41n);
+    else if (retirement === 'mutation') s.owner.refusePrepared('actual source mutation');
+    else if (retirement === 'reset') s.owner.reset();
+    else s.owner.pointer({ isTrusted: true }, { phase: 'down', button: 'primary', pointerType: 'mouse', pointer: 3n }, 2n);
+    s.finish(); await settle();
+    strictEqual(s.owner.prepared, null, retirement);
+    deepStrictEqual(s.releases.filter((entry) => entry !== 'reset'), [false], retirement);
+    const late = byteNative(); strictEqual(s.owner.startReserved(late, { x: 70, y: 40 }), false);
+    deepStrictEqual(late.files, [], 'late promise never writes into any native callback');
+  }
+});
+
+
+test('engine close and pagehide release byte backing without replying to a closed Core', async () => {
+  for (const reason of ['engine', 'pagehide']) {
+    let close;
+    const callbacks = [], sent = [];
+    const add = window.addEventListener;
+    window.addEventListener = (type, callback) => { if (type === 'pagehide') callbacks.push(callback); };
+    const shell = new WebShell({ engine: { closed: new Promise((resolve) => { close = resolve; }),
+      send(message) { sent.push(message); return { type: 'none' }; } },
+      canvas: { getContext: () => null }, panel: { note() {}, contains: () => false } });
+    window.addEventListener = add;
+    let released = 0;
+    shell.outgoingDrag.backing = { reset() { released++; } };
+    shell.outgoingDrag.image = () => ({ element: { remove() {} }, x: 0, y: 0, mount() {} });
+    shell.launched = true;
+    shell.outgoingDrag.pointer({ isTrusted: true }, { phase: 'down', button: 'primary', pointerType: 'mouse', pointer: 3n }, 1n);
+    shell.outgoingDrag.prepare(prepared(), 2);
+    if (reason === 'engine') close(); else for (const callback of callbacks) callback();
+    await settle();
+    strictEqual(released, 1, 'package teardown owns the actual temporary file store');
+    strictEqual(shell.outgoingDrag.prepared, null);
+    deepStrictEqual(sent, [], 'closed Core does not receive a new cancellation request');
+  }
+});

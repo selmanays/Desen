@@ -206,18 +206,14 @@ impl Requests {
             return Ok(None);
         }
         let file = |value: &FileRef| -> EvalResult<DragFile> {
-            let source = if let Some(bytes) = value.bytes() {
-                if bytes.len() as u64 != value.size() {
-                    return Err(EvalError::new(
-                        "R7303",
-                        "The exported file size does not match its actual bytes.",
-                    ));
-                }
-                PartContent::Bytes(bytes.to_vec())
-            } else {
-                let id = value.shell_reference().ok_or_else(|| {
-                    EvalError::new("R7303", "The exported file has neither actual bytes nor a shell grant.")
-                })?;
+            if value.bytes().is_some_and(|bytes| bytes.len() as u64 != value.size()) {
+                return Err(EvalError::new(
+                    "R7303",
+                    "The exported file size does not match its actual bytes.",
+                ));
+            }
+            // Inline bytes do not replace the original platform file custody.
+            let source = if let Some(id) = value.shell_reference() {
                 let held = self.files.get(&id).and_then(WeakFileRef::upgrade);
                 if !held.as_ref().is_some_and(|held| FileRef::ptr_eq(held, value)) {
                     return Err(EvalError::new(
@@ -232,6 +228,13 @@ impl Requests {
                     size: value.size(),
                     bytes: None,
                 })
+            } else if let Some(bytes) = value.bytes() {
+                PartContent::Bytes(bytes.to_vec())
+            } else {
+                return Err(EvalError::new(
+                    "R7303",
+                    "The exported file has neither actual bytes nor a shell grant.",
+                ));
             };
             Ok(DragFile {
                 name: value.name().into(),

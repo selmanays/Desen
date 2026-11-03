@@ -1,10 +1,11 @@
 // Completed Core transport authority is consumed only by a genuine native
 // callback. The browser listener itself is never a semantic transfer grant.
 export class OutgoingDrag {
-  constructor({ files, respond, image = drawImage }) {
+  constructor({ files, respond, image = drawImage, backing = new BrowserDragFiles() }) {
     this.files = files;
     this.respond = respond;
     this.image = image;
+    this.backing = backing;
     this.epoch = 0;
     this.press = null;
     this.prepared = null;
@@ -41,10 +42,11 @@ export class OutgoingDrag {
       if (!['move', 'copy', 'link'].includes(offer.effect)) throw Error('invalid native drag effect');
       if (offer.imageRequired && !offer.image) throw Error('the actual drag preview layer is unavailable');
       if (!(scale > 0) || !Number.isFinite(scale)) throw Error('current drag raster scale is unavailable');
-      const files = offer.files.map((file) => this.file(file));
+      // Validate the whole offer before any asynchronous file is allocated.
+      for (const descriptor of offer.files) this.file(descriptor, false);
       const text = offer.text === null ? null : offer.text;
       if (text !== null && typeof text !== 'string') throw Error('native drag text is not text');
-      if (text === null && files.length === 0) throw Error('no native-exportable drag data');
+      if (text === null && offer.files.length === 0) throw Error('no native-exportable drag data');
       const image = this.image(offer.image, scale);
       let reservation = null;
       if (offer.type === 'drag-prepare') {
@@ -57,14 +59,34 @@ export class OutgoingDrag {
           press: Object.freeze({ ...offer.press }), slop: offer.slop,
           toLocal: Object.freeze([...offer.toLocal]), crossed: false };
       }
-      const prepared = { id, effect: offer.effect, files, text, image, press, reservation };
+      const files = offer.files.map((file) => this.file(file));
+      const asynchronous = files.some((file) => typeof file?.then === 'function');
+      const prepared = { id, effect: offer.effect, files: asynchronous ? null : files,
+        descriptors: offer.files, leases: [], text, image, press, reservation };
       if (this.prepared?.id !== id) this.refusePrepared('native drag offer was superseded');
-      else this.prepared.image.element.remove?.();
+      else this.release(this.prepared);
       this.prepared = prepared;
+      if (asynchronous) {
+        Promise.allSettled(files).then((results) => {
+          prepared.leases = results.filter((r) => r.status === 'fulfilled' && r.value?.release)
+            .map((r) => r.value);
+          const error = results.find((r) => r.status === 'rejected');
+          if (this.prepared !== prepared || this.press !== press || press.epoch !== this.epoch
+              || id <= this.retired || error) {
+            this.release(prepared);
+            if (this.prepared === prepared) {
+              this.prepared = null;
+              this.fail(id, String(error?.reason || 'the byte file preparation was retired'));
+            }
+            return;
+          }
+          prepared.files = results.map((r) => r.value.file || r.value);
+        });
+      }
       return true;
     } catch (error) {
       if (this.prepared?.id === id) {
-        this.prepared.image.element.remove?.();
+        this.release(this.prepared);
         this.prepared = null;
       }
       this.fail(id, String(error));
@@ -72,7 +94,7 @@ export class OutgoingDrag {
     }
   }
 
-  file(file) {
+  file(file, stage = true) {
     const size = BigInt(file.size);
     if (size < 0n) throw Error('negative native drag file size');
     if (!file.name || /[\\/\0]/.test(file.name) || file.name === '.' || file.name === '..') {
@@ -83,7 +105,7 @@ export class OutgoingDrag {
       if (!(bytes instanceof Uint8Array) || BigInt(bytes.byteLength) !== size) {
         throw Error('native drag file bytes do not match their size');
       }
-      return new File([bytes], file.name, { type: file.mimeType });
+      return stage ? this.backing.stage(file) : null;
     }
     if (file.source.type === 'file') {
       const grant = file.source.file;
@@ -109,7 +131,7 @@ export class OutgoingDrag {
     }
     const request = { id: previous.id, press: previous.press };
     this.prepared = null;
-    previous.image.element.remove?.();
+    this.release(previous);
     this.refreshing = request;
     try {
       this.respond(request.id, { type: 'update', value: false });
@@ -127,7 +149,7 @@ export class OutgoingDrag {
       try { event.dataTransfer.items?.clear(); event.dataTransfer.clearData(); } catch { /* event is cancelled */ }
       if (this.refreshing === request) this.refreshing = null;
       if (this.prepared?.id === request.id && this.prepared.press === request.press) {
-        this.prepared.image.element.remove?.();
+        this.release(this.prepared);
         this.prepared = null;
       }
       // A callback that reloaded Core must not retire the new request sequence.
@@ -156,6 +178,10 @@ export class OutgoingDrag {
         || prepared.press !== this.press || prepared.press.epoch !== this.epoch) {
       event.preventDefault(); return false;
     }
+    if (prepared.files === null) {
+      this.refusePrepared('the native callback preceded actual file preparation');
+      event.preventDefault(); return false;
+    }
     const position = this.observeDevicePoint(devicePoint);
     if (!position || !prepared.reservation.crossed) {
       event.preventDefault(); return false;
@@ -172,13 +198,20 @@ export class OutgoingDrag {
       try { event.dataTransfer.items?.clear(); event.dataTransfer.clearData(); } catch { /* cancelled callback */ }
       if (this.prepared === prepared) this.prepared = null;
       if (this.active === prepared) this.active = null;
-      prepared.image.element.remove?.();
+      this.release(prepared);
       if (prepared.press.epoch === this.epoch) this.fail(prepared.id, String(error));
       return false;
     }
   }
 
   commit(event, prepared, begin) {
+    if (prepared.files === null) throw Error('native files are not prepared');
+    for (let i = 0; i < prepared.descriptors.length; i++) {
+      const descriptor = prepared.descriptors[i];
+      if (descriptor.source.type === 'file' && this.file(descriptor) !== prepared.files[i]) {
+        throw Error('the original browser file grant was retired');
+      }
+    }
     const transfer = event.dataTransfer;
     transfer.effectAllowed = prepared.effect;
     if (prepared.text !== null) transfer.setData('text/plain', prepared.text);
@@ -189,6 +222,7 @@ export class OutgoingDrag {
     transfer.setDragImage(prepared.image.element, prepared.image.x, prepared.image.y);
     this.prepared = null;
     this.active = prepared;
+    prepared.handed = true;
     this.respond(prepared.id, { type: 'update', value: begin });
     return true;
   }
@@ -198,7 +232,7 @@ export class OutgoingDrag {
     const active = this.active;
     this.active = null;
     this.press = null;
-    active.image.element.remove?.();
+    this.release(active);
     const accepted = event.dataTransfer?.dropEffect === active.effect;
     this.retired = active.id > this.retired ? active.id : this.retired;
     this.respond(active.id, { type: 'end', value: accepted });
@@ -210,11 +244,15 @@ export class OutgoingDrag {
     this.retired = id;
     this.respond(id, { type: 'error', kind: 'unsupported', message });
   }
+  release(entry) {
+    entry.image.element.remove?.();
+    for (const lease of entry.leases.splice(0)) lease.release(entry.handed === true);
+  }
   refusePrepared(message) {
     const prepared = this.prepared;
     if (!prepared) return;
     this.prepared = null;
-    prepared.image.element.remove?.();
+    this.release(prepared);
     this.fail(prepared.id, message);
   }
   cancel(id) {
@@ -227,11 +265,11 @@ export class OutgoingDrag {
       const entry = this[key];
       if (entry?.id !== id) continue;
       this[key] = null;
-      entry.image.element.remove?.();
+      this.release(entry);
       this.retired = id > this.retired ? id : this.retired;
     }
   }
-  reset() {
+  reset(notify = true) {
     this.epoch++;
     this.refreshing = null;
     this.press = null;
@@ -239,13 +277,82 @@ export class OutgoingDrag {
       const entry = this[key];
       this[key] = null;
       if (!entry) continue;
-      entry.image.element.remove?.();
+      this.release(entry);
       this.retired = entry.id > this.retired ? entry.id : this.retired;
-      this.respond(entry.id, { type: 'cancelled' });
+      if (notify) this.respond(entry.id, { type: 'cancelled' });
     }
     // The new Core instance may restart its request sequence; gesture epoch
     // and the host's monotonic input ids reject old prepared outputs.
     this.retired = 0n;
+    this.backing.reset();
+  }
+}
+
+// Chromium's native transfer serializes backed Files, not arbitrary Blob-backed
+// File wrappers. Temporary browser storage supplies that platform custody.
+// Completed exports remain readable until their package closes; repeated equal
+// content shares one snapshot. Failed/cancelled preparations release their copy.
+class BrowserDragFiles {
+  constructor() { this.cache = new Map(); }
+
+  async stage(descriptor) {
+    const cache = this.cache;
+    const digest = async (bytes) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+      .map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const hash = await digest(descriptor.source.bytes);
+    if (cache !== this.cache) throw Error('the byte-file owner closed during preparation');
+    const key = JSON.stringify([descriptor.name, descriptor.mimeType, hash]);
+    let pending = cache.get(key);
+    if (!pending) {
+      pending = this.create(descriptor, hash, digest);
+      cache.set(key, pending);
+      pending.catch(() => { if (cache.get(key) === pending) cache.delete(key); });
+    }
+    const held = await pending;
+    if (cache !== this.cache) throw Error('the byte-file owner closed during preparation');
+    held.references++;
+    let released = false;
+    return { file: held.file, release: (handed) => {
+      if (released) return;
+      released = true;
+      held.handed ||= handed;
+      if (--held.references === 0 && !held.handed) {
+        if (cache.get(key) === pending) cache.delete(key);
+        held.remove();
+      }
+    } };
+  }
+
+  async create(descriptor, hash, digest) {
+    const request = globalThis.webkitRequestFileSystem;
+    if (!request) throw Error('the browser has no native byte-file backing capability');
+    const call = (body) => new Promise((resolve, reject) => body(resolve, reject));
+    const fs = await call((yes, no) => request.call(globalThis, 0, Number(descriptor.size), yes, no));
+    const directory = await call((yes, no) => fs.root.getDirectory(`desen-drag-${crypto.randomUUID()}`,
+      { create: true, exclusive: true }, yes, no));
+    const remove = () => directory.removeRecursively(() => {}, () => {});
+    try {
+      const entry = await call((yes, no) => directory.getFile(descriptor.name, { create: true, exclusive: true }, yes, no));
+      const writer = await call((yes, no) => entry.createWriter(yes, no));
+      await call((yes, no) => {
+        writer.onwriteend = yes;
+        writer.onerror = () => no(writer.error || Error('native byte-file write failed'));
+        writer.write(new Blob([descriptor.source.bytes], { type: descriptor.mimeType }));
+      });
+      const file = await call((yes, no) => entry.file(yes, no));
+      if (file.name !== descriptor.name || BigInt(file.size) !== BigInt(descriptor.size)
+          || (file.type || 'application/octet-stream') !== descriptor.mimeType
+          || await digest(await file.arrayBuffer()) !== hash) {
+        throw Error('the browser could not preserve the actual native file metadata and bytes');
+      }
+      return { file, references: 0, handed: false, remove };
+    } catch (error) { remove(); throw error; }
+  }
+
+  reset() {
+    const retired = this.cache;
+    this.cache = new Map();
+    for (const entry of retired.values()) entry.then((held) => held.remove(), () => {});
   }
 }
 

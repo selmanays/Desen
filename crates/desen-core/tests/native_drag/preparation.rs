@@ -815,3 +815,86 @@ thing inner
     assert_eq!(stores, ["child-accepted"]);
     Ok(())
 }
+
+#[test]
+fn inline_picker_bytes_keep_the_original_file_grants_in_native_offers() -> Result<(), String> {
+    use desen_frame::{DataPart, DataReply, File, PartContent, ReplyValue, Request, ShellKind};
+    let source = r#"thing app
+  structure.screen: true
+  geometry.size.width: 320
+  geometry.size.height: 200
+  state.local: { $open: handle<list<file>>?, $files: list<file> = [] }
+  interaction.keyboard.key("f"): set $open = invoke system.file.open(multiple: true)
+  network.response($open): if event.status == success then set $files = event.result ?? []
+
+  thing card
+    geometry.size: 50
+    manipulation.draggable.effect: copy
+    manipulation.draggable.preview: hidden
+    manipulation.payload: $files
+"#;
+    for shell in [ShellKind::Web, ShellKind::Native] {
+        let mut engine = running_app_for_shell(source, shell)?;
+        let opened = snapshot_key(&mut engine, 4.0, 100, "f")?;
+        let request = opened
+            .requests
+            .iter()
+            .find_map(|request| match request {
+                Request::FileOpen { id, multiple: true, .. } => Some(*id),
+                _ => None,
+            })
+            .ok_or("normal multiple FileOpen request missing")?;
+        let files = vec![
+            File {
+                reference: 9101,
+                name: "first.bin".into(),
+                mime_type: "application/octet-stream".into(),
+                size: 4,
+                bytes: Some(vec![0, 1, 2, 3]),
+            },
+            File {
+                reference: 9102,
+                name: "second.txt".into(),
+                mime_type: "text/plain".into(),
+                size: 6,
+                bytes: Some(b"second".to_vec()),
+            },
+        ];
+        engine.send(Message {
+            t: 5.0,
+            body: MessageBody::Data(DataReply {
+                request,
+                part: DataPart::End {
+                    value: ReplyValue::List(files.iter().cloned().map(ReplyValue::File).collect()),
+                },
+            }),
+        });
+        let settled = tick(&mut engine, 6.0)?;
+        assert!(settled.diagnostics.is_empty(), "{settled:?}");
+        let down = dnd_pointer(&mut engine, 10.0, 101, PointerPhase::Down, 10.0, 10.0, false)?;
+        let offer = down
+            .requests
+            .iter()
+            .find_map(|request| match request {
+                Request::DragPrepare(prepared) => Some(&prepared.offer),
+                Request::DragOffer(offer) => Some(offer.as_ref()),
+                _ => None,
+            })
+            .ok_or("actual press did not prepare a native file offer")?;
+        assert_eq!(offer.files.len(), 2);
+        for (offered, original) in offer.files.iter().zip(&files) {
+            let PartContent::File(grant) = &offered.source else {
+                panic!(
+                    "a picker file with inline bytes must keep its original host grant, not become a new blob: {:?}",
+                    offered.source
+                );
+            };
+            assert_eq!(grant.reference, original.reference);
+            assert_eq!(grant.name, original.name);
+            assert_eq!(grant.mime_type, original.mime_type);
+            assert_eq!(grant.size, original.size);
+            assert!(grant.bytes.is_none(), "the original platform file remains the data owner");
+        }
+    }
+    Ok(())
+}

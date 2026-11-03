@@ -228,6 +228,9 @@ export class WebShell {
     window.addEventListener?.('pagehide', () => this.semantics.reset());
     this.files = new Map();
     this.outgoingDrag = new OutgoingDrag({ files: this.files, respond: (id, part) => this.data(id, part) });
+    const resetDrag = () => { this.outgoingDrag.reset(false); this.resetNativeDrag(); };
+    this.engine.closed?.then(resetDrag, resetDrag);
+    window.addEventListener?.('pagehide', resetDrag);
     this.nextFileRef = 1n;
     this.picking = false;
     this.stores = new StoreAdapter();
