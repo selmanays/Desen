@@ -12,6 +12,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 2026-11-03 — Kapanış metninin girintisini de doğrula
+
+Python kodunu fonksiyon içine taşırken çok satırlı metnin içine eklenen dört boşluk Markdown başlıklarını kod bloğuna çevirdi. AST doğrulaması ve byte eş CLI geri okuması doğru belge anlamını tek başına kanıtlamaz. Üretilen bölümün gerçek başlık/link kontrolünü de yap; bağımlı operatörü yalnız önceki komutun başarılı çıkışından sonra başlat. İlk bakım reddi ve eski makbuzlar korunur.
+
 ## 2026-11-02 — Test önkoşulu ve iç senaryo sayısını ayır
 
 A4’ün mevcut8000 kontrolünde zorunlu `DESEN_HTTP_TEST_URL` ortamını vermedim; test request göndermeden reddedildi. Sonra özel Web helper’ının18 iç senaryosunu Node’un tek test dosyası sayısıyla karıştırıp başarılı koşuyu operator assertion’ında durdurdum. Önce testin gerçek giriş önkoşulu ve raporlayıcı protokolü okunur; product/assertion/süre değiştirilmez. [İlk ham ret ve düzeltme](../artifacts/claude-agent-token-handoff/codex-takeover/a4-closure-20261102/existing8000-setup-classification.json) ile [Web sayım değerlendirmesi](../artifacts/claude-agent-token-handoff/codex-takeover/a4-closure-20261102/web-http-evaluation.json) ayrıdır; tamamlanmış89 kontrol ve başarılı Web tekrar koşulmadı.

@@ -2,13 +2,13 @@
   "format": 2,
   "kind": "installed-sdk",
   "lock": "desen-source.lock.json",
-  "dependency_bundle": ".desen/dependencies/source-e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4",
-  "source_sha256": "7300ee1fa67db358501e6a23aea9df5129e4e03f9d4d6103da12bdfe77975ea1",
-  "installed_sha256": "e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4",
+  "dependency_bundle": ".desen/dependencies/source-cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc",
+  "source_sha256": "243e047874ea9445789353844e595745d3a3c7e8b12619bbe7eb6cfaa9b72b25",
+  "installed_sha256": "cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc",
   "archive": {
-    "file": "desen-source-sdk-e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4.tar.gz",
-    "sha256": "441e1ed0c04d24b4537439550467b3e23a4aaf91e80afd538707d723820205b3",
-    "bytes": 9781961
+    "file": "desen-source-sdk-cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc.tar.gz",
+    "sha256": "a4941c8a1a5e3c6808334d8c3278480ca219418f0e85dd3dc93fba7a468590eb",
+    "bytes": 9862770
   },
-  "provenance": ".desen/dependencies/source-e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4/desen-sdk.json"
+  "provenance": ".desen/dependencies/source-cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc/desen-sdk.json"
 }

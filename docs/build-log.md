@@ -10,6 +10,10 @@ Birleşmiş geliştirme aşamalarının tarihli kaydıdır; en yeni kayıt üstt
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu kayıttaki Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-11-03
+
+**05:12Z / 08:12 İstanbul — A6 performans teslimi.** Gerçek lazy kaynak hücreleri, tam üç-mod oracle, sparse native boyut prefix’i, görünür/değişen frontier ve lifecycle hedef/sıra cache’i seçili kaynak/SDK0.7.0’a taşındı. [Tam framework ve native/Wasm](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/framework-gate-2/receipt.json), [App’in bileşik kabulü](../apps/desen-app/artifacts/ai-design-migration/a6-closure-20261102/app-acceptance/receipt.json) ve [aynı8000 normal teslimi](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/activation/receipt.json) geçti;213 UI tek kez, ek CLI gözlemi1 testtir. Ham retler değişmez; kaynak/test/assertion/bütçe gevşetilmedi. Kullanıcı tasarımı/history ve consumer72/binding29 korunur. Son bakım/Git/yedek kesimi [kapanış kaydında](../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/closure.json) ayrı izlenir. A7/A8 ve insan kabulü tamamlanmış sayılmaz.
+
 ## 2026-10-22
 
 **14:40 — Scripts/tools yerleşiminin bağlayıcı hale gelmesi.** [Mühendislik standardı](engineering.md#scripts-ve-tools-yerleşimi), kök ve beş bağımsız tüketicinin AGENTS/README girişleri artık önce sahibi, sonra repo iş akışı veya uzman araç görevini seçtirir. Mevcut konu ailesi kullanılır; aile yoksa tek dosyalık araç doğrudan `tools/` altında kalabilir. Dosya dili/satır sayısı ölçüt değildir; boş klasör, sırf düzen için wrapper veya ikinci uygulama üretilmez.

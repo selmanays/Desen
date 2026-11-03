@@ -20,10 +20,10 @@ print_stdout = "warn"
 print_stderr = "warn"
 
 [dependencies]
-desen-agent = { path = ".desen/dependencies/source-e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4/crates/desen-agent" }
-desen-core = { path = ".desen/dependencies/source-e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4/crates/desen-core" }
-desen-store = { path = ".desen/dependencies/source-e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4/crates/desen-store" }
-desen-registry = { path = ".desen/dependencies/source-e526dc71f43ea94eca858d84adceb23392088bc58b1b7df011e2413d7d6af9b4/services/registry" }
+desen-agent = { path = ".desen/dependencies/source-cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc/crates/desen-agent" }
+desen-core = { path = ".desen/dependencies/source-cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc/crates/desen-core" }
+desen-store = { path = ".desen/dependencies/source-cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc/crates/desen-store" }
+desen-registry = { path = ".desen/dependencies/source-cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc/services/registry" }
 # Authentication is the approved dependency boundary; engine crates stay independent.
 argon2 = { version = "=0.5.3", default-features = false, features = ["std", "password-hash", "zeroize"] }
 openidconnect = { version = "=4.0.1", default-features = false, features = ["reqwest-blocking", "rustls-tls", "timing-resistant-secret-traits"] }

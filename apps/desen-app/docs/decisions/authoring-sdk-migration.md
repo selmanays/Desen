@@ -6,7 +6,15 @@ scope: desen-app
 
 # AI için kaynak SDK bağlantısı
 
-App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.6.0’dır. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
+App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.7.0’dır. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
+
+## 3 Kasım — A6 için SDK 0.7.0
+
+Doğrulanmış seçili A6 kaynağı `e852fa8e` App’e kuruldu: arşiv SHA-256 `a4941c8a1a5e3c6808334d8c3278480ca219418f0e85dd3dc93fba7a468590eb`, 9.862.770 bayt; kurulu içerik `cbe9653df3778f1c66458359fcdbfe6a92af2e92e166505d1586a1088688eebc`. Bütün 977 dosya, alias ve bootstrap verify geçti. Offline kilitte yalnız 13 yerel Desen paketi 0.6.0’dan0.7.0’a geçti; 243 dış kayıt birebir aynı. Eski kurulu SDK, consumer 72/binding 29 ve App backend’in bağımsız 0.6.0 sürümü korunur. [Kurulum makbuzu](../../artifacts/ai-design-migration/a6-closure-20261102/pin/receipt.json).
+
+Seçili framework’ün [tam kapısı](../../../../artifacts/claude-agent-token-handoff/codex-takeover/a6-closure-20261102/framework-gate-2/receipt.json) `check: ok` verdi; 1.089 girdi önce/sonra eş. Gerçek native ölçüm ve 18 Wasm tekrarı tam wire/piksel eşliğini korudu. Bu benchmark’ın fit root listeleri tüm içerik yüksekliğine büyür; sonlu viewport’taki yerel frontier kabulü ayrıca sınandı. SDK’nın dondurulmuş performans notundaki “orta kart ekran dışında” açıklaması bu fixture için geçerli değildir; güncel upstream notunda düzeltildi. Kurulu snapshot değiştirilmez.
+
+App’in kendi tam kapısı474/0/12, tek213 UI ve ek tek CLI child gözlemiyle kabul edildi; aynı8000 normal program teslimi de tamamlandı. [Kendi App kaydı](../tests.md#3-kasım--a6-sdk-ve-app-kapanışı) ham ret/bileşik kabul ve source/program bağlarını ayırır; kurulum tek başına insan kabulü değildir. Tasarım/history değişikliği, Save/Publish veya ikinci source yoktur. A7/A8 üreticileri bu SDK’da yoktur.
 
 ## 2 Kasım — A1 otomatik kabulü ve canlı teslim
 
