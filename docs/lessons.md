@@ -12,6 +12,11 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 
 
+## 4 Kasım — Yeni fixture önce gerçek dilde doğrulanır
+
+Runtime test helper’ının manifest entry’si kaynak identity’si değil thing adıdır; each bağlamı açık `as $item` ister. Mevcut yardımcı ve örnek önce okunur, yeni fixture gerçek CLI ile syntax/check ön kontrolünden geçirilir. Startup tanısı davranış RED’i değildir. Gerçek sayaç veya assertion’a ulaşılmadan pahalı koşu regresyon kanıtı diye sunulmaz.
+
+
 ## 2026-11-03 — Trusted browser olayı gerçek OS dosya aktarımı değildir
 
 CDP’nin trusted drag olayını macOS native pano kabulüne fazla yaklaştırdım. Chromium InputHandler, CDP mouse yolunda internal drag controller ile native panoyu atlayabilir. Gerçek fareyle iki dosyada0 alınması bu farkı ortaya çıkardı; CUA’daki2File sonuçları native OS GREEN diye kullanılmaz. Kaynak → gerçek native pano → alıcı byte’ı ayrı izlenir. Native source Files doğru olsa bile browser’ın desteklemediği transport geçmez; temporary FileSystem kopyasıyla bu sınırı kapatmış sayma. Raw retleri koru, desteklenmeyen platform için kurucuya açık kapsam kararı getir. [Ham sınır ve soru](founder-questions.md#2026-11-03--webin-gerçek-macos-dosya-dışa-aktarım-sınırı).

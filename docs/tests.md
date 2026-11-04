@@ -8,6 +8,13 @@ scope: core
 
 Desen testleri dilin ve genel motorun kurallara uymasını; App testleri bu altyapıyla yapılmış uygulamanın doğru çalışmasını sınar. Aynı sonucun otomatik test, canlı platform denemesi ve insan kabulü üç ayrı kanıttır. Test sayısı bu belgede sabit tutulmaz; gerçek koşunun makbuzu hangi kaynak ve testlerin çalıştığını gösterir.
 
+## 4 Kasım — Canlı bölge bellek sayımı
+
+Yeni runtime regresyonu gerçek ortak state değişimi→collect yolunda 32/128/512 canlı bölgenin işini sayar; süre eşiği değildir. [C5 test-only BASE](../artifacts/claude-agent-token-handoff/codex-takeover/a8-closure-20261103/accounting-fix/base-run-3/receipt.json) yeni doğrusal iş assertion’ına ulaşıp101 döndü; [aynı son testin GREEN’i](../artifacts/claude-agent-token-handoff/codex-takeover/a8-closure-20261103/accounting-fix/green-run/receipt.json) ve 24 mevcut semantics/live-region kontrolü geçti. Duplike dirty işareti, tam alt/üst bellek hesabı, N duyurunun metin/sırası/politeness’i ve değişmeyen task’ın sessizliği korunur. BASE yalnız ilk iş assertion’ının RED’idir; daha sonraki kontroller GREEN derinliğidir. Her iki koşu assertions/overflow açık opt0 tanıdır; son normal tam kapı değildir.
+
+İlk BASE denemesi manifest D0102 başlangıç sınırında kaldı; [ayrı sınıflama](../artifacts/claude-agent-token-handoff/codex-takeover/a8-closure-20261103/accounting-fix/base-run-2-classification.json) bunu davranış RED’i saymaz. Önceki App kapısı, gerçek örnekte bulunan bu kaynak hatası için operatörce kesildi: exit143, kaynak eş,236 tamamlanmış pass; app_script tamamlanmadı ve213 arayüz koşusu başlamadı. Ham makbuzlar değişmezdir. SDK0.9.0 yerinde değiştirilmez; doğrulanmış0.9.1 ve kendi son App/8000 teslimi bekler.
+
+
 ## 3 Kasım — A8 etkileşim ve erişilebilirlik doğrulaması
 
 A8 kurucunun ayrı onayıyla yürütülüyor; A1–A7 kapalıdır. Genuine A7 üreticisi + yalnız yeni test modülleri üzerinde [13 Core assertion RED](../artifacts/claude-agent-token-handoff/codex-takeover/a8-closure-20261103/semantic-base-1/receipt.json), aynı iki test modülünün normal profile13 GREEN’i [foundation bağında](../artifacts/claude-agent-token-handoff/codex-takeover/a8-closure-20261103/semantic-foundation-pair.json) korunur. Gizli modal ve duyuru-only focus için [iki gerçek davranış çifti](../artifacts/claude-agent-token-handoff/codex-takeover/a8-closure-20261103/core-corrections-pair.json) aynı yeni test baytlarıyla2 RED→2 GREEN verdi; aynı retained opt0/assertions-on harness’te33 kontrol geçti. Bunlar son normal kapı değildir; daha sonraki fmt bayt sınırı ayrıca korunur.

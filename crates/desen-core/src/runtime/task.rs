@@ -71,6 +71,7 @@ pub(crate) fn start_follow_up(cx: &mut Cx<'_>) -> bool {
 /// Marks what the stale eager nodes feed; returns whether a maintenance
 /// input changed what the structure shows (07 §3.2 item 2.1, §8.1).
 fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
+    let mut accessibility_changed = false;
     for id in g.take_stale_eager() {
         let Some(kind) = cx.w.nodes.get(&id).copied() else { continue };
         match kind {
@@ -84,11 +85,16 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
                 }
             }
             NodeKind::Held { thing, leaf } => super::props::release(cx, g, thing, leaf),
-            NodeKind::AccessibilityLive { thing } => super::accessibility::changed(cx, thing),
+            NodeKind::AccessibilityLive { thing } => {
+                accessibility_changed |= super::accessibility::changed(cx, thing);
+            }
             NodeKind::ImageInput { thing, leaf } => super::images::changed(cx, thing, leaf),
             NodeKind::MediaInput { thing, source } => super::media::changed(cx, thing, source),
             _ => {}
         }
+    }
+    if accessibility_changed {
+        super::accessibility::collected(cx);
     }
     super::props::end_moves(cx, g);
     if !cx.w.visibility_events.is_empty() {

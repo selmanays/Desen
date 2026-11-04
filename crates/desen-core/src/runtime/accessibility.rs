@@ -17,6 +17,11 @@ use desen_frame::{Announcement, Politeness};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+#[cfg(test)]
+thread_local! {
+    static ACCOUNTED_REGIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Debug)]
 struct Region {
     thing: ThingRef,
@@ -51,6 +56,8 @@ impl Accessibility {
                 .regions
                 .values()
                 .map(|r| {
+                    #[cfg(test)]
+                    ACCOUNTED_REGIONS.with(|count| count.set(count.get() + 1));
                     count.set(r.pending.len(), size_of::<ThingRef>())
                         + r.last.as_ref().map_or(0, |value| value.bytes(&mut seen, count))
                 })
@@ -165,11 +172,28 @@ pub(crate) fn finish(cx: &mut Cx<'_>, seq: u64) {
         owner.fit();
     }
 }
-pub(crate) fn changed(cx: &mut Cx<'_>, thing: ThingRef) {
+pub(crate) fn changed(cx: &mut Cx<'_>, thing: ThingRef) -> bool {
     if let Some(seq) = cx.w.thing(thing).map(|t| t.mount_seq)
         && let Some(owner) = cx.w.accessibility.as_mut()
     {
-        owner.dirty.insert(seq);
+        let before = owner.dirty.len();
+        if owner.dirty.insert(seq) {
+            // Other stale inputs can read the shared ledger before this
+            // batch ends. Account the set now without walking every value.
+            let after = owner.dirty.len();
+            let entry = std::mem::size_of::<u64>();
+            let (least, most) = owner.allocation.bounds();
+            owner.allocation.resize_bounds(
+                least + (Count::Least.set(after, entry) - Count::Least.set(before, entry)),
+                most + (Count::Most.set(after, entry) - Count::Most.set(before, entry)),
+            );
+            return true;
+        }
+    }
+    false
+}
+pub(crate) fn collected(cx: &mut Cx<'_>) {
+    if let Some(owner) = cx.w.accessibility.as_mut() {
         owner.fit();
     }
 }
@@ -638,5 +662,66 @@ impl Accessibility {
             ),
             ("dirty", sequence(self.dirty.iter().map(|&v| uint(v)))),
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::Runtime;
+    use crate::runtime::tests::{Harness, package};
+
+    #[test]
+    fn dirty_live_regions_account_once_per_batch_and_preserve_announcements() {
+        for count in [32, 128, 512] {
+            let items = (0..count).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
+            let source = format!(
+                r#"thing app
+  state.local: {{ $word = "Initial" }}
+  interaction.pointer.click: set $word = "Changed"
+
+  thing notice
+    structure.each: [{items}] as $item
+    accessibility.role: status
+    accessibility.label: "{{$word}} {{$item}}"
+"#
+            );
+            let package = package("app", &[("screens/app.dsn", &source)]);
+            let mut h = Harness::launch(&package);
+            assert!(h.diagnostics().is_empty());
+            assert_eq!(h.rt.w.accessibility.as_ref().unwrap().regions.len(), count);
+            ACCOUNTED_REGIONS.with(|visits| visits.set(0));
+            let app = h.find("screens/app.dsn#app");
+            let (_, result) = h.click(app);
+            let visits = ACCOUNTED_REGIONS.with(|visits| visits.replace(0));
+            assert!(
+                visits <= 4 * count,
+                "one changed batch must account live values linearly: {visits} region visits for {count} regions"
+            );
+            assert!(h.diagnostics().is_empty());
+            assert_eq!(
+                result.announcements.iter().map(|notice| notice.text.clone()).collect::<Vec<_>>(),
+                (0..count).map(|i| format!("Changed {i}")).collect::<Vec<_>>()
+            );
+            assert!(result.announcements.iter().all(|notice| notice.politeness == Politeness::Polite));
+            let owner = h.rt.w.accessibility.as_ref().unwrap();
+            assert_eq!(owner.allocation.bounds(), (owner.bytes(Count::Least), owner.bytes(Count::Most)));
+
+            // Interleaved readers must see the real dirty-set allocation after
+            // every marker, including an already-dirty region.
+            let things = owner.regions.values().map(|region| region.thing).collect::<Vec<_>>();
+            for thing in things {
+                let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
+                changed(&mut cx, thing);
+                changed(&mut cx, thing);
+                let owner = cx.w.accessibility.as_ref().unwrap();
+                assert_eq!(owner.allocation.bounds(), (owner.bytes(Count::Least), owner.bytes(Count::Most)));
+            }
+            let (_, unchanged) = h.click(app);
+            assert!(unchanged.announcements.is_empty());
+            assert!(h.diagnostics().is_empty());
+            let owner = h.rt.w.accessibility.as_ref().unwrap();
+            assert_eq!(owner.allocation.bounds(), (owner.bytes(Count::Least), owner.bytes(Count::Most)));
+        }
     }
 }
