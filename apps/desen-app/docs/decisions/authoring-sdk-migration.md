@@ -6,7 +6,23 @@ scope: desen-app
 
 # AI için kaynak SDK bağlantısı
 
-App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.8.0’dır. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
+App backend genel authoring ve agent yeteneklerini kendi koduna kopyalamaz; sürüm ve hash ile sabitlenmiş kaynak SDK’yı tüketir. Güncel pin 0.9.1’dır. App ortak agent hattını kullanır; son tam kapı ve insan kabulü ayrı kanıtlardır. Tüketici tasarımı yalnız gerçek Save → Publish → pull ile değişir. Aşağıdaki eski pin ve bekleme cümleleri kendi tarihli teslimlerini anlatır.
+
+## 4 Kasım — A8 bellek sayımı düzeltmesi: SDK 0.9.1
+
+Canlı bölge batch’inde tekrar eden tam bellek sayımını gideren genel düzeltme seçili `52f7465f` kaynağından kuruldu. Her başarılı dirty eklemesinde gerçek küme byte farkı hemen hesaplanır; bütün tutulmuş değerler batch sonunda bir kez sayılır. Bellek bütçesi, task duyurusu ve mevcut Web/native platform sınırı değişmez.
+
+Arşiv SHA-256 `0a1fa917211540e13395064c47eef49ae372332bb82097fc6c9072a282287bd1`, 16,367,005 bayt; kurulu içerik `dc5c81e789504de3c6e7037221e85d0e837b92c05e0c3f2a054e3838e5288c7f`. Bütün1067 dosyanın hash/boyut/mod ve alias bağı bootstrap verify ile doğrulandı. Offline kilitte yalnız13 yerel Desen paketi0.9.0→0.9.1 değişti;243 dış kayıt, eski immutable SDK ve consumer72/binding29 aynıdır. App backend0.6.0 kalır. [Gerçek kurulum](../../artifacts/ai-design-migration/a8-closure-20261103/pin2/receipt.json).
+
+Son upstream tam framework kapısı `check: ok` verdi; aynı son kaynağın22 iOS kontrolü ve2 gerçek UIKit programı ayrı doğrulandı. Kendi [tam App kapısı](../../artifacts/ai-design-migration/a8-closure-20261103/app-gate2/receipt.json)474/0/12, tek213 UI ve gerçek CLI/backend child bağıyla geçti. [Aynı8000 normal teslimi](../deployment.md#4-kasım--a8-normal-teslimi) tamamlandı; fiziksel insan kabulü verilmedi. Save/Publish/history veya consumer elle düzenlenmedi. Önceki0.9.0 App koşusu kaynak düzeltmesi için kesildi;236 tamamlanmış pass tam kapı kabulü sayılmaz, ham exit143 makbuzu korunur.
+
+## 3 Kasım — A8 için SDK 0.9.0
+
+Genel etkileşim, gerçek host dosya grant’i ve native/Web semantics/Assist üreticileri seçili kaynak `c5f736ad` üzerinden kuruldu. Arşiv SHA-256 `f02ba2c67e0b2bd3463fed05a6e52413cbe1ef4bd27e3d75d31bedabf9d8a055`, 16,365,278 bayt; kurulu içerik `d27b0ed2deb40af4f07911c695f13186be55570aadf5ed1404bf6327ca800471`. Bütün1067 dosyanın hash/boyut/mod ve kaynak/alias bağı, bağımsız arşiv denetimi ve App’in bootstrap verify kontrolü geçti. Offline kilitte yalnız13 yerel Desen paketi0.8.0→0.9.0 değişti;243 dış kayıt, eski kurulu SDK ve consumer72/binding29 korunur. App backend bağımsız0.6.0 kalır. [Kurulum makbuzu](../../artifacts/ai-design-migration/a8-closure-20261103/pin/receipt.json).
+
+Küçük seçili dosyanın inline byte’ları gerçek shell izninin yerine geçmez. Kurucunun açık onayıyla Web dışına dosya sürükleme unsupported olarak bütünüyle reddedilir; karışık text+file sessiz metin fallback’i yapmaz. Dosya alma, Engine içi sürükleme, gerçek text dış aktarımı ve native çoklu dosya aktarımı korunur. Geçici dosya kopyasıyla OS başarı iddiası üretilmez. Genel semantics görünümü, mevcut App tasarımını ikinci bir kaynak olarak değiştirmeden aynı SDK’dan tüketilir. API/auth/provider binding backend’de kalır; Save/Publish/history veya consumer’a elle düzenleme yapılmadı.
+
+Upstream framework ve platform kanıtları kendi makbuzlarında korunur. Kurulum tek başına App’in son tam kapısı,213 UI, aynı8000 normal program teslimi veya fiziksel insan kabulü değildir; kendi son kapı ve teslim kaydı ayrıca tamamlanır.
 
 ## 3 Kasım — A7 için SDK 0.8.0
 

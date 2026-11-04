@@ -8,6 +8,10 @@ scope: desen-app
 
 Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız hedefi veya genel motorun performans ölçüsü değildir. Komut, kaynak kimliği, profil ve gerçek sonuç birlikte kaydedilir. Genel kapı ve platform/insan kanıt ayrımı [Desen test rehberinde](../.desen/sdk/docs/tests.md) tanımlıdır.
 
+## 4 Kasım — A8 etkileşim ve erişilebilirlik teslimi
+
+Immutable SDK0.9.1/1067 dosya üzerinde [tam App kapısı](../artifacts/ai-design-migration/a8-closure-20261103/app-gate2/receipt.json) `check: ok`/exit0, 474 pass/0 fail/12 mevcut ignored verdi.213 `app_web` tek kez çalıştı; gerçek harness/CLI/backend child pin’leri ve bütün owning App/SDK girdilerinin önce/sonra eşliği doğrulandı.243 dış dependency kaydı, consumer72/binding29 ve eski SDK korundu. Genel platform üreticileri upstream A8’e aittir; App ayrı uygulama davranışı kopyalamaz. Web dışa dosya sürükleme açık unsupported, native çoklu aktarım ile Web incoming/internal drag korunur. [Normal teslim](deployment.md#4-kasım--a8-normal-teslimi), gerçek browser smoke ve noncompiled note/bakım/yedek kesimleri fiziksel insan kabul kutularını işaretlemez.
+
 ## 3 Kasım — A7 görüntü ve medya teslimi
 
 Kendi immutable SDK0.8.0/1048 dosyasıyla [tam App kapısı](../artifacts/ai-design-migration/a7-closure-20261103/app-gate3/receipt.json) `check: ok`/exit0, 474 pass/0 fail/12 mevcut ignored verdi.213 `app_web` testi tek kez çalıştı; gerçek harness/CLI/backend child pin ve snapshot aralıkları doğrulandı.1279 owning App/SDK girdisi önce/sonra eş;72 consumer dosyası ve bindings korunur. İlk iki operatör reddi Cargo/test sonucu değildir: macOS setuid `ps` için real/effective UID ayrımı düzeltildi; ham retler upstream kapanış kaydında korunur. Normal native/Metal, shipping Wasm ve gerçek Chrome codec/piksel kabulü upstream A7 kayıtlarıdır; App bunların kaynak üreticisi değildir. [Normal teslim](deployment.md#3-kasım--a7-normal-teslimi), son noncompiled note sınırı ve ayrı bakım/yedek kayıtları insan kabul kutularını işaretlemez.

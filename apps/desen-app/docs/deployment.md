@@ -10,6 +10,10 @@ Bu rehber App'in yerel servislerini, kalıcı verinin sınırını ve güvenli g
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../.desen/sdk/docs/records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 4 Kasım — A8 normal teslimi
+
+SDK0.9.1/wire7 ile normal opt3/LTO/codegen1/panic-abort App backend0.6.0, CLI0.9.1 ve registry0.9.1 aynı8000 composite profile’a teslim edildi. Proxy ve Docs/Run/content yeniden başlatılmadı. Son gate kaynağına bağlı normal program/Wasm ve bütün Web asset hash’leri, gerçek PID/start/UID/cwd/listener sahipliği ve veri kesimi [upstream makbuzundadır](../../../artifacts/claude-agent-token-handoff/codex-takeover/a8-closure-20261103/activation/receipt.json). Consumer72/binding29 ve kalıcı altı owner kökü korunur; Save/Publish veya history elle değiştirilmedi. Yeni bellek oturumları normal yeniden giriş gerektirir; oturum sürekliliği iddia edilmez. Yerel normal demo/browser smoke tamamlandı; bu public deployment veya fiziksel insan kabulü değildir.
+
 ## 3 Kasım — A7 normal teslimi
 
 SDK0.8.0’a bağlı normal opt3/LTO/codegen1/panic-abort App backend0.6.0, CLI0.8.0 ve registry0.8.0 aynı8000 composite profile’a teslim edildi. Proxy ve Docs/Run/content süreçleri yeniden başlatılmadı. Kesin PID/start/UID/cwd/executable hash ve listener sahipliği, son kaynak/SDK/Wasm eşliği ve tam font notice HTTP MIME/hash kontrolü [upstream teslim makbuzunda](../../../artifacts/claude-agent-token-handoff/codex-takeover/a7-closure-20261103/activation/receipt.json) bağlıdır. Consumer72/binding29 ve kalıcı App/registry/distribution veri kökleri korunur; Save/Publish veya history elle yazılmadı. Normal başlatıcı tam `THIRD-PARTY-NOTICES.txt` dosyasını da kopyalar. Bu yerel teslim public deployment veya fiziksel insan kabulü değildir.
